@@ -1,0 +1,22 @@
+import type Phaser from 'phaser';
+import type { AssetCatalog } from '../../../shared/assets';
+import type { Facing } from '../../../shared/state';
+
+/**
+ * Contrato de preview do rig usado pelo Asset Lab.
+ * WP1 entrega o stub visual; WP3 implementa o rig modular real.
+ */
+export interface IRigPreview {
+  root: Phaser.GameObjects.Container;
+  setAim(angle: number, facing: Facing): void;
+  setWeightRatio(ratio: number): void;
+  setMarkersVisible(visible: boolean): void;
+  setSelectedAsset(key: string | null): void;
+  update(time: number, delta: number): void;
+  destroy(): void;
+}
+
+export type RigPreviewFactory = (
+  scene: Phaser.Scene,
+  catalog: AssetCatalog,
+) => IRigPreview;

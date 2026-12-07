@@ -1,0 +1,181 @@
+{
+  "version": "0.1.0",
+  "grid": {
+    "tileSize": 48,
+    "characterHeight": 144,
+    "unit": "px"
+  },
+  "assets": {
+    "char_operator_head": {
+      "key": "char_operator_head",
+      "category": "characters",
+      "path": "assets/characters/operator/head.png",
+      "width": 34,
+      "height": 36,
+      "pivot": { "x": 17, "y": 34 },
+      "sockets": {
+        "neck": { "x": 17, "y": 36 }
+      },
+      "fallback": { "shape": "rect", "color": "#8a8f7a", "label": "HEAD" },
+      "tags": ["player", "rig:head"],
+      "available": false
+    },
+    "char_operator_torso": {
+      "key": "char_operator_torso",
+      "category": "characters",
+      "path": "assets/characters/operator/torso.png",
+      "width": 40,
+      "height": 44,
+      "pivot": { "x": 20, "y": 44 },
+      "sockets": {
+        "neck": { "x": 20, "y": 2 },
+        "shoulder": { "x": 32, "y": 8 },
+        "back": { "x": 6, "y": 12 },
+        "hip": { "x": 20, "y": 44 }
+      },
+      "fallback": { "shape": "rect", "color": "#5f6b5a", "label": "TORSO" },
+      "tags": ["player", "rig:torso"],
+      "available": false
+    },
+    "char_operator_backpack": {
+      "key": "char_operator_backpack",
+      "category": "characters",
+      "path": "assets/characters/operator/backpack.png",
+      "width": 30,
+      "height": 40,
+      "pivot": { "x": 15, "y": 38 },
+      "sockets": {
+        "back": { "x": 15, "y": 38 }
+      },
+      "fallback": { "shape": "rect", "color": "#4a4f42", "label": "PACK" },
+      "tags": ["player", "rig:backpack"],
+      "available": false
+    },
+    "char_operator_arm_upper": {
+      "key": "char_operator_arm_upper",
+      "category": "characters",
+      "path": "assets/characters/operator/arm_upper.png",
+      "width": 34,
+      "height": 14,
+      "pivot": { "x": 2, "y": 7 },
+      "sockets": {
+        "shoulder": { "x": 2, "y": 7 },
+        "elbow": { "x": 34, "y": 7 }
+      },
+      "fallback": { "shape": "capsule", "color": "#7d8574", "label": "ARM U" },
+      "tags": ["player", "rig:arm_upper", "axis:horizontal"],
+      "available": false
+    },
+    "char_operator_arm_lower": {
+      "key": "char_operator_arm_lower",
+      "category": "characters",
+      "path": "assets/characters/operator/arm_lower.png",
+      "width": 30,
+      "height": 13,
+      "pivot": { "x": 2, "y": 6.5 },
+      "sockets": {
+        "elbow": { "x": 2, "y": 6.5 },
+        "hand": { "x": 30, "y": 6.5 }
+      },
+      "fallback": { "shape": "capsule", "color": "#7d8574", "label": "ARM L" },
+      "tags": ["player", "rig:arm_lower", "axis:horizontal"],
+      "available": false
+    },
+    "char_operator_leg_upper": {
+      "key": "char_operator_leg_upper",
+      "category": "characters",
+      "path": "assets/characters/operator/leg_upper.png",
+      "width": 16,
+      "height": 32,
+      "pivot": { "x": 8, "y": 2 },
+      "sockets": {
+        "hip": { "x": 8, "y": 2 },
+        "knee": { "x": 8, "y": 32 }
+      },
+      "fallback": { "shape": "capsule", "color": "#4e5748", "label": "LEG U" },
+      "tags": ["player", "rig:leg_upper", "axis:vertical"],
+      "available": false
+    },
+    "char_operator_leg_lower": {
+      "key": "char_operator_leg_lower",
+      "category": "characters",
+      "path": "assets/characters/operator/leg_lower.png",
+      "width": 15,
+      "height": 32,
+      "pivot": { "x": 7.5, "y": 2 },
+      "sockets": {
+        "knee": { "x": 7.5, "y": 2 },
+        "foot": { "x": 7.5, "y": 32 }
+      },
+      "fallback": { "shape": "capsule", "color": "#3f473b", "label": "LEG L" },
+      "tags": ["player", "rig:leg_lower", "axis:vertical"],
+      "available": false
+    },
+    "weapon_smg": {
+      "key": "weapon_smg",
+      "category": "weapons",
+      "path": "assets/weapons/smg.png",
+      "width": 72,
+      "height": 32,
+      "pivot": { "x": 18, "y": 22 },
+      "sockets": {
+        "grip": { "x": 18, "y": 22 },
+        "muzzle": { "x": 70, "y": 10 },
+        "optic": { "x": 32, "y": 4 },
+        "underbarrel": { "x": 46, "y": 20 },
+        "magazine": { "x": 28, "y": 24 }
+      },
+      "fallback": { "shape": "weapon", "color": "#6b6f66", "label": "SMG" },
+      "tags": ["weapon", "weapon:smg"],
+      "available": false
+    },
+    "tile_industrial_floor": {
+      "key": "tile_industrial_floor",
+      "category": "world/tiles",
+      "path": "assets/world/tiles/industrial_floor.png",
+      "width": 48,
+      "height": 48,
+      "pivot": { "x": 0, "y": 0 },
+      "sockets": {},
+      "fallback": { "shape": "rect", "color": "#2b302b", "label": "FLOOR" },
+      "tags": ["world", "tile"],
+      "available": false
+    },
+    "tile_industrial_wall": {
+      "key": "tile_industrial_wall",
+      "category": "world/tiles",
+      "path": "assets/world/tiles/industrial_wall.png",
+      "width": 48,
+      "height": 48,
+      "pivot": { "x": 0, "y": 0 },
+      "sockets": {},
+      "fallback": { "shape": "rect", "color": "#232823", "label": "WALL" },
+      "tags": ["world", "tile"],
+      "available": false
+    },
+    "tile_metal_platform": {
+      "key": "tile_metal_platform",
+      "category": "world/tiles",
+      "path": "assets/world/tiles/metal_platform.png",
+      "width": 48,
+      "height": 48,
+      "pivot": { "x": 0, "y": 0 },
+      "sockets": {},
+      "fallback": { "shape": "rect", "color": "#3a423c", "label": "GRATE" },
+      "tags": ["world", "tile"],
+      "available": false
+    },
+    "prop_crate": {
+      "key": "prop_crate",
+      "category": "world/props",
+      "path": "assets/world/props/crate.png",
+      "width": 48,
+      "height": 48,
+      "pivot": { "x": 24, "y": 48 },
+      "sockets": {},
+      "fallback": { "shape": "rect", "color": "#5a4a32", "label": "CRATE" },
+      "tags": ["world", "prop"],
+      "available": false
+    }
+  }
+}

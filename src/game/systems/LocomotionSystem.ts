@@ -1,0 +1,223 @@
+import Phaser from 'phaser';
+import { PLAYER_PHYSICS, type Player } from '../entities/Player';
+import { getWeightProfile, type WeightProfile } from './WeightSystem';
+
+/**
+ * Parâmetros de movimento do plano (seção 9.3).
+ */
+export const LOCOMOTION = {
+  runSpeed: 360,
+  groundAcceleration: 3000,
+  airAcceleration: 1800,
+  groundFriction: 2400,
+  jumpVelocity: -1050,
+  jumpCutMultiplier: 0.55,
+  coyoteTimeMs: 100,
+  jumpBufferMs: 120,
+  maxFallSpeed: 1400,
+  crouchSpeedMultiplier: 0.5,
+} as const;
+
+const STANDING_EPSILON = 0.02;
+
+interface MovementKeys {
+  readonly left: Phaser.Input.Keyboard.Key;
+  readonly right: Phaser.Input.Keyboard.Key;
+  readonly jumpW: Phaser.Input.Keyboard.Key;
+  readonly jumpSpace: Phaser.Input.Keyboard.Key;
+  readonly crouch: Phaser.Input.Keyboard.Key;
+  readonly reset: Phaser.Input.Keyboard.Key;
+}
+
+export interface LocomotionOptions {
+  readonly solids?: readonly Phaser.Geom.Rectangle[];
+  onJump?: () => void;
+  onReset?: () => void;
+}
+
+function approach(value: number, target: number, maxDelta: number): number {
+  if (value < target) {
+    return Math.min(value + maxDelta, target);
+  }
+  if (value > target) {
+    return Math.max(value - maxDelta, target);
+  }
+  return value;
+}
+
+/**
+ * Locomoção Arcade: corrida, pulo com coyote/buffer/corte, agachamento com
+ * checagem de teto. O corpo físico é a fonte de verdade; o rig só acompanha.
+ */
+export class LocomotionSystem {
+  private readonly player: Player;
+  private readonly keys: MovementKeys;
+  private readonly solids: readonly Phaser.Geom.Rectangle[];
+  private readonly onJump: (() => void) | undefined;
+  private readonly onReset: (() => void) | undefined;
+
+  private profile: WeightProfile = getWeightProfile(0.5);
+  private coyoteMs = 0;
+  private jumpBufferMs = 0;
+  private jumpCutAvailable = false;
+
+  constructor(scene: Phaser.Scene, player: Player, options: LocomotionOptions = {}) {
+    this.player = player;
+    this.solids = options.solids ?? [];
+    this.onJump = options.onJump;
+    this.onReset = options.onReset;
+
+    const keyboard = scene.input.keyboard;
+    if (!keyboard) {
+      throw new Error('Teclado indisponível na sala de teste.');
+    }
+
+    keyboard.addCapture([
+      Phaser.Input.Keyboard.KeyCodes.SPACE,
+      Phaser.Input.Keyboard.KeyCodes.BACKSPACE,
+    ]);
+
+    this.keys = keyboard.addKeys({
+      left: Phaser.Input.Keyboard.KeyCodes.A,
+      right: Phaser.Input.Keyboard.KeyCodes.D,
+      jumpW: Phaser.Input.Keyboard.KeyCodes.W,
+      jumpSpace: Phaser.Input.Keyboard.KeyCodes.SPACE,
+      crouch: Phaser.Input.Keyboard.KeyCodes.S,
+      reset: Phaser.Input.Keyboard.KeyCodes.BACKSPACE,
+    }) as MovementKeys;
+  }
+
+  setWeightRatio(ratio: number): void {
+    this.player.setWeightRatio(ratio);
+    this.profile = getWeightProfile(this.player.weightRatio);
+  }
+
+  update(delta: number): void {
+    if (Phaser.Input.Keyboard.JustDown(this.keys.reset)) {
+      if (this.onReset) {
+        this.onReset();
+      } else {
+        this.reset();
+      }
+      return;
+    }
+
+    const body = this.player.arcadeBody;
+    const deltaMs = Math.min(delta, 100);
+    const deltaSeconds = Math.min(delta, 50) / 1000;
+    const grounded = body.blocked.down || body.touching.down;
+    this.player.grounded = grounded;
+
+    if (grounded) {
+      this.coyoteMs = LOCOMOTION.coyoteTimeMs;
+      this.jumpCutAvailable = true;
+    } else {
+      this.coyoteMs = Math.max(0, this.coyoteMs - deltaMs);
+    }
+
+    const crouchHeld = this.keys.crouch.isDown;
+    if (crouchHeld && !this.player.crouching) {
+      this.player.setCrouching(true);
+    } else if (
+      !crouchHeld &&
+      this.player.crouching &&
+      this.canStand()
+    ) {
+      this.player.setCrouching(false);
+    }
+
+    const jumpPressed =
+      Phaser.Input.Keyboard.JustDown(this.keys.jumpW) ||
+      Phaser.Input.Keyboard.JustDown(this.keys.jumpSpace);
+    const jumpHeld = this.keys.jumpW.isDown || this.keys.jumpSpace.isDown;
+
+    if (jumpPressed) {
+      this.jumpBufferMs = LOCOMOTION.jumpBufferMs;
+    } else {
+      this.jumpBufferMs = Math.max(0, this.jumpBufferMs - deltaMs);
+    }
+
+    if (this.jumpBufferMs > 0 && this.coyoteMs > 0 && !this.player.crouching) {
+      body.setVelocityY(LOCOMOTION.jumpVelocity * this.profile.jumpMultiplier);
+      this.jumpBufferMs = 0;
+      this.coyoteMs = 0;
+      this.jumpCutAvailable = true;
+      this.onJump?.();
+    }
+
+    if (
+      !jumpHeld &&
+      this.jumpCutAvailable &&
+      body.velocity.y < 0
+    ) {
+      body.setVelocityY(body.velocity.y * LOCOMOTION.jumpCutMultiplier);
+      this.jumpCutAvailable = false;
+    }
+
+    const axis = this.readAxis();
+    if (axis !== 0) {
+      this.player.setFacing(axis > 0 ? 1 : -1);
+    }
+
+    const crouchMultiplier = this.player.crouching
+      ? LOCOMOTION.crouchSpeedMultiplier
+      : 1;
+    const maxSpeed = LOCOMOTION.runSpeed * this.profile.speedMultiplier * crouchMultiplier;
+    const acceleration = grounded
+      ? LOCOMOTION.groundAcceleration
+      : LOCOMOTION.airAcceleration;
+
+    if (axis !== 0) {
+      body.velocity.x = approach(
+        body.velocity.x,
+        axis * maxSpeed,
+        acceleration * deltaSeconds,
+      );
+    } else if (grounded) {
+      body.velocity.x = approach(
+        body.velocity.x,
+        0,
+        LOCOMOTION.groundFriction * deltaSeconds,
+      );
+    }
+
+    if (body.velocity.y > LOCOMOTION.maxFallSpeed) {
+      body.setVelocityY(LOCOMOTION.maxFallSpeed);
+    }
+  }
+
+  reset(): void {
+    this.coyoteMs = 0;
+    this.jumpBufferMs = 0;
+    this.jumpCutAvailable = false;
+  }
+
+  private readAxis(): -1 | 0 | 1 {
+    const left = this.keys.left.isDown;
+    const right = this.keys.right.isDown;
+
+    if (left === right) {
+      return 0;
+    }
+
+    return right ? 1 : -1;
+  }
+
+  private canStand(): boolean {
+    const halfWidth = PLAYER_PHYSICS.width / 2;
+    const box = new Phaser.Geom.Rectangle(
+      this.player.x - halfWidth + STANDING_EPSILON,
+      this.player.y - PLAYER_PHYSICS.height + STANDING_EPSILON,
+      PLAYER_PHYSICS.width - STANDING_EPSILON * 2,
+      PLAYER_PHYSICS.height - STANDING_EPSILON * 2,
+    );
+
+    for (const solid of this.solids) {
+      if (Phaser.Geom.Intersects.RectangleToRectangle(box, solid)) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+}

@@ -1,0 +1,382 @@
+import Phaser from 'phaser';
+import type { AssetCatalog, AssetEntry, Point } from '../../shared/assets';
+import { gameBus } from '../../shared/gameBus';
+import { clamp } from '../../shared/math';
+import { SceneKeys } from '../../shared/routes';
+import { getGameBootContext } from '../assets/bootstrap';
+import { createFallbackTexture } from '../assets/fallbackFactory';
+import { createRigPreview } from '../entities/rig/rigPreviewFactory';
+import type { IRigPreview } from '../entities/rig/rigTypes';
+
+const LAB = {
+  rigX: 760,
+  rigY: 860,
+  rigScale: 2,
+  previewX: 1380,
+  previewY: 700,
+  previewScale: 2.5,
+} as const;
+
+const DEFAULT_AIM = 0;
+const DEFAULT_WEIGHT = 0.5;
+const MIN_AIM = -180;
+const MAX_AIM = 180;
+const MAX_WEIGHT = 1.2;
+
+const COLORS = {
+  pivot: 0xf2c14e,
+  socket: 0x4fd1c5,
+  line: 0x2a3531,
+  frame: 0x161d1a,
+  grid: 0x18201c,
+  ink: '#c8d0c4',
+  muted: '#7d8a80',
+  cyan: '#4fd1c5',
+  amber: '#d9a441',
+} as const;
+
+function formatNumber(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
+function formatPoint(point: Point): string {
+  return `${formatNumber(point.x)}/${formatNumber(point.y)}`;
+}
+
+/**
+ * Asset Lab funcional: rig modular real, preview do asset selecionado com
+ * pivot/sockets e controles vindos do overlay React via Event Bus.
+ */
+export class LabScene extends Phaser.Scene {
+  private catalog: AssetCatalog | null = null;
+  private rigPreview: IRigPreview | null = null;
+  private assetPreview: Phaser.GameObjects.Container | null = null;
+  private previewMarkers: Phaser.GameObjects.Container | null = null;
+  private previewCaption: Phaser.GameObjects.Text | null = null;
+  private previewHint: Phaser.GameObjects.Text | null = null;
+  private previewPlaceholder: Phaser.GameObjects.Text | null = null;
+
+  private aimAngle = DEFAULT_AIM;
+  private weightRatio = DEFAULT_WEIGHT;
+  private markersEnabled = true;
+  private selectedKey: string | null = null;
+  private unsubscribers: Array<() => void> = [];
+
+  constructor() {
+    super({ key: SceneKeys.Lab });
+  }
+
+  create(): void {
+    const { data } = getGameBootContext(this);
+    this.catalog = data.catalog;
+
+    this.drawBackdrop();
+    this.createLabels();
+
+    this.rigPreview = createRigPreview(this, data.catalog);
+    this.rigPreview.root.setPosition(LAB.rigX, LAB.rigY);
+    this.rigPreview.root.setScale(LAB.rigScale);
+    this.rigPreview.setSelectedAsset(null);
+    this.applyRigState();
+
+    this.bindEvents();
+    this.renderAssetPreview();
+
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.shutdown();
+    });
+    this.events.once(Phaser.Scenes.Events.DESTROY, () => {
+      this.shutdown();
+    });
+  }
+
+  override update(time: number, delta: number): void {
+    this.rigPreview?.update(time, delta);
+  }
+
+  private drawBackdrop(): void {
+    const { width, height } = this.scale;
+    this.cameras.main.setBackgroundColor('#080a09');
+
+    const grid = this.add.graphics();
+    grid.lineStyle(1, COLORS.grid, 0.75);
+    for (let x = 0; x <= width; x += 48) {
+      grid.lineBetween(x, 0, x, height);
+    }
+    for (let y = 0; y <= height; y += 48) {
+      grid.lineBetween(0, y, width, y);
+    }
+
+    grid.lineStyle(1, 0x1f2a25, 0.8);
+    for (let x = 0; x <= width; x += 240) {
+      grid.lineBetween(x, 0, x, height);
+    }
+    for (let y = 0; y <= height; y += 240) {
+      grid.lineBetween(0, y, width, y);
+    }
+
+    grid.lineStyle(1, COLORS.line, 1);
+    grid.strokeRect(24, 24, 380, 1032);
+    grid.strokeRect(1576, 24, 320, 1032);
+    grid.strokeRect(1200, 560, 360, 280);
+
+    // Eixos do preview.
+    grid.lineStyle(1, COLORS.line, 0.65);
+    grid.lineBetween(1200, LAB.previewY, 1560, LAB.previewY);
+    grid.lineBetween(LAB.previewX, 560, LAB.previewX, 840);
+
+    // Pedestal do rig.
+    grid.fillStyle(COLORS.frame, 1);
+    grid.fillEllipse(LAB.rigX, LAB.rigY + 6, 280, 34);
+    grid.lineStyle(1, COLORS.line, 1);
+    grid.strokeEllipse(LAB.rigX, LAB.rigY + 6, 280, 34);
+    grid.lineStyle(2, COLORS.socket, 0.5);
+    grid.lineBetween(LAB.rigX - 110, LAB.rigY, LAB.rigX + 110, LAB.rigY);
+
+    // Divisória do cabeçalho.
+    grid.lineStyle(1, COLORS.line, 0.8);
+    grid.lineBetween(500, 84, 1560, 84);
+
+    // Legenda de marcadores.
+    grid.fillStyle(COLORS.pivot, 1);
+    grid.fillCircle(900, 1008, 5);
+    grid.fillStyle(COLORS.socket, 1);
+    grid.fillRect(1004, 1003, 6, 6);
+  }
+
+  private createLabels(): void {
+    this.add
+      .text(500, 38, 'ASSET LAB // INSPEÇÃO VISUAL', {
+        fontFamily: 'monospace',
+        fontSize: '16px',
+        color: COLORS.amber,
+      })
+      .setOrigin(0, 0);
+
+    this.add
+      .text(500, 62, 'GRID 48 · 1920×1080 · PIVOT/SOCKETS EM PX (ORIGEM TOPO-ESQUERDA)', {
+        fontFamily: 'monospace',
+        fontSize: '10px',
+        color: COLORS.muted,
+      })
+      .setOrigin(0, 0);
+
+    this.add
+      .text(LAB.rigX, 930, 'RIG MODULAR // 7 PARTES + SMG', {
+        fontFamily: 'monospace',
+        fontSize: '10px',
+        color: COLORS.muted,
+      })
+      .setOrigin(0.5, 0);
+
+    this.add
+      .text(912, 1008, 'PIVOT', {
+        fontFamily: 'monospace',
+        fontSize: '10px',
+        color: COLORS.muted,
+      })
+      .setOrigin(0, 0.5);
+
+    this.add
+      .text(1016, 1008, 'SOCKETS', {
+        fontFamily: 'monospace',
+        fontSize: '10px',
+        color: COLORS.muted,
+      })
+      .setOrigin(0, 0.5);
+
+    this.previewCaption = this.add
+      .text(LAB.previewX, 528, 'ASSET PREVIEW', {
+        fontFamily: 'monospace',
+        fontSize: '13px',
+        color: COLORS.ink,
+      })
+      .setOrigin(0.5, 0.5);
+
+    this.previewHint = this.add
+      .text(LAB.previewX, 548, 'PIVOT + SOCKETS · CLIQUE EM UM CARD', {
+        fontFamily: 'monospace',
+        fontSize: '10px',
+        color: COLORS.muted,
+      })
+      .setOrigin(0.5, 0.5);
+
+    this.previewPlaceholder = this.add
+      .text(LAB.previewX, LAB.previewY, 'SELECIONE UM ASSET', {
+        fontFamily: 'monospace',
+        fontSize: '14px',
+        color: '#2f3d37',
+      })
+      .setOrigin(0.5);
+  }
+
+  private bindEvents(): void {
+    this.unsubscribers.push(
+      gameBus.on('debug:setAimAngle', ({ angle }) => {
+        this.aimAngle = clamp(angle, MIN_AIM, MAX_AIM);
+        this.rigPreview?.setAim(this.aimAngle, 1);
+      }),
+      gameBus.on('debug:setWeightRatio', ({ ratio }) => {
+        this.weightRatio = clamp(ratio, 0, MAX_WEIGHT);
+        this.rigPreview?.setWeightRatio(this.weightRatio);
+      }),
+      gameBus.on('debug:setMarkers', ({ enabled }) => {
+        this.markersEnabled = enabled;
+        this.rigPreview?.setMarkersVisible(enabled);
+        this.previewMarkers?.setVisible(enabled);
+      }),
+      gameBus.on('debug:selectAsset', ({ key }) => {
+        this.selectedKey = key;
+        this.rigPreview?.setSelectedAsset(key);
+        this.renderAssetPreview();
+      }),
+      gameBus.on('debug:resetRoom', () => {
+        this.resetView();
+      }),
+    );
+  }
+
+  private resetView(): void {
+    this.aimAngle = DEFAULT_AIM;
+    this.weightRatio = DEFAULT_WEIGHT;
+    this.markersEnabled = true;
+    this.selectedKey = null;
+
+    this.rigPreview?.setSelectedAsset(null);
+    this.applyRigState();
+    this.renderAssetPreview();
+  }
+
+  private applyRigState(): void {
+    this.rigPreview?.setAim(this.aimAngle, 1);
+    this.rigPreview?.setWeightRatio(this.weightRatio);
+    this.rigPreview?.setMarkersVisible(this.markersEnabled);
+  }
+
+  private renderAssetPreview(): void {
+    this.assetPreview?.destroy(true);
+    this.assetPreview = null;
+    this.previewMarkers = null;
+
+    const entry = this.catalog && this.selectedKey ? this.catalog.assets[this.selectedKey] : undefined;
+
+    if (!entry) {
+      this.previewCaption?.setText(this.selectedKey ? `ASSET AUSENTE // ${this.selectedKey}` : 'ASSET PREVIEW');
+      this.previewHint?.setText('PIVOT + SOCKETS · CLIQUE EM UM CARD');
+      this.previewPlaceholder?.setVisible(true);
+      return;
+    }
+
+    if (!this.textures.exists(entry.key)) {
+      createFallbackTexture(this, entry);
+    }
+
+    const container = this.add.container(LAB.previewX, LAB.previewY).setScale(LAB.previewScale);
+    const image = this.add
+      .image(0, 0, entry.key)
+      .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height);
+    container.add(image);
+
+    const markerLayer = this.add.container(0, 0);
+    this.drawAssetMarkers(markerLayer, entry);
+    markerLayer.setVisible(this.markersEnabled);
+    container.add(markerLayer);
+
+    this.assetPreview = container;
+    this.previewMarkers = markerLayer;
+    this.previewPlaceholder?.setVisible(false);
+    this.previewCaption?.setText(entry.key);
+    this.previewHint?.setText(
+      `${entry.category} · ${entry.width}×${entry.height} · PIVOT ${formatPoint(entry.pivot)} · ${
+        Object.keys(entry.sockets).length
+      } SOCKETS`,
+    );
+  }
+
+  private drawAssetMarkers(layer: Phaser.GameObjects.Container, entry: AssetEntry): void {
+    const { pivot } = entry;
+    const markers = this.add.graphics();
+
+    markers.lineStyle(1, COLORS.line, 0.9);
+    markers.strokeRect(-pivot.x, -pivot.y, entry.width, entry.height);
+
+    markers.lineStyle(1, COLORS.socket, 0.22);
+    markers.lineBetween(-pivot.x, 0, entry.width - pivot.x, 0);
+    markers.lineBetween(0, -pivot.y, 0, entry.height - pivot.y);
+
+    markers.fillStyle(COLORS.pivot, 1);
+    markers.fillCircle(0, 0, 5);
+    markers.lineStyle(1, 0x080a09, 0.9);
+    markers.strokeCircle(0, 0, 5);
+
+    for (const point of Object.values(entry.sockets)) {
+      const x = point.x - pivot.x;
+      const y = point.y - pivot.y;
+      markers.fillStyle(COLORS.socket, 1);
+      markers.fillRect(x - 3, y - 3, 6, 6);
+      markers.lineStyle(1, 0x080a09, 0.9);
+      markers.strokeRect(x - 3, y - 3, 6, 6);
+    }
+
+    layer.add(markers);
+
+    const pivotLabel = this.add
+      .text(0, -8, 'P', {
+        fontFamily: 'monospace',
+        fontSize: '9px',
+        color: '#f2c14e',
+        fontStyle: 'bold',
+      })
+      .setOrigin(0.5, 1);
+    pivotLabel.setBackgroundColor('rgba(8, 10, 9, 0.72)');
+    pivotLabel.setPadding(1, 0, 1, 0);
+    layer.add(pivotLabel);
+
+    // Nomes à esquerda do asset, em coluna, com linhas-guia e espaçamento mínimo.
+    const labelX = -pivot.x - 8;
+    const minSpacing = 10;
+    let lastLabelY = Number.NEGATIVE_INFINITY;
+
+    const sockets = Object.entries(entry.sockets)
+      .map(([name, point]) => ({
+        name,
+        socketX: point.x - pivot.x,
+        socketY: point.y - pivot.y,
+      }))
+      .sort((first, second) => first.socketY - second.socketY);
+
+    for (const socket of sockets) {
+      const labelY = Math.max(socket.socketY, lastLabelY + minSpacing);
+      lastLabelY = labelY;
+
+      markers.lineStyle(1, COLORS.socket, 0.32);
+      markers.lineBetween(socket.socketX, socket.socketY, labelX + 2, labelY);
+
+      const label = this.add
+        .text(labelX, labelY, socket.name, {
+          fontFamily: 'monospace',
+          fontSize: '7px',
+          color: COLORS.cyan,
+        })
+        .setOrigin(1, 0.5);
+      label.setBackgroundColor('rgba(8, 10, 9, 0.72)');
+      label.setPadding(1, 0, 1, 0);
+      layer.add(label);
+    }
+  }
+
+  private shutdown(): void {
+    for (const unsubscribe of this.unsubscribers) {
+      unsubscribe();
+    }
+    this.unsubscribers = [];
+
+    this.rigPreview?.destroy();
+    this.rigPreview = null;
+
+    this.assetPreview?.destroy(true);
+    this.assetPreview = null;
+    this.previewMarkers = null;
+    this.catalog = null;
+  }
+}

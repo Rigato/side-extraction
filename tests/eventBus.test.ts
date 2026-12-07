@@ -1,0 +1,238 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { CatalogReport, CatalogStatus } from '../src/shared/assets';
+import { TypedEventBus } from '../src/shared/eventBus';
+import { GameBus } from '../src/shared/gameBus';
+import type { GameState } from '../src/shared/state';
+
+interface TestEvents {
+  ping: { value: number };
+  reset: undefined;
+}
+
+function makeState(tick: number): GameState {
+  return {
+    tick,
+    fps: 60,
+    player: {
+      position: { x: 480, y: 1680 },
+      velocity: { x: 0, y: 0 },
+      grounded: true,
+      crouching: false,
+      facing: 1,
+      aimAngle: 0,
+      weightRatio: 0.5,
+      grapple: 'idle',
+    },
+    run: {
+      hp: 100,
+      maxHp: 100,
+      stamina: 100,
+      maxStamina: 100,
+      ammo: 30,
+      reserveAmmo: 120,
+      backpackWeightKg: 20,
+      maxBackpackWeightKg: 40,
+      extractionProximity: null,
+      status: 'active',
+    },
+  };
+}
+
+const catalogReport: CatalogReport = {
+  catalog: {
+    version: '0.1.0',
+    grid: {
+      tileSize: 48,
+      characterHeight: 144,
+      unit: 'px',
+    },
+    assets: {},
+  },
+  fallbackKeys: [],
+  failedKeys: [],
+};
+
+describe('TypedEventBus', () => {
+  it('entrega o payload e permite unsubscribe idempotente', () => {
+    const bus = new TypedEventBus<TestEvents>();
+    const handler = vi.fn();
+    const unsubscribe = bus.on('ping', handler);
+
+    bus.emit('ping', { value: 1 });
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith({ value: 1 });
+
+    unsubscribe();
+    unsubscribe();
+    bus.emit('ping', { value: 2 });
+
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('aceita payload undefined para eventos de comando', () => {
+    const bus = new TypedEventBus<TestEvents>();
+    const handler = vi.fn();
+
+    bus.on('reset', handler);
+    bus.emit('reset', undefined);
+
+    expect(handler).toHaveBeenCalledWith(undefined);
+  });
+
+  it('once dispara uma única vez', () => {
+    const bus = new TypedEventBus<TestEvents>();
+    const handler = vi.fn();
+
+    bus.once('ping', handler);
+    bus.emit('ping', { value: 1 });
+    bus.emit('ping', { value: 2 });
+
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith({ value: 1 });
+  });
+
+  it('once pode ser cancelado antes do emit', () => {
+    const bus = new TypedEventBus<TestEvents>();
+    const handler = vi.fn();
+    const unsubscribe = bus.once('ping', handler);
+
+    unsubscribe();
+    bus.emit('ping', { value: 1 });
+
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('off remove apenas o handler informado', () => {
+    const bus = new TypedEventBus<TestEvents>();
+    const first = vi.fn();
+    const second = vi.fn();
+
+    bus.on('ping', first);
+    bus.on('ping', second);
+    bus.off('ping', first);
+    bus.emit('ping', { value: 1 });
+
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it('clear remove todos os listeners', () => {
+    const bus = new TypedEventBus<TestEvents>();
+    const handler = vi.fn();
+
+    bus.on('ping', handler);
+    bus.clear();
+    bus.emit('ping', { value: 1 });
+
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('mantém a rodada de emit estável quando um handler cancela outro', () => {
+    const bus = new TypedEventBus<TestEvents>();
+    const calls: string[] = [];
+    const second: { remove: () => void } = { remove: () => undefined };
+    let removeFirst: () => void = () => undefined;
+
+    removeFirst = bus.on('ping', () => {
+      calls.push('first');
+      removeFirst();
+      second.remove();
+    });
+    second.remove = bus.on('ping', () => {
+      calls.push('second');
+    });
+
+    bus.emit('ping', { value: 1 });
+    bus.emit('ping', { value: 2 });
+
+    expect(calls).toEqual(['first', 'second']);
+  });
+});
+
+describe('GameBus', () => {
+  it('retém o último snapshot e notifica os listeners', () => {
+    const bus = new GameBus();
+    const listener = vi.fn();
+    const state = makeState(7);
+
+    const unsubscribe = bus.on('state:snapshot', listener);
+    bus.publishState(state);
+
+    expect(bus.getSnapshot()).toBe(state);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledWith(state);
+
+    unsubscribe();
+    bus.publishState(makeState(8));
+
+    expect(bus.getSnapshot()?.tick).toBe(8);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('retém catálogo e status independentemente', () => {
+    const bus = new GameBus();
+    const catalogListener = vi.fn();
+    const statusListener = vi.fn();
+    const status: CatalogStatus = {
+      state: 'ready',
+      total: 12,
+      loaded: 0,
+      fallback: 12,
+      failed: 0,
+    };
+
+    bus.on('catalog:loaded', catalogListener);
+    bus.on('catalog:status', statusListener);
+
+    bus.publishCatalog(catalogReport);
+    bus.publishCatalogStatus(status);
+
+    expect(bus.getCatalog()).toBe(catalogReport);
+    expect(bus.getCatalogStatus()).toBe(status);
+    expect(catalogListener).toHaveBeenCalledWith(catalogReport);
+    expect(statusListener).toHaveBeenCalledWith(status);
+  });
+
+  it('clear também descarta os valores retidos', () => {
+    const bus = new GameBus();
+
+    bus.publishState(makeState(1));
+    bus.publishCatalog(catalogReport);
+    bus.publishCatalogStatus({
+      state: 'ready',
+      total: 0,
+      loaded: 0,
+      fallback: 0,
+      failed: 0,
+    });
+
+    bus.clear();
+
+    expect(bus.getSnapshot()).toBeNull();
+    expect(bus.getCatalog()).toBeNull();
+    expect(bus.getCatalogStatus()).toBeNull();
+  });
+
+  it('permite retry de boot depois de um status de erro', () => {
+    const bus = new GameBus();
+
+    bus.publishCatalogStatus({
+      state: 'error',
+      total: 0,
+      loaded: 0,
+      fallback: 0,
+      failed: 0,
+      error: 'falha de teste',
+    });
+    expect(bus.getCatalogStatus()?.state).toBe('error');
+
+    bus.publishCatalogStatus({
+      state: 'loading',
+      total: 0,
+      loaded: 0,
+      fallback: 0,
+      failed: 0,
+    });
+    expect(bus.getCatalogStatus()?.state).toBe('loading');
+  });
+});
