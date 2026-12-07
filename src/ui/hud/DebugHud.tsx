@@ -143,7 +143,7 @@ function Telemetry({ state }: { state: GameState | null }) {
           value={player ? (anchored ? 'DETACH' : '—') : '—'}
           tone={anchored ? 'text-cyan' : 'text-muted'}
         />
-        <Row label="ALCANCE" value="1280 px" tone="text-cyan" />
+        <Row label="ALCANCE" value="1024 px" tone="text-cyan" />
         <Row
           label="CATÁLOGO"
           value={catalogLabel(status)}
@@ -243,7 +243,7 @@ function Vitals({ state }: { state: GameState | null }) {
             <span className="text-ink">BACKSPACE</span> reset
           </span>
           <span className="col-span-2">
-            <span className="text-ink">ALCANCE</span> 1280 px
+            <span className="text-ink">ALCANCE</span> 1024 px
           </span>
         </div>
       </div>

@@ -3,6 +3,7 @@ import {
   GRAPPLE,
   initialRopeLength,
   pathClearsSolids,
+  raycastInDirection,
   raycastSolids,
   wheelRopeLength,
   type SolidBounds,
@@ -12,8 +13,8 @@ const WALL_FAR: SolidBounds = { left: 80, right: 90, top: -10, bottom: 10 };
 const WALL_NEAR: SolidBounds = { left: 40, right: 60, top: -10, bottom: 10 };
 
 describe('GRAPPLE', () => {
-  it('usa o alcance dobrado e os parâmetros de swing/roda do R2', () => {
-    expect(GRAPPLE.maxRange).toBe(1280);
+  it('usa o alcance de 1024 e os parâmetros de swing/roda do R2', () => {
+    expect(GRAPPLE.maxRange).toBe(1024);
     expect(GRAPPLE.minRopeLength).toBe(160);
     expect(GRAPPLE.cooldownMs).toBe(150);
     expect(GRAPPLE.swingAcceleration).toBe(780);
@@ -25,11 +26,11 @@ describe('GRAPPLE', () => {
 });
 
 describe('initialRopeLength', () => {
-  it('mantém a distância dentro de [160, 1280]', () => {
+  it('mantém a distância dentro de [160, 1024]', () => {
     expect(initialRopeLength(500)).toBe(500);
     expect(initialRopeLength(100)).toBe(GRAPPLE.minRopeLength);
     expect(initialRopeLength(2000)).toBe(GRAPPLE.maxRange);
-    expect(initialRopeLength(GRAPPLE.maxRange)).toBe(1280);
+    expect(initialRopeLength(GRAPPLE.maxRange)).toBe(1024);
   });
 });
 
@@ -125,5 +126,95 @@ describe('raycastSolids', () => {
     expect(hit?.y).toBeCloseTo(40);
     expect(hit?.distance).toBeCloseTo(Math.hypot(40, 40));
     expect(hit?.t).toBeCloseTo(0.4);
+  });
+});
+
+describe('raycastInDirection', () => {
+  const WALL_A: SolidBounds = { left: 400, right: 410, top: -10, bottom: 10 };
+  const WALL_B: SolidBounds = { left: 600, right: 610, top: -10, bottom: 10 };
+  const SQUARE: SolidBounds = { left: 40, right: 60, top: 40, bottom: 60 };
+
+  it('prende na parede mesmo com o cursor antes dela', () => {
+    const hit = raycastInDirection(
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      GRAPPLE.maxRange,
+      [WALL_A],
+    );
+
+    expect(hit).not.toBeNull();
+    expect(hit?.x).toBe(400);
+    expect(hit?.y).toBe(0);
+    expect(hit?.distance).toBe(400);
+    expect(hit?.t).toBeCloseTo(400 / GRAPPLE.maxRange);
+  });
+
+  it('continua além do cursor e prende na parede quando o cursor está depois dela', () => {
+    const hit = raycastInDirection(
+      { x: 0, y: 0 },
+      { x: 2000, y: 0 },
+      GRAPPLE.maxRange,
+      [WALL_A],
+    );
+
+    expect(hit).not.toBeNull();
+    expect(hit?.x).toBe(400);
+    expect(hit?.distance).toBe(400);
+  });
+
+  it('não ancora quando a parede fica além de 1024 px', () => {
+    const beyondRange: SolidBounds = {
+      left: 1100,
+      right: 1110,
+      top: -10,
+      bottom: 10,
+    };
+
+    expect(
+      raycastInDirection(
+        { x: 0, y: 0 },
+        { x: 2000, y: 0 },
+        GRAPPLE.maxRange,
+        [beyondRange],
+      ),
+    ).toBeNull();
+  });
+
+  it('escolhe o primeiro contato entre duas paredes, sem depender da ordem', () => {
+    const hit = raycastInDirection(
+      { x: 0, y: 0 },
+      { x: 2000, y: 0 },
+      GRAPPLE.maxRange,
+      [WALL_B, WALL_A],
+    );
+
+    expect(hit).not.toBeNull();
+    expect(hit?.x).toBe(400);
+    expect(hit?.distance).toBe(400);
+  });
+
+  it('calcula o primeiro contato na diagonal', () => {
+    const hit = raycastInDirection(
+      { x: 0, y: 0 },
+      { x: 200, y: 200 },
+      GRAPPLE.maxRange,
+      [SQUARE],
+    );
+
+    expect(hit).not.toBeNull();
+    expect(hit?.x).toBeCloseTo(40);
+    expect(hit?.y).toBeCloseTo(40);
+    expect(hit?.distance).toBeCloseTo(Math.hypot(40, 40));
+  });
+
+  it('retorna null quando a origem coincide com o aim', () => {
+    expect(
+      raycastInDirection(
+        { x: 50, y: 50 },
+        { x: 50, y: 50 },
+        GRAPPLE.maxRange,
+        [SQUARE],
+      ),
+    ).toBeNull();
   });
 });

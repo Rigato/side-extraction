@@ -4,7 +4,7 @@
 > **Etapa:** 1 — Fundação técnica + protótipo de movimento/mira/grappling
 > **Versão do plano:** 1.0
 > **Data:** 2026-12-07
-> **Status:** aprovado e implementado — Etapa 1 concluída em 2026-12-07; revisão pós-playtest R1/R2/R3/R4 registrada na seção 20.1. Notas de execução e divergências na seção 20.
+> **Status:** aprovado e implementado — Etapa 1 concluída em 2026-12-07; revisões pós-playtest R1–R7 registradas na seção 20.1. Estado final: personagem de 114 px e grapple com alcance de 1024 px e raycast direcional. Notas de execução e divergências na seção 20.
 > **Fontes:** `./agents.md`, `./docs/gdd-preliminar.md`, `./docs/especificacao-tecnica.md`, `./docs/old/brainstorm_finalizado_side_extraction.md`.
 > **Documentos protegidos:** `./docs/gdd-preliminar.md` e `./docs/especificacao-tecnica.md`. **Não editar** sem autorização explícita.
 
@@ -20,7 +20,7 @@
 | D4 | Slots/sockets | 4 slots (`muzzle`, `optic`, `underbarrel`, `magazine`); `grip` é socket; `stock` reservado. |
 | D5 | Mira/espelhamento | Corpo enfrenta o movimento; braço+arma flipam sozinhos aos ±90°; mochila atrás; arma troca de camada. |
 | D6 | Escopo | Sem tiro/projétil/recuo, inimigos, loot, FoW, luz, fogo, geração procedural, inventário/peso real, stash, extração ou áudio. |
-| D7 | Resolução | Base **Full HD 1920×1080**, tile 48, personagem 144 px; Quad HD documentado como escala futura. |
+| D7 | Resolução | Base **Full HD 1920×1080**, tile 48, personagem **114 px** (10,6% da altura); Quad HD documentado como escala futura. |
 | D8 | Grappling | Defaults de teste autorizados; ajuste fino durante a implementação. |
 | D9 | Modelo dos subagentes | `opencode-go/deepseek-v4.1-flash` com reasoning `max`; fallback para `high` se a variante não existir. |
 
@@ -268,12 +268,14 @@ Criar uma base jogável e inspecionável que prove, sem depender de nenhum PNG:
 |---|---|
 | Resolução base | 1920 × 1080 |
 | Tile | 48 px |
-| Personagem | 144 px de altura (3 tiles, 13,3% da tela) |
-| Cabeça | 36 px (4 cabeças) |
+| Personagem | **114 px** de altura (2,375 tiles, **10,6% da tela**) |
+| Cabeça | **26 px** (≈**4,38 cabeças**) |
+| Tronco | 38 px |
+| Pernas | 50 px (quadril aos pés) |
 | Câmera | zoom 1.0, `Scale.FIT` |
 | Unidade do mundo | 1 px = 1 unidade |
 
-**Quad HD (futuro):** 2560×1440, tile 64, personagem 192, cabeça 48. Todos os valores de movimento/grapple escalam por `4/3`. Não implementar agora.
+**Quad HD (futuro):** 2560×1440, tile 64, personagem ≈152 px, cabeça ≈34,7 px. Todos os valores de movimento/grapple escalam por `4/3`. Não implementar agora.
 
 ### 5.2 Coordenadas
 
@@ -304,7 +306,7 @@ PlayerRoot (pés, mundo)
 ```
 
 - `PlayerRoot` fica nos pés do personagem.
-- `hip` local: `(0, -64)`.
+- `hip` local: `(0, -50)`.
 - `TorsoPivot` posiciona o torso no quadril; o torso rotaciona em torno do quadril.
 - A cabeça, a mochila e o braço são filhos do `TorsoPivot`; acompanham a inclinação.
 - As pernas são irmãs do `TorsoPivot` e não inclinam com o tronco.
@@ -419,7 +421,7 @@ export interface AssetCatalog {
   "version": "0.1.0",
   "grid": {
     "tileSize": 48,
-    "characterHeight": 144,
+    "characterHeight": 114,
     "unit": "px"
   },
   "assets": {
@@ -427,13 +429,13 @@ export interface AssetCatalog {
       "key": "char_operator_head",
       "category": "characters",
       "path": "assets/characters/operator/head.png",
-      "width": 34,
-      "height": 36,
-      "pivot": { "x": 17, "y": 34 },
+      "width": 24,
+      "height": 26,
+      "pivot": { "x": 12, "y": 26 },
       "sockets": {
-        "neck": { "x": 17, "y": 36 }
+        "neck": { "x": 12, "y": 26 }
       },
-      "fallback": { "shape": "rect", "color": "#8a8f7a", "label": "HEAD" },
+      "fallback": { "shape": "capsule", "color": "#a0a688", "label": "HEAD" },
       "tags": ["player", "rig:head"],
       "available": false
     },
@@ -441,16 +443,16 @@ export interface AssetCatalog {
       "key": "char_operator_torso",
       "category": "characters",
       "path": "assets/characters/operator/torso.png",
-      "width": 40,
-      "height": 44,
-      "pivot": { "x": 20, "y": 44 },
+      "width": 37,
+      "height": 38,
+      "pivot": { "x": 18.5, "y": 38 },
       "sockets": {
-        "neck": { "x": 20, "y": 2 },
-        "shoulder": { "x": 32, "y": 8 },
-        "back": { "x": 6, "y": 12 },
-        "hip": { "x": 20, "y": 44 }
+        "neck": { "x": 18.5, "y": 0 },
+        "shoulder": { "x": 29.6, "y": 8 },
+        "back": { "x": 0, "y": 38 },
+        "hip": { "x": 18.5, "y": 38 }
       },
-      "fallback": { "shape": "rect", "color": "#5f6b5a", "label": "TORSO" },
+      "fallback": { "shape": "rect", "color": "#6b7761", "label": "TORSO" },
       "tags": ["player", "rig:torso"],
       "available": false
     },
@@ -458,13 +460,13 @@ export interface AssetCatalog {
       "key": "char_operator_backpack",
       "category": "characters",
       "path": "assets/characters/operator/backpack.png",
-      "width": 30,
-      "height": 40,
-      "pivot": { "x": 15, "y": 38 },
+      "width": 26,
+      "height": 35,
+      "pivot": { "x": 13, "y": 34 },
       "sockets": {
-        "back": { "x": 15, "y": 38 }
+        "back": { "x": 26, "y": 34 }
       },
-      "fallback": { "shape": "rect", "color": "#4a4f42", "label": "PACK" },
+      "fallback": { "shape": "rect", "color": "#555d49", "label": "PACK" },
       "tags": ["player", "rig:backpack"],
       "available": false
     },
@@ -472,14 +474,14 @@ export interface AssetCatalog {
       "key": "char_operator_arm_upper",
       "category": "characters",
       "path": "assets/characters/operator/arm_upper.png",
-      "width": 34,
-      "height": 14,
-      "pivot": { "x": 2, "y": 7 },
+      "width": 24,
+      "height": 10,
+      "pivot": { "x": 0.8, "y": 5.2 },
       "sockets": {
-        "shoulder": { "x": 2, "y": 7 },
-        "elbow": { "x": 34, "y": 7 }
+        "shoulder": { "x": 0.8, "y": 5.2 },
+        "elbow": { "x": 24, "y": 5.2 }
       },
-      "fallback": { "shape": "capsule", "color": "#7d8574", "label": "ARM U" },
+      "fallback": { "shape": "capsule", "color": "#87907a", "label": "ARM U" },
       "tags": ["player", "rig:arm_upper", "axis:horizontal"],
       "available": false
     },
@@ -487,14 +489,14 @@ export interface AssetCatalog {
       "key": "char_operator_arm_lower",
       "category": "characters",
       "path": "assets/characters/operator/arm_lower.png",
-      "width": 30,
-      "height": 13,
-      "pivot": { "x": 2, "y": 6.5 },
+      "width": 21,
+      "height": 10,
+      "pivot": { "x": 0.8, "y": 4.8 },
       "sockets": {
-        "elbow": { "x": 2, "y": 6.5 },
-        "hand": { "x": 30, "y": 6.5 }
+        "elbow": { "x": 0.8, "y": 4.8 },
+        "hand": { "x": 21, "y": 4.8 }
       },
-      "fallback": { "shape": "capsule", "color": "#7d8574", "label": "ARM L" },
+      "fallback": { "shape": "capsule", "color": "#7d8770", "label": "ARM L" },
       "tags": ["player", "rig:arm_lower", "axis:horizontal"],
       "available": false
     },
@@ -502,14 +504,14 @@ export interface AssetCatalog {
       "key": "char_operator_leg_upper",
       "category": "characters",
       "path": "assets/characters/operator/leg_upper.png",
-      "width": 16,
-      "height": 32,
-      "pivot": { "x": 8, "y": 2 },
+      "width": 14,
+      "height": 27,
+      "pivot": { "x": 7, "y": 2 },
       "sockets": {
-        "hip": { "x": 8, "y": 2 },
-        "knee": { "x": 8, "y": 32 }
+        "hip": { "x": 7, "y": 2 },
+        "knee": { "x": 7, "y": 27 }
       },
-      "fallback": { "shape": "capsule", "color": "#4e5748", "label": "LEG U" },
+      "fallback": { "shape": "capsule", "color": "#59644f", "label": "LEG U" },
       "tags": ["player", "rig:leg_upper", "axis:vertical"],
       "available": false
     },
@@ -517,14 +519,14 @@ export interface AssetCatalog {
       "key": "char_operator_leg_lower",
       "category": "characters",
       "path": "assets/characters/operator/leg_lower.png",
-      "width": 15,
-      "height": 32,
-      "pivot": { "x": 7.5, "y": 2 },
+      "width": 14,
+      "height": 27,
+      "pivot": { "x": 7, "y": 2 },
       "sockets": {
-        "knee": { "x": 7.5, "y": 2 },
-        "foot": { "x": 7.5, "y": 32 }
+        "knee": { "x": 7, "y": 2 },
+        "foot": { "x": 7, "y": 27 }
       },
-      "fallback": { "shape": "capsule", "color": "#3f473b", "label": "LEG L" },
+      "fallback": { "shape": "capsule", "color": "#48523e", "label": "LEG L" },
       "tags": ["player", "rig:leg_lower", "axis:vertical"],
       "available": false
     },
@@ -532,17 +534,17 @@ export interface AssetCatalog {
       "key": "weapon_smg",
       "category": "weapons",
       "path": "assets/weapons/smg.png",
-      "width": 72,
-      "height": 32,
-      "pivot": { "x": 18, "y": 22 },
+      "width": 58,
+      "height": 26,
+      "pivot": { "x": 14.5, "y": 18 },
       "sockets": {
-        "grip": { "x": 18, "y": 22 },
-        "muzzle": { "x": 70, "y": 10 },
-        "optic": { "x": 32, "y": 4 },
-        "underbarrel": { "x": 46, "y": 20 },
-        "magazine": { "x": 28, "y": 24 }
+        "grip": { "x": 14.5, "y": 18 },
+        "muzzle": { "x": 56, "y": 8 },
+        "optic": { "x": 26, "y": 3 },
+        "underbarrel": { "x": 37, "y": 16 },
+        "magazine": { "x": 22, "y": 19 }
       },
-      "fallback": { "shape": "weapon", "color": "#6b6f66", "label": "SMG" },
+      "fallback": { "shape": "weapon", "color": "#787d70", "label": "SMG" },
       "tags": ["weapon", "weapon:smg"],
       "available": false
     },
@@ -554,7 +556,7 @@ export interface AssetCatalog {
       "height": 48,
       "pivot": { "x": 0, "y": 0 },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#2b302b", "label": "FLOOR" },
+      "fallback": { "shape": "rect", "color": "#343b34", "label": "FLOOR" },
       "tags": ["world", "tile"],
       "available": false
     },
@@ -566,7 +568,7 @@ export interface AssetCatalog {
       "height": 48,
       "pivot": { "x": 0, "y": 0 },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#232823", "label": "WALL" },
+      "fallback": { "shape": "rect", "color": "#2a312a", "label": "WALL" },
       "tags": ["world", "tile"],
       "available": false
     },
@@ -578,7 +580,7 @@ export interface AssetCatalog {
       "height": 48,
       "pivot": { "x": 0, "y": 0 },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#3a423c", "label": "GRATE" },
+      "fallback": { "shape": "rect", "color": "#46504a", "label": "GRATE" },
       "tags": ["world", "tile"],
       "available": false
     },
@@ -590,7 +592,7 @@ export interface AssetCatalog {
       "height": 48,
       "pivot": { "x": 24, "y": 48 },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#5a4a32", "label": "CRATE" },
+      "fallback": { "shape": "rect", "color": "#6b583c", "label": "CRATE" },
       "tags": ["world", "prop"],
       "available": false
     }
@@ -818,16 +820,16 @@ Isso funciona em dev (`/`) e no build com `base: './'` (Itch/subpath).
 
 | Parte | Tamanho | Pivot | Sockets |
 |---|---:|---|---|
-| `head` | 30×32 | 15,32 | `neck` 15,32 |
-| `torso` | 46×48 | 23,48 | `neck` 23,2; `shoulder` 37,10; `back` 0,48; `hip` 23,48 |
-| `backpack` | 32×44 | 16,42 | `back` 32,42 |
-| `arm_upper` | 30×13 | 1,6.5 | `shoulder` 1,6.5; `elbow` 30,6.5 |
-| `arm_lower` | 26×12 | 1,6 | `elbow` 1,6; `hand` 26,6 |
-| `leg_upper` | 18×34 | 9,2 | `hip` 9,2; `knee` 9,34 |
-| `leg_lower` | 17×34 | 8.5,2 | `knee` 8.5,2; `foot` 8.5,34 |
-| `weapon_smg` | 72×32 | 18,22 | `grip` 18,22; `muzzle` 70,10; `optic` 32,4; `underbarrel` 46,20; `magazine` 28,24 |
+| `head` | 24×26 | 12,26 | `neck` 12,26 |
+| `torso` | 37×38 | 18.5,38 | `neck` 18.5,0; `shoulder` 29.6,8; `back` 0,38; `hip` 18.5,38 |
+| `backpack` | 26×35 | 13,34 | `back` 26,34 |
+| `arm_upper` | 24×10 | 0.8,5.2 | `shoulder` 0.8,5.2; `elbow` 24,5.2 |
+| `arm_lower` | 21×10 | 0.8,4.8 | `elbow` 0.8,4.8; `hand` 21,4.8 |
+| `leg_upper` | 14×27 | 7,2 | `hip` 7,2; `knee` 7,27 |
+| `leg_lower` | 14×27 | 7,2 | `knee` 7,2; `foot` 7,27 |
+| `weapon_smg` | 58×26 | 14.5,18 | `grip` 14.5,18; `muzzle` 56,8; `optic` 26,3; `underbarrel` 37,16; `magazine` 22,19 |
 
-> Valores revisados no R1: o operador montado tem 142 px (~4,44 cabeças de 32 px), com `LEG_STANCE_X = 8` e pés visuais em `y=0`. O socket `torso.back` fica em `(0,48)` e o `backpack.back` em `(32,42)`, de modo que a mochila aparece atrás do torso. O `neck` do torso fica no topo da imagem (`23,2`) e o `back` na base; a mochila não usa offsets mágicos.
+> Valores finais do R6 (substituem os do R1): o operador montado tem **114 px** (~**4,38 cabeças** de 26 px), com `HIP_Y = -50`, `LEG_STANCE_X = 6` e pés visuais em `y=0`. A corrente de sockets `hip`/`knee`/`foot` fecha 50 px abaixo do quadril; o tronco soma 38 px e a cabeça, 26 px (50 + 38 + 26 = 114). O socket `torso.back` fica em `(0,38)` e o `backpack.back` em `(26,34)`, de modo que a mochila aparece atrás do torso. O `neck` do torso fica no topo da imagem (`18.5,0`) e o `back` na base; a mochila não usa offsets mágicos.
 
 - O braço é desenhado na horizontal (ombro à esquerda, mão à direita); em idle, gira para ~80° e parece caído.
 - As pernas são desenhadas na vertical (quadril no topo, pé embaixo).
@@ -844,7 +846,7 @@ Isso funciona em dev (`/`) e no build com `base: './'` (Itch/subpath).
 - Idle: respiração senoidal de 0,5 px no torso e 0,3 px na cabeça.
 - Pulo: pernas recolhidas (`legUpper -20°`, `legLower 35°`), braço levemente erguido.
 - Queda: pernas estendidas, tronco levemente para trás.
-- Agachamento: `root.scaleY = 0.72`, collider 96 px, velocidade 50%; pose estilizada (squash), refinável depois.
+- Agachamento: `rigBody.scaleY = 0.68`, collider 77 px, velocidade 50%; pose estilizada (squash), refinável depois.
 
 ### 9.3 Movimento
 
@@ -860,8 +862,8 @@ Isso funciona em dev (`/`) e no build com `base: './'` (Itch/subpath).
 | Coyote time | 100 ms |
 | Jump buffer | 120 ms |
 | Velocidade máxima de queda | 1400 px/s |
-| Altura do collider | 140 px (96 agachado) |
-| Largura do collider | 28 px |
+| Altura do collider | 112 px (77 agachado) |
+| Largura do collider | 22 px |
 
 - `A/D` movem; `W/Espaço` pulam; `S` agacha; `Backspace` reseta a sala.
 - `S` não atravessa plataformas nesta etapa (drop-through fica para depois).
@@ -887,7 +889,7 @@ Isso funciona em dev (`/`) e no build com `base: './'` (Itch/subpath).
 
 | Parâmetro | Valor |
 |---|---|
-| Alcance máximo | 1280 px |
+| Alcance máximo | **1024 px** |
 | Comprimento mínimo da corda | 160 px |
 | Balanço horizontal | `A/D` aplicam 780 px/s² no corpo enquanto ancorado |
 | Controle da corda | roda do mouse, `0,55 px` por unidade de `deltaY` (scroll para cima recolhe; para baixo solta) |
@@ -896,19 +898,20 @@ Isso funciona em dev (`/`) e no build com `base: './'` (Itch/subpath).
 | Input de engate | botão direito ou `E`, em modo **toggle**: pressionar ancora |
 | Botão/tecla solto | a corda permanece; `A/D` e a roda continuam ativos |
 | Soltura | novo clique/pressão de RMB/E solta sem reancorar; `Espaço` solta e aplica o pulo |
+| Raycast | **direcional** da mão até o primeiro sólido na direção do mouse, com raio fixo de 1024 px |
 | Superfícies | qualquer retângulo sólido da sala |
 | Peso | bloqueado se `weightRatio > 1,0` |
 
 ### 10.2 Fluxo
 
-1. No input pressionado, calcular a linha do ombro/mão até `pointer.worldX/worldY`.
-2. Se a distância > 1280, falhar e mostrar feedback curto no HUD.
-3. Fazer raycast contra a lista de retângulos sólidos; escolher a interseção mais próxima.
-4. Se não houver interseção, falhar.
-5. `anchor = ponto de interseção`; `ropeLength = clamp(distância dos pés, 160, 1280)`; fase `attached`.
+1. No input pressionado, calcular a origem no socket `hand` e a direção normalizada até `pointer.worldX/worldY`.
+2. Estender o raio nessa direção por `GRAPPLE.maxRange = 1024` px, independentemente da distância do cursor. O cursor pode estar no vazio antes ou depois do sólido; o que importa é a direção da mira.
+3. Fazer raycast contra a lista de retângulos sólidos; escolher a **primeira** interseção ao longo do raio.
+4. Se não houver interseção dentro de 1024 px (ou se o peso bloquear o engate), falhar e mostrar feedback curto no HUD.
+5. `anchor = ponto de interseção`; `ropeLength = clamp(distância dos pés, 160, 1024)`; fase `attached`.
 6. O botão/tecla pode ser solto: a corda permanece presa e a fase continua `attached` (com `reeling` apenas como feedback visual de 120 ms após a roda).
 7. Enquanto ancorado, independentemente do botão:
-   - a roda ajusta `ropeLength` em `deltaY * 0,55`, sempre dentro de `[160, 1280]`; não existe recolhimento automático;
+   - a roda ajusta `ropeLength` em `deltaY * 0,55`, sempre dentro de `[160, 1024]`; não existe recolhimento automático;
    - `A/D` somam `780 px/s²` ao eixo horizontal para bombear o balanço;
    - `Espaço` solta a corda e aplica o pulo normal (`-1050 * jumpMultiplier`), consumido pelo `LocomotionSystem`.
 8. Um segundo clique/pressão de RMB/E solta a corda sem reancorar no mesmo input: fase `cooldown` por 150 ms e depois `idle`.
@@ -939,7 +942,9 @@ se radial < 0: vx -= radial * nx; vy -= radial * ny
 ### 10.4 Aceite
 
 - Atravessar o vão de 480 px da sala de teste.
-- Engatar em alvos entre 640 e 1280 px.
+- Engatar em alvos entre 640 e **1024 px**.
+- Clicar no vazio com um sólido na direção da mira: o gancho ancora no **primeiro sólido** do raio, mesmo sem o cursor sobre ele.
+- Mirar um alvo a ~900 px: ancora; mirar além de 1024 px: permanece `IDLE` e mostra feedback.
 - Soltar o botão/tecla e continuar `ATTACHED`; recolher no poço vertical de ~600 px usando a roda.
 - Bombear o balanço com `A/D` com o botão solto.
 - Soltar com um segundo clique: a corda vai para `COOLDOWN`/`IDLE` sem reancorar no mesmo input.
@@ -1007,7 +1012,7 @@ Conteúdo mínimo:
 - Munição: `30 / 120`.
 - FPS, coordenadas, velocidade, `grounded`, `crouching`, ângulo da mira, fase do grapple (incluindo `reeling` enquanto a roda ajusta a corda).
 - Desengate: linha `JUMP` com `DETACH` quando a corda está presa; `—` quando solta.
-- Alcance: linha `ALCANCE` com `1280 px` (label informativo do HUD).
+- Alcance: linha `ALCANCE` com `1024 px` (label estático e informativo do HUD; o valor real é `GRAPPLE.maxRange`).
 - Status do catálogo: `12/12 fallback` ou `X loaded / Y fallback`.
 - Controles: `A/D correr/balanço`, `SCROLL corda`, `ESPAÇO pular / soltar corda`, `RMB/E grapple / soltar`, `S agachar`, `Backspace reset`.
 - Botão `RESET` que emite `debug:resetRoom`.
@@ -1469,17 +1474,20 @@ Fluxo previsto e cumprido:
 
 - **Espelhamento do rig:** o corpo usa `rigBody.scaleX = facing` e o braço resolve a pose em espaço local com `local = world` para `facing = 1` e `local = 180 - world` para `facing = -1` (normalizado em `(-180, 180]`). Com o flip do braço (`scaleX = -1`), a rotação aplicada é `local - sign(local) * 180`; a composição `R(arm) * S(-1, 1)` faz a arma apontar para o ângulo mundial correto. É equivalente à formulação inicial do plano, mas escrita para evitar somas de 360°. Coberto por `tests/rigMath.test.ts`.
 - **Caixote como degrau sólido:** o `prop_crate` em `600, 1632, 48, 48` não é apenas decorativo. Com `weightRatio = 0,5`, o pulo nominal é `-966 px/s` e sobe ~212 px, menos que os 240 px entre o spawn (`y=1680`) e a plataforma 2 (`y=1440`). O caixote fornece um degrau de 48 px (`600..648`, topo `1632`) e foi adicionado aos sólidos estáticos e à lista de raycast do grapple, mantendo a rota “correr e pular” do aceite.
-- **Proporção do operador (R1):** o rig foi reescalado para 142 px (~4,44 cabeças de 32 px). `LEG_STANCE_X = 8` e a corrente de sockets `hip`/`knee`/`foot` fecha em `y=0`; os pés desenhados e o collider Arcade coincidem. O `torso.back` em `(0,48)` e o `backpack.back` em `(32,42)` deixam a mochila visível atrás do torso. Cabeça, ombros e pernas longas foram conferidos contra `art-raw/references/`.
+- **Proporção do operador (R1, consolidada no R6):** o R1 reescalou o rig para 142 px e validou a mochila atrás do torso, pés em `y=0` e sockets sem offsets mágicos. O R6 substituiu essa escala pela versão final de **114 px** (~4,38 cabeças de 26 px), com `HIP_Y = -50`, `LEG_STANCE_X = 6`, `torso.back` em `(0,38)` e `backpack.back` em `(26,34)`. A tabela da §9.1 é a fonte atual; a referência visual continua em `art-raw/references/`.
 - **Favicon:** `index.html` declara um `link rel="icon"` com SVG inline em `data:` (fundo escuro + losango ciano/âmbar). Nenhum arquivo foi criado em `public/`; o 404 de `/favicon.ico` deixa de ocorrer e `public/assets/` continua só com `asset_catalog.json`.
 - **Labels corrigidos:** o lab exibe `RIG MODULAR // 7 PARTES + SMG` (o rig stub do WP1 não existe mais) e a sala de teste exibe `ALTO // 800PX`, coerente com a plataforma alta em `y=800`.
 - **Corda do grapple:** o comprimento inicial é medido dos pés (`player.x/y`) até a âncora, a mesma origem usada pela restrição rígida, e não da mão. Isso evita um “snap” de 60–100 px no momento do engate; a corda visual continua saindo do socket `hand`. O raycast e o alcance máximo continuam medidos a partir da mão.
 
-### 20.1 Revisão pós-playtest (R1, R2, R3 e R4)
+### 20.1 Revisão pós-playtest (R1–R7)
 
 > Rodada de correções após o primeiro playtest da Etapa 1. Mantém o escopo original: iluminação, FoW e lanterna continuam **fora** da Etapa 1.
 
-- **R1 — Silhueta e leitura:** rig reproporcionado (head 30×32, torso 46×48, backpack 32×44, arms 30×13 + 26×12, legs 18×34 + 17×34), mochila visível atrás, pés em `y=0` e ~4,44 cabeças. Sala de teste e lab receberam um leve lift de contraste para inspeção em monitor comum; não é iluminação final.
-- **R2 — Grapple:** alcance 1280 px, corda mínima 160 px, cooldown 150 ms, swing por `A/D` (`swingAcceleration 780`), corda controlada pela roda (`wheelReelFactor 0,55`) e sem auto-reel. O pulo ancorado original, que mantinha a corda presa, foi substituído pelo fluxo toggle do R4.
-- **R3 — QA e robustez:** `canReach` deixou de usar 4 amostras fixas e passou a fazer varredura contínua do collider contra os sólidos (`pathClearsSolids` em `grappleMath`), cobrindo o caso de delta grande de roda atravessar uma viga fina de 16 px. Foram adicionados 4 testes (61 no total, 6 arquivos). Rotas `/` e `/?lab=1` validadas em Chromium headless/CDP; 0 erros de console, 0 requisições PNG, favicon sem 404, lab com 12/12 fallback.
-- **R4 — Grapple toggle (correção de controle):** o input virou toggle. Pressionar RMB/E ancora e o botão/tecla pode ser solto sem soltar a corda; um segundo clique solta sem reancorar (fase `cooldown` de 150 ms); `Espaço` solta a corda e aplica o pulo; `A/D` e a roda funcionam com o botão solto. O HUD trocou `JUMP ANCHOR` por `JUMP` com `DETACH` quando preso e ganhou a linha `ALCANCE` com `1280 px` (label informativo; o alcance real é `GRAPPLE.maxRange`). Validado em Chromium headless/CDP: ancoragem a ~1219 px, botão solto mantendo `ATTACHED`, segundo clique `ATTACHED → COOLDOWN → IDLE` sem reancorar, swing e roda com botão solto, pulo soltando e subindo; 61 testes, typecheck e build passando.
+- **R1 — Silhueta e leitura:** rig reproporcionado (head 30×32, torso 46×48, backpack 32×44, arms 30×13 + 26×12, legs 18×34 + 17×34), mochila visível atrás, pés em `y=0` e ~4,44 cabeças. Sala de teste e lab receberam um leve lift de contraste para inspeção em monitor comum; não é iluminação final. Essa escala foi substituída pelo R6; a tabela da §9.1 é a atual.
+- **R2 — Grapple:** alcance 1280 px (depois reduzido para 1024 px no R7), corda mínima 160 px, cooldown 150 ms, swing por `A/D` (`swingAcceleration 780`), corda controlada pela roda (`wheelReelFactor 0,55`) e sem auto-reel. O pulo ancorado original, que mantinha a corda presa, foi substituído pelo fluxo toggle do R4.
+- **R3 — QA e robustez:** `canReach` deixou de usar 4 amostras fixas e passou a fazer varredura contínua do collider contra os sólidos (`pathClearsSolids` em `grappleMath`), cobrindo o caso de delta grande de roda atravessar uma viga fina de 16 px. Foram adicionados 4 testes (61 no total naquele momento, 6 arquivos). Rotas `/` e `/?lab=1` validadas em Chromium headless/CDP; 0 erros de console, 0 requisições PNG, favicon sem 404, lab com 12/12 fallback.
+- **R4 — Grapple toggle (correção de controle):** o input virou toggle. Pressionar RMB/E ancora e o botão/tecla pode ser solto sem soltar a corda; um segundo clique solta sem reancorar (fase `cooldown` de 150 ms); `Espaço` solta a corda e aplica o pulo; `A/D` e a roda funcionam com o botão solto. O HUD trocou `JUMP ANCHOR` por `JUMP` com `DETACH` quando preso e ganhou a linha `ALCANCE` com `1280 px` (atualizada para `1024 px` no R7; o valor real é `GRAPPLE.maxRange`). Validado em Chromium headless/CDP: ancoragem a ~1219 px, botão solto mantendo `ATTACHED`, segundo clique `ATTACHED → COOLDOWN → IDLE` sem reancorar, swing e roda com botão solto, pulo soltando e subindo.
+- **R5 — QA do toggle:** roteiro de toggle, roda, pulo, alcance, lab, console e PNG reexecutado em Chromium headless/CDP via `npm run preview`; todos os checks passaram, sem mudança de código.
+- **R6 — Escala final do operador:** catálogo e rig reescalados em conjunto para **114 px** (10,6% de 1080), cabeça 24×26 (26 px), tronco 37×38 (38 px), pernas 14×27 + 14×27 (50 px do quadril ao pé), `grid.characterHeight = 114`, `HIP_Y = -50` e `LEG_STANCE_X = 6`. Collider **22×112** (77 agachado), pose de agachamento `0.68` e 114/26 ≈ **4,38 cabeças**. Todas as entradas continuam `available:false`.
+- **R7 — Raycast direcional e alcance 1024:** `tryAttach` passou a usar `raycastInDirection(hand, cursor, 1024, solids)`: a direção é normalizada e o raio se estende por 1024 px, ancorando no **primeiro sólido** mesmo com o cursor no vazio. O limite deixou de ser a distância do cursor. `GRAPPLE.maxRange = 1024`, HUD `ALCANCE 1024 px`, toggle e demais controles preservados. QA do R7: 22 checks no preview, clique no vazio ancorando no primeiro sólido, alvo a ~900 px ancorando, alvo >1024 px permanecendo `IDLE`, 67 testes, typecheck/build e 0 console/0 PNG.
 - **Fora da Etapa 1 (inalterado):** iluminação, FoW, lanterna, emissivos, fogo/óleo, tiro/recuo, inimigos, loot, inventário/peso real, geração procedural, stash/extração e progressão.

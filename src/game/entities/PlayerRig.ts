@@ -23,16 +23,16 @@ const RIG_KEYS = {
   weapon: 'weapon_smg',
 } as const;
 
-const HIP_Y = -64;
-const LEG_STANCE_X = 8;
-const CROUCH_SCALE = 0.72;
+const HIP_Y = -50;
+const LEG_STANCE_X = 6;
+const CROUCH_SCALE = 0.68;
 const CROUCH_TORSO_LEAN = 26;
 const MARKER_PIVOT_COLOR = 0xf2c14e;
 const MARKER_SOCKET_COLOR = 0x4fd1c5;
 const MARKER_BG = 'rgba(8, 10, 9, 0.78)';
-const MARKER_LEFT_LABEL_X = -74;
-const MARKER_RIGHT_LABEL_X = 122;
-const MARKER_LABEL_SPACING = 9;
+const MARKER_LEFT_LABEL_X = -59;
+const MARKER_RIGHT_LABEL_X = 98;
+const MARKER_LABEL_SPACING = 7;
 
 interface RigPart {
   readonly key: string;

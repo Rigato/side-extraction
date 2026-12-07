@@ -1,6 +1,6 @@
 # Side Extraction
 
-Protótipo de *extraction shooter* 2D lateral, com tema industrial subterrâneo. A Etapa 1 entrega a fundação técnica, o personagem modular, a sala de teste de movimento/mira/grappling e o Asset Lab.
+Protótipo de *extraction shooter* 2D lateral, com tema industrial subterrâneo. A Etapa 1 entrega a fundação técnica, o personagem modular de 114 px, a sala de teste de movimento/mira/grappling e o Asset Lab.
 
 ## Ambiente de teste
 
@@ -47,11 +47,11 @@ npm run preview
 | `W` / `Espaço` | Pular; ancorado, solta a corda e aplica o pulo |
 | `S` | Agachar |
 | Mouse | Mirar 360° |
-| Botão direito / `E` | Grappling toggle: ancora; segundo clique solta sem redisparar (alcance 1280 px) |
+| Botão direito / `E` | Grappling toggle: ancora no primeiro sólido na direção do mouse; segundo clique solta sem redisparar (alcance 1024 px) |
 | Scroll do mouse | Ajustar a corda: para cima recolhe, para baixo solta |
 | `Backspace` | Resetar a sala |
 
-O HUD mostra `JUMP DETACH` enquanto a corda está presa e o label `ALCANCE 1280 px`; soltar o botão/tecla não solta a corda.
+O HUD mostra `JUMP DETACH` enquanto a corda está presa e o label `ALCANCE 1024 px`; soltar o botão/tecla não solta a corda. O gancho usa raycast direcional: ancora no primeiro sólido na direção da mira, mesmo que o cursor esteja no vazio.
 
 A arma é visual nesta etapa; não há tiro, inimigos, loot ou extração.
 

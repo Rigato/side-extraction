@@ -2,13 +2,14 @@ import type { Point } from '../../shared/assets';
 import { clamp } from '../../shared/math';
 
 /**
- * Parâmetros do grappling hook (plano, seção 10.1, revisados no R2).
+ * Parâmetros do grappling hook (plano, seção 10.1, revisados no R2/R7).
  *
- * O alcance é medido da mão até o alvo do cursor. O comprimento da corda
- * sempre fica dentro de `[minRopeLength, maxRange]`.
+ * O alcance é o comprimento máximo do raio disparado da mão na direção do
+ * cursor (R7: 1024 px). O comprimento da corda sempre fica dentro de
+ * `[minRopeLength, maxRange]`.
  */
 export const GRAPPLE = {
-  maxRange: 1280,
+  maxRange: 1024,
   minRopeLength: 160,
   cooldownMs: 150,
   /** Aceleração horizontal aplicada por A/D enquanto ancorado (px/s²). */
@@ -39,6 +40,7 @@ export interface SolidBounds {
 }
 
 const RAY_EPSILON = 0.0001;
+const AIM_EPSILON = 1e-6;
 
 /** Interseção de um segmento com um AABB. Devolve `t` (0..1) ou `null`. */
 function segmentRectangleT(
@@ -84,7 +86,7 @@ function segmentRectangleT(
 }
 
 /**
- * Raycast do grappling contra os retângulos sólidos da sala.
+ * Raycast de um segmento contra os retângulos sólidos da sala.
  * Devolve a interseção mais próxima ou `null` se nenhum sólido for atingido.
  */
 export function raycastSolids(
@@ -112,6 +114,43 @@ export function raycastSolids(
   }
 
   return best;
+}
+
+/**
+ * Raycast direcional do grappling: calcula a direção normalizada de `origin`
+ * para `aim` e estende o raio até `maxRange`, independentemente de onde o
+ * cursor parou. O gancho prende no primeiro sólido ao longo da mira mesmo que
+ * o cursor esteja no vazio antes ou depois dele; se o cursor estiver além do
+ * alcance, o raio termina em `maxRange`.
+ *
+ * Devolve `null` quando a mira coincide com a origem (direção indefinida),
+ * quando `maxRange` não é positivo ou quando nenhum sólido é atingido.
+ */
+export function raycastInDirection(
+  origin: Point,
+  aim: Point,
+  maxRange: number,
+  solids: readonly SolidBounds[],
+): GrappleRayHit | null {
+  const dx = aim.x - origin.x;
+  const dy = aim.y - origin.y;
+  const aimLength = Math.hypot(dx, dy);
+
+  if (aimLength < AIM_EPSILON || maxRange <= 0) {
+    return null;
+  }
+
+  const directionX = dx / aimLength;
+  const directionY = dy / aimLength;
+
+  return raycastSolids(
+    origin,
+    {
+      x: origin.x + directionX * maxRange,
+      y: origin.y + directionY * maxRange,
+    },
+    solids,
+  );
 }
 
 /** Comprimento inicial da corda a partir da distância dos pés até a âncora. */

@@ -6,9 +6,9 @@ import { clampWeightRatio } from '../systems/WeightSystem';
 import { PlayerRig } from './PlayerRig';
 
 export const PLAYER_PHYSICS = {
-  width: 28,
-  height: 140,
-  crouchHeight: 96,
+  width: 22,
+  height: 112,
+  crouchHeight: 77,
 } as const;
 
 const BODY_TEXTURE_KEY = 'fx:player-body';
@@ -36,7 +36,7 @@ function ensureBodyTexture(scene: Phaser.Scene): string {
 }
 
 /**
- * Player da sala de teste: corpo Arcade 28×140 (96 agachado) com origem nos
+ * Player da sala de teste: corpo Arcade 22×112 (77 agachado) com origem nos
  * pés, rig modular pendurado na mesma posição e estado de locomoção/mira.
  */
 export class Player extends Phaser.Physics.Arcade.Sprite {

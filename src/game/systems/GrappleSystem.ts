@@ -7,7 +7,7 @@ import {
   GRAPPLE,
   initialRopeLength,
   pathClearsSolids,
-  raycastSolids,
+  raycastInDirection,
   wheelRopeLength,
 } from './grappleMath';
 import { isGrappleAllowed } from './WeightSystem';
@@ -20,8 +20,9 @@ const STANDING_EPSILON = 0.02;
 /**
  * Grappling hook com corda rígida, balanço por A/D e comprimento controlado
  * pela roda do mouse. O input é toggle: pressionar ancora; pressionar de novo
- * solta (cooldown); soltar o botão não solta a corda. A corda visual sai do
- * socket `hand` do rig.
+ * solta (cooldown); soltar o botão não solta a corda. A âncora vem de um
+ * raycast direcional da mão na direção do cursor (não exige cursor sobre o
+ * sólido). A corda visual sai do socket `hand` do rig.
  */
 export class GrappleSystem {
   phase: GrapplePhase = 'idle';
@@ -164,14 +165,13 @@ export class GrappleSystem {
     }
 
     const origin = this.player.rig.getHandWorldPoint();
-    const distance = Math.hypot(targetX - origin.x, targetY - origin.y);
+    const hit = raycastInDirection(
+      origin,
+      { x: targetX, y: targetY },
+      GRAPPLE.maxRange,
+      this.solids,
+    );
 
-    if (distance > GRAPPLE.maxRange) {
-      this.showFeedback('FORA DE ALCANCE', time);
-      return;
-    }
-
-    const hit = raycastSolids(origin, { x: targetX, y: targetY }, this.solids);
     if (!hit) {
       this.showFeedback('SEM ÂNCORA', time);
       return;
