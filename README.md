@@ -43,13 +43,15 @@ npm run preview
 
 | Input | Ação |
 |---|---|
-| `A` / `D` | Correr; ancorado, bombear o balanço |
-| `W` / `Espaço` | Pular; ancorado, pulo extra 1× por ancoragem |
+| `A` / `D` | Correr; ancorado, bombear o balanço (funciona com o botão solto) |
+| `W` / `Espaço` | Pular; ancorado, solta a corda e aplica o pulo |
 | `S` | Agachar |
 | Mouse | Mirar 360° |
-| Botão direito / `E` | Grappling hook (alcance 1280 px) |
+| Botão direito / `E` | Grappling toggle: ancora; segundo clique solta sem redisparar (alcance 1280 px) |
 | Scroll do mouse | Ajustar a corda: para cima recolhe, para baixo solta |
 | `Backspace` | Resetar a sala |
+
+O HUD mostra `JUMP DETACH` enquanto a corda está presa e o label `ALCANCE 1280 px`; soltar o botão/tecla não solta a corda.
 
 A arma é visual nesta etapa; não há tiro, inimigos, loot ou extração.
 

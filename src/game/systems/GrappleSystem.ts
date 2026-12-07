@@ -18,8 +18,9 @@ export type { GrappleRayHit } from './grappleMath';
 const STANDING_EPSILON = 0.02;
 
 /**
- * Grappling hook com corda rígida, balanço por A/D, length controlado pela
- * roda do mouse e pulo ancorado único por ancoragem. A corda visual sai do
+ * Grappling hook com corda rígida, balanço por A/D e comprimento controlado
+ * pela roda do mouse. O input é toggle: pressionar ancora; pressionar de novo
+ * solta (cooldown); soltar o botão não solta a corda. A corda visual sai do
  * socket `hand` do rig.
  */
 export class GrappleSystem {
@@ -40,7 +41,6 @@ export class GrappleSystem {
   private weightRatio = 0.5;
   private wasHeld = false;
   private feedbackUntil = 0;
-  private anchorJumpUsed = false;
   private reelVisualUntil = 0;
 
   constructor(
@@ -84,29 +84,6 @@ export class GrappleSystem {
     return this.phase === 'attached' || this.phase === 'reeling';
   }
 
-  /** O pulo ancorado só pode ser usado uma vez por ancoragem. */
-  canAnchorJump(): boolean {
-    return this.isAttached() && !this.anchorJumpUsed;
-  }
-
-  /**
-   * Consome o pulo ancorado. Devolve `true` quando o impulso deve ser
-   * aplicado; não solta a corda.
-   */
-  tryAnchorJump(): boolean {
-    if (!this.isAttached()) {
-      return false;
-    }
-
-    if (this.anchorJumpUsed) {
-      this.showFeedback('PULO USADO', this.scene.time.now);
-      return false;
-    }
-
-    this.anchorJumpUsed = true;
-    return true;
-  }
-
   update(time: number, delta: number): void {
     const pointer = this.scene.input.activePointer;
     pointer.updateWorldPoint(this.scene.cameras.main);
@@ -126,23 +103,20 @@ export class GrappleSystem {
     if (pressed) {
       if (this.phase === 'idle') {
         this.tryAttach(pointer.worldX, pointer.worldY, time);
-      } else if (this.phase === 'cooldown') {
+      } else if (this.isAttached()) {
+        // Segundo clique solta a corda; não reancora no mesmo input.
+        this.release(time);
+      } else {
         this.showFeedback('RECARREGANDO', time);
       }
     }
 
+    // Toggle: enquanto ancorado, A/D e a roda funcionam mesmo com o botão
+    // solto; a corda só sai por novo clique ou pelo pulo ancorado.
     if (this.isAttached()) {
-      if (!held) {
-        this.release(time);
-      } else {
-        // Sem auto-reel: o comprimento só muda pela roda do mouse.
-        this.applySwing(delta);
-        this.applyConstraint();
-      }
-    }
-
-    if (this.phase === 'cooldown' && time >= this.cooldownUntil) {
-      this.phase = 'idle';
+      // Sem auto-reel: o comprimento só muda pela roda do mouse.
+      this.applySwing(delta);
+      this.applyConstraint();
     }
 
     this.updateFeedback(time);
@@ -153,18 +127,13 @@ export class GrappleSystem {
     this.drawRope();
   }
 
-  /** Solta a corda; usado pela liberação do input e pelo reset. */
+  /** Solta a corda; usado pelo pulo ancorado e por um novo clique. */
   release(time = this.scene.time.now): void {
-    this.anchorJumpUsed = false;
-    this.reelVisualUntil = 0;
-
-    if (this.phase === 'idle' || this.phase === 'cooldown') {
-      this.anchor = null;
-      this.ropeLength = 0;
-      this.phase = 'idle';
+    if (!this.isAttached()) {
       return;
     }
 
+    this.reelVisualUntil = 0;
     this.phase = 'cooldown';
     this.cooldownUntil = time + GRAPPLE.cooldownMs;
     this.anchor = null;
@@ -177,7 +146,6 @@ export class GrappleSystem {
     this.ropeLength = 0;
     this.cooldownUntil = 0;
     this.feedbackUntil = 0;
-    this.anchorJumpUsed = false;
     this.reelVisualUntil = 0;
     this.feedbackText.setVisible(false);
     this.ropeGraphics.clear();
@@ -212,7 +180,6 @@ export class GrappleSystem {
     const feetDistance = Math.hypot(hit.x - this.player.x, hit.y - this.player.y);
     this.anchor = { x: hit.x, y: hit.y };
     this.ropeLength = initialRopeLength(feetDistance);
-    this.anchorJumpUsed = false;
     this.reelVisualUntil = 0;
     this.phase = 'attached';
   }

@@ -121,7 +121,7 @@ export class TestRoomScene extends Phaser.Scene {
     this.locomotion = new LocomotionSystem(this, this.player, {
       solids: this.solids,
       isAnchored: () => this.grapple.isAttached(),
-      onAnchorJump: () => this.grapple.tryAnchorJump(),
+      onAnchoredJump: () => this.grapple.release(),
       onReset: () => {
         this.resetRoom();
       },
@@ -129,12 +129,7 @@ export class TestRoomScene extends Phaser.Scene {
     this.locomotion.setWeightRatio(TEST_WEIGHT_RATIO);
 
     this.aim = new AimSystem(this, this.player);
-    this.statePublisher = new StatePublisher(
-      this,
-      this.player,
-      () => this.grapple.phase,
-      () => this.grapple.canAnchorJump(),
-    );
+    this.statePublisher = new StatePublisher(this, this.player, () => this.grapple.phase);
 
     this.unsubscribers.push(
       gameBus.on('debug:resetRoom', () => {

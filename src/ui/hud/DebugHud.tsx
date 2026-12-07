@@ -98,6 +98,8 @@ function Row({
 function Telemetry({ state }: { state: GameState | null }) {
   const player = state?.player;
   const status = useCatalog().status;
+  const anchored =
+    player?.grapple === 'attached' || player?.grapple === 'reeling';
 
   return (
     <aside className="absolute right-6 top-6 w-[19rem] border border-line bg-panel/95 p-3 shadow-[0_0_0_1px_rgba(8,10,9,0.6)]">
@@ -137,10 +139,11 @@ function Telemetry({ state }: { state: GameState | null }) {
           tone={grappleTone(player?.grapple)}
         />
         <Row
-          label="JUMP ANCHOR"
-          value={player ? glyph(player.anchorJumpAvailable, '1x', '—') : '—'}
-          tone={player?.anchorJumpAvailable ? 'text-cyan' : 'text-muted'}
+          label="JUMP"
+          value={player ? (anchored ? 'DETACH' : '—') : '—'}
+          tone={anchored ? 'text-cyan' : 'text-muted'}
         />
+        <Row label="ALCANCE" value="1280 px" tone="text-cyan" />
         <Row
           label="CATÁLOGO"
           value={catalogLabel(status)}
@@ -222,13 +225,13 @@ function Vitals({ state }: { state: GameState | null }) {
             <span className="text-ink">A/D</span> correr / balanço
           </span>
           <span>
-            <span className="text-ink">ESPAÇO</span> pulo / 1x ancorado
-          </span>
-          <span>
             <span className="text-ink">S</span> agachar
           </span>
+          <span className="col-span-2">
+            <span className="text-ink">ESPAÇO</span> pular / soltar corda
+          </span>
           <span>
-            <span className="text-ink">RMB/E</span> grapple
+            <span className="text-ink">RMB/E</span> grapple / soltar
           </span>
           <span>
             <span className="text-ink">SCROLL</span> corda
@@ -238,6 +241,9 @@ function Vitals({ state }: { state: GameState | null }) {
           </span>
           <span>
             <span className="text-ink">BACKSPACE</span> reset
+          </span>
+          <span className="col-span-2">
+            <span className="text-ink">ALCANCE</span> 1280 px
           </span>
         </div>
       </div>

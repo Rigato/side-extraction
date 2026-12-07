@@ -4,7 +4,7 @@
 > **Etapa:** 1 — Fundação técnica + protótipo de movimento/mira/grappling
 > **Versão do plano:** 1.0
 > **Data:** 2026-12-07
-> **Status:** aprovado e implementado — Etapa 1 concluída em 2026-12-07; revisão pós-playtest R1/R2/R3 registrada na seção 20.1. Notas de execução e divergências na seção 20.
+> **Status:** aprovado e implementado — Etapa 1 concluída em 2026-12-07; revisão pós-playtest R1/R2/R3/R4 registrada na seção 20.1. Notas de execução e divergências na seção 20.
 > **Fontes:** `./agents.md`, `./docs/gdd-preliminar.md`, `./docs/especificacao-tecnica.md`, `./docs/old/brainstorm_finalizado_side_extraction.md`.
 > **Documentos protegidos:** `./docs/gdd-preliminar.md` e `./docs/especificacao-tecnica.md`. **Não editar** sem autorização explícita.
 
@@ -893,24 +893,26 @@ Isso funciona em dev (`/`) e no build com `base: './'` (Itch/subpath).
 | Controle da corda | roda do mouse, `0,55 px` por unidade de `deltaY` (scroll para cima recolhe; para baixo solta) |
 | Auto-reel | nenhum; a corda só muda pela roda |
 | Cooldown após soltar | 150 ms |
-| Input de engate | botão direito ou `E` |
-| Soltura | soltar botão/tecla (`Espaço` não solta; aplica o pulo ancorado) |
-| Pulo ancorado | 1× por ancoragem, sem soltar a corda |
+| Input de engate | botão direito ou `E`, em modo **toggle**: pressionar ancora |
+| Botão/tecla solto | a corda permanece; `A/D` e a roda continuam ativos |
+| Soltura | novo clique/pressão de RMB/E solta sem reancorar; `Espaço` solta e aplica o pulo |
 | Superfícies | qualquer retângulo sólido da sala |
 | Peso | bloqueado se `weightRatio > 1,0` |
 
 ### 10.2 Fluxo
 
-1. No input, calcular a linha do ombro/mão até `pointer.worldX/worldY`.
+1. No input pressionado, calcular a linha do ombro/mão até `pointer.worldX/worldY`.
 2. Se a distância > 1280, falhar e mostrar feedback curto no HUD.
 3. Fazer raycast contra a lista de retângulos sólidos; escolher a interseção mais próxima.
 4. Se não houver interseção, falhar.
 5. `anchor = ponto de interseção`; `ropeLength = clamp(distância dos pés, 160, 1280)`; fase `attached`.
-6. Enquanto o input estiver pressionado:
+6. O botão/tecla pode ser solto: a corda permanece presa e a fase continua `attached` (com `reeling` apenas como feedback visual de 120 ms após a roda).
+7. Enquanto ancorado, independentemente do botão:
    - a roda ajusta `ropeLength` em `deltaY * 0,55`, sempre dentro de `[160, 1280]`; não existe recolhimento automático;
    - `A/D` somam `780 px/s²` ao eixo horizontal para bombear o balanço;
-   - `Espaço` consome o pulo ancorado de 1× por ancoragem, aplicando `-1050 * jumpMultiplier` e mantendo a corda presa.
-7. Se `distância > ropeLength`, corrigir a posição para a circunferência e projetar a velocidade na tangente:
+   - `Espaço` solta a corda e aplica o pulo normal (`-1050 * jumpMultiplier`), consumido pelo `LocomotionSystem`.
+8. Um segundo clique/pressão de RMB/E solta a corda sem reancorar no mesmo input: fase `cooldown` por 150 ms e depois `idle`.
+9. Se `distância > ropeLength`, corrigir a posição para a circunferência e projetar a velocidade na tangente:
 
 ```text
 nx = (anchor.x - player.x) / dist
@@ -921,11 +923,11 @@ radial = vx * nx + vy * ny
 se radial < 0: vx -= radial * nx; vy -= radial * ny
 ```
 
-8. Aplicar um damping pequeno (0,995) para evitar oscilação infinita.
-9. Ao soltar, fase `cooldown` até `time + 150 ms`; depois `idle`.
-10. Desenhar a corda com `Graphics`: linha ciano de 2 px, leve curvatura (sag) e âncora de 4 px.
+10. Aplicar um damping pequeno (0,995) para evitar oscilação infinita.
+11. Ao soltar (segundo clique ou pulo), fase `cooldown` até `time + 150 ms`; depois `idle`.
+12. Desenhar a corda com `Graphics`: linha ciano de 2 px, leve curvatura (sag) e âncora de 4 px.
 
-> A correção do passo 7 é validada por varredura contínua do collider contra os sólidos (segmento contra retângulo expandido), não por um número fixo de amostras. Isso impede que um delta grande de roda atravesse uma viga fina de 16 px sem alterar o feel do balanço.
+> A correção do passo 9 é validada por varredura contínua do collider contra os sólidos (segmento contra retângulo expandido), não por um número fixo de amostras. Isso impede que um delta grande de roda atravesse uma viga fina de 16 px sem alterar o feel do balanço.
 
 ### 10.3 Integração com o rig
 
@@ -938,10 +940,11 @@ se radial < 0: vx -= radial * nx; vy -= radial * ny
 
 - Atravessar o vão de 480 px da sala de teste.
 - Engatar em alvos entre 640 e 1280 px.
-- Recolher no poço vertical de ~600 px usando a roda.
-- Bombear o balanço com `A/D`.
-- Usar o pulo ancorado uma vez; a segunda tentativa não sobe e a corda continua presa.
-- Soltar no meio do balanço sem teletransportar/tunelar e reancorar restaurando o pulo.
+- Soltar o botão/tecla e continuar `ATTACHED`; recolher no poço vertical de ~600 px usando a roda.
+- Bombear o balanço com `A/D` com o botão solto.
+- Soltar com um segundo clique: a corda vai para `COOLDOWN`/`IDLE` sem reancorar no mesmo input.
+- Pular ancorado: `Espaço` solta a corda e aplica o impulso; depois do cooldown, é possível reancorar.
+- Soltar no meio do balanço sem teletransportar/tunelar.
 - Com `weightRatio > 1,0`, o grapple não engata.
 
 ---
@@ -1003,9 +1006,10 @@ Conteúdo mínimo:
 - Peso: barra 0–100% + faixa + kg.
 - Munição: `30 / 120`.
 - FPS, coordenadas, velocidade, `grounded`, `crouching`, ângulo da mira, fase do grapple (incluindo `reeling` enquanto a roda ajusta a corda).
-- Pulo ancorado: linha `JUMP ANCHOR` com `1x` disponível ou `—` já consumido.
+- Desengate: linha `JUMP` com `DETACH` quando a corda está presa; `—` quando solta.
+- Alcance: linha `ALCANCE` com `1280 px` (label informativo do HUD).
 - Status do catálogo: `12/12 fallback` ou `X loaded / Y fallback`.
-- Controles: `A/D correr/balanço`, `W/Espaço pulo (1× ancorado)`, `S agachar`, `RMB/E grapple`, `SCROLL corda`, `Backspace reset`.
+- Controles: `A/D correr/balanço`, `SCROLL corda`, `ESPAÇO pular / soltar corda`, `RMB/E grapple / soltar`, `S agachar`, `Backspace reset`.
 - Botão `RESET` que emite `debug:resetRoom`.
 
 ### 11.4 Asset Lab
@@ -1470,11 +1474,12 @@ Fluxo previsto e cumprido:
 - **Labels corrigidos:** o lab exibe `RIG MODULAR // 7 PARTES + SMG` (o rig stub do WP1 não existe mais) e a sala de teste exibe `ALTO // 800PX`, coerente com a plataforma alta em `y=800`.
 - **Corda do grapple:** o comprimento inicial é medido dos pés (`player.x/y`) até a âncora, a mesma origem usada pela restrição rígida, e não da mão. Isso evita um “snap” de 60–100 px no momento do engate; a corda visual continua saindo do socket `hand`. O raycast e o alcance máximo continuam medidos a partir da mão.
 
-### 20.1 Revisão pós-playtest (R1, R2 e R3)
+### 20.1 Revisão pós-playtest (R1, R2, R3 e R4)
 
 > Rodada de correções após o primeiro playtest da Etapa 1. Mantém o escopo original: iluminação, FoW e lanterna continuam **fora** da Etapa 1.
 
 - **R1 — Silhueta e leitura:** rig reproporcionado (head 30×32, torso 46×48, backpack 32×44, arms 30×13 + 26×12, legs 18×34 + 17×34), mochila visível atrás, pés em `y=0` e ~4,44 cabeças. Sala de teste e lab receberam um leve lift de contraste para inspeção em monitor comum; não é iluminação final.
-- **R2 — Grapple:** alcance 1280 px, corda mínima 160 px, cooldown 150 ms, swing por `A/D` (`swingAcceleration 780`), corda controlada pela roda (`wheelReelFactor 0,55`), sem auto-reel e pulo ancorado de 1× por ancoragem sem soltar a corda. HUD ganhou `JUMP ANCHOR`.
+- **R2 — Grapple:** alcance 1280 px, corda mínima 160 px, cooldown 150 ms, swing por `A/D` (`swingAcceleration 780`), corda controlada pela roda (`wheelReelFactor 0,55`) e sem auto-reel. O pulo ancorado original, que mantinha a corda presa, foi substituído pelo fluxo toggle do R4.
 - **R3 — QA e robustez:** `canReach` deixou de usar 4 amostras fixas e passou a fazer varredura contínua do collider contra os sólidos (`pathClearsSolids` em `grappleMath`), cobrindo o caso de delta grande de roda atravessar uma viga fina de 16 px. Foram adicionados 4 testes (61 no total, 6 arquivos). Rotas `/` e `/?lab=1` validadas em Chromium headless/CDP; 0 erros de console, 0 requisições PNG, favicon sem 404, lab com 12/12 fallback.
+- **R4 — Grapple toggle (correção de controle):** o input virou toggle. Pressionar RMB/E ancora e o botão/tecla pode ser solto sem soltar a corda; um segundo clique solta sem reancorar (fase `cooldown` de 150 ms); `Espaço` solta a corda e aplica o pulo; `A/D` e a roda funcionam com o botão solto. O HUD trocou `JUMP ANCHOR` por `JUMP` com `DETACH` quando preso e ganhou a linha `ALCANCE` com `1280 px` (label informativo; o alcance real é `GRAPPLE.maxRange`). Validado em Chromium headless/CDP: ancoragem a ~1219 px, botão solto mantendo `ATTACHED`, segundo clique `ATTACHED → COOLDOWN → IDLE` sem reancorar, swing e roda com botão solto, pulo soltando e subindo; 61 testes, typecheck e build passando.
 - **Fora da Etapa 1 (inalterado):** iluminação, FoW, lanterna, emissivos, fogo/óleo, tiro/recuo, inimigos, loot, inventário/peso real, geração procedural, stash/extração e progressão.

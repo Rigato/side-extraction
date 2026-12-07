@@ -33,8 +33,8 @@ export interface LocomotionOptions {
   readonly solids?: readonly Phaser.Geom.Rectangle[];
   onJump?: () => void;
   onReset?: () => void;
-  /** Consome o pulo ancorado; `false` quando ele já foi usado nesta corda. */
-  onAnchorJump?: () => boolean;
+  /** Solta a corda quando o jogador pula ancorado; o impulso é aplicado aqui. */
+  onAnchoredJump?: () => void;
   /** `true` enquanto a corda estiver ancorada (attached/reeling). */
   isAnchored?: () => boolean;
 }
@@ -59,7 +59,7 @@ export class LocomotionSystem {
   private readonly solids: readonly Phaser.Geom.Rectangle[];
   private readonly onJump: (() => void) | undefined;
   private readonly onReset: (() => void) | undefined;
-  private readonly onAnchorJump: (() => boolean) | undefined;
+  private readonly onAnchoredJump: (() => void) | undefined;
   private readonly isAnchored: (() => boolean) | undefined;
 
   private profile: WeightProfile = getWeightProfile(0.5);
@@ -72,7 +72,7 @@ export class LocomotionSystem {
     this.solids = options.solids ?? [];
     this.onJump = options.onJump;
     this.onReset = options.onReset;
-    this.onAnchorJump = options.onAnchorJump;
+    this.onAnchoredJump = options.onAnchoredJump;
     this.isAnchored = options.isAnchored;
 
     const keyboard = scene.input.keyboard;
@@ -147,10 +147,10 @@ export class LocomotionSystem {
     }
 
     if (anchored) {
-      // Pulo extra de 1× por ancoragem: não solta a corda nem chama onJump.
-      // Com o direito já consumido, o pulo normal fica bloqueado enquanto
-      // ancorado (o buffer continua correndo para uso após soltar).
-      if (jumpPressed && (this.onAnchorJump?.() ?? false)) {
+      // Pular ancorado solta a corda e aplica o pulo normal. O buffer/coyote
+      // são zerados para o pulo não disparar de novo ao sair da corda.
+      if (jumpPressed) {
+        this.onAnchoredJump?.();
         body.setVelocityY(LOCOMOTION.jumpVelocity * this.profile.jumpMultiplier);
         this.jumpBufferMs = 0;
         this.coyoteMs = 0;
