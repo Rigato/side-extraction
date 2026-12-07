@@ -51,15 +51,19 @@ const GRAPPLE_HINTS = [
   { x: 1680, y: 1480, label: 'PIT' },
 ] as const;
 
+// Contraste de teste (Etapa 1): clareia fundo/grade/plataformas o suficiente
+// para leitura em monitor comum. Não é o sistema de iluminação final.
 const COLORS = {
-  far: 0x0a0f0d,
-  farB: 0x0d1512,
-  farC: 0x111b17,
-  pipe: 0x14201b,
-  grid: 0x16201c,
+  far: 0x0e1512,
+  farB: 0x131e19,
+  farC: 0x18251f,
+  pipe: 0x1d2b25,
+  pipeHi: 0x24342d,
+  grid: 0x22312a,
   cyan: 0x4fd1c5,
   ink: '#c8d0c4',
   muted: '#7d8a80',
+  dim: '#4d5e55',
   cyanText: '#4fd1c5',
 } as const;
 
@@ -94,7 +98,7 @@ export class TestRoomScene extends Phaser.Scene {
     this.unsubscribers = [];
     this.cleanedUp = false;
 
-    this.cameras.main.setBackgroundColor('#080a09');
+    this.cameras.main.setBackgroundColor('#0b100e');
     this.physics.world.setBounds(0, 0, WORLD.width, WORLD.height);
     this.input.mouse?.disableContextMenu();
 
@@ -116,9 +120,8 @@ export class TestRoomScene extends Phaser.Scene {
 
     this.locomotion = new LocomotionSystem(this, this.player, {
       solids: this.solids,
-      onJump: () => {
-        this.grapple.release();
-      },
+      isAnchored: () => this.grapple.isAttached(),
+      onAnchorJump: () => this.grapple.tryAnchorJump(),
       onReset: () => {
         this.resetRoom();
       },
@@ -126,7 +129,12 @@ export class TestRoomScene extends Phaser.Scene {
     this.locomotion.setWeightRatio(TEST_WEIGHT_RATIO);
 
     this.aim = new AimSystem(this, this.player);
-    this.statePublisher = new StatePublisher(this, this.player, () => this.grapple.phase);
+    this.statePublisher = new StatePublisher(
+      this,
+      this.player,
+      () => this.grapple.phase,
+      () => this.grapple.canAnchorJump(),
+    );
 
     this.unsubscribers.push(
       gameBus.on('debug:resetRoom', () => {
@@ -167,7 +175,7 @@ export class TestRoomScene extends Phaser.Scene {
     mid.lineStyle(18, COLORS.pipe, 0.9);
     mid.lineBetween(0, 980, WORLD.width, 980);
     mid.lineBetween(0, 1660, WORLD.width, 1660);
-    mid.lineStyle(4, 0x1a2722, 0.9);
+    mid.lineStyle(4, COLORS.pipeHi, 0.9);
     mid.lineBetween(0, 960, WORLD.width, 960);
     mid.lineBetween(0, 1640, WORLD.width, 1640);
 
@@ -222,14 +230,14 @@ export class TestRoomScene extends Phaser.Scene {
         .text(label.x, label.y, label.text, {
           fontFamily: 'monospace',
           fontSize: '10px',
-          color: '#3c4a43',
+          color: COLORS.dim,
         })
         .setDepth(1);
     }
 
     const hints = this.add.graphics().setDepth(1);
     for (const hint of GRAPPLE_HINTS) {
-      hints.lineStyle(1, COLORS.cyan, 0.3);
+      hints.lineStyle(1, COLORS.cyan, 0.38);
       hints.strokeCircle(hint.x, hint.y, 7);
       hints.lineBetween(hint.x - 11, hint.y, hint.x + 11, hint.y);
       hints.lineBetween(hint.x, hint.y - 11, hint.x, hint.y + 11);
@@ -239,7 +247,7 @@ export class TestRoomScene extends Phaser.Scene {
           fontSize: '8px',
           color: COLORS.cyanText,
         })
-        .setAlpha(0.55)
+        .setAlpha(0.68)
         .setDepth(1);
     }
   }

@@ -4,7 +4,7 @@
 > **Etapa:** 1 — Fundação técnica + protótipo de movimento/mira/grappling
 > **Versão do plano:** 1.0
 > **Data:** 2026-12-07
-> **Status:** aprovado e implementado — Etapa 1 concluída em 2026-12-07. Notas de execução e divergências na seção 20.
+> **Status:** aprovado e implementado — Etapa 1 concluída em 2026-12-07; revisão pós-playtest R1/R2/R3 registrada na seção 20.1. Notas de execução e divergências na seção 20.
 > **Fontes:** `./agents.md`, `./docs/gdd-preliminar.md`, `./docs/especificacao-tecnica.md`, `./docs/old/brainstorm_finalizado_side_extraction.md`.
 > **Documentos protegidos:** `./docs/gdd-preliminar.md` e `./docs/especificacao-tecnica.md`. **Não editar** sem autorização explícita.
 
@@ -818,14 +818,16 @@ Isso funciona em dev (`/`) e no build com `base: './'` (Itch/subpath).
 
 | Parte | Tamanho | Pivot | Sockets |
 |---|---:|---|---|
-| `head` | 34×36 | 17,34 | `neck` 17,36 |
-| `torso` | 40×44 | 20,44 | `neck` 20,2; `shoulder` 32,8; `back` 6,12; `hip` 20,44 |
-| `backpack` | 30×40 | 15,38 | `back` 15,38 |
-| `arm_upper` | 34×14 | 2,7 | `shoulder` 2,7; `elbow` 34,7 |
-| `arm_lower` | 30×13 | 2,6.5 | `elbow` 2,6.5; `hand` 30,6.5 |
-| `leg_upper` | 16×32 | 8,2 | `hip` 8,2; `knee` 8,32 |
-| `leg_lower` | 15×32 | 7.5,2 | `knee` 7.5,2; `foot` 7.5,32 |
+| `head` | 30×32 | 15,32 | `neck` 15,32 |
+| `torso` | 46×48 | 23,48 | `neck` 23,2; `shoulder` 37,10; `back` 0,48; `hip` 23,48 |
+| `backpack` | 32×44 | 16,42 | `back` 32,42 |
+| `arm_upper` | 30×13 | 1,6.5 | `shoulder` 1,6.5; `elbow` 30,6.5 |
+| `arm_lower` | 26×12 | 1,6 | `elbow` 1,6; `hand` 26,6 |
+| `leg_upper` | 18×34 | 9,2 | `hip` 9,2; `knee` 9,34 |
+| `leg_lower` | 17×34 | 8.5,2 | `knee` 8.5,2; `foot` 8.5,34 |
 | `weapon_smg` | 72×32 | 18,22 | `grip` 18,22; `muzzle` 70,10; `optic` 32,4; `underbarrel` 46,20; `magazine` 28,24 |
+
+> Valores revisados no R1: o operador montado tem 142 px (~4,44 cabeças de 32 px), com `LEG_STANCE_X = 8` e pés visuais em `y=0`. O socket `torso.back` fica em `(0,48)` e o `backpack.back` em `(32,42)`, de modo que a mochila aparece atrás do torso. O `neck` do torso fica no topo da imagem (`23,2`) e o `back` na base; a mochila não usa offsets mágicos.
 
 - O braço é desenhado na horizontal (ombro à esquerda, mão à direita); em idle, gira para ~80° e parece caído.
 - As pernas são desenhadas na vertical (quadril no topo, pé embaixo).
@@ -885,23 +887,29 @@ Isso funciona em dev (`/`) e no build com `base: './'` (Itch/subpath).
 
 | Parâmetro | Valor |
 |---|---|
-| Alcance máximo | 640 px |
+| Alcance máximo | 1280 px |
 | Comprimento mínimo da corda | 160 px |
-| Velocidade de recolhimento | 1050 px/s |
+| Balanço horizontal | `A/D` aplicam 780 px/s² no corpo enquanto ancorado |
+| Controle da corda | roda do mouse, `0,55 px` por unidade de `deltaY` (scroll para cima recolhe; para baixo solta) |
+| Auto-reel | nenhum; a corda só muda pela roda |
 | Cooldown após soltar | 150 ms |
-| Input | botão direito ou `E` |
-| Soltura | soltar botão/tecla ou pular |
+| Input de engate | botão direito ou `E` |
+| Soltura | soltar botão/tecla (`Espaço` não solta; aplica o pulo ancorado) |
+| Pulo ancorado | 1× por ancoragem, sem soltar a corda |
 | Superfícies | qualquer retângulo sólido da sala |
 | Peso | bloqueado se `weightRatio > 1,0` |
 
 ### 10.2 Fluxo
 
 1. No input, calcular a linha do ombro/mão até `pointer.worldX/worldY`.
-2. Se a distância > 640, falhar e mostrar feedback curto no HUD.
+2. Se a distância > 1280, falhar e mostrar feedback curto no HUD.
 3. Fazer raycast contra a lista de retângulos sólidos; escolher a interseção mais próxima.
 4. Se não houver interseção, falhar.
-5. `anchor = ponto de interseção`; `ropeLength = clamp(distância, 160, 640)`; fase `attached`.
-6. Enquanto o input estiver pressionado, encurtar `ropeLength` a 1050 px/s; fase `reeling`.
+5. `anchor = ponto de interseção`; `ropeLength = clamp(distância dos pés, 160, 1280)`; fase `attached`.
+6. Enquanto o input estiver pressionado:
+   - a roda ajusta `ropeLength` em `deltaY * 0,55`, sempre dentro de `[160, 1280]`; não existe recolhimento automático;
+   - `A/D` somam `780 px/s²` ao eixo horizontal para bombear o balanço;
+   - `Espaço` consome o pulo ancorado de 1× por ancoragem, aplicando `-1050 * jumpMultiplier` e mantendo a corda presa.
 7. Se `distância > ropeLength`, corrigir a posição para a circunferência e projetar a velocidade na tangente:
 
 ```text
@@ -917,6 +925,8 @@ se radial < 0: vx -= radial * nx; vy -= radial * ny
 9. Ao soltar, fase `cooldown` até `time + 150 ms`; depois `idle`.
 10. Desenhar a corda com `Graphics`: linha ciano de 2 px, leve curvatura (sag) e âncora de 4 px.
 
+> A correção do passo 7 é validada por varredura contínua do collider contra os sólidos (segmento contra retângulo expandido), não por um número fixo de amostras. Isso impede que um delta grande de roda atravesse uma viga fina de 16 px sem alterar o feel do balanço.
+
 ### 10.3 Integração com o rig
 
 - A corda parte da posição world do socket `hand` do braço.
@@ -927,8 +937,11 @@ se radial < 0: vx -= radial * nx; vy -= radial * ny
 ### 10.4 Aceite
 
 - Atravessar o vão de 480 px da sala de teste.
-- Recolher no poço vertical de ~600 px.
-- Soltar no meio do balanço sem teletransportar/tunelar.
+- Engatar em alvos entre 640 e 1280 px.
+- Recolher no poço vertical de ~600 px usando a roda.
+- Bombear o balanço com `A/D`.
+- Usar o pulo ancorado uma vez; a segunda tentativa não sobe e a corda continua presa.
+- Soltar no meio do balanço sem teletransportar/tunelar e reancorar restaurando o pulo.
 - Com `weightRatio > 1,0`, o grapple não engata.
 
 ---
@@ -989,9 +1002,10 @@ Conteúdo mínimo:
 - HP e stamina como barras (valores fixos 100/100).
 - Peso: barra 0–100% + faixa + kg.
 - Munição: `30 / 120`.
-- FPS, coordenadas, velocidade, `grounded`, `crouching`, ângulo da mira, fase do grapple.
+- FPS, coordenadas, velocidade, `grounded`, `crouching`, ângulo da mira, fase do grapple (incluindo `reeling` enquanto a roda ajusta a corda).
+- Pulo ancorado: linha `JUMP ANCHOR` com `1x` disponível ou `—` já consumido.
 - Status do catálogo: `12/12 fallback` ou `X loaded / Y fallback`.
-- Controles: `A/D correr`, `W/Espaço pular`, `S agachar`, `RMB/E grapple`, `Backspace reset`.
+- Controles: `A/D correr/balanço`, `W/Espaço pulo (1× ancorado)`, `S agachar`, `RMB/E grapple`, `SCROLL corda`, `Backspace reset`.
 - Botão `RESET` que emite `debug:resetRoom`.
 
 ### 11.4 Asset Lab
@@ -1451,7 +1465,16 @@ Fluxo previsto e cumprido:
 
 - **Espelhamento do rig:** o corpo usa `rigBody.scaleX = facing` e o braço resolve a pose em espaço local com `local = world` para `facing = 1` e `local = 180 - world` para `facing = -1` (normalizado em `(-180, 180]`). Com o flip do braço (`scaleX = -1`), a rotação aplicada é `local - sign(local) * 180`; a composição `R(arm) * S(-1, 1)` faz a arma apontar para o ângulo mundial correto. É equivalente à formulação inicial do plano, mas escrita para evitar somas de 360°. Coberto por `tests/rigMath.test.ts`.
 - **Caixote como degrau sólido:** o `prop_crate` em `600, 1632, 48, 48` não é apenas decorativo. Com `weightRatio = 0,5`, o pulo nominal é `-966 px/s` e sobe ~212 px, menos que os 240 px entre o spawn (`y=1680`) e a plataforma 2 (`y=1440`). O caixote fornece um degrau de 48 px (`600..648`, topo `1632`) e foi adicionado aos sólidos estáticos e à lista de raycast do grapple, mantendo a rota “correr e pular” do aceite.
-- **Pés visuais ~4 px acima da origem:** a corrente de sockets das pernas soma 60 px (`hip` em `y=-64`; sockets `hip`/`knee` a 2 px do topo e ossos de 32 px), enquanto o quadril está a 64 px da origem. Os pés desenhados ficam em `y=-4`; o collider Arcade continua terminando exatamente nos pés (`y=0`). É cosmético e não altera colisão, spawn ou grapple.
+- **Proporção do operador (R1):** o rig foi reescalado para 142 px (~4,44 cabeças de 32 px). `LEG_STANCE_X = 8` e a corrente de sockets `hip`/`knee`/`foot` fecha em `y=0`; os pés desenhados e o collider Arcade coincidem. O `torso.back` em `(0,48)` e o `backpack.back` em `(32,42)` deixam a mochila visível atrás do torso. Cabeça, ombros e pernas longas foram conferidos contra `art-raw/references/`.
 - **Favicon:** `index.html` declara um `link rel="icon"` com SVG inline em `data:` (fundo escuro + losango ciano/âmbar). Nenhum arquivo foi criado em `public/`; o 404 de `/favicon.ico` deixa de ocorrer e `public/assets/` continua só com `asset_catalog.json`.
 - **Labels corrigidos:** o lab exibe `RIG MODULAR // 7 PARTES + SMG` (o rig stub do WP1 não existe mais) e a sala de teste exibe `ALTO // 800PX`, coerente com a plataforma alta em `y=800`.
 - **Corda do grapple:** o comprimento inicial é medido dos pés (`player.x/y`) até a âncora, a mesma origem usada pela restrição rígida, e não da mão. Isso evita um “snap” de 60–100 px no momento do engate; a corda visual continua saindo do socket `hand`. O raycast e o alcance máximo continuam medidos a partir da mão.
+
+### 20.1 Revisão pós-playtest (R1, R2 e R3)
+
+> Rodada de correções após o primeiro playtest da Etapa 1. Mantém o escopo original: iluminação, FoW e lanterna continuam **fora** da Etapa 1.
+
+- **R1 — Silhueta e leitura:** rig reproporcionado (head 30×32, torso 46×48, backpack 32×44, arms 30×13 + 26×12, legs 18×34 + 17×34), mochila visível atrás, pés em `y=0` e ~4,44 cabeças. Sala de teste e lab receberam um leve lift de contraste para inspeção em monitor comum; não é iluminação final.
+- **R2 — Grapple:** alcance 1280 px, corda mínima 160 px, cooldown 150 ms, swing por `A/D` (`swingAcceleration 780`), corda controlada pela roda (`wheelReelFactor 0,55`), sem auto-reel e pulo ancorado de 1× por ancoragem sem soltar a corda. HUD ganhou `JUMP ANCHOR`.
+- **R3 — QA e robustez:** `canReach` deixou de usar 4 amostras fixas e passou a fazer varredura contínua do collider contra os sólidos (`pathClearsSolids` em `grappleMath`), cobrindo o caso de delta grande de roda atravessar uma viga fina de 16 px. Foram adicionados 4 testes (61 no total, 6 arquivos). Rotas `/` e `/?lab=1` validadas em Chromium headless/CDP; 0 erros de console, 0 requisições PNG, favicon sem 404, lab com 12/12 fallback.
+- **Fora da Etapa 1 (inalterado):** iluminação, FoW, lanterna, emissivos, fogo/óleo, tiro/recuo, inimigos, loot, inventário/peso real, geração procedural, stash/extração e progressão.

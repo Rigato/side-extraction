@@ -23,14 +23,18 @@ const MIN_AIM = -180;
 const MAX_AIM = 180;
 const MAX_WEIGHT = 1.2;
 
+// Contraste de teste (Etapa 1): fundo/grade/pedestal um degrau acima do tema
+// original para inspeção em monitor comum. Não é iluminação final.
 const COLORS = {
   pivot: 0xf2c14e,
   socket: 0x4fd1c5,
-  line: 0x2a3531,
-  frame: 0x161d1a,
-  grid: 0x18201c,
+  line: 0x34423b,
+  frame: 0x1a2420,
+  grid: 0x202b25,
+  gridMajor: 0x2b3a32,
   ink: '#c8d0c4',
   muted: '#7d8a80',
+  placeholder: '#45564d',
   cyan: '#4fd1c5',
   amber: '#d9a441',
 } as const;
@@ -96,7 +100,7 @@ export class LabScene extends Phaser.Scene {
 
   private drawBackdrop(): void {
     const { width, height } = this.scale;
-    this.cameras.main.setBackgroundColor('#080a09');
+    this.cameras.main.setBackgroundColor('#0b100e');
 
     const grid = this.add.graphics();
     grid.lineStyle(1, COLORS.grid, 0.75);
@@ -107,7 +111,7 @@ export class LabScene extends Phaser.Scene {
       grid.lineBetween(0, y, width, y);
     }
 
-    grid.lineStyle(1, 0x1f2a25, 0.8);
+    grid.lineStyle(1, COLORS.gridMajor, 0.8);
     for (let x = 0; x <= width; x += 240) {
       grid.lineBetween(x, 0, x, height);
     }
@@ -205,7 +209,7 @@ export class LabScene extends Phaser.Scene {
       .text(LAB.previewX, LAB.previewY, 'SELECIONE UM ASSET', {
         fontFamily: 'monospace',
         fontSize: '14px',
-        color: '#2f3d37',
+        color: COLORS.placeholder,
       })
       .setOrigin(0.5);
   }

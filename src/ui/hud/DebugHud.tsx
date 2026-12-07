@@ -137,6 +137,11 @@ function Telemetry({ state }: { state: GameState | null }) {
           tone={grappleTone(player?.grapple)}
         />
         <Row
+          label="JUMP ANCHOR"
+          value={player ? glyph(player.anchorJumpAvailable, '1x', '—') : '—'}
+          tone={player?.anchorJumpAvailable ? 'text-cyan' : 'text-muted'}
+        />
+        <Row
           label="CATÁLOGO"
           value={catalogLabel(status)}
           tone={status?.state === 'error' ? 'text-rust' : 'text-cyan'}
@@ -214,16 +219,19 @@ function Vitals({ state }: { state: GameState | null }) {
         <p className="text-[10px] tracking-[0.2em] text-muted">CONTROLES</p>
         <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 text-[10px] leading-relaxed text-muted">
           <span>
-            <span className="text-ink">A/D</span> correr
+            <span className="text-ink">A/D</span> correr / balanço
           </span>
           <span>
-            <span className="text-ink">W/ESPAÇO</span> pular
+            <span className="text-ink">ESPAÇO</span> pulo / 1x ancorado
           </span>
           <span>
             <span className="text-ink">S</span> agachar
           </span>
           <span>
             <span className="text-ink">RMB/E</span> grapple
+          </span>
+          <span>
+            <span className="text-ink">SCROLL</span> corda
           </span>
           <span>
             <span className="text-ink">MOUSE</span> mirar

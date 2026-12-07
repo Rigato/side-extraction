@@ -24,7 +24,7 @@ const RIG_KEYS = {
 } as const;
 
 const HIP_Y = -64;
-const LEG_STANCE_X = 4;
+const LEG_STANCE_X = 8;
 const CROUCH_SCALE = 0.72;
 const CROUCH_TORSO_LEAN = 26;
 const MARKER_PIVOT_COLOR = 0xf2c14e;

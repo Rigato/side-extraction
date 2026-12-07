@@ -43,11 +43,12 @@ npm run preview
 
 | Input | Ação |
 |---|---|
-| `A` / `D` | Correr |
-| `W` / `Espaço` | Pular |
+| `A` / `D` | Correr; ancorado, bombear o balanço |
+| `W` / `Espaço` | Pular; ancorado, pulo extra 1× por ancoragem |
 | `S` | Agachar |
 | Mouse | Mirar 360° |
-| Botão direito / `E` | Grappling hook |
+| Botão direito / `E` | Grappling hook (alcance 1280 px) |
+| Scroll do mouse | Ajustar a corda: para cima recolhe, para baixo solta |
 | `Backspace` | Resetar a sala |
 
 A arma é visual nesta etapa; não há tiro, inimigos, loot ou extração.

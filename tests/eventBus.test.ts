@@ -22,6 +22,7 @@ function makeState(tick: number): GameState {
       aimAngle: 0,
       weightRatio: 0.5,
       grapple: 'idle',
+      anchorJumpAvailable: false,
     },
     run: {
       hp: 100,

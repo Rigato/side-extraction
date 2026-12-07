@@ -38,6 +38,7 @@ export class StatePublisher {
   private readonly scene: Phaser.Scene;
   private readonly player: Player;
   private readonly getGrapplePhase: () => GameState['player']['grapple'];
+  private readonly getAnchorJumpAvailable: () => boolean;
   private readonly config: ResolvedRunConfig;
 
   private tick = 0;
@@ -47,11 +48,13 @@ export class StatePublisher {
     scene: Phaser.Scene,
     player: Player,
     getGrapplePhase: () => GameState['player']['grapple'],
+    getAnchorJumpAvailable: () => boolean,
     options: StatePublisherOptions = {},
   ) {
     this.scene = scene;
     this.player = player;
     this.getGrapplePhase = getGrapplePhase;
+    this.getAnchorJumpAvailable = getAnchorJumpAvailable;
     this.config = {
       hp: options.hp ?? 100,
       maxHp: options.maxHp ?? 100,
@@ -94,6 +97,7 @@ export class StatePublisher {
       aimAngle: this.player.aimAngle,
       weightRatio,
       grapple: this.getGrapplePhase(),
+      anchorJumpAvailable: this.getAnchorJumpAvailable(),
     };
 
     const run: RunState = {

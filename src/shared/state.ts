@@ -20,6 +20,8 @@ export interface PlayerState {
   /** 0..1.2 */
   weightRatio: number;
   grapple: GrapplePhase;
+  /** Pulo extra disponível enquanto a corda está ancorada (1× por ancoragem). */
+  anchorJumpAvailable: boolean;
 }
 
 export interface RunState {

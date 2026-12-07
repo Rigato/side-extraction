@@ -3,102 +3,24 @@ import type { Point } from '../../shared/assets';
 import { clamp } from '../../shared/math';
 import type { GrapplePhase } from '../../shared/state';
 import { PLAYER_PHYSICS, type Player } from '../entities/Player';
+import {
+  GRAPPLE,
+  initialRopeLength,
+  pathClearsSolids,
+  raycastSolids,
+  wheelRopeLength,
+} from './grappleMath';
 import { isGrappleAllowed } from './WeightSystem';
 
-export const GRAPPLE = {
-  maxRange: 640,
-  minRopeLength: 160,
-  reelSpeed: 1050,
-  cooldownMs: 150,
-  damping: 0.995,
-  color: 0x4fd1c5,
-} as const;
+export { GRAPPLE, raycastSolids } from './grappleMath';
+export type { GrappleRayHit } from './grappleMath';
 
-export interface GrappleRayHit {
-  x: number;
-  y: number;
-  /** Distância em px a partir da origem do raio. */
-  distance: number;
-  /** Parâmetro 0..1 ao longo do segmento. */
-  t: number;
-}
-
-const RAY_EPSILON = 0.0001;
 const STANDING_EPSILON = 0.02;
 
-/** Interseção de um segmento com um AABB. Devolve `t` (0..1) ou `null`. */
-function segmentRectangleT(origin: Point, delta: Point, rect: Phaser.Geom.Rectangle): number | null {
-  let tMin = 0;
-  let tMax = 1;
-
-  const axes = [
-    { origin: origin.x, direction: delta.x, min: rect.left, max: rect.right },
-    { origin: origin.y, direction: delta.y, min: rect.top, max: rect.bottom },
-  ];
-
-  for (const axis of axes) {
-    if (Math.abs(axis.direction) < 1e-9) {
-      if (axis.origin < axis.min || axis.origin > axis.max) {
-        return null;
-      }
-      continue;
-    }
-
-    let t1 = (axis.min - axis.origin) / axis.direction;
-    let t2 = (axis.max - axis.origin) / axis.direction;
-
-    if (t1 > t2) {
-      const swap = t1;
-      t1 = t2;
-      t2 = swap;
-    }
-
-    tMin = Math.max(tMin, t1);
-    tMax = Math.min(tMax, t2);
-
-    if (tMin > tMax) {
-      return null;
-    }
-  }
-
-  // Origem dentro de um sólido não é uma âncora válida.
-  return tMin > RAY_EPSILON ? tMin : null;
-}
-
 /**
- * Raycast do grappling contra os retângulos sólidos da sala.
- * Devolve a interseção mais próxima ou `null` se nenhum sólido for atingido.
- */
-export function raycastSolids(
-  origin: Point,
-  target: Point,
-  solids: readonly Phaser.Geom.Rectangle[],
-): GrappleRayHit | null {
-  const delta = { x: target.x - origin.x, y: target.y - origin.y };
-  let best: GrappleRayHit | null = null;
-
-  for (const solid of solids) {
-    const t = segmentRectangleT(origin, delta, solid);
-    if (t === null) {
-      continue;
-    }
-
-    if (best === null || t < best.t) {
-      best = {
-        x: origin.x + delta.x * t,
-        y: origin.y + delta.y * t,
-        distance: Math.hypot(delta.x * t, delta.y * t),
-        t,
-      };
-    }
-  }
-
-  return best;
-}
-
-/**
- * Grappling hook com corda rígida, projeção de velocidade tangencial, recolhimento
- * e cooldown. A corda visual sai do socket `hand` do rig.
+ * Grappling hook com corda rígida, balanço por A/D, length controlado pela
+ * roda do mouse e pulo ancorado único por ancoragem. A corda visual sai do
+ * socket `hand` do rig.
  */
 export class GrappleSystem {
   phase: GrapplePhase = 'idle';
@@ -107,6 +29,8 @@ export class GrappleSystem {
   private readonly player: Player;
   private readonly solids: readonly Phaser.Geom.Rectangle[];
   private readonly keyE: Phaser.Input.Keyboard.Key;
+  private readonly keyA: Phaser.Input.Keyboard.Key;
+  private readonly keyD: Phaser.Input.Keyboard.Key;
   private readonly ropeGraphics: Phaser.GameObjects.Graphics;
   private readonly feedbackText: Phaser.GameObjects.Text;
 
@@ -116,6 +40,8 @@ export class GrappleSystem {
   private weightRatio = 0.5;
   private wasHeld = false;
   private feedbackUntil = 0;
+  private anchorJumpUsed = false;
+  private reelVisualUntil = 0;
 
   constructor(
     scene: Phaser.Scene,
@@ -131,6 +57,10 @@ export class GrappleSystem {
       throw new Error('Teclado indisponível para o grappling hook.');
     }
     this.keyE = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.E);
+    this.keyA = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.A);
+    this.keyD = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.D);
+
+    scene.input.on('wheel', this.onWheel, this);
 
     this.ropeGraphics = scene.add.graphics().setDepth(9);
     this.feedbackText = scene.add
@@ -154,6 +84,29 @@ export class GrappleSystem {
     return this.phase === 'attached' || this.phase === 'reeling';
   }
 
+  /** O pulo ancorado só pode ser usado uma vez por ancoragem. */
+  canAnchorJump(): boolean {
+    return this.isAttached() && !this.anchorJumpUsed;
+  }
+
+  /**
+   * Consome o pulo ancorado. Devolve `true` quando o impulso deve ser
+   * aplicado; não solta a corda.
+   */
+  tryAnchorJump(): boolean {
+    if (!this.isAttached()) {
+      return false;
+    }
+
+    if (this.anchorJumpUsed) {
+      this.showFeedback('PULO USADO', this.scene.time.now);
+      return false;
+    }
+
+    this.anchorJumpUsed = true;
+    return true;
+  }
+
   update(time: number, delta: number): void {
     const pointer = this.scene.input.activePointer;
     pointer.updateWorldPoint(this.scene.cameras.main);
@@ -166,6 +119,10 @@ export class GrappleSystem {
       this.phase = 'idle';
     }
 
+    if (this.phase === 'reeling' && time >= this.reelVisualUntil) {
+      this.phase = 'attached';
+    }
+
     if (pressed) {
       if (this.phase === 'idle') {
         this.tryAttach(pointer.worldX, pointer.worldY, time);
@@ -174,15 +131,12 @@ export class GrappleSystem {
       }
     }
 
-    if (this.phase === 'attached' || this.phase === 'reeling') {
+    if (this.isAttached()) {
       if (!held) {
         this.release(time);
       } else {
-        this.phase = 'reeling';
-        this.ropeLength = Math.max(
-          GRAPPLE.minRopeLength,
-          this.ropeLength - GRAPPLE.reelSpeed * (Math.min(delta, 50) / 1000),
-        );
+        // Sem auto-reel: o comprimento só muda pela roda do mouse.
+        this.applySwing(delta);
         this.applyConstraint();
       }
     }
@@ -199,8 +153,11 @@ export class GrappleSystem {
     this.drawRope();
   }
 
-  /** Solta a corda; usado pelo pulo e pelo reset. */
+  /** Solta a corda; usado pela liberação do input e pelo reset. */
   release(time = this.scene.time.now): void {
+    this.anchorJumpUsed = false;
+    this.reelVisualUntil = 0;
+
     if (this.phase === 'idle' || this.phase === 'cooldown') {
       this.anchor = null;
       this.ropeLength = 0;
@@ -220,11 +177,14 @@ export class GrappleSystem {
     this.ropeLength = 0;
     this.cooldownUntil = 0;
     this.feedbackUntil = 0;
+    this.anchorJumpUsed = false;
+    this.reelVisualUntil = 0;
     this.feedbackText.setVisible(false);
     this.ropeGraphics.clear();
   }
 
   destroy(): void {
+    this.scene.input.off('wheel', this.onWheel, this);
     this.ropeGraphics.destroy();
     this.feedbackText.destroy();
   }
@@ -251,12 +211,46 @@ export class GrappleSystem {
 
     const feetDistance = Math.hypot(hit.x - this.player.x, hit.y - this.player.y);
     this.anchor = { x: hit.x, y: hit.y };
-    this.ropeLength = clamp(
-      feetDistance,
-      GRAPPLE.minRopeLength,
-      GRAPPLE.maxRange,
-    );
+    this.ropeLength = initialRopeLength(feetDistance);
+    this.anchorJumpUsed = false;
+    this.reelVisualUntil = 0;
     this.phase = 'attached';
+  }
+
+  /** A/D bombeiam o balanço; a restrição rígida converte o impulso em tangente. */
+  private applySwing(delta: number): void {
+    const left = this.keyA.isDown;
+    const right = this.keyD.isDown;
+
+    if (left === right) {
+      return;
+    }
+
+    const axis: -1 | 1 = right ? 1 : -1;
+    const body = this.player.arcadeBody;
+    const deltaSeconds = Math.min(delta, 50) / 1000;
+    body.velocity.x += axis * GRAPPLE.swingAcceleration * deltaSeconds;
+    this.player.setFacing(axis);
+  }
+
+  /**
+   * Roda do mouse: scroll up (`deltaY < 0`) recolhe, scroll down solta.
+   * Marca `reeling` por `reelVisualMs` apenas como feedback de HUD.
+   */
+  private onWheel(
+    _pointer: Phaser.Input.Pointer,
+    _currentlyOver: Phaser.GameObjects.GameObject[],
+    _deltaX: number,
+    deltaY: number,
+    _deltaZ: number,
+  ): void {
+    if (!this.isAttached() || deltaY === 0) {
+      return;
+    }
+
+    this.ropeLength = wheelRopeLength(this.ropeLength, deltaY);
+    this.phase = 'reeling';
+    this.reelVisualUntil = this.scene.time.now + GRAPPLE.reelVisualMs;
   }
 
   private applyConstraint(): void {
@@ -296,45 +290,22 @@ export class GrappleSystem {
     body.velocity.y *= GRAPPLE.damping;
   }
 
-  private overlapsSolid(feetX: number, feetY: number): boolean {
+  /**
+   * Checa a correção com varredura contínua do collider contra os sólidos.
+   * Um delta grande de roda não pode atravessar uma viga/parede fina.
+   */
+  private canReach(targetX: number, targetY: number): boolean {
     const height = this.player.crouching
       ? PLAYER_PHYSICS.crouchHeight
       : PLAYER_PHYSICS.height;
-    const box = new Phaser.Geom.Rectangle(
-      feetX - PLAYER_PHYSICS.width / 2 + STANDING_EPSILON,
-      feetY - height + STANDING_EPSILON,
-      PLAYER_PHYSICS.width - STANDING_EPSILON * 2,
-      height - STANDING_EPSILON * 2,
+
+    return pathClearsSolids(
+      { x: this.player.x, y: this.player.y },
+      { x: targetX, y: targetY },
+      this.solids,
+      { halfWidth: PLAYER_PHYSICS.width / 2, height },
+      STANDING_EPSILON,
     );
-
-    for (const solid of this.solids) {
-      if (Phaser.Geom.Intersects.RectangleToRectangle(box, solid)) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  /**
-   * Checa a correção em passos intermediários para não atravessar paredes
-   * finas em um único frame (a correção rígida pode ser grande no recolhimento).
-   */
-  private canReach(targetX: number, targetY: number): boolean {
-    const steps = 4;
-    const startX = this.player.x;
-    const startY = this.player.y;
-
-    for (let step = 1; step <= steps; step += 1) {
-      const t = step / steps;
-      const x = startX + (targetX - startX) * t;
-      const y = startY + (targetY - startY) * t;
-      if (this.overlapsSolid(x, y)) {
-        return false;
-      }
-    }
-
-    return true;
   }
 
   private showFeedback(message: string, time: number): void {

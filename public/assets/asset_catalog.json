@@ -10,13 +10,13 @@
       "key": "char_operator_head",
       "category": "characters",
       "path": "assets/characters/operator/head.png",
-      "width": 34,
-      "height": 36,
-      "pivot": { "x": 17, "y": 34 },
+      "width": 30,
+      "height": 32,
+      "pivot": { "x": 15, "y": 32 },
       "sockets": {
-        "neck": { "x": 17, "y": 36 }
+        "neck": { "x": 15, "y": 32 }
       },
-      "fallback": { "shape": "rect", "color": "#8a8f7a", "label": "HEAD" },
+      "fallback": { "shape": "capsule", "color": "#a0a688", "label": "HEAD" },
       "tags": ["player", "rig:head"],
       "available": false
     },
@@ -24,16 +24,16 @@
       "key": "char_operator_torso",
       "category": "characters",
       "path": "assets/characters/operator/torso.png",
-      "width": 40,
-      "height": 44,
-      "pivot": { "x": 20, "y": 44 },
+      "width": 46,
+      "height": 48,
+      "pivot": { "x": 23, "y": 48 },
       "sockets": {
-        "neck": { "x": 20, "y": 2 },
-        "shoulder": { "x": 32, "y": 8 },
-        "back": { "x": 6, "y": 12 },
-        "hip": { "x": 20, "y": 44 }
+        "neck": { "x": 23, "y": 2 },
+        "shoulder": { "x": 37, "y": 10 },
+        "back": { "x": 0, "y": 48 },
+        "hip": { "x": 23, "y": 48 }
       },
-      "fallback": { "shape": "rect", "color": "#5f6b5a", "label": "TORSO" },
+      "fallback": { "shape": "rect", "color": "#6b7761", "label": "TORSO" },
       "tags": ["player", "rig:torso"],
       "available": false
     },
@@ -41,13 +41,13 @@
       "key": "char_operator_backpack",
       "category": "characters",
       "path": "assets/characters/operator/backpack.png",
-      "width": 30,
-      "height": 40,
-      "pivot": { "x": 15, "y": 38 },
+      "width": 32,
+      "height": 44,
+      "pivot": { "x": 16, "y": 42 },
       "sockets": {
-        "back": { "x": 15, "y": 38 }
+        "back": { "x": 32, "y": 42 }
       },
-      "fallback": { "shape": "rect", "color": "#4a4f42", "label": "PACK" },
+      "fallback": { "shape": "rect", "color": "#555d49", "label": "PACK" },
       "tags": ["player", "rig:backpack"],
       "available": false
     },
@@ -55,14 +55,14 @@
       "key": "char_operator_arm_upper",
       "category": "characters",
       "path": "assets/characters/operator/arm_upper.png",
-      "width": 34,
-      "height": 14,
-      "pivot": { "x": 2, "y": 7 },
+      "width": 30,
+      "height": 13,
+      "pivot": { "x": 1, "y": 6.5 },
       "sockets": {
-        "shoulder": { "x": 2, "y": 7 },
-        "elbow": { "x": 34, "y": 7 }
+        "shoulder": { "x": 1, "y": 6.5 },
+        "elbow": { "x": 30, "y": 6.5 }
       },
-      "fallback": { "shape": "capsule", "color": "#7d8574", "label": "ARM U" },
+      "fallback": { "shape": "capsule", "color": "#87907a", "label": "ARM U" },
       "tags": ["player", "rig:arm_upper", "axis:horizontal"],
       "available": false
     },
@@ -70,14 +70,14 @@
       "key": "char_operator_arm_lower",
       "category": "characters",
       "path": "assets/characters/operator/arm_lower.png",
-      "width": 30,
-      "height": 13,
-      "pivot": { "x": 2, "y": 6.5 },
+      "width": 26,
+      "height": 12,
+      "pivot": { "x": 1, "y": 6 },
       "sockets": {
-        "elbow": { "x": 2, "y": 6.5 },
-        "hand": { "x": 30, "y": 6.5 }
+        "elbow": { "x": 1, "y": 6 },
+        "hand": { "x": 26, "y": 6 }
       },
-      "fallback": { "shape": "capsule", "color": "#7d8574", "label": "ARM L" },
+      "fallback": { "shape": "capsule", "color": "#7d8770", "label": "ARM L" },
       "tags": ["player", "rig:arm_lower", "axis:horizontal"],
       "available": false
     },
@@ -85,14 +85,14 @@
       "key": "char_operator_leg_upper",
       "category": "characters",
       "path": "assets/characters/operator/leg_upper.png",
-      "width": 16,
-      "height": 32,
-      "pivot": { "x": 8, "y": 2 },
+      "width": 18,
+      "height": 34,
+      "pivot": { "x": 9, "y": 2 },
       "sockets": {
-        "hip": { "x": 8, "y": 2 },
-        "knee": { "x": 8, "y": 32 }
+        "hip": { "x": 9, "y": 2 },
+        "knee": { "x": 9, "y": 34 }
       },
-      "fallback": { "shape": "capsule", "color": "#4e5748", "label": "LEG U" },
+      "fallback": { "shape": "capsule", "color": "#59644f", "label": "LEG U" },
       "tags": ["player", "rig:leg_upper", "axis:vertical"],
       "available": false
     },
@@ -100,14 +100,14 @@
       "key": "char_operator_leg_lower",
       "category": "characters",
       "path": "assets/characters/operator/leg_lower.png",
-      "width": 15,
-      "height": 32,
-      "pivot": { "x": 7.5, "y": 2 },
+      "width": 17,
+      "height": 34,
+      "pivot": { "x": 8.5, "y": 2 },
       "sockets": {
-        "knee": { "x": 7.5, "y": 2 },
-        "foot": { "x": 7.5, "y": 32 }
+        "knee": { "x": 8.5, "y": 2 },
+        "foot": { "x": 8.5, "y": 34 }
       },
-      "fallback": { "shape": "capsule", "color": "#3f473b", "label": "LEG L" },
+      "fallback": { "shape": "capsule", "color": "#48523e", "label": "LEG L" },
       "tags": ["player", "rig:leg_lower", "axis:vertical"],
       "available": false
     },
@@ -125,7 +125,7 @@
         "underbarrel": { "x": 46, "y": 20 },
         "magazine": { "x": 28, "y": 24 }
       },
-      "fallback": { "shape": "weapon", "color": "#6b6f66", "label": "SMG" },
+      "fallback": { "shape": "weapon", "color": "#787d70", "label": "SMG" },
       "tags": ["weapon", "weapon:smg"],
       "available": false
     },
@@ -137,7 +137,7 @@
       "height": 48,
       "pivot": { "x": 0, "y": 0 },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#2b302b", "label": "FLOOR" },
+      "fallback": { "shape": "rect", "color": "#343b34", "label": "FLOOR" },
       "tags": ["world", "tile"],
       "available": false
     },
@@ -149,7 +149,7 @@
       "height": 48,
       "pivot": { "x": 0, "y": 0 },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#232823", "label": "WALL" },
+      "fallback": { "shape": "rect", "color": "#2a312a", "label": "WALL" },
       "tags": ["world", "tile"],
       "available": false
     },
@@ -161,7 +161,7 @@
       "height": 48,
       "pivot": { "x": 0, "y": 0 },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#3a423c", "label": "GRATE" },
+      "fallback": { "shape": "rect", "color": "#46504a", "label": "GRATE" },
       "tags": ["world", "tile"],
       "available": false
     },
@@ -173,7 +173,7 @@
       "height": 48,
       "pivot": { "x": 24, "y": 48 },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#5a4a32", "label": "CRATE" },
+      "fallback": { "shape": "rect", "color": "#6b583c", "label": "CRATE" },
       "tags": ["world", "prop"],
       "available": false
     }

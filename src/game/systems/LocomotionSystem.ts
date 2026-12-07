@@ -33,6 +33,10 @@ export interface LocomotionOptions {
   readonly solids?: readonly Phaser.Geom.Rectangle[];
   onJump?: () => void;
   onReset?: () => void;
+  /** Consome o pulo ancorado; `false` quando ele já foi usado nesta corda. */
+  onAnchorJump?: () => boolean;
+  /** `true` enquanto a corda estiver ancorada (attached/reeling). */
+  isAnchored?: () => boolean;
 }
 
 function approach(value: number, target: number, maxDelta: number): number {
@@ -55,6 +59,8 @@ export class LocomotionSystem {
   private readonly solids: readonly Phaser.Geom.Rectangle[];
   private readonly onJump: (() => void) | undefined;
   private readonly onReset: (() => void) | undefined;
+  private readonly onAnchorJump: (() => boolean) | undefined;
+  private readonly isAnchored: (() => boolean) | undefined;
 
   private profile: WeightProfile = getWeightProfile(0.5);
   private coyoteMs = 0;
@@ -66,6 +72,8 @@ export class LocomotionSystem {
     this.solids = options.solids ?? [];
     this.onJump = options.onJump;
     this.onReset = options.onReset;
+    this.onAnchorJump = options.onAnchorJump;
+    this.isAnchored = options.isAnchored;
 
     const keyboard = scene.input.keyboard;
     if (!keyboard) {
@@ -130,6 +138,7 @@ export class LocomotionSystem {
       Phaser.Input.Keyboard.JustDown(this.keys.jumpW) ||
       Phaser.Input.Keyboard.JustDown(this.keys.jumpSpace);
     const jumpHeld = this.keys.jumpW.isDown || this.keys.jumpSpace.isDown;
+    const anchored = this.isAnchored?.() ?? false;
 
     if (jumpPressed) {
       this.jumpBufferMs = LOCOMOTION.jumpBufferMs;
@@ -137,7 +146,17 @@ export class LocomotionSystem {
       this.jumpBufferMs = Math.max(0, this.jumpBufferMs - deltaMs);
     }
 
-    if (this.jumpBufferMs > 0 && this.coyoteMs > 0 && !this.player.crouching) {
+    if (anchored) {
+      // Pulo extra de 1× por ancoragem: não solta a corda nem chama onJump.
+      // Com o direito já consumido, o pulo normal fica bloqueado enquanto
+      // ancorado (o buffer continua correndo para uso após soltar).
+      if (jumpPressed && (this.onAnchorJump?.() ?? false)) {
+        body.setVelocityY(LOCOMOTION.jumpVelocity * this.profile.jumpMultiplier);
+        this.jumpBufferMs = 0;
+        this.coyoteMs = 0;
+        this.jumpCutAvailable = true;
+      }
+    } else if (this.jumpBufferMs > 0 && this.coyoteMs > 0 && !this.player.crouching) {
       body.setVelocityY(LOCOMOTION.jumpVelocity * this.profile.jumpMultiplier);
       this.jumpBufferMs = 0;
       this.coyoteMs = 0;
@@ -167,18 +186,21 @@ export class LocomotionSystem {
       ? LOCOMOTION.groundAcceleration
       : LOCOMOTION.airAcceleration;
 
-    if (axis !== 0) {
-      body.velocity.x = approach(
-        body.velocity.x,
-        axis * maxSpeed,
-        acceleration * deltaSeconds,
-      );
-    } else if (grounded) {
-      body.velocity.x = approach(
-        body.velocity.x,
-        0,
-        LOCOMOTION.groundFriction * deltaSeconds,
-      );
+    // Ancorado, o horizontal é do GrappleSystem (A/D bombeiam o balanço).
+    if (!anchored) {
+      if (axis !== 0) {
+        body.velocity.x = approach(
+          body.velocity.x,
+          axis * maxSpeed,
+          acceleration * deltaSeconds,
+        );
+      } else if (grounded) {
+        body.velocity.x = approach(
+          body.velocity.x,
+          0,
+          LOCOMOTION.groundFriction * deltaSeconds,
+        );
+      }
     }
 
     if (body.velocity.y > LOCOMOTION.maxFallSpeed) {
