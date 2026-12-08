@@ -5,10 +5,10 @@
 > **Versão do plano:** 1.0
 > **Data:** 2026-12-07
 > **Status:** proposto — aguardando aprovação do usuário (seção 16)
-> **Fontes:** `./agents.md`, `./docs/gdd-preliminar.md`, `./docs/especificacao-tecnica.md`, `./docs/handoff v0.1.md`, `./docs/plano_implementacao_etapa_1.md`, `./docs/relatorio_etapa_1.md`.
+> **Fontes:** `./agents.md`, `./docs/gdd-preliminar.md`, `./docs/especificacao-tecnica.md`, `./docs/handoff v0.2.md`, `./docs/plano_implementacao_etapa_1.md`, `./docs/relatorio_etapa_1.md`.
 > **Documentos protegidos:** `./docs/gdd-preliminar.md` e `./docs/especificacao-tecnica.md`. **Não editar** sem autorização explícita.
 
-Este plano cobre os Blocos 3, 4 e 5 sugeridos na seção 7 do handoff v0.1:
+Este plano cobre os Blocos 3, 4 e 5 sugeridos na seção 7 do handoff da Etapa 1 (`docs/old/handoff v0.1.md`):
 
 - **Bloco 3** (§7.4): inventário, peso real e stash/loadout.
 - **Bloco 4** (§7.5): armas, tiro, recuo e mods.
@@ -17,6 +17,8 @@ Este plano cobre os Blocos 3, 4 e 5 sugeridos na seção 7 do handoff v0.1:
 A numeração “Etapa 2” é do usuário; a documentação original não numera etapas. O escopo aqui é exatamente o desses três blocos, sem iluminação/FoW, sem geração procedural/extração e sem progressão/base.
 
 ---
+
+> **Nota de estado (2026-12-08):** este plano registra a Etapa 2 e as rodadas de polish. A seção 3 e as decisões da seção 0 refletem o início do trabalho (67 testes, operador de 114 px, grapple de 1024 px). O estado atual está no `docs/handoff v0.2.md` (474 testes, 80 px, 768 px); em caso de divergência, o handoff v0.2 prevalece.
 
 ## 0. Decisões executivas
 
@@ -34,7 +36,7 @@ A numeração “Etapa 2” é do usuário; a documentação original não numer
 | D10 | Peso | Mantém as quatro faixas já implementadas em `WeightSystem`; o inventário passa a alimentar o ratio em vez do valor fixo `0,5`. |
 | D11 | Morte | Perde a mochila, mantém a arma equipada (com mods) e a stash. Regra do GDD §3, testável por botão de debug. |
 | D12 | Dependências | Nenhum pacote novo. `localStorage`, `crypto`-free ids determinísticos e RNG com seed próprio. |
-| D13 | Documentos | Este plano é novo; `docs/handoff v0.1.md` será atualizado **no mesmo caminho** (sem renomear) ao final; `docs/relatorio_etapa_2.md` será criado na conclusão. |
+| D13 | Documentos | Este plano é novo; o handoff foi versionado ao final: `docs/handoff v0.2.md` é o atual e o v0.1 foi preservado em `docs/old/` (decisão posterior do usuário, sobrepõe o “não renomear”). `docs/relatorio_etapa_2.md` foi criado na conclusão. |
 
 ### 0.1 Caminhos canônicos (não renomear)
 
@@ -43,7 +45,7 @@ A numeração “Etapa 2” é do usuário; a documentação original não numer
 | Regras dos agentes | `./agents.md` |
 | GDD protegido | `./docs/gdd-preliminar.md` |
 | Especificação protegida | `./docs/especificacao-tecnica.md` |
-| Handoff | `./docs/handoff v0.1.md` |
+| Handoff | `./docs/handoff v0.2.md` |
 | Plano da Etapa 1 | `./docs/plano_implementacao_etapa_1.md` |
 | Relatório da Etapa 1 | `./docs/relatorio_etapa_1.md` |
 | Este plano | `./docs/plano_implementacao_etapa_2.md` |
@@ -1093,7 +1095,7 @@ Leia integralmente, nesta ordem:
 1. ./agents.md
 2. ./docs/especificacao-tecnica.md
 3. ./docs/plano_implementacao_etapa_2.md (seu WP e as seções 5, 6 e 10.3)
-4. ./docs/handoff v0.1.md (contexto)
+4. ./docs/handoff v0.2.md (contexto atual; v0.1 histórico em docs/old/)
 Contexto permitido: ./docs/gdd-preliminar.md (protegido, somente leitura).
 
 Regras invioláveis:
@@ -1146,7 +1148,7 @@ Um WP só é aceito quando:
 5. **WP9** sozinho com sub-gates 9A → 9B → 9C; o orquestrador valida cada um.
 6. **Onda 4** (WP10a + WP10b) em paralelo; consolidar achados.
 7. **WP11** somente para blockers/majors atribuídos ao dono do arquivo; repetir gate.
-8. **Finalização:** atualizar este plano (status/notas), atualizar `docs/handoff v0.1.md` no mesmo caminho, criar `docs/relatorio_etapa_2.md`; rodar `typecheck`, `test:run`, `build`; revisar `git status`; commit descritivo; `git push origin main`; informar URL.
+8. **Finalização:** atualizar este plano (status/notas), atualizar `docs/handoff v0.2.md` (v0.1 arquivado em docs/old/), criar `docs/relatorio_etapa_2.md`; rodar `typecheck`, `test:run`, `build`; revisar `git status`; commit descritivo; `git push origin main`; informar URL.
 
 ---
 

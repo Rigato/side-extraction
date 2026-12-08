@@ -1,9 +1,11 @@
 # Relatório da Etapa 2 — Side Extraction
 
 > **Data:** 2026-12-08
-> **Status:** Etapa 2 concluída e validada (Blocos 3, 4 e 5 do handoff v0.1).
+> **Status:** Etapa 2 concluída e validada (Blocos 3, 4 e 5 do handoff; v0.1 histórico em `docs/old/`).
 > **Escopo:** inventário/peso real/stash/loadout; armas/tiro/recuo/mods; inimigos/facções/loot/containers.
-> **Fontes:** `docs/gdd-preliminar.md`, `docs/especificacao-tecnica.md`, `docs/handoff v0.1.md`, `docs/plano_implementacao_etapa_2.md`.
+> **Fontes:** `docs/gdd-preliminar.md`, `docs/especificacao-tecnica.md`, `docs/handoff v0.2.md`, `docs/plano_implementacao_etapa_2.md`.
+
+> **Nota de estado (2026-12-08):** as seções 7–10 registram rodadas sucessivas. Em caso de divergência, vale a mais recente; o estado consolidado está no `docs/handoff v0.2.md`.
 
 Este relatório resume o que a Etapa 2 entregou, como foi validado e o que permanece como limitação. O GDD e a especificação técnica permanecem protegidos; o GDD recebeu apenas a atualização autorizada da diretriz de proporção registrada na §8.
 
