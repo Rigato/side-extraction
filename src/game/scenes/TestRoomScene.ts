@@ -113,6 +113,8 @@ export class TestRoomScene extends Phaser.Scene {
   private keyE!: Phaser.Input.Keyboard.Key;
   private keyEscape!: Phaser.Input.Keyboard.Key;
   private keyBackspace!: Phaser.Input.Keyboard.Key;
+  private keySlot1!: Phaser.Input.Keyboard.Key;
+  private keySlot2!: Phaser.Input.Keyboard.Key;
   private onPageHide: (() => void) | null = null;
   /** Instante da entrada na pausa de UI; `null` quando o gameplay está ativo. */
   private uiPausedAt: number | null = null;
@@ -387,6 +389,8 @@ export class TestRoomScene extends Phaser.Scene {
     this.keyE = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.E);
     this.keyEscape = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
     this.keyBackspace = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.BACKSPACE);
+    this.keySlot1 = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ONE);
+    this.keySlot2 = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.TWO);
   }
 
   /** Input de UI roda mesmo pausado: Tab/Escape/Backspace de morte. */
@@ -397,6 +401,15 @@ export class TestRoomScene extends Phaser.Scene {
 
     if (Phaser.Input.Keyboard.JustDown(this.keyEscape)) {
       this.closeUi();
+    }
+
+    if (gameBus.getUiMode() === 'game') {
+      if (Phaser.Input.Keyboard.JustDown(this.keySlot1)) {
+        gameBus.emit('cmd:switchWeapon', { index: 0 });
+      }
+      if (Phaser.Input.Keyboard.JustDown(this.keySlot2)) {
+        gameBus.emit('cmd:switchWeapon', { index: 1 });
+      }
     }
 
     if (

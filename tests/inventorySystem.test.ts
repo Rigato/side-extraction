@@ -117,6 +117,18 @@ function makeFullStashSave(stashWeapon: 'weapon_pistol' | null): SaveData {
   };
 }
 
+/** Save mínimo com itens em posições explícitas na stash. */
+function makeGridSave(
+  items: Array<{ instance: ItemInstance; x: number; y: number }>,
+): SaveData {
+  return {
+    version: 2,
+    savedAt: '2026-12-07T12:00:00.000Z',
+    stash: { width: STASH_GRID.w, height: STASH_GRID.h, items },
+    loadout: { weapons: [null, null], activeIndex: 0 },
+  };
+}
+
 describe('InventorySystem — estado inicial', () => {
   it('carrega stash 12×8, mochila 8×6, SMG equipada e kit inicial', () => {
     const { system, bus, ratios } = makeSystem();
@@ -276,6 +288,113 @@ describe('InventorySystem — movimentação', () => {
     expect(system.moveItem('backpack', 'backpack', medkitId, 7, 5)).toBe(false);
     expect(toasts.at(-1)?.tone).toBe('warning');
     expect(findEntry(system.getBackpack(), 'item_medkit')?.y).toBe(4);
+  });
+
+  it('troca dois itens de tamanhos diferentes quando ambos cabem', () => {
+    const { system, ratios } = makeSystem();
+    const medkitId = backpackId(system, 'item_medkit');
+    const ammoEntry = findEntry(system.getBackpack(), 'ammo_9mm');
+    if (!ammoEntry) {
+      throw new Error('Munição ausente na mochila');
+    }
+    const ammoId = ammoEntry.instance.instanceId;
+    const weightBefore = system.getBackpackWeightKg();
+    const ratioCallsBefore = ratios.length;
+
+    // Medkit 1×2 em (0,0); munição 1×1 em (1,0); sucata em (2,0).
+    expect(findEntry(system.getBackpack(), 'item_medkit')).toMatchObject({ x: 0, y: 0 });
+    expect(ammoEntry).toMatchObject({ x: 1, y: 0 });
+
+    expect(system.moveItem('backpack', 'backpack', medkitId, 1, 0)).toBe(true);
+
+    expect(findEntry(system.getBackpack(), 'item_medkit')).toMatchObject({ x: 1, y: 0 });
+    expect(
+      system
+        .getBackpack()
+        .items.find((entry) => entry.instance.instanceId === ammoId),
+    ).toMatchObject({ x: 0, y: 0 });
+    expect(findEntry(system.getBackpack(), 'loot_scrap')).toMatchObject({ x: 2, y: 0 });
+
+    // Swap não muda o peso, não funde a pilha e não notifica o ratio.
+    expect(system.getBackpackWeightKg()).toBeCloseTo(weightBefore, 6);
+    expect(ratios.length).toBe(ratioCallsBefore);
+    expect(countBackpack(system, 'ammo_9mm')).toBe(60);
+    expect(system.getBackpack().items).toHaveLength(3);
+  });
+
+  it('swap não funde pilhas: cada pilha mantém a quantidade', () => {
+    const { system } = makeSystem();
+    expect(system.addLoot('ammo_9mm', 100)).toBe(true);
+
+    const stacks = system
+      .getBackpack()
+      .items.filter((entry) => entry.instance.defId === 'ammo_9mm');
+    expect(stacks).toHaveLength(2);
+
+    const big = stacks.find((entry) => entry.instance.quantity === 120);
+    const small = stacks.find((entry) => entry.instance.quantity === 40);
+    if (!big || !small) {
+      throw new Error('Pilhas de munição inesperadas');
+    }
+
+    expect(system.moveItem('backpack', 'backpack', big.instance.instanceId, small.x, small.y)).toBe(
+      true,
+    );
+
+    const after = system.getBackpack().items;
+    expect(
+      after.find((entry) => entry.instance.instanceId === big.instance.instanceId),
+    ).toMatchObject({ x: small.x, y: small.y, instance: { quantity: 120 } });
+    expect(
+      after.find((entry) => entry.instance.instanceId === small.instance.instanceId),
+    ).toMatchObject({ x: big.x, y: big.y, instance: { quantity: 40 } });
+    expect(countBackpack(system, 'ammo_9mm')).toBe(160);
+  });
+
+  it('não troca quando o item do destino não cabe na origem (rollback)', () => {
+    const { system, bus } = makeSystem({
+      initialSave: makeGridSave([
+        {
+          instance: { instanceId: 'swap-shotgun', defId: 'weapon_shotgun', quantity: 1 },
+          x: 0,
+          y: 0,
+        },
+        {
+          instance: { instanceId: 'swap-corner-scrap', defId: 'loot_scrap', quantity: 1 },
+          x: 11,
+          y: 7,
+        },
+      ]),
+    });
+    const toasts = captureToasts(bus);
+
+    // Sucata 1×1 no canto não pode mandar a espingarda 4×2 para (11,7).
+    expect(system.moveItem('stash', 'stash', 'swap-corner-scrap', 0, 0)).toBe(false);
+
+    expect(findEntry(system.getStash(), 'weapon_shotgun')).toMatchObject({ x: 0, y: 0 });
+    expect(findEntry(system.getStash(), 'loot_scrap')).toMatchObject({ x: 11, y: 7 });
+    expect(system.getStash().items).toHaveLength(2);
+    expect(toasts.at(-1)?.tone).toBe('warning');
+  });
+
+  it('mantém o caminho de destino vazio sem trocar itens', () => {
+    const { system } = makeSystem();
+    const medkitId = backpackId(system, 'item_medkit');
+    const ammoEntry = findEntry(system.getBackpack(), 'ammo_9mm');
+    const scrapEntry = findEntry(system.getBackpack(), 'loot_scrap');
+
+    expect(system.moveItem('backpack', 'backpack', medkitId, 7, 4)).toBe(true);
+
+    expect(findEntry(system.getBackpack(), 'item_medkit')).toMatchObject({ x: 7, y: 4 });
+    expect(findEntry(system.getBackpack(), 'ammo_9mm')).toMatchObject({
+      x: ammoEntry?.x,
+      y: ammoEntry?.y,
+    });
+    expect(findEntry(system.getBackpack(), 'loot_scrap')).toMatchObject({
+      x: scrapEntry?.x,
+      y: scrapEntry?.y,
+    });
+    expect(countBackpack(system, 'ammo_9mm')).toBe(60);
   });
 });
 

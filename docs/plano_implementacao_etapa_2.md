@@ -1346,3 +1346,17 @@ WP0 ─┬─ WP1 ── WP5 ─┐
 - **Ressalvas aceitas:** acessibilidade do overlay (focus trap/navegação), ausência de testes de cena em Vitest, `combat:hit` em i-frames, tiros de inimigos sem ruído, arma nova com carregador cheio sem consumir reserva, mods apenas lógicos, FPS headless e chunk > 500 kB.
 - **Validação:** 363 testes / 23 arquivos, typecheck e build verdes; QA de navegador 12/12 (116 subchecks) e QA focado pós-correções F1/F4/F5 PASS; revisão adversarial APTO COM RESSALVAS, com 0 blockers e 3 majors corrigidos. Detalhes em `docs/relatorio_etapa_2.md`.
 - **Processo:** ondas com até 4 subagentes concorrentes em `opencode-go/deepseek-v4.1-flash#max`, contratos congelados no WP0, gate oficial entre ondas e integração serial no WP9. Apenas a granada ficou fora do gate.
+
+### 17.1 Rodada de polish pós-playtest (2026-12-08)
+
+Nova rodada sobre o entregue, com 6 pedidos do usuário após playtest. Contratos de loadout de 2 armas congelados antes das frentes paralelas.
+
+- **Grapple (hold-to-reel):** segurar RMB/E após ancorar recolhe a `reelSpeed = 900 px/s` até `minRopeLength = 160`; soltar para de recolher e mantém a corda; novo toque solta. Gravidade Arcade permanece; em folga não há restrição, em taut só a componente radial é removida. `A/D` aplicam aceleração tangente (`swingAcceleration = 1200`), damping `0.999`. O recolhimento valida `pathClearsSolids` antes de encurtar.
+- **Alcance 768:** `GRAPPLE.maxRange` passou de 1024 para **768 px** (−25%), com HUD e docs atualizados.
+- **Duas armas:** `LoadoutState` com `weapons: [0|1]` + `activeIndex`, `WeaponHudState.slots`, comandos `cmd:switchWeapon` e `cmd:equipWeapon`/`cmd:unequipWeapon` com slot opcional. Runtime/munição por `instanceId` preservados na troca; mods na arma ativa.
+- **Save v2:** `SaveV2` grava os dois slots e o ativo; `parseSave` aceita v1 e migra (`loadout.weapon` → slot 0). A chave física de storage permanece a mesma.
+- **Recuo estilo Soldat:** `WeaponDef` ganhou kick vertical, jitter lateral e recuperação lateral; o runtime acumula `{ verticalDeg, lateralDeg }`. O offset é convertido em ângulo de mira e afeta os pellets. Pistola 3°, SMG 0,8°, shotgun 8° de kick vertical.
+- **UI pass 2:** drag-and-drop com Pointer Events, ghost, preview, swap atômico (com fallback de 3 movimentos), navegação por teclado/aria, cores por categoria, quantidade e peso. LoadoutPanel mostra 2 slots; WeaponPanel mostra os dois.
+- **Swap atômico:** `InventorySystem.moveItem` tenta troca atômica quando o destino (mesma grade) está ocupado por exatamente um item; valida os dois footprints em simulação e faz rollback sem estado parcial.
+- **Proporção do personagem (investigação):** R1 mudou silhueta para ~142 px e R6 reescalou para 114 px / ~4,38 cabeças; nenhuma das duas mudou o padrão de proporção. A referência em `art-raw/references/` é concept de cena, sem alvo mensurável; uma nova proporção exigiria passada calibrada em catálogo/rig/collider/testes/docs. Adiado.
+- **Validação:** 431 testes / 23 arquivos, typecheck e build verdes; QA focado em navegador 60/60 subchecks.

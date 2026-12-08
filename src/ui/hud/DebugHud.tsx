@@ -138,7 +138,7 @@ function Telemetry({ state }: { state: GameState | null }) {
           value={player ? (anchored ? 'DETACH' : '—') : '—'}
           tone={anchored ? 'text-cyan' : 'text-muted'}
         />
-        <Row label="ALCANCE" value="1024 px" tone="text-cyan" />
+        <Row label="ALCANCE" value="768 px" tone="text-cyan" />
         <Row
           label="INIMIGOS"
           value={run ? formatNumber(run.enemiesAlive) : '—'}
@@ -266,7 +266,10 @@ function Vitals({ state }: { state: GameState | null }) {
             <span className="text-ink">ESPAÇO</span> pular / soltar
           </span>
           <span>
-            <span className="text-ink">RMB/E</span> grapple
+            <span className="text-ink">RMB/E</span> grapple · segure recolhe
+          </span>
+          <span>
+            <span className="text-ink">1/2</span> trocar arma
           </span>
           <span>
             <span className="text-ink">LMB</span> atirar

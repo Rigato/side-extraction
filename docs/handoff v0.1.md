@@ -45,6 +45,16 @@ Este handoff descreve **o que existe**, **o que não existe** e **o que não pod
 
 **Próximo passo:** playtest de balanceamento e então iluminação/FoW/lanterna (Bloco 2) ou geração procedural + extração (Bloco 6). A documentação completa está em `docs/plano_implementacao_etapa_2.md` e `docs/relatorio_etapa_2.md`.
 
+### 0.1 Rodada de polish pós-playtest (2026-12-08)
+
+**Validação:** **431 testes / 23 arquivos**, typecheck e build verdes; QA focado em navegador **60/60 subchecks**, 0 falhas.
+
+- **Grapple:** segurar RMB/E recolhe a corda continuamente (900 px/s, mínimo 160 px); soltar para de recolher e mantém a corda presa; novo toque solta. Gravidade/pêndulo ativos: com folga o jogador cai; taut remove só a componente radial. `A/D` bombeiam na tangente. Alcance reduzido para **768 px** (−25%). A roda continua ajustando o comprimento e é bloqueada por sólidos ao encurtar.
+- **Duas armas:** loadout com 2 slots e troca do ativo (teclas `1`/`2` ou cards da UI). Munição/runtime são preservados por arma; mods ficam no slot correto. Save **v2** com migração automática do v1 (`loadout.weapon` → slot 0). HUD mostra os dois slots.
+- **Recuo estilo Soldat:** coice vertical + jitter lateral por calibre, acumulando em rajada e recuperando; afeta o ponto de mira. Pistola seca, SMG sobe rápido, shotgun pesada.
+- **UI:** drag-and-drop nativo com ghost, preview de footprint e swap atômico; fallback clique-seleciona + clique-destino; navegação por teclado/aria, cores por categoria, quantidade e peso.
+- **Proporção do personagem:** investigação concluída. R1/R6 mudaram escala e silhueta, mas mantiveram ~4,38 cabeças; a referência de arte é concept de cena, sem alvo mensurável. Uma proporção diferente exige nova passada calibrada (catálogo, rig, collider, testes, docs) — adiada por regra de escopo.
+
 ---
 
 ## 1. Leia primeiro

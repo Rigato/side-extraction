@@ -115,3 +115,25 @@ Este relatório resume o que a Etapa 2 entregou, como foi validado e o que perma
 - Repositório: https://github.com/Rigato/side-extraction
 - Jogo (GitHub Pages): https://rigato.github.io/side-extraction/
 - Asset Lab: https://rigato.github.io/side-extraction/?lab=1
+
+---
+
+## 7. Rodada de polish pós-playtest (2026-12-08)
+
+Segunda rodada sobre a Etapa 2, com 6 pedidos do usuário após playtest. Contratos de loadout de 2 armas congelados antes das frentes paralelas.
+
+| Pedido | Resultado |
+|---|---|
+| Grapple: segurar para recolher, soltar para parar | `reelSpeed 900 px/s`, mínimo 160 px; soltar mantém a corda; novo toque solta |
+| Grapple: gravidade/pêndulo | Folga cai livre; taut remove só a radial; `A/D` na tangente (`1200`), damping `0,999` |
+| Grapple: alcance −25% | **768 px** (era 1024), HUD e docs atualizados |
+| Duas armas + troca | 2 slots, `activeIndex`, teclas `1`/`2`, munição/runtime por arma, mods no slot, HUD dos dois |
+| Recuo estilo Soldat | Vertical + lateral por calibre, acumula/recupera, afeta a mira; pistola 3°, SMG 0,8°, shotgun 8° |
+| Segunda passada de UI | Drag-and-drop com ghost/preview/swap, fallback por clique, teclado/aria, cores, quantidade e peso |
+| Proporção do personagem | Investigada: R1/R6 mudaram escala/silhueta mas mantiveram ~4,38 cabeças; nova proporção exigiria passada calibrada — adiada |
+
+Também foi implementado o **swap atômico** no `moveItem` (mesma grade, destino ocupado por um item, rollback sem estado parcial) para o fallback do drag-and-drop em grade lotada.
+
+**Validação da rodada:** `npm run typecheck`, `npm run test:run` (**431 testes / 23 arquivos**) e `npm run build` verdes; QA focado em navegador **60/60 subchecks**, cobrindo hold-to-reel por RMB/E, roda, gravidade com folga, swing A/D com botão solto, alcance 768 (727 px ancora, 851 px não), duas armas com munição preservada e persistência do slot ativo, recuo por arma, drag/swap/clique na UI, container e regressões do lab.
+
+**Limitações da rodada:** recuo é angular (em ±90° exatos o vertical não altera o ângulo, geometricamente correto); o recuo da arma guardada não decai enquanto inativa; o HUD do slot inativo mostra carregador 0 e capacidade base; valores de feel do grapple e do recuo são primeira passada para playtest. A proporção do personagem continua ~4,38 cabeças até uma nova passada de direção de arte.

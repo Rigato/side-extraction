@@ -38,6 +38,7 @@ import {
   findItem,
   itemWeight,
   moveItem as moveGridItem,
+  placeItem,
   removeItem,
   sumGridWeight,
 } from '../../shared/inventoryMath';
@@ -372,6 +373,18 @@ export class InventorySystem implements InventoryPort {
   ): boolean {
     if (from === to) {
       const grid = from === 'stash' ? this.stash : this.backpack;
+
+      // Destino ocupado por outro item: tenta a troca atômica antes do move.
+      const swap = this.trySwapInGrid(grid, instanceId, x, y);
+      if (swap === 'no-space') {
+        this.toast('warning', 'Não cabe nessa posição.');
+        return false;
+      }
+      if (swap === 'ok') {
+        this.commit(false, from === 'stash');
+        return true;
+      }
+
       if (!moveGridItem(grid, grid, instanceId, x, y)) {
         this.toast('warning', 'Não cabe nessa posição.');
         return false;
@@ -1025,6 +1038,104 @@ export class InventorySystem implements InventoryPort {
       return 1;
     }
     return null;
+  }
+
+  /**
+   * Troca o item `instanceId` com o item que ocupa a célula de destino.
+   *
+   * Retorna `'none'` quando não há troca a tentar (destino vazio, fora dos
+   * limites ou sobreposição de mais de um item), deixando o fluxo normal
+   * seguir. `'no-space'` significa que a troca foi tentada mas um dos dois
+   * itens não cabe na posição do outro; nesse caso nada é alterado.
+   * `'ok'` aplica a grade simulada e devolve o controle ao chamador.
+   *
+   * A simulação remove os dois itens, valida as duas colocações e só então
+   * substitui a grade real — sem estado parcial e sem fundir pilhas.
+   */
+  private trySwapInGrid(
+    grid: InventoryGrid,
+    instanceId: string,
+    x: number | undefined,
+    y: number | undefined,
+  ): 'none' | 'ok' | 'no-space' {
+    if (x === undefined || y === undefined) {
+      return 'none';
+    }
+
+    const source = findItem(grid, instanceId);
+    const sourceDef = source ? getItemDef(source.instance.defId) : undefined;
+    if (!source || !sourceDef) {
+      return 'none';
+    }
+
+    const { w, h } = sourceDef.grid;
+    if (
+      !Number.isInteger(x) ||
+      !Number.isInteger(y) ||
+      w <= 0 ||
+      h <= 0 ||
+      x < 0 ||
+      y < 0 ||
+      x + w > grid.width ||
+      y + h > grid.height
+    ) {
+      return 'none';
+    }
+
+    const overlapping = grid.items.filter((entry) => {
+      if (entry.instance.instanceId === instanceId) {
+        return false;
+      }
+      const size = getItemDef(entry.instance.defId)?.grid ?? { w: 1, h: 1 };
+      return (
+        x < entry.x + size.w &&
+        x + w > entry.x &&
+        y < entry.y + size.h &&
+        y + h > entry.y
+      );
+    });
+
+    // Destino vazio ou sobreposição múltipla: o fluxo normal decide.
+    if (overlapping.length !== 1) {
+      return 'none';
+    }
+
+    const occupant = overlapping[0];
+    if (!occupant) {
+      return 'none';
+    }
+
+    const simulated = cloneGrid(grid);
+    const sourceClone = findItem(simulated, instanceId);
+    const occupantClone = findItem(simulated, occupant.instance.instanceId);
+    if (!sourceClone || !occupantClone) {
+      return 'none';
+    }
+
+    const sourcePosition = { x: sourceClone.x, y: sourceClone.y };
+    const sourceInstance = sourceClone.instance;
+    const occupantInstance = occupantClone.instance;
+
+    removeItem(simulated, instanceId);
+    removeItem(simulated, occupantInstance.instanceId);
+
+    if (!canPlace(simulated, sourceInstance, x, y)) {
+      return 'no-space';
+    }
+    placeItem(simulated, sourceInstance, x, y);
+
+    if (!canPlace(simulated, occupantInstance, sourcePosition.x, sourcePosition.y)) {
+      return 'no-space';
+    }
+    placeItem(simulated, occupantInstance, sourcePosition.x, sourcePosition.y);
+
+    if (grid === this.stash) {
+      this.stash = simulated;
+    } else {
+      this.backpack = simulated;
+    }
+
+    return 'ok';
   }
 
   /**
