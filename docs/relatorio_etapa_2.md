@@ -1,0 +1,117 @@
+# Relatório da Etapa 2 — Side Extraction
+
+> **Data:** 2026-12-08
+> **Status:** Etapa 2 concluída e validada (Blocos 3, 4 e 5 do handoff v0.1).
+> **Escopo:** inventário/peso real/stash/loadout; armas/tiro/recuo/mods; inimigos/facções/loot/containers.
+> **Fontes:** `docs/gdd-preliminar.md`, `docs/especificacao-tecnica.md`, `docs/handoff v0.1.md`, `docs/plano_implementacao_etapa_2.md`.
+
+Este relatório resume o que a Etapa 2 entregou, como foi validado e o que permanece como limitação. O GDD e a especificação técnica continuam protegidos e inalterados.
+
+---
+
+## 1. O que foi implementado
+
+### Bloco 3 — Inventário, peso real e stash/loadout
+
+- Grade de inventário: mochila **8×6**, stash **12×8**, sem rotação no v0.2.
+- 15 definições de item: 3 armas, 5 mods, medkit, granada (dado), 2 calibres de munição e 3 tipos de loot.
+- Colocação, sobreposição, busca de espaço, remoção, movimentação atômica com rollback, pilhas (`addItem`/`splitStack`) e soma de peso com mods.
+- Peso real em kg alimentando o `WeightSystem` existente: **40 kg = ratio 1,0**, aceita até **48 kg = 1,2**; acima de 40 kg sobrecarrega e bloqueia o grapple.
+- Stash e loadout persistentes em `localStorage` com schema versionado, validação, backup e recuperação de save corrompido.
+- Loadout: arma equipada + 4 slots de mod (`muzzle`, `optic`, `underbarrel`, `magazine`), com validação de slot.
+- Regra de morte: perde a mochila; mantém stash, arma equipada e mods.
+- UI React: overlay de inventário (Tab), grades stash/mochila, detalhes de item, barra de peso, painel de loadout, overlay de container, HUD de arma e toasts.
+
+### Bloco 4 — Armas, tiro, recuo e mods
+
+- Pistola (semi), SMG (auto) e shotgun (semi, 6 pellets), com cadência, dano, carregador, reserva, recarga (`R`), dispersão dinâmica e recuo com recuperação.
+- Dispersão tratada como cone total; pellets determinísticos por RNG.
+- 4 mods funcionais alterando dispersão, recuo, ruído, dano, carregador e recarga.
+- Projéteis com pool fixo de 64, TTL e **varredura contínua** segmento×AABB (sem tunelar em viga de 16 px), retornando ponto e normal do primeiro contato.
+- Muzzle flash procedural no socket `muzzle`; troca de visual da arma no rig; recuo somado à mira pelo provider do `AimSystem`.
+- Ruído de tiro publicado no Event Bus e consumido pela IA.
+- HUD de arma com nome, munição, reserva, recarga, dispersão e mods.
+
+### Bloco 5 — Inimigos, facções, loot e containers
+
+- 2 arquétipos: **Sucateiro** (45 HP) e **Soldado Corporativo** (85 HP), com visão, cone, alcance, rajada e loot próprios.
+- FSM de IA: patrulha com sonda de borda/parede, alerta por ruído, combate por cone + LOS, morte.
+- Facções: jogador hostil a ambas; sucateiros e corporativos hostis entre si e brigam sozinhos.
+- Combate: HP, i-frames do jogador, morte/respawn, `combat:hit` e `enemy:died`.
+- Loot: tabelas ponderadas com seed, drops ao morrer, pickups no chão.
+- 4 containers (2 comuns, 2 raros) com corpo estático, conteúdo determinístico, painel React e transferência por Event Bus.
+- Interação por `E` com prioridade sobre o grapple quando há alvo.
+
+---
+
+## 2. Arquitetura
+
+- `src/shared/` continua sem Phaser/React: itens, inventário, armas, combate, loot, persistência, portas, RNG e contratos de estado/eventos.
+- `src/ui/` continua sem importar cenas/entidades/sistemas do Phaser; a única ponte é `src/game/main.ts` + `gameBus`.
+- `src/game/` orquestra os sistemas na `TestRoomScene`: inventário, arma, projéteis, ruído, combate, IA, loot e interação.
+- Portas congeladas no início da etapa (`InventoryPort`, `ProjectileSpawner`, `Damageable`, `UiModePort`) permitiram que 4 subagentes trabalhassem em paralelo sem editar os mesmos arquivos.
+- Event Bus tipado, sem `any` na API pública; retenção de snapshot, inventário, container e modo de UI.
+
+---
+
+## 3. Validação
+
+| Item | Resultado |
+|---|---|
+| `npm run typecheck` | Passa sem erros. |
+| `npm run test:run` | **363 testes / 23 arquivos** passando. |
+| `npm run build` | Passa. Bundle `1.581,83 kB` bruto / `443,50 kB` gzip; aviso conhecido de chunk > 500 kB. |
+| QA navegador (WP10a) | **12/12 itens do roteiro**, 116 subchecks: 115 PASS + 1 limitação de cobertura. |
+| QA focado pós-correções | **F1 PASS** (12/12), **F4 PASS** (container 3/3; pickup na tentativa válida), **F5 PASS** (6/6), smoke `/` 11/11, lab 12 cards/2 sliders. |
+| Revisão adversarial (WP10b) | **APTO COM RESSALVAS**: 0 blockers, 3 majors, 6 minors. Os 3 majors e os minors F4–F6 foram corrigidos; F7–F9 ficaram como ressalvas documentadas. |
+| Console no preview | 0 erros/exceções nas rotas `/` e `/?lab=1`. |
+| Requisições PNG | 0. `public/assets/` continua apenas com o catálogo. |
+| Catálogo/arte | `asset_catalog.json` intocado; nenhum PNG, atlas, WebP ou script de imagem criado; `art-raw/` e `scripts/assets/` intactos. |
+| Documentos protegidos | GDD e especificação sem diff. |
+
+### Correções da rodada final
+
+- **F1** — timers de recarga/cadência não avançam com a UI aberta: a cena mede a pausa e desloca `reloadingUntil`/`nextShotAt` ao retomar; `update(0)` removido.
+- **F2** — `validateLootTable` agora rejeita `defId` inexistente.
+- **F3** — `ProjectileSweepResult` passou a devolver `normal` do contato, com testes de hit horizontal, vertical, diagonal, origem dentro e sem contato.
+- **F4** — `interaction.update()` antes de `grapple.update()` elimina a corrida do `E` no primeiro frame.
+- **F5** — backup do save é recuperado quando o principal está corrompido.
+- **F6** — `RESET SAVE` limpa os runtimes de arma, evitando carregador antigo após IDs determinísticos.
+- **N2** — caixote da Etapa 1 incluído nos colliders dos inimigos.
+
+---
+
+## 4. Ressalvas e limitações conhecidas
+
+- **Faixas PESADO/CRÍTICO no navegador:** o QA validou NOMINAL (20,94 kg, velocidade 0,85× e pulo 0,92×); PESADO/CRÍTICO e o bloqueio de grapple > 100% dependem de playtest com mais loot ou de um hook de debug de peso. Os limites são cobertos por testes unitários.
+- **Muzzle flash/recuo visual:** o estado vivo foi confirmado (flash ~43 ms restante, visível) e o recuo medido (pico ~2,40°), mas o flash de 60 ms não foi capturado em screenshot headless.
+- **Recuo afeta a mira real:** o offset é somado ao ângulo usado pelos pellets. É uma semântica de shooter real, mas diverge da frase “somado visualmente” do plano; documentada como decisão.
+- **Acessibilidade:** Tab é capturado pelo jogo; overlays têm `role=dialog` mas sem focus trap nem navegação por teclado nas células. Fica para um bloco de UI/acessibilidade.
+- **Integração sem testes automatizados dedicados:** WeaponSystem, EnemyAiSystem, InteractionSystem e StatePublisher são validados por QA de navegador e partes puras extraídas; não há testes de cena em Vitest (ambiente node).
+- **`combat:hit` em i-frames:** o evento é emitido mesmo quando o dano é bloqueado; sem consumidor hoje.
+- **Tiros de inimigos não emitem ruído:** apenas tiros do jogador alimentam o `NoiseSystem`.
+- **Arma recém-equipada nasce com carregador cheio** sem consumir reserva; decisão de balanceamento a revisar.
+- **Mods são lógicos:** alteram atributos e aparecem no HUD, mas não são desenhados nos sockets da arma.
+- **FPS headless:** 20–33 FPS em WebGL software; não representa o alvo de 60 FPS em desktop.
+- **Chunk único > 500 kB:** ~1,58 MB bruto, dominado pelo Phaser; code splitting fica para quando o escopo crescer.
+- **Granada:** existe como dado/definição e item de loot, mas o lançamento não foi implementado (stretch).
+- **Peso só da mochila:** arma equipada e mods não somam ao ratio; decisão a validar em playtest.
+
+---
+
+## 5. Próximos passos
+
+1. Playtest de balanceamento (peso, recuo, dispersão, HP/dano dos inimigos, loot).
+2. Bloco 2 do handoff: iluminação, FoW e lanterna (agora com inventário e combate para integrar).
+3. Bloco 6: geração procedural da raid e extração (fecha o core loop com a morte já implementada).
+4. Bloco 7: progressão/base.
+5. Acessibilidade e testes de integração dos sistemas de cena.
+6. Code splitting quando o bundle crescer.
+
+---
+
+## 6. Links
+
+- Repositório: https://github.com/Rigato/side-extraction
+- Jogo (GitHub Pages): https://rigato.github.io/side-extraction/
+- Asset Lab: https://rigato.github.io/side-extraction/?lab=1

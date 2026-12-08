@@ -1,6 +1,6 @@
 # Handoff v0.1 — Side Extraction
 
-> **Status:** v0.1 — Etapa 1 concluída e validada (R1–R7).
+> **Status:** v0.1 (Etapa 1) com atualização de 2026-12-08 para a Etapa 2 — leia a seção 0 antes das demais. O nome do arquivo é preservado por regra de não renomear.
 > **Data:** 2026-12-07.
 > **Repositório:** https://github.com/Rigato/side-extraction — branch `main`.
 > **Jogo (GitHub Pages):** https://rigato.github.io/side-extraction/
@@ -9,6 +9,41 @@
 > **Público:** uma nova sessão de agente que vai continuar o projeto. Este documento é operacional; o GDD e a especificação técnica continuam sendo as fontes da verdade.
 
 Este handoff descreve **o que existe**, **o que não existe** e **o que não pode ser quebrado**. Não trate propostas de próximos blocos como sistemas já implementados.
+
+---
+
+## 0. Atualização 2026-12-08 — Etapa 2 concluída (Blocos 3–5)
+
+> Esta é a seção mais recente. As seções 1–11 abaixo descrevem a Etapa 1 e continuam válidas como contexto histórico, exceto onde esta atualização as sobrescreve.
+
+**Status:** Etapa 2 implementada, validada e publicada. O caminho do arquivo permanece `docs/handoff v0.1.md`.
+
+**Validação:** **363 testes / 23 arquivos**, `typecheck` e `build` verdes; QA de navegador 12/12 (116 subchecks, 1 limitação de cobertura) e QA focado pós-correções F1/F4/F5 PASS; revisão adversarial APTO COM RESSALVAS, 0 blockers e 3 majors corrigidos. Bundle ~1,58 MB bruto / ~443 kB gzip (aviso conhecido de chunk > 500 kB).
+
+**O que existe agora (além da Etapa 1):**
+
+- **Inventário e peso reais:** mochila 8×6, stash 12×8, itens em grade sem rotação, pilhas, 40 kg nominais / 48 kg máximos (ratio 1,2), peso alimentando as 4 faixas do `WeightSystem`.
+- **Stash/loadout persistentes:** save versionado em `localStorage`, validação, backup e recuperação de corrupção; arma equipada + 4 mods (`muzzle`, `optic`, `underbarrel`, `magazine`).
+- **Morte:** perde a mochila; mantém stash, arma e mods; respawn restaura o jogador.
+- **Armas:** pistola, SMG e shotgun com cadência, munição, reserva, recarga, dispersão, recuo, pellets, muzzle flash, mods funcionais, projéteis com varredura contínua e ruído de tiro.
+- **Inimigos:** 2 arquétipos (Sucateiro e Corporativo), patrulha, alerta por ruído, combate por cone + LOS, facções que brigam entre si, HP, dano, i-frames, morte e loot.
+- **Loot/containers:** 4 containers (comuns/raros) com loot determinístico, pickups de inimigos, painel React e transferência por Event Bus.
+- **UI/HUD:** overlays de inventário, container e morte; HUD de arma, peso, HP, inimigos vivos, prompt de interação e toasts.
+
+**Invariantes novos que não devem ser quebrados:**
+
+- Peso da mochila: 40 kg = ratio 1,0; 48 kg = 1,2; > 1,0 bloqueia grapple.
+- Save persiste **apenas** stash + loadout; a mochila é de sessão.
+- Morte limpa a mochila; nunca apaga stash/arma/mods.
+- Mods só encaixam no slot declarado em `MOD_DEFS`.
+- `EquipSlot`/`ContainerId` vivem em `src/shared/items.ts` e são reexportados por `events.ts`.
+- Nenhum PNG novo, nenhuma chave nova no catálogo, nenhum script em `scripts/assets/`.
+
+**Arquivos-chave novos:** `src/shared/{items,inventoryMath,weapons,weaponMath,combat,loot,persistence,ports,rng}.ts`; `src/game/systems/{InventorySystem,SaveSystem,WeaponSystem,ProjectileSystem,NoiseSystem,EnemyAiSystem,FactionSystem,CombatSystem,LootSystem,InteractionSystem}.ts`; `src/game/entities/{Enemy,Container,LootPickup,Projectile}.ts`; `src/ui/inventory/**`, `src/ui/container/**`, `src/ui/hud/WeaponPanel.tsx`, `src/ui/hud/DeathOverlay.tsx`.
+
+**Limitações conhecidas:** faixas PESADO/CRÍTICO não validadas no navegador (cobertas por teste unitário); acessibilidade dos overlays (sem focus trap); sistemas de cena sem testes Vitest dedicados; recuo afeta a mira real (decisão); tiros de inimigos não geram ruído; arma recém-equipada nasce com carregador cheio; mods apenas lógicos; granada como dado, sem lançamento; peso só da mochila.
+
+**Próximo passo:** playtest de balanceamento e então iluminação/FoW/lanterna (Bloco 2) ou geração procedural + extração (Bloco 6). A documentação completa está em `docs/plano_implementacao_etapa_2.md` e `docs/relatorio_etapa_2.md`.
 
 ---
 

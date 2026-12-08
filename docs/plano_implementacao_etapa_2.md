@@ -1325,3 +1325,24 @@ WP0 ─┬─ WP1 ── WP5 ─┐
 | §7.5 Bloco 4 | Armas/tiro/recuo/mods | 2.1, 5.3, 7.1, 10.7, 10.11, 10.14 | WP2, WP6, WP9 |
 | §7.6 Bloco 5 | Inimigos/facções/loot/containers | 2.1, 5.4–5.5, 7.3–7.4, 10.8, 10.12–10.13 | WP3, WP7, WP8, WP9 |
 | Invariantes da Etapa 1 | Escala/catálogo/desacoplamento | 3, 6.5, 12.4, 13 | WP0, WP9, WP10b |
+
+---
+
+## 17. Notas de implementação (Etapa 2) — apêndice de execução
+
+> Registra divergências entre o plano aprovado e o código entregue. Não altera escopo, contratos nem decisões executivas. Data: 2026-12-08.
+
+- **Contratos de item separados dos de arma:** `ItemDef` não embute `WeaponDef`/`ModDef`. `items.ts` guarda metadados de inventário (`grid`, `weightKg`, `stackMax`, `value`, `ammoType`); `weapons.ts` guarda `WEAPON_DEFS`, `MOD_DEFS` e `CONSUMABLE_DEFS` por `defId`. Isso evitou dependência de runtime entre os WPs 1 e 2, que rodaram em paralelo.
+- **Helpers extras no inventário:** `addItem` (funde pilhas e devolve sobra) e `splitStack` (com gerador de ID injetado) foram adicionados além das assinaturas congeladas no WP0. Nenhum contrato existente foi removido.
+- **Dispersão é cone total:** `pelletAngles` distribui em `base ± spread/2`. O WP6 usa o mesmo valor; não multiplicar de novo.
+- **Normal do projétil:** o contrato inicial de `ProjectileSweepResult` não tinha `normal`; foi adicionado na rodada de correções (F3) com testes de hit horizontal, vertical, diagonal, origem dentro do AABB e sem contato.
+- **`WeightBand`:** o tipo agora vive em `src/shared/state.ts` e o `WeightSystem` o reexporta; as faixas e profiles não mudaram.
+- **Baseline do WP0:** `StatePublisher` ganhou valores default para os novos campos de `RunState` e a fixture de `tests/eventBus.test.ts` foi atualizada para o contrato. Nenhum comportamento de jogo mudou.
+- **Pausa de timers (F1):** em Phaser 3.90, `this.time.paused = true` pausa TimerEvents, mas `Clock.update()` grava `now` antes de checar `paused`; `scene.time.now` não congela. A solução foi medir a duração da pausa na cena e deslocar `reloadingUntil`/`nextShotAt` no `WeaponSystem` ao retomar. `weapon.update(0)` foi removido.
+- **Backup do save (F5):** a seção 5.6 dizia que save corrompido carrega defaults. A implementação final tenta o backup válido antes dos defaults, preserva o bruto em `SAVE_CORRUPT_KEY` e informa por toast. É uma melhoria de recuperação, não uma mudança de schema.
+- **Recuo afeta a mira real:** o offset do `AimSystem` entra no ângulo usado pelos pellets. O plano dizia “somado visualmente”; o comportamento final é recuo de mira de shooter. Fica registrado como decisão para playtest.
+- **Granada:** existe como definição, item e loot, mas lançamento/explosão não foram implementados (stretch fora do gate).
+- **Arte/catálogo:** nenhuma chave nova, nenhum PNG, nenhum script de imagem. Inimigos, pickups, projéteis, muzzle flash e armas sem chave usam placeholders procedurais documentados.
+- **Ressalvas aceitas:** acessibilidade do overlay (focus trap/navegação), ausência de testes de cena em Vitest, `combat:hit` em i-frames, tiros de inimigos sem ruído, arma nova com carregador cheio sem consumir reserva, mods apenas lógicos, FPS headless e chunk > 500 kB.
+- **Validação:** 363 testes / 23 arquivos, typecheck e build verdes; QA de navegador 12/12 (116 subchecks) e QA focado pós-correções F1/F4/F5 PASS; revisão adversarial APTO COM RESSALVAS, com 0 blockers e 3 majors corrigidos. Detalhes em `docs/relatorio_etapa_2.md`.
+- **Processo:** ondas com até 4 subagentes concorrentes em `opencode-go/deepseek-v4.1-flash#max`, contratos congelados no WP0, gate oficial entre ondas e integração serial no WP9. Apenas a granada ficou fora do gate.
