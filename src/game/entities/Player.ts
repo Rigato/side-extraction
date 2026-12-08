@@ -1,7 +1,9 @@
 import Phaser from 'phaser';
 import type { AssetCatalog } from '../../shared/assets';
+import { canDamage, type FactionId } from '../../shared/combat';
 import { normalizeAngle } from '../../shared/math';
-import type { Facing } from '../../shared/state';
+import type { Damageable } from '../../shared/ports';
+import type { Facing, Vec2 } from '../../shared/state';
 import { clampWeightRatio } from '../systems/WeightSystem';
 import { PlayerRig } from './PlayerRig';
 
@@ -10,6 +12,16 @@ export const PLAYER_PHYSICS = {
   height: 112,
   crouchHeight: 77,
 } as const;
+
+/** HP e janela de invulnerabilidade do operador (plano, seção 5.4). */
+export const PLAYER_COMBAT = {
+  maxHp: 100,
+  invulnerabilityMs: 400,
+} as const;
+
+/** Duração do feedback visual de dano, abaixo dos i-frames. */
+const HIT_FLASH_MS = 130;
+const DEAD_ALPHA = 0.55;
 
 const BODY_TEXTURE_KEY = 'fx:player-body';
 
@@ -38,15 +50,24 @@ function ensureBodyTexture(scene: Phaser.Scene): string {
 /**
  * Player da sala de teste: corpo Arcade 22×112 (77 agachado) com origem nos
  * pés, rig modular pendurado na mesma posição e estado de locomoção/mira.
+ *
+ * Implementa `Damageable` para o `CombatSystem`: HP real, i-frames de 400 ms,
+ * flash visual, cura, revive e morte por debug.
  */
-export class Player extends Phaser.Physics.Arcade.Sprite {
+export class Player extends Phaser.Physics.Arcade.Sprite implements Damageable {
   readonly rig: PlayerRig;
+  readonly id = 'player';
+  readonly faction: FactionId = 'player';
+  readonly maxHp: number = PLAYER_COMBAT.maxHp;
 
+  hp: number = PLAYER_COMBAT.maxHp;
   facing: Facing = 1;
   grounded = false;
   crouching = false;
   aimAngle = 0;
   weightRatio = 0.5;
+
+  private invulnerableUntil = 0;
 
   constructor(scene: Phaser.Scene, catalog: AssetCatalog, x: number, y: number) {
     super(scene, x, y, ensureBodyTexture(scene));
@@ -74,6 +95,77 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
 
   get arcadeBody(): Phaser.Physics.Arcade.Body {
     return this.body as Phaser.Physics.Arcade.Body;
+  }
+
+  /** Centro do corpo físico, alvo de projéteis/dano. */
+  get center(): Vec2 {
+    const body = this.arcadeBody;
+    return { x: body.center.x, y: body.center.y };
+  }
+
+  isAlive(): boolean {
+    return this.hp > 0;
+  }
+
+  /**
+   * Recebe dano somente de facção hostil, com i-frames de 400 ms.
+   * O `CombatSystem` já valida a relação; a checagem local protege chamadas
+   * diretas e mantém a regra no dono do HP.
+   */
+  takeDamage(amount: number, sourceFaction: FactionId): void {
+    if (
+      !this.isAlive() ||
+      !Number.isFinite(amount) ||
+      amount <= 0 ||
+      !canDamage(sourceFaction, this.faction)
+    ) {
+      return;
+    }
+
+    const now = this.scene.time.now;
+    if (now < this.invulnerableUntil) {
+      return;
+    }
+
+    this.invulnerableUntil = now + PLAYER_COMBAT.invulnerabilityMs;
+    this.hp = Math.max(0, this.hp - amount);
+
+    if (!this.isAlive()) {
+      this.applyDeathVisual();
+      return;
+    }
+
+    this.flashHit();
+  }
+
+  /** Cura até o máximo; devolve o HP efetivamente recuperado. */
+  heal(amount: number): number {
+    if (!this.isAlive() || !Number.isFinite(amount) || amount <= 0) {
+      return 0;
+    }
+
+    const before = this.hp;
+    this.hp = Math.min(this.maxHp, this.hp + amount);
+    return this.hp - before;
+  }
+
+  /** Restaura o operador para o respawn (reset rápido/OVERLAY de morte). */
+  revive(): void {
+    this.hp = this.maxHp;
+    this.invulnerableUntil = 0;
+    this.rig.root.setAlpha(1);
+    this.arcadeBody.setVelocity(0, 0);
+  }
+
+  /** Botão/atalho de debug de morte; ignora i-frames. */
+  debugKill(): void {
+    if (!this.isAlive()) {
+      return;
+    }
+
+    this.hp = 0;
+    this.invulnerableUntil = 0;
+    this.applyDeathVisual();
   }
 
   setFacing(facing: Facing): void {
@@ -136,7 +228,22 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.facing = 1;
     this.grounded = false;
     this.aimAngle = 0;
+    this.rig.root.setAlpha(1);
     this.rig.setAim(this.aimAngle, this.facing);
     this.rig.root.setPosition(x, y);
+  }
+
+  private flashHit(): void {
+    this.rig.root.setAlpha(0.35);
+    this.scene.time.delayedCall(HIT_FLASH_MS, () => {
+      if (this.isAlive()) {
+        this.rig.root.setAlpha(1);
+      }
+    });
+  }
+
+  private applyDeathVisual(): void {
+    this.arcadeBody.setVelocity(0, 0);
+    this.rig.root.setAlpha(DEAD_ALPHA);
   }
 }

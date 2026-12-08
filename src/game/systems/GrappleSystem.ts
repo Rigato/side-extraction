@@ -41,6 +41,7 @@ export class GrappleSystem {
   private cooldownUntil = 0;
   private weightRatio = 0.5;
   private wasHeld = false;
+  private interactionGuard: (() => boolean) | null = null;
   private feedbackUntil = 0;
   private reelVisualUntil = 0;
 
@@ -81,6 +82,14 @@ export class GrappleSystem {
     this.weightRatio = ratio;
   }
 
+  /**
+   * Prioridade do `E` para interação (WP9): enquanto o guard devolver `true`,
+   * o `E` não ancora/solta a corda. O botão direito não é afetado.
+   */
+  setInteractionGuard(guard: (() => boolean) | null): void {
+    this.interactionGuard = guard;
+  }
+
   isAttached(): boolean {
     return this.phase === 'attached' || this.phase === 'reeling';
   }
@@ -89,9 +98,14 @@ export class GrappleSystem {
     const pointer = this.scene.input.activePointer;
     pointer.updateWorldPoint(this.scene.cameras.main);
 
-    const held = pointer.rightButtonDown() || this.keyE.isDown;
+    // O guard bloqueia a borda do `E` quando há interação. A tecla bloqueada
+    // continua contando como "held" para o edge detector: soltar a interação
+    // ainda com `E` pressionado não ancora a corda no frame seguinte.
+    const eDown = this.keyE.isDown;
+    const eBlocked = eDown && (this.interactionGuard?.() ?? false);
+    const held = pointer.rightButtonDown() || (eDown && !eBlocked);
     const pressed = held && !this.wasHeld;
-    this.wasHeld = held;
+    this.wasHeld = held || eBlocked;
 
     if (this.phase === 'cooldown' && time >= this.cooldownUntil) {
       this.phase = 'idle';
@@ -148,12 +162,15 @@ export class GrappleSystem {
     this.cooldownUntil = 0;
     this.feedbackUntil = 0;
     this.reelVisualUntil = 0;
+    this.wasHeld =
+      this.scene.input.activePointer.rightButtonDown() || this.keyE.isDown;
     this.feedbackText.setVisible(false);
     this.ropeGraphics.clear();
   }
 
   destroy(): void {
     this.scene.input.off('wheel', this.onWheel, this);
+    this.interactionGuard = null;
     this.ropeGraphics.destroy();
     this.feedbackText.destroy();
   }

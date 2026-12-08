@@ -2,17 +2,32 @@ import Phaser from 'phaser';
 import type { AssetCatalog } from '../../shared/assets';
 import { gameBus } from '../../shared/gameBus';
 import { SceneKeys } from '../../shared/routes';
+import type { UiMode } from '../../shared/state';
+import { MEDKIT_HEAL_AMOUNT } from '../../shared/weapons';
 import { getGameBootContext } from '../assets/bootstrap';
 import { createFallbackTexture } from '../assets/fallbackFactory';
 import { Player } from '../entities/Player';
+import { Container, CONTAINER_DEFINITIONS } from '../entities/Container';
 import { AimSystem } from '../systems/AimSystem';
+import { CombatSystem } from '../systems/CombatSystem';
+import { EnemyAiSystem } from '../systems/EnemyAiSystem';
 import { GrappleSystem } from '../systems/GrappleSystem';
+import { InteractionSystem } from '../systems/InteractionSystem';
+import { InventorySystem } from '../systems/InventorySystem';
 import { LocomotionSystem } from '../systems/LocomotionSystem';
+import { LootSystem } from '../systems/LootSystem';
+import { NoiseSystem } from '../systems/NoiseSystem';
+import {
+  ProjectileSystem,
+  makeProjectileTarget,
+  type ProjectileTarget,
+} from '../systems/ProjectileSystem';
+import { SaveSystem } from '../systems/SaveSystem';
 import { StatePublisher } from '../systems/StatePublisher';
+import { WeaponSystem } from '../systems/WeaponSystem';
 
 const WORLD = { width: 3840, height: 2160 } as const;
 const SPAWN = { x: 480, y: 1680 } as const;
-const TEST_WEIGHT_RATIO = 0.5;
 
 type TileKind = 'floor' | 'wall' | 'metal';
 
@@ -70,6 +85,9 @@ const COLORS = {
 /**
  * Sala de teste assimétrica de 3840×2160 com o layout do plano, plataformas
  * TileSprite com corpos estáticos e fallback 100% geométrico.
+ *
+ * O WP9 é dono da composição: cria e ordena todos os sistemas da Etapa 2,
+ * controla o modo de UI/pausa e o fluxo de morte/respawn.
  */
 export class TestRoomScene extends Phaser.Scene {
   private catalog!: AssetCatalog;
@@ -79,11 +97,30 @@ export class TestRoomScene extends Phaser.Scene {
   private grapple!: GrappleSystem;
   private statePublisher!: StatePublisher;
 
+  private saveSystem!: SaveSystem;
+  private inventory!: InventorySystem;
+  private combat!: CombatSystem;
+  private projectiles!: ProjectileSystem;
+  private noise!: NoiseSystem;
+  private enemyAi!: EnemyAiSystem;
+  private weapon!: WeaponSystem;
+  private interaction!: InteractionSystem;
+  private loot!: LootSystem;
+  private containers: Container[] = [];
+  private containerObjects: Phaser.GameObjects.GameObject[] = [];
+
+  private keyTab!: Phaser.Input.Keyboard.Key;
+  private keyE!: Phaser.Input.Keyboard.Key;
+  private keyEscape!: Phaser.Input.Keyboard.Key;
+  private keyBackspace!: Phaser.Input.Keyboard.Key;
+  private onPageHide: (() => void) | null = null;
+
   private solids: Phaser.Geom.Rectangle[] = [];
   private platformObjects: Phaser.GameObjects.TileSprite[] = [];
   private crate: Phaser.GameObjects.Image | null = null;
   private unsubscribers: Array<() => void> = [];
   private cleanedUp = false;
+  private deathHandled = false;
 
   constructor() {
     super({ key: SceneKeys.TestRoom });
@@ -95,8 +132,11 @@ export class TestRoomScene extends Phaser.Scene {
     this.solids = [];
     this.platformObjects = [];
     this.crate = null;
+    this.containers = [];
+    this.containerObjects = [];
     this.unsubscribers = [];
     this.cleanedUp = false;
+    this.deathHandled = false;
 
     this.cameras.main.setBackgroundColor('#0b100e');
     this.physics.world.setBounds(0, 0, WORLD.width, WORLD.height);
@@ -111,12 +151,10 @@ export class TestRoomScene extends Phaser.Scene {
     if (this.crate) {
       this.physics.add.collider(this.player, this.crate);
     }
-    this.player.setWeightRatio(TEST_WEIGHT_RATIO);
 
     this.setupCamera();
 
     this.grapple = new GrappleSystem(this, this.player, this.solids);
-    this.grapple.setWeightRatio(TEST_WEIGHT_RATIO);
 
     this.locomotion = new LocomotionSystem(this, this.player, {
       solids: this.solids,
@@ -126,31 +164,368 @@ export class TestRoomScene extends Phaser.Scene {
         this.resetRoom();
       },
     });
-    this.locomotion.setWeightRatio(TEST_WEIGHT_RATIO);
 
     this.aim = new AimSystem(this, this.player);
-    this.statePublisher = new StatePublisher(this, this.player, () => this.grapple.phase);
+
+    this.saveSystem = new SaveSystem({ bus: gameBus });
+    const initialSave = this.saveSystem.load();
+
+    this.inventory = new InventorySystem({
+      bus: gameBus,
+      initialSave,
+      saveSink: this.saveSystem,
+      onWeightRatioChanged: (ratio) => {
+        this.player.setWeightRatio(ratio);
+        this.locomotion.setWeightRatio(ratio);
+        this.grapple.setWeightRatio(ratio);
+      },
+      onUseItem: (_item, def) => {
+        if (def.id === 'item_medkit') {
+          if (!this.player.isAlive()) {
+            return false;
+          }
+
+          const healed = this.player.heal(MEDKIT_HEAL_AMOUNT);
+          if (healed <= 0) {
+            gameBus.emit('ui:toast', {
+              tone: 'warning',
+              message: 'HP já está cheio.',
+            });
+            return false;
+          }
+
+          return true;
+        }
+
+        if (def.category === 'explosive') {
+          gameBus.emit('ui:toast', {
+            tone: 'info',
+            message: 'Granada ainda não implementada nesta etapa.',
+          });
+          return false;
+        }
+
+        return false;
+      },
+    });
+
+    this.combat = new CombatSystem();
+    this.combat.register(this.player);
+
+    this.projectiles = new ProjectileSystem(this, {
+      getSolids: () => this.solids,
+      getTargets: () => this.getProjectileTargets(),
+      onTargetHit: (hit) => {
+        this.combat.applyDamageById(hit.targetId, hit.damage, hit.faction);
+      },
+    });
+
+    this.noise = new NoiseSystem(gameBus);
+    this.createContainers();
+
+    this.enemyAi = new EnemyAiSystem(this, {
+      solids: this.solids,
+      projectileSpawner: this.projectiles,
+      getPlayerTarget: () => this.player,
+      combat: this.combat,
+      platforms: [...this.platformObjects, ...this.containerObjects],
+    });
+
+    this.weapon = new WeaponSystem(
+      this,
+      this.player,
+      this.inventory,
+      this.projectiles,
+      { isGameplayActive: () => this.isGameplayActive() },
+      this.noise,
+      this.aim,
+    );
+
+    this.interaction = new InteractionSystem({
+      getPlayerPosition: () => ({ x: this.player.x, y: this.player.y }),
+      isGameplayActive: () => this.isGameplayActive(),
+    });
+    for (const container of this.containers) {
+      this.interaction.register(container);
+    }
+
+    this.loot = new LootSystem({
+      scene: this,
+      inventory: this.inventory,
+      interaction: this.interaction,
+    });
+
+    this.grapple.setInteractionGuard(
+      () => this.interaction.hasTarget() || gameBus.getContainer() !== null,
+    );
+
+    this.statePublisher = new StatePublisher(
+      this,
+      this.player,
+      () => this.grapple.phase,
+      {
+        hp: () => this.player.hp,
+        maxHp: () => this.player.maxHp,
+        status: () => (this.player.isAlive() ? 'active' : 'dead'),
+        inventory: () => this.inventory.getInventorySummary(),
+        weapon: () => {
+          if (!this.inventory.getEquippedWeapon()) {
+            return null;
+          }
+          return this.weapon.getHudState() ?? this.inventory.getWeaponHudState();
+        },
+        interactPrompt: () => this.interaction.getPrompt(),
+        enemiesAlive: () => this.enemyAi.getAliveCount(),
+      },
+    );
+
+    this.setupInput();
 
     this.unsubscribers.push(
       gameBus.on('debug:resetRoom', () => {
         this.resetRoom();
       }),
+      gameBus.on('cmd:toggleInventory', () => {
+        this.toggleInventory();
+      }),
+      gameBus.on('cmd:closeUi', () => {
+        this.closeUi();
+      }),
+      gameBus.on('cmd:simulateDeath', () => {
+        this.player.debugKill();
+      }),
+      gameBus.on('container:state', (state) => {
+        if (state !== null) {
+          const mode = gameBus.getUiMode();
+          if (mode !== 'dead' && mode !== 'container') {
+            this.setUiMode('container');
+          }
+          return;
+        }
+
+        if (gameBus.getUiMode() === 'container') {
+          this.setUiMode('game');
+        }
+      }),
     );
+
+    this.onPageHide = () => {
+      this.inventory.saveNow();
+    };
+    window.addEventListener('pagehide', this.onPageHide);
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
     this.events.once(Phaser.Scenes.Events.DESTROY, this.cleanup, this);
 
+    gameBus.publishUiMode('game');
     this.statePublisher.publish();
   }
 
   override update(time: number, delta: number): void {
-    this.locomotion.update(delta);
-    this.player.rig.root.setPosition(this.player.x, this.player.y);
-    this.aim.update();
-    this.grapple.update(time, delta);
+    this.handleUiInput();
+
+    const uiMode = gameBus.getUiMode();
+
+    if (uiMode === 'game') {
+      this.locomotion.update(delta);
+      this.player.rig.root.setPosition(this.player.x, this.player.y);
+      this.aim.update();
+      this.weapon.update(delta);
+      this.grapple.update(time, delta);
+      this.enemyAi.update(delta);
+      this.projectiles.update(delta);
+      this.interaction.update();
+      this.handleInteractionInput();
+    } else if (uiMode === 'container') {
+      this.handleContainerCloseInput();
+    }
+
+    this.loot.update();
     this.player.syncRig(time, delta);
     this.grapple.render();
+
+    if (!this.player.isAlive() && !this.deathHandled) {
+      this.handlePlayerDeath();
+    }
+
     this.statePublisher.update(delta);
+  }
+
+  private setupInput(): void {
+    const keyboard = this.input.keyboard;
+    if (!keyboard) {
+      throw new Error('Teclado indisponível para a sala de teste.');
+    }
+
+    keyboard.addCapture([
+      Phaser.Input.Keyboard.KeyCodes.TAB,
+      Phaser.Input.Keyboard.KeyCodes.ESC,
+      Phaser.Input.Keyboard.KeyCodes.E,
+      Phaser.Input.Keyboard.KeyCodes.BACKSPACE,
+    ]);
+
+    this.keyTab = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.TAB);
+    this.keyE = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.E);
+    this.keyEscape = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
+    this.keyBackspace = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.BACKSPACE);
+  }
+
+  /** Input de UI roda mesmo pausado: Tab/Escape/Backspace de morte. */
+  private handleUiInput(): void {
+    if (Phaser.Input.Keyboard.JustDown(this.keyTab)) {
+      this.toggleInventory();
+    }
+
+    if (Phaser.Input.Keyboard.JustDown(this.keyEscape)) {
+      this.closeUi();
+    }
+
+    if (
+      gameBus.getUiMode() === 'dead' &&
+      Phaser.Input.Keyboard.JustDown(this.keyBackspace)
+    ) {
+      this.resetRoom();
+    }
+  }
+
+  /** `E` depois do update da interação, para ter prioridade sobre o grapple. */
+  private handleInteractionInput(): void {
+    if (!Phaser.Input.Keyboard.JustDown(this.keyE)) {
+      return;
+    }
+
+    if (this.interaction.hasTarget()) {
+      this.interaction.interact();
+    }
+  }
+
+  /** Com container aberto, `E` fecha o painel (sem reabrir). */
+  private handleContainerCloseInput(): void {
+    if (!Phaser.Input.Keyboard.JustDown(this.keyE)) {
+      return;
+    }
+
+    this.interaction.interact();
+  }
+
+  private toggleInventory(): void {
+    const mode = gameBus.getUiMode();
+
+    if (mode === 'game') {
+      this.inventory.publishInventory();
+      this.setUiMode('inventory');
+    } else if (mode === 'inventory') {
+      this.setUiMode('game');
+    }
+  }
+
+  private closeUi(): void {
+    const mode = gameBus.getUiMode();
+
+    if (mode === 'inventory') {
+      this.setUiMode('game');
+    } else if (mode === 'container') {
+      this.interaction.closeContainer();
+    }
+  }
+
+  private setUiMode(mode: UiMode): void {
+    if (mode === 'game') {
+      this.physics.world.resume();
+    } else {
+      this.player.arcadeBody.setVelocity(0, 0);
+      this.physics.world.pause();
+    }
+
+    gameBus.publishUiMode(mode);
+
+    // Sincroniza troca/equipamento feito na UI parada antes do próximo
+    // snapshot; update(0) não avança timers nem cadência.
+    if (mode === 'game' && this.weapon) {
+      this.weapon.update(0);
+    }
+
+    if (this.statePublisher) {
+      this.statePublisher.publish();
+    }
+  }
+
+  private isGameplayActive(): boolean {
+    return gameBus.getUiMode() === 'game';
+  }
+
+  private getProjectileTargets(): readonly ProjectileTarget[] {
+    const targets: ProjectileTarget[] = [];
+
+    if (this.enemyAi) {
+      for (const enemy of this.enemyAi.getEnemies()) {
+        if (!enemy.isAlive()) {
+          continue;
+        }
+
+        const body = enemy.arcadeBody;
+        targets.push(
+          makeProjectileTarget(enemy.id, enemy.faction, {
+            x: body.x,
+            y: body.y,
+            width: body.width,
+            height: body.height,
+          }),
+        );
+      }
+    }
+
+    if (this.player.isAlive()) {
+      const body = this.player.arcadeBody;
+      targets.push(
+        makeProjectileTarget(this.player.id, this.player.faction, {
+          x: body.x,
+          y: body.y,
+          width: body.width,
+          height: body.height,
+        }),
+      );
+    }
+
+    return targets;
+  }
+
+  private createContainers(): void {
+    for (const definition of CONTAINER_DEFINITIONS) {
+      const container = new Container(definition, {
+        scene: this,
+        inventory: this.inventory,
+        crateTextureKey: 'prop_crate',
+      });
+
+      this.containers.push(container);
+
+      const physical = container.physicalObject;
+      if (physical) {
+        this.containerObjects.push(physical);
+        this.physics.add.collider(this.player, physical);
+      }
+
+      this.solids.push(
+        new Phaser.Geom.Rectangle(
+          container.bounds.x,
+          container.bounds.y,
+          container.bounds.width,
+          container.bounds.height,
+        ),
+      );
+    }
+  }
+
+  private handlePlayerDeath(): void {
+    this.deathHandled = true;
+    this.inventory.handleDeath();
+    this.setUiMode('dead');
+    gameBus.emit('ui:toast', {
+      tone: 'error',
+      message: 'Operador morto. Mochila perdida; stash e loadout preservados.',
+    });
+    this.statePublisher.publish();
   }
 
   private drawBackdrop(): void {
@@ -287,9 +662,9 @@ export class TestRoomScene extends Phaser.Scene {
       .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
       .setDepth(1);
 
-    // O caixote é decorativo, mas serve de degrau: com weightRatio 0,5 o pulo
-    // nominal (~212 px) não alcança os 240 px do spawn até a plataforma 2.
-    // O corpo estático mantém a rota "correr e pular" do aceite jogável.
+    // O caixote é decorativo, mas serve de degrau: com o peso real da mochila
+    // o pulo pode não alcançar a plataforma 2 diretamente. O corpo estático
+    // mantém a rota "correr e pular" do aceite jogável.
     this.physics.add.existing(crate, true);
     const body = crate.body as Phaser.Physics.Arcade.StaticBody;
     body.updateFromGameObject();
@@ -321,9 +696,22 @@ export class TestRoomScene extends Phaser.Scene {
   }
 
   private resetRoom(): void {
+    this.player.revive();
     this.locomotion.reset();
     this.grapple.reset();
     this.player.resetTo(SPAWN.x, SPAWN.y);
+
+    this.combat.register(this.player);
+    this.enemyAi.reset();
+    this.projectiles.reset();
+    for (const container of this.containers) {
+      container.reset();
+    }
+    this.loot.reset();
+
+    this.deathHandled = false;
+    this.setUiMode('game');
+    this.interaction.update();
 
     const camera = this.cameras.main;
     camera.stopFollow();
@@ -346,6 +734,30 @@ export class TestRoomScene extends Phaser.Scene {
     }
     this.unsubscribers = [];
 
+    if (this.onPageHide) {
+      window.removeEventListener('pagehide', this.onPageHide);
+      this.onPageHide = null;
+    }
+
+    if (this.inventory) {
+      this.inventory.saveNow();
+      this.inventory.dispose();
+    }
+    this.saveSystem?.dispose();
+
+    this.weapon?.destroy();
+    this.projectiles?.destroy();
+    this.enemyAi?.destroy();
+    this.loot?.destroy();
+    this.interaction?.destroy();
+
+    for (const container of this.containers) {
+      container.destroy();
+    }
+    this.containers = [];
+    this.containerObjects = [];
+
     this.grapple?.destroy();
+    this.physics.world.resume();
   }
 }

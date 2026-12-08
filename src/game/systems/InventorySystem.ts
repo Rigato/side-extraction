@@ -452,9 +452,11 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
-    const entry = findItem(this.backpack, instanceId);
+    const backpackEntry = findItem(this.backpack, instanceId);
+    const stashEntry = backpackEntry ? undefined : findItem(this.stash, instanceId);
+    const entry = backpackEntry ?? stashEntry;
     if (!entry) {
-      this.toast('error', 'Mod não encontrado na mochila.');
+      this.toast('error', 'Mod não encontrado no inventário.');
       return false;
     }
 
@@ -475,13 +477,16 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
+    const previousMod = weapon.mods?.[slot] ?? null;
     const simulated = cloneGrid(this.backpack);
-    const newMod = removeItem(simulated, instanceId);
-    if (!newMod) {
-      return false;
+
+    if (backpackEntry) {
+      const removed = removeItem(simulated, instanceId);
+      if (!removed) {
+        return false;
+      }
     }
 
-    const previousMod = weapon.mods?.[slot] ?? null;
     if (previousMod) {
       const result = addItem(simulated, previousMod);
       if (result.remainingQuantity > 0) {
@@ -495,12 +500,24 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
-    this.backpack = simulated;
+    if (backpackEntry) {
+      this.backpack = simulated;
+    } else {
+      if (!removeItem(this.stash, instanceId)) {
+        return false;
+      }
+      if (previousMod) {
+        this.backpack = simulated;
+      }
+    }
+
     const mods: Partial<Record<EquipSlot, ItemInstance>> = { ...(weapon.mods ?? {}) };
-    mods[slot] = newMod;
+    mods[slot] = entry.instance;
     weapon.mods = mods;
 
-    this.commit(true, true);
+    // O loadout sempre muda; o peso da mochila muda se o mod saiu dela ou se
+    // o mod anterior voltou para ela.
+    this.commit(backpackEntry !== undefined || previousMod !== null, true);
     return true;
   }
 
@@ -545,9 +562,11 @@ export class InventorySystem implements InventoryPort {
   }
 
   useItem(instanceId: string): boolean {
-    const entry = findItem(this.backpack, instanceId);
+    const backpackEntry = findItem(this.backpack, instanceId);
+    const stashEntry = backpackEntry ? undefined : findItem(this.stash, instanceId);
+    const entry = backpackEntry ?? stashEntry;
     if (!entry) {
-      this.toast('error', 'Item não encontrado na mochila.');
+      this.toast('error', 'Item não encontrado no inventário.');
       return false;
     }
 
@@ -561,13 +580,16 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
+    const sourceGrid = backpackEntry ? this.backpack : this.stash;
+
     if (entry.instance.quantity > 1) {
       entry.instance.quantity -= 1;
     } else {
-      removeItem(this.backpack, instanceId);
+      removeItem(sourceGrid, instanceId);
     }
 
-    this.commit(true, false);
+    // Mochila é de sessão; usar da stash altera o save do stash.
+    this.commit(backpackEntry !== undefined, stashEntry !== undefined);
     return true;
   }
 

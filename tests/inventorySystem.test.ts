@@ -53,6 +53,13 @@ function countBackpack(system: InventorySystem, defId: string): number {
     .reduce((total, entry) => total + entry.instance.quantity, 0);
 }
 
+function countStash(system: InventorySystem, defId: string): number {
+  return system
+    .getStash()
+    .items.filter((entry) => entry.instance.defId === defId)
+    .reduce((total, entry) => total + entry.instance.quantity, 0);
+}
+
 function captureToasts(bus: GameBus): ToastPayload[] {
   const toasts: ToastPayload[] = [];
   bus.on('ui:toast', (payload) => {
@@ -276,6 +283,34 @@ describe('InventorySystem — armas e mods', () => {
     expect(system.getWeaponHudState()?.attachedMods.optic).toBe('Mira óptica');
   });
 
+  it('acopla um mod vindo da stash e o remove da grade de origem', () => {
+    const { system } = makeSystem();
+    const opticId = stashId(system, 'mod_optic');
+
+    expect(system.attachMod(opticId, 'optic')).toBe(true);
+    expect(system.getAttachedMods().optic?.instanceId).toBe(opticId);
+    expect(findEntry(system.getStash(), 'mod_optic')).toBeUndefined();
+    expect(
+      system.getStash().items.some((entry) => entry.instance.instanceId === opticId),
+    ).toBe(false);
+  });
+
+  it('ao trocar um mod vindo da stash, o anterior volta para a mochila', () => {
+    const { system } = makeSystem();
+    const suppressorId = stashId(system, 'mod_suppressor');
+    const compensatorId = stashId(system, 'mod_compensator');
+
+    expect(system.attachMod(suppressorId, 'muzzle')).toBe(true);
+    expect(system.attachMod(compensatorId, 'muzzle')).toBe(true);
+
+    expect(system.getAttachedMods().muzzle?.instanceId).toBe(compensatorId);
+    expect(findEntry(system.getStash(), 'mod_suppressor')).toBeUndefined();
+    expect(findEntry(system.getBackpack(), 'mod_suppressor')?.instance.instanceId).toBe(
+      suppressorId,
+    );
+    expect(findEntry(system.getStash(), 'mod_compensator')).toBeUndefined();
+  });
+
   it('troca um mod do mesmo slot devolvendo o anterior à mochila', () => {
     const { system } = makeSystem();
     const suppressorId = stashId(system, 'mod_suppressor');
@@ -331,6 +366,48 @@ describe('InventorySystem — uso, morte e comandos', () => {
     const fresh = makeSystem();
     expect(fresh.system.useItem(backpackId(fresh.system, 'item_medkit'))).toBe(true);
     expect(findEntry(fresh.system.getBackpack(), 'item_medkit')).toBeUndefined();
+  });
+
+  it('usa um consumível da stash e agenda o save do stash', () => {
+    const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
+    const { system, ratios } = makeSystem({ saveSink: sink });
+    const stashMedkit = system
+      .getStash()
+      .items.find((entry) => entry.instance.defId === 'item_medkit');
+    if (!stashMedkit) {
+      throw new Error('Stash padrão sem medkit');
+    }
+
+    const stashMedkitId = stashMedkit.instance.instanceId;
+    expect(stashMedkitId).not.toBe(backpackId(system, 'item_medkit'));
+    const ratioCallsBefore = ratios.length;
+
+    expect(system.useItem(stashMedkitId)).toBe(true);
+
+    expect(countStash(system, 'item_medkit')).toBe(1);
+    expect(countBackpack(system, 'item_medkit')).toBe(1);
+    expect(
+      system.getStash().items.some((entry) => entry.instance.instanceId === stashMedkitId),
+    ).toBe(false);
+    expect(sink.schedule).toHaveBeenCalledTimes(1);
+    expect(ratios.length).toBe(ratioCallsBefore);
+  });
+
+  it('mantém erro claro para item inexistente em useItem e attachMod', () => {
+    const { system, bus } = makeSystem();
+    const toasts = captureToasts(bus);
+
+    expect(system.useItem('missing-item')).toBe(false);
+    expect(toasts.at(-1)).toEqual({
+      tone: 'error',
+      message: 'Item não encontrado no inventário.',
+    });
+
+    expect(system.attachMod('missing-mod', 'optic')).toBe(false);
+    expect(toasts.at(-1)).toEqual({
+      tone: 'error',
+      message: 'Mod não encontrado no inventário.',
+    });
   });
 
   it('morte limpa a mochila e preserva stash, arma e mods', () => {

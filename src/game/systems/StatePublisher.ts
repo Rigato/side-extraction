@@ -1,45 +1,52 @@
 import type Phaser from 'phaser';
 import { gameBus } from '../../shared/gameBus';
-import { BACKPACK_GRID } from '../../shared/items';
-import type { GameState, PlayerState, RunState, RunStatus } from '../../shared/state';
+import { BACKPACK_GRID, MAX_CARRY_WEIGHT_KG } from '../../shared/items';
+import type {
+  GameState,
+  InventorySummary,
+  PlayerState,
+  RunState,
+  RunStatus,
+  WeaponHudState,
+} from '../../shared/state';
 import type { Player } from '../entities/Player';
 import { weightRatioToKg } from './WeightSystem';
 
 const PUBLISH_INTERVAL_MS = 100;
 
+/**
+ * Providers opcionais do snapshot. Cada função é lida uma vez por publicação;
+ * o `StatePublisher` não guarda referências aos sistemas (só o player).
+ */
 export interface StatePublisherOptions {
-  hp?: number;
-  maxHp?: number;
-  stamina?: number;
-  maxStamina?: number;
-  ammo?: number;
-  reserveAmmo?: number;
-  maxBackpackWeightKg?: number;
-  status?: RunStatus;
+  /** HP atual; padrão = `maxHp`. */
+  readonly hp?: () => number;
+  readonly maxHp?: () => number;
+  readonly stamina?: () => number;
+  readonly maxStamina?: () => number;
+  readonly status?: () => RunStatus;
+  /** Resumo real da mochila (peso/slots/itens). */
+  readonly inventory?: () => InventorySummary | null;
+  /** HUD da arma (munição/recarga/dispersão/mods); `null` sem arma. */
+  readonly weapon?: () => WeaponHudState | null;
+  readonly interactPrompt?: () => string | null;
+  readonly enemiesAlive?: () => number;
 }
 
-interface ResolvedRunConfig {
-  readonly hp: number;
-  readonly maxHp: number;
-  readonly stamina: number;
-  readonly maxStamina: number;
-  readonly ammo: number;
-  readonly reserveAmmo: number;
-  readonly maxBackpackWeightKg: number;
-  readonly status: RunStatus;
-}
+const DEFAULT_HP = 100;
+const DEFAULT_STAMINA = 100;
 
 /**
  * Publica `GameState` a 10 Hz no Event Bus.
  *
- * Cada snapshot é um objeto novo (incluindo `player` e `run`), porque o React
- * usa `useSyncExternalStore` e compara a referência.
+ * Cada snapshot é um objeto novo (incluindo `player`, `run`, `inventory` e
+ * `weapon`), porque o React usa `useSyncExternalStore` e compara a referência.
  */
 export class StatePublisher {
   private readonly scene: Phaser.Scene;
   private readonly player: Player;
   private readonly getGrapplePhase: () => GameState['player']['grapple'];
-  private readonly config: ResolvedRunConfig;
+  private readonly options: StatePublisherOptions;
 
   private tick = 0;
   private elapsedMs = 0;
@@ -53,16 +60,7 @@ export class StatePublisher {
     this.scene = scene;
     this.player = player;
     this.getGrapplePhase = getGrapplePhase;
-    this.config = {
-      hp: options.hp ?? 100,
-      maxHp: options.maxHp ?? 100,
-      stamina: options.stamina ?? 100,
-      maxStamina: options.maxStamina ?? 100,
-      ammo: options.ammo ?? 30,
-      reserveAmmo: options.reserveAmmo ?? 120,
-      maxBackpackWeightKg: options.maxBackpackWeightKg ?? 40,
-      status: options.status ?? 'idle',
-    };
+    this.options = options;
   }
 
   update(delta: number): void {
@@ -85,6 +83,10 @@ export class StatePublisher {
   private createState(): GameState {
     const body = this.player.arcadeBody;
     const weightRatio = this.player.weightRatio;
+    const maxHp = this.options.maxHp?.() ?? DEFAULT_HP;
+    const hp = this.options.hp?.() ?? maxHp;
+    const summary = this.resolveInventory(weightRatio);
+    const weapon = this.resolveWeapon();
 
     const player: PlayerState = {
       position: { x: this.player.x, y: this.player.y },
@@ -98,26 +100,36 @@ export class StatePublisher {
     };
 
     const run: RunState = {
-      hp: this.config.hp,
-      maxHp: this.config.maxHp,
-      stamina: this.config.stamina,
-      maxStamina: this.config.maxStamina,
-      ammo: this.config.ammo,
-      reserveAmmo: this.config.reserveAmmo,
-      backpackWeightKg: weightRatioToKg(weightRatio),
-      maxBackpackWeightKg: this.config.maxBackpackWeightKg,
+      hp,
+      maxHp,
+      stamina: this.options.stamina?.() ?? DEFAULT_STAMINA,
+      maxStamina: this.options.maxStamina?.() ?? DEFAULT_STAMINA,
+      ammo: weapon?.ammoInMagazine ?? 0,
+      reserveAmmo: weapon?.reserveAmmo ?? 0,
+      backpackWeightKg: summary.weightKg,
+      maxBackpackWeightKg: summary.maxWeightKg,
       extractionProximity: null,
-      status: this.config.status,
+      status: this.options.status?.() ?? 'idle',
       inventory: {
-        weightKg: weightRatioToKg(weightRatio),
-        maxWeightKg: this.config.maxBackpackWeightKg,
-        usedSlots: 0,
-        totalSlots: BACKPACK_GRID.w * BACKPACK_GRID.h,
-        itemCount: 0,
+        weightKg: summary.weightKg,
+        maxWeightKg: summary.maxWeightKg,
+        usedSlots: summary.usedSlots,
+        totalSlots: summary.totalSlots,
+        itemCount: summary.itemCount,
       },
-      weapon: null,
-      interactPrompt: null,
-      enemiesAlive: 0,
+      weapon: weapon
+        ? {
+            name: weapon.name,
+            ammoInMagazine: weapon.ammoInMagazine,
+            magazineSize: weapon.magazineSize,
+            reserveAmmo: weapon.reserveAmmo,
+            reloading: weapon.reloading,
+            spreadDeg: weapon.spreadDeg,
+            attachedMods: { ...weapon.attachedMods },
+          }
+        : null,
+      interactPrompt: this.options.interactPrompt?.() ?? null,
+      enemiesAlive: this.options.enemiesAlive?.() ?? 0,
     };
 
     return {
@@ -126,5 +138,25 @@ export class StatePublisher {
       run,
       fps: Math.round(this.scene.game.loop.actualFps),
     };
+  }
+
+  private resolveInventory(weightRatio: number): InventorySummary {
+    const provided = this.options.inventory?.();
+    if (provided) {
+      return provided;
+    }
+
+    // Fallback de compatibilidade: sem inventário injetado, deriva do ratio.
+    return {
+      weightKg: weightRatioToKg(weightRatio),
+      maxWeightKg: MAX_CARRY_WEIGHT_KG,
+      usedSlots: 0,
+      totalSlots: BACKPACK_GRID.w * BACKPACK_GRID.h,
+      itemCount: 0,
+    };
+  }
+
+  private resolveWeapon(): WeaponHudState | null {
+    return this.options.weapon?.() ?? null;
   }
 }

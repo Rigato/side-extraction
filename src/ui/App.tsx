@@ -2,10 +2,16 @@ import { useEffect, useState } from 'react';
 import { resolveMode, type GameMode } from '../shared/routes';
 import { AssetLabOverlay } from './lab/AssetLabOverlay';
 import { DebugHud } from './hud/DebugHud';
+import { DeathOverlay } from './hud/DeathOverlay';
 import { PhaserCanvas } from './components/PhaserCanvas';
+import { ToastStack } from './components/ToastStack';
+import { ContainerOverlay } from './container/ContainerOverlay';
+import { InventoryOverlay } from './inventory/InventoryOverlay';
+import { useUiMode } from './hooks/useUiMode';
 
 export function App() {
   const [mode] = useState<GameMode>(() => resolveMode(window.location.search));
+  const uiMode = useUiMode();
 
   useEffect(() => {
     document.title = mode === 'lab' ? 'Side Extraction — Asset Lab' : 'Side Extraction';
@@ -15,7 +21,17 @@ export function App() {
     <main className="relative h-dvh w-full overflow-hidden bg-void text-ink">
       <PhaserCanvas mode={mode} />
       <div className="pointer-events-none absolute inset-0 z-10">
-        {mode === 'lab' ? <AssetLabOverlay /> : <DebugHud />}
+        {mode === 'lab' ? (
+          <AssetLabOverlay />
+        ) : (
+          <>
+            <DebugHud />
+            <ToastStack />
+            {uiMode === 'inventory' && <InventoryOverlay />}
+            {uiMode === 'container' && <ContainerOverlay />}
+            {uiMode === 'dead' && <DeathOverlay />}
+          </>
+        )}
       </div>
     </main>
   );
