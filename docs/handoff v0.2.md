@@ -266,7 +266,6 @@ Seja honesto com o usuário sobre estas limitações; não as apresente como fea
 - **HUD do slot inativo** mostra carregador 0 e capacidade base; a reserva é compartilhada por tipo de munição.
 - **Acessibilidade:** overlays têm roles/labels e a grade tem navegação por teclado, mas ainda falta focus trap e uma passada completa.
 - **Sistemas de cena sem testes Vitest dedicados:** WeaponSystem, EnemyAiSystem, InteractionSystem e StatePublisher dependem de QA de navegador; as partes puras são testadas.
-- **Câmera vs. personagem de 80 px:** o GDD ainda diz que o personagem ocupa ~10–14% da altura da tela; com 80 px ele ocupa 7,4%. **Decisão pendente** do usuário (manter e atualizar o texto, aproximar a câmera, ou decidir no playtest).
 - **Nits visuais:** nomes de cards 1×1 e motivos de socket truncados na grade (completos em detalhes/tooltip); marcadores do lab densos; bounds do inimigo morto descem abaixo do piso por rotação em torno dos pés.
 - **`ALCANCE` no HUD é label estático:** se o alcance mudar, atualize o texto e `GRAPPLE.maxRange`.
 
@@ -276,12 +275,11 @@ Seja honesto com o usuário sobre estas limitações; não as apresente como fea
 
 A documentação original não numera etapas depois da Etapa 2; a sequência abaixo é leitura do GDD e da especificação.
 
-1. **Decidir a linha da câmera no GDD** (10–14% vs. 7,4%).
-2. Playtest de balanceamento (peso, recuo, dispersão, HP/dano dos inimigos, loot, corda).
-3. **Iluminação, FoW e lanterna** (Bloco 2 do handoff v0.1): agora com inventário e combate para integrar.
-4. **Geração procedural da raid e extração** (Bloco 6): fecha o core loop com a morte já implementada.
-5. **Progressão e base** (Bloco 7).
-6. Acessibilidade (focus trap), testes de integração dos sistemas de cena e code splitting.
+1. Playtest de balanceamento (peso, recuo, dispersão, HP/dano dos inimigos, loot, corda).
+2. **Iluminação, FoW e lanterna** (Bloco 2 do handoff v0.1): agora com inventário e combate para integrar.
+3. **Geração procedural da raid e extração** (Bloco 6): fecha o core loop com a morte já implementada.
+4. **Progressão e base** (Bloco 7).
+5. Acessibilidade (focus trap), testes de integração dos sistemas de cena e code splitting.
 
 ---
 
@@ -305,7 +303,6 @@ A documentação original não numera etapas depois da Etapa 2; a sequência aba
 
 ## 9. Pendências imediatas
 
-- **Decisão da câmera no GDD** (10–14% vs. 7,4%): única contradição documental conhecida.
 - **Playtest de balanceamento** do pêndulo, recuo, dispersão, peso e combate.
 - **Primeiro PNG real** e validação do caminho `available:true` (fluxo do Antigravity).
 - **Granada:** implementar lançamento/explosão ou remover o item do loot.
@@ -342,4 +339,4 @@ A documentação original não numera etapas depois da Etapa 2; a sequência aba
 
 ## 11. Resumo em uma frase
 
-O protótipo tem fundação Vite/Phaser/React desacoplada, operador e inimigos humanoides de 80 px com rig modular e IK, locomoção, mira 360°, grapple com pêndulo real e alcance 768, três armas com recuo/retícula/shake, dois slots de loadout, inventário em grade com peso e save, IA de duas facções, loot/containers, HUD/UI React e 474 testes verdes; a próxima decisão é a câmera do GDD e então iluminação/FoW ou geração procedural + extração.
+O protótipo tem fundação Vite/Phaser/React desacoplada, operador e inimigos humanoides de 80 px com rig modular e IK, locomoção, mira 360°, grapple com pêndulo real e alcance 768, três armas com recuo/retícula/shake, dois slots de loadout, inventário em grade com peso e save, IA de duas facções, loot/containers, HUD/UI React e 474 testes verdes; os próximos passos são playtest de balanceamento e então iluminação/FoW ou geração procedural + extração.

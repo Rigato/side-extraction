@@ -69,7 +69,7 @@
 
 ## 5. Direção de Arte e UI (Resumo Operacional)
 * **Estilo:** "Noir Industrial Recortado" (2D limpo e fosco, sem pixel art).
-* **Câmera:** *Zoomed out* (personagem ocupando ~10–14% da altura da tela, exibindo múltiplos níveis verticais).
+* **Câmera:** *Zoomed out*, exibindo múltiplos níveis verticais.
 * **Personagens:** esquema único para todo humanoide (jogador, inimigos, NPCs): **80 px de altura, ~3 cabeças** (cabeça 26, tronco 28, pernas 26; pés em y=0; collider 20×78). A variação permitida é paleta, equipamento e acessórios. Silhueta limpa, animação modular por código.
 * **Paleta 70/25/5:** 70% escuro/ferrugem/concreto | 25% luz fluorescente fria e vapor | 5% emissivos funcionais (Âmbar = fogo/explosivo, Vermelho = inimigo/alerta, Ciano = extração/high-tech).
 * **UI:** Terminal industrial gasto (grafite, âmbar, verde-fosforescente, fonte monoespaçada).
