@@ -6,23 +6,27 @@
  */
 import type { RectLike } from './combat';
 import type { EquipSlot } from './items';
-import { clamp } from './math';
+import { clamp, degToRad } from './math';
 import type { Vec2 } from './state';
 import type {
   EffectiveWeaponStats,
   ModDef,
   ProjectileSweepResult,
+  RecoilState,
   SweepTarget,
   WeaponDef,
   WeaponRuntimeState,
 } from './weapons';
 
 /**
- * Teto de segurança do recuo visual.
+ * Teto de segurança do recuo vertical.
  *
- * Mesmo com fogo automático contínuo, a mira nunca desvia mais do que isso.
+ * Mesmo com fogo automático contínuo, a mira nunca sobe mais do que isso.
  */
 export const RECOIL_SAFE_MAX_DEG = 24;
+
+/** Teto do desvio lateral acumulado (graus, em cada lado). */
+export const RECOIL_LATERAL_SAFE_MAX_DEG = 12;
 
 /** Multiplicador opcional; ausência/valor inválido equivale a 1. */
 function modifier(value: number | undefined): number {
@@ -49,6 +53,7 @@ export function effectiveWeaponStats(
   let spreadPerShotDeg = weapon.spreadPerShotDeg;
   let spreadMaxDeg = weapon.spreadMaxDeg;
   let recoilKickDeg = weapon.recoilKickDeg;
+  let recoilLateralDeg = weapon.recoilLateralDeg;
   let noiseRadius = weapon.noiseRadius;
   let reloadMs = weapon.reloadMs;
   let magazineMultiplier = 1;
@@ -63,6 +68,7 @@ export function effectiveWeaponStats(
     spreadPerShotDeg *= modifier(mod.spreadMultiplier);
     spreadMaxDeg *= modifier(mod.spreadMultiplier);
     recoilKickDeg *= modifier(mod.recoilMultiplier);
+    recoilLateralDeg *= modifier(mod.recoilMultiplier);
     noiseRadius *= modifier(mod.noiseMultiplier);
     reloadMs *= modifier(mod.reloadMultiplier);
     magazineMultiplier *= modifier(mod.magazineMultiplier);
@@ -83,7 +89,10 @@ export function effectiveWeaponStats(
     spreadMaxDeg,
     spreadRecoveryDegPerSec: weapon.spreadRecoveryDegPerSec,
     recoilKickDeg,
+    recoilLateralDeg,
     recoilRecoveryDegPerSec: weapon.recoilRecoveryDegPerSec,
+    recoilLateralRecoveryDegPerSec:
+      weapon.recoilLateralRecoveryDegPerSec,
     noiseRadius,
     ttlMs: weapon.ttlMs,
   };
@@ -119,38 +128,123 @@ export function applyShotSpread(
   return clamp(safeCurrent + stats.spreadPerShotDeg, base, ceiling);
 }
 
-/** Recupera o recuo com o tempo. */
-export function updateRecoil(
-  current: number,
-  dtSec: number,
-  stats: EffectiveWeaponStats,
-): number {
-  const safeCurrent = Number.isFinite(current) ? current : 0;
-
-  if (!Number.isFinite(dtSec) || dtSec <= 0) {
-    return clamp(safeCurrent, 0, RECOIL_SAFE_MAX_DEG);
-  }
-
-  const recovery = Math.max(0, stats.recoilRecoveryDegPerSec);
-  return clamp(
-    safeCurrent - recovery * dtSec,
-    0,
-    RECOIL_SAFE_MAX_DEG,
-  );
+/** Recuo saneado dentro dos limites seguros. */
+function sanitizeRecoil(recoil: RecoilState): RecoilState {
+  return {
+    verticalDeg: clamp(
+      Number.isFinite(recoil.verticalDeg) ? recoil.verticalDeg : 0,
+      0,
+      RECOIL_SAFE_MAX_DEG,
+    ),
+    lateralDeg: clamp(
+      Number.isFinite(recoil.lateralDeg) ? recoil.lateralDeg : 0,
+      -RECOIL_LATERAL_SAFE_MAX_DEG,
+      RECOIL_LATERAL_SAFE_MAX_DEG,
+    ),
+  };
 }
 
-/** Recuo após um tiro (soma, limitado a um teto seguro). */
-export function applyShotRecoil(
-  current: number,
+/**
+ * Recupera os dois componentes do recuo com o tempo.
+ *
+ * O vertical nunca fica negativo; o lateral caminha para zero preservando o
+ * sinal (sem cruzar para o lado oposto).
+ */
+export function updateRecoil(
+  current: RecoilState,
+  dtSec: number,
   stats: EffectiveWeaponStats,
-): number {
-  const safeCurrent = Number.isFinite(current) ? current : 0;
+): RecoilState {
+  const safe = sanitizeRecoil(current);
 
-  return clamp(
-    safeCurrent + stats.recoilKickDeg,
+  if (!Number.isFinite(dtSec) || dtSec <= 0) {
+    return safe;
+  }
+
+  const verticalRecovery = Math.max(
     0,
-    RECOIL_SAFE_MAX_DEG,
+    Number.isFinite(stats.recoilRecoveryDegPerSec)
+      ? stats.recoilRecoveryDegPerSec
+      : 0,
   );
+  const lateralRecovery = Math.max(
+    0,
+    Number.isFinite(stats.recoilLateralRecoveryDegPerSec)
+      ? stats.recoilLateralRecoveryDegPerSec
+      : 0,
+  );
+  const lateralMagnitude = Math.max(
+    0,
+    Math.abs(safe.lateralDeg) - lateralRecovery * dtSec,
+  );
+  const lateral =
+    lateralMagnitude === 0 ? 0 : Math.sign(safe.lateralDeg) * lateralMagnitude;
+
+  return {
+    verticalDeg: clamp(
+      safe.verticalDeg - verticalRecovery * dtSec,
+      0,
+      RECOIL_SAFE_MAX_DEG,
+    ),
+    lateralDeg: clamp(
+      lateral,
+      -RECOIL_LATERAL_SAFE_MAX_DEG,
+      RECOIL_LATERAL_SAFE_MAX_DEG,
+    ),
+  };
+}
+
+/**
+ * Recuo após um tiro: coice vertical fixo + jitter lateral determinístico.
+ *
+ * O RNG entra apenas no eixo lateral; a mesma seed produz exatamente o mesmo
+ * desvio. O chamador deve passar o RNG da sessão.
+ */
+export function applyShotRecoil(
+  current: RecoilState,
+  stats: EffectiveWeaponStats,
+  rng: () => number,
+): RecoilState {
+  const safe = sanitizeRecoil(current);
+  const rawRoll = rng();
+  const roll = Number.isFinite(rawRoll) ? clamp(rawRoll, 0, 1) : 0.5;
+  const lateralKick =
+    Math.max(0, Number.isFinite(stats.recoilLateralDeg) ? stats.recoilLateralDeg : 0) *
+    (roll * 2 - 1);
+  const verticalKick = Math.max(
+    0,
+    Number.isFinite(stats.recoilKickDeg) ? stats.recoilKickDeg : 0,
+  );
+
+  return {
+    verticalDeg: clamp(
+      safe.verticalDeg + verticalKick,
+      0,
+      RECOIL_SAFE_MAX_DEG,
+    ),
+    lateralDeg: clamp(
+      safe.lateralDeg + lateralKick,
+      -RECOIL_LATERAL_SAFE_MAX_DEG,
+      RECOIL_LATERAL_SAFE_MAX_DEG,
+    ),
+  };
+}
+
+/**
+ * Offset angular (graus) somado à mira pelo provider do AimSystem.
+ *
+ * O coice vertical sobe na tela independentemente do lado para onde o operador
+ * aponta: em 0°/180° ele rende o offset máximo e em ±90° não altera o ângulo
+ * (o ponto sobe sobre a própria linha de mira). O lateral entra direto.
+ */
+export function recoilAimOffsetDeg(
+  recoil: RecoilState,
+  aimAngleDeg = 0,
+): number {
+  const safe = sanitizeRecoil(recoil);
+  const aim = Number.isFinite(aimAngleDeg) ? aimAngleDeg : 0;
+
+  return safe.lateralDeg - safe.verticalDeg * Math.cos(degToRad(aim));
 }
 
 /**
@@ -176,17 +270,19 @@ export function canFire(
 
 /**
  * Registra um tiro: consome 1 munição, agenda o próximo tiro e atualiza
- * dispersão/recuo. O chamador deve ter validado {@link canFire} antes.
+ * dispersão/recuo. O chamador deve ter validado {@link canFire} antes e passa
+ * o RNG da sessão para o jitter lateral.
  */
 export function registerShot(
   state: WeaponRuntimeState,
   now: number,
   stats: EffectiveWeaponStats,
+  rng: () => number,
 ): void {
   state.ammoInMagazine = Math.max(0, state.ammoInMagazine - 1);
   state.nextShotAt = now + shotIntervalMs(stats);
   state.spreadDeg = applyShotSpread(state.spreadDeg, stats);
-  state.recoilOffsetDeg = applyShotRecoil(state.recoilOffsetDeg, stats);
+  state.recoil = applyShotRecoil(state.recoil, stats, rng);
 }
 
 /**

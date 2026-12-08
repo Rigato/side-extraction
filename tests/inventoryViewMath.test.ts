@@ -2,19 +2,33 @@ import { describe, expect, it } from 'vitest';
 import type { GridItem, ItemDef } from '../src/shared/items';
 import {
   DEFAULT_CELL_SIZE,
+  activeLoadoutWeapon,
+  attachedModCount,
+  canPlaceFootprint,
+  canPlaceInstance,
+  canSwapItems,
   cellToPx,
   clampItemCell,
+  findEquippedSlotIndex,
+  findFreePlacement,
   findGridItem,
   formatWeightKg,
   gridPixelSize,
+  gridUsedCells,
   gridWeightKg,
   hitTestGrid,
   instanceWeightKg,
   isCellInside,
+  isSameCell,
   itemBounds,
   itemFootprint,
+  pixelOffsetToCell,
+  planSwapMoves,
   pointerToCell,
+  probeDrop,
   resolveItemDef,
+  dragDistancePx,
+  exceedsDragThreshold,
 } from '../src/ui/inventory/inventoryViewMath';
 import { FIXTURE_DEFS, makeGrid, makeInstance } from './fixtures/etapa2';
 
@@ -183,5 +197,472 @@ describe('inventoryViewMath — peso e formatação', () => {
     expect(formatWeightKg(0)).toBe('0.00 KG');
     expect(formatWeightKg(-2)).toBe('0.00 KG');
     expect(formatWeightKg(Number.NaN)).toBe('0.00 KG');
+  });
+});
+
+describe('inventoryViewMath — colocação e capacidade', () => {
+  it('valida limites e sobreposição de um footprint', () => {
+    const rifle = gridItem('fixture_rifle', 0, 0);
+    const grid = makeGrid(8, 6, [rifle]);
+
+    expect(
+      canPlaceFootprint(grid, { w: 1, h: 1 }, 3, 0, FIXTURE_DEFS),
+    ).toBe(true);
+    expect(
+      canPlaceFootprint(grid, { w: 1, h: 1 }, 2, 1, FIXTURE_DEFS),
+    ).toBe(false);
+    expect(
+      canPlaceFootprint(grid, { w: 8, h: 1 }, 1, 0, FIXTURE_DEFS),
+    ).toBe(false);
+    expect(
+      canPlaceFootprint(grid, { w: 1, h: 1 }, -1, 0, FIXTURE_DEFS),
+    ).toBe(false);
+    expect(
+      canPlaceFootprint(grid, { w: 1, h: 1 }, 0, 0, FIXTURE_DEFS, [
+        rifle.instance.instanceId,
+      ]),
+    ).toBe(true);
+  });
+
+  it('aceita footprint no limite exato da grade', () => {
+    const grid = makeGrid(8, 6);
+
+    expect(canPlaceFootprint(grid, { w: 3, h: 2 }, 5, 4, FIXTURE_DEFS)).toBe(
+      true,
+    );
+    expect(canPlaceFootprint(grid, { w: 3, h: 2 }, 6, 4, FIXTURE_DEFS)).toBe(
+      false,
+    );
+    expect(canPlaceFootprint(grid, { w: 3, h: 2 }, 5, 5, FIXTURE_DEFS)).toBe(
+      false,
+    );
+  });
+
+  it('canPlaceInstance resolve o footprint pela definição e ignora o próprio id', () => {
+    const rifle = gridItem('fixture_rifle', 0, 0);
+    const grid = makeGrid(8, 6, [rifle]);
+    const unknown = makeInstance('def_desconhecida');
+
+    expect(
+      canPlaceInstance(
+        grid,
+        rifle.instance,
+        FIXTURE_DEFS,
+        0,
+        0,
+        rifle.instance.instanceId,
+      ),
+    ).toBe(true);
+    expect(canPlaceInstance(grid, rifle.instance, FIXTURE_DEFS, 1, 1)).toBe(
+      false,
+    );
+    expect(canPlaceInstance(grid, unknown, FIXTURE_DEFS, 7, 5)).toBe(true);
+  });
+
+  it('encontra a primeira célula livre, respeitando área evitada', () => {
+    const rifle = gridItem('fixture_rifle', 0, 0);
+    const grid = makeGrid(8, 6, [rifle]);
+
+    expect(findFreePlacement(grid, { w: 1, h: 1 }, FIXTURE_DEFS)).toEqual({
+      x: 3,
+      y: 0,
+    });
+    expect(
+      findFreePlacement(grid, { w: 1, h: 1 }, FIXTURE_DEFS, {
+        avoidRect: { x: 3, y: 0, width: 1, height: 1 },
+      }),
+    ).toEqual({ x: 4, y: 0 });
+    expect(
+      findFreePlacement(grid, { w: 6, h: 2 }, FIXTURE_DEFS, {
+        avoidRect: { x: 3, y: 0, width: 1, height: 1 },
+      }),
+    ).toEqual({ x: 0, y: 2 });
+  });
+
+  it('soma as células ocupadas pelo footprint dos itens', () => {
+    const grid = makeGrid(8, 6, [
+      gridItem('fixture_rifle', 0, 0),
+      gridItem('fixture_medkit', 3, 0),
+      gridItem('fixture_ammo', 4, 0, 30),
+    ]);
+
+    expect(gridUsedCells(grid, FIXTURE_DEFS)).toBe(9);
+    expect(gridUsedCells(makeGrid(8, 6), FIXTURE_DEFS)).toBe(0);
+  });
+
+  it('compara células por coordenada', () => {
+    expect(isSameCell({ x: 2, y: 3 }, { x: 2, y: 3 })).toBe(true);
+    expect(isSameCell({ x: 2, y: 3 }, { x: 3, y: 2 })).toBe(false);
+  });
+
+  it('hitTestGrid ignora a instância indicada', () => {
+    const rifle = gridItem('fixture_rifle', 0, 0);
+    const scrap = gridItem('fixture_scrap', 2, 1);
+
+    expect(
+      hitTestGrid([rifle, scrap], FIXTURE_DEFS, 2, 1, rifle.instance.instanceId),
+    ).toBe(scrap);
+    expect(
+      hitTestGrid([rifle], FIXTURE_DEFS, 0, 0, rifle.instance.instanceId),
+    ).toBeNull();
+  });
+});
+
+describe('inventoryViewMath — drag e swap', () => {
+  it('converte o offset agarrado de px para células', () => {
+    expect(pixelOffsetToCell(0, 0)).toEqual({ x: 0, y: 0 });
+    expect(pixelOffsetToCell(29, 59)).toEqual({ x: 0, y: 1 });
+    expect(pixelOffsetToCell(30, 60)).toEqual({ x: 1, y: 2 });
+    expect(pixelOffsetToCell(-12, -1)).toEqual({ x: 0, y: 0 });
+    expect(pixelOffsetToCell(Number.NaN, 15)).toEqual({ x: 0, y: 0 });
+    expect(pixelOffsetToCell(48, 24, 24)).toEqual({ x: 2, y: 1 });
+  });
+
+  it('só considera arraste depois do limiar de distância', () => {
+    expect(dragDistancePx(10, 10, 13, 14)).toBe(5);
+    expect(exceedsDragThreshold(10, 10, 13, 14)).toBe(true);
+    expect(exceedsDragThreshold(10, 10, 12, 13)).toBe(false);
+    expect(exceedsDragThreshold(0, 0, 0, 0)).toBe(false);
+    expect(exceedsDragThreshold(0, 0, 6, 8, 10)).toBe(true);
+    expect(exceedsDragThreshold(0, 0, 6, 8, 11)).toBe(false);
+    expect(exceedsDragThreshold(0, 0, 6, 8, 9)).toBe(true);
+  });
+
+  it('resolve queda em célula vazia com clamping de limites', () => {
+    const rifle = gridItem('fixture_rifle', 0, 0);
+    const grid = makeGrid(8, 6, [rifle]);
+
+    expect(
+      probeDrop({
+        sourceGrid: grid,
+        targetGrid: grid,
+        defs: FIXTURE_DEFS,
+        instance: rifle.instance,
+        pointerCell: { x: 7, y: 5 },
+        grabOffset: { x: 0, y: 0 },
+      }),
+    ).toMatchObject({ kind: 'move', cell: { x: 5, y: 4 } });
+
+    expect(
+      probeDrop({
+        sourceGrid: grid,
+        targetGrid: grid,
+        defs: FIXTURE_DEFS,
+        instance: rifle.instance,
+        pointerCell: { x: 5, y: 3 },
+        grabOffset: { x: 1, y: 1 },
+      }),
+    ).toMatchObject({ kind: 'move', cell: { x: 4, y: 2 } });
+  });
+
+  it('rejeita queda cujo footprint encosta em outro item', () => {
+    const rifle = gridItem('fixture_rifle', 0, 0);
+    const scrap = gridItem('fixture_scrap', 4, 2);
+    const grid = makeGrid(8, 6, [rifle, scrap]);
+
+    expect(
+      probeDrop({
+        sourceGrid: grid,
+        targetGrid: grid,
+        defs: FIXTURE_DEFS,
+        instance: rifle.instance,
+        pointerCell: { x: 5, y: 3 },
+        grabOffset: { x: 1, y: 1 },
+      }).kind,
+    ).toBe('invalid');
+  });
+
+  it('oferece swap quando a célula ocupada comporta os dois footprints', () => {
+    const rifle = gridItem('fixture_rifle', 0, 0);
+    const medkit = gridItem('fixture_medkit', 4, 0);
+    const grid = makeGrid(8, 6, [rifle, medkit]);
+
+    expect(
+      canSwapItems(
+        grid,
+        rifle.instance.instanceId,
+        grid,
+        medkit.instance.instanceId,
+        FIXTURE_DEFS,
+      ),
+    ).toBe(true);
+
+    expect(
+      probeDrop({
+        sourceGrid: grid,
+        targetGrid: grid,
+        defs: FIXTURE_DEFS,
+        instance: rifle.instance,
+        pointerCell: { x: 4, y: 0 },
+        grabOffset: { x: 0, y: 0 },
+      }),
+    ).toMatchObject({
+      kind: 'swap',
+      cell: { x: 4, y: 0 },
+      targetInstanceId: medkit.instance.instanceId,
+    });
+  });
+
+  it('rejeita swap que não cabe nos limites', () => {
+    const rifle = gridItem('fixture_rifle', 0, 0);
+    const medkit = gridItem('fixture_medkit', 7, 4);
+    const grid = makeGrid(8, 6, [rifle, medkit]);
+
+    expect(
+      canSwapItems(
+        grid,
+        rifle.instance.instanceId,
+        grid,
+        medkit.instance.instanceId,
+        FIXTURE_DEFS,
+      ),
+    ).toBe(false);
+    expect(
+      probeDrop({
+        sourceGrid: grid,
+        targetGrid: grid,
+        defs: FIXTURE_DEFS,
+        instance: rifle.instance,
+        pointerCell: { x: 7, y: 4 },
+        grabOffset: { x: 0, y: 0 },
+      }).kind,
+    ).toBe('invalid');
+  });
+
+  it('planeja swap entre grades diferentes', () => {
+    const rifle = gridItem('fixture_rifle', 0, 0);
+    const medkit = gridItem('fixture_medkit', 4, 0);
+    const stash = makeGrid(8, 6, [rifle]);
+    const backpack = makeGrid(8, 6, [medkit]);
+
+    expect(
+      probeDrop({
+        sourceGrid: stash,
+        targetGrid: backpack,
+        defs: FIXTURE_DEFS,
+        instance: rifle.instance,
+        pointerCell: { x: 4, y: 0 },
+        grabOffset: { x: 0, y: 0 },
+      }),
+    ).toMatchObject({
+      kind: 'swap',
+      cell: { x: 4, y: 0 },
+      targetInstanceId: medkit.instance.instanceId,
+    });
+
+    const plan = planSwapMoves(
+      stash,
+      rifle.instance.instanceId,
+      backpack,
+      medkit.instance.instanceId,
+      FIXTURE_DEFS,
+    );
+
+    expect(plan?.staged).toBe(true);
+    expect(plan?.moves).toEqual([
+      {
+        instanceId: rifle.instance.instanceId,
+        from: 'source',
+        to: 'target',
+        cell: { x: 0, y: 0 },
+      },
+      {
+        instanceId: medkit.instance.instanceId,
+        from: 'target',
+        to: 'source',
+        cell: { x: 0, y: 0 },
+      },
+      {
+        instanceId: rifle.instance.instanceId,
+        from: 'target',
+        to: 'target',
+        cell: { x: 4, y: 0 },
+      },
+    ]);
+  });
+
+  it('permite swap entre grades mesmo com coordenadas iguais', () => {
+    const rifle = gridItem('fixture_rifle', 0, 0);
+    const medkit = gridItem('fixture_medkit', 0, 0);
+    const stash = makeGrid(8, 6, [rifle]);
+    const backpack = makeGrid(8, 6, [medkit]);
+
+    expect(
+      canSwapItems(
+        stash,
+        rifle.instance.instanceId,
+        backpack,
+        medkit.instance.instanceId,
+        FIXTURE_DEFS,
+      ),
+    ).toBe(true);
+  });
+
+  it('rejeita swap bloqueado por um terceiro item', () => {
+    const rifle = gridItem('fixture_rifle', 0, 0);
+    const scrap = gridItem('fixture_scrap', 4, 0);
+    const blocker = gridItem('fixture_scrap', 6, 0);
+    const grid = makeGrid(8, 6, [rifle, scrap, blocker]);
+
+    expect(
+      canSwapItems(
+        grid,
+        rifle.instance.instanceId,
+        grid,
+        scrap.instance.instanceId,
+        FIXTURE_DEFS,
+      ),
+    ).toBe(false);
+
+    const withoutBlocker = makeGrid(8, 6, [rifle, scrap]);
+    expect(
+      canSwapItems(
+        withoutBlocker,
+        rifle.instance.instanceId,
+        withoutBlocker,
+        scrap.instance.instanceId,
+        FIXTURE_DEFS,
+      ),
+    ).toBe(true);
+  });
+
+  it('não troca item com ele mesmo nem ids ausentes', () => {
+    const rifle = gridItem('fixture_rifle', 0, 0);
+    const grid = makeGrid(8, 6, [rifle]);
+
+    expect(
+      canSwapItems(
+        grid,
+        rifle.instance.instanceId,
+        grid,
+        rifle.instance.instanceId,
+        FIXTURE_DEFS,
+      ),
+    ).toBe(false);
+    expect(
+      canSwapItems(grid, rifle.instance.instanceId, grid, 'ausente', FIXTURE_DEFS),
+    ).toBe(false);
+  });
+
+  it('planeja swap em três movimentos quando há célula de passagem', () => {
+    const rifle = gridItem('fixture_rifle', 0, 0);
+    const scrap = gridItem('fixture_scrap', 4, 0);
+    const grid = makeGrid(8, 6, [rifle, scrap]);
+    const plan = planSwapMoves(
+      grid,
+      rifle.instance.instanceId,
+      grid,
+      scrap.instance.instanceId,
+      FIXTURE_DEFS,
+    );
+
+    expect(plan?.staged).toBe(true);
+    expect(plan?.moves).toEqual([
+      {
+        instanceId: rifle.instance.instanceId,
+        from: 'source',
+        to: 'target',
+        cell: { x: 5, y: 0 },
+      },
+      {
+        instanceId: scrap.instance.instanceId,
+        from: 'target',
+        to: 'source',
+        cell: { x: 0, y: 0 },
+      },
+      {
+        instanceId: rifle.instance.instanceId,
+        from: 'target',
+        to: 'target',
+        cell: { x: 4, y: 0 },
+      },
+    ]);
+  });
+
+  it('cai para o movimento direto quando a grade não tem passagem', () => {
+    const first = gridItem('fixture_scrap', 0, 0);
+    const second = gridItem('fixture_scrap', 1, 0);
+    const bottomLeft = gridItem('fixture_scrap', 0, 1);
+    const bottomRight = gridItem('fixture_scrap', 1, 1);
+    const grid = makeGrid(2, 2, [first, second, bottomLeft, bottomRight]);
+    const plan = planSwapMoves(
+      grid,
+      first.instance.instanceId,
+      grid,
+      second.instance.instanceId,
+      FIXTURE_DEFS,
+    );
+
+    expect(plan?.staged).toBe(false);
+    expect(plan?.moves).toEqual([
+      {
+        instanceId: first.instance.instanceId,
+        from: 'source',
+        to: 'target',
+        cell: { x: 1, y: 0 },
+      },
+    ]);
+  });
+
+  it('não planeja swap espacialmente impossível', () => {
+    expect(
+      planSwapMoves(
+        makeGrid(8, 6),
+        'ausente-a',
+        makeGrid(8, 6),
+        'ausente-b',
+        FIXTURE_DEFS,
+      ),
+    ).toBeNull();
+  });
+});
+
+describe('inventoryViewMath — loadout de duas armas', () => {
+  it('prefere weapons[activeIndex] e usa weapon como espelho defensivo', () => {
+    const first = makeInstance('fixture_rifle');
+    const second = makeInstance('fixture_rifle');
+
+    expect(
+      activeLoadoutWeapon({
+        weapon: first,
+        weapons: [first, second],
+        activeIndex: 1,
+      }),
+    ).toBe(second);
+    expect(
+      activeLoadoutWeapon({
+        weapon: first,
+        weapons: [null, null],
+        activeIndex: 0,
+      }),
+    ).toBe(first);
+  });
+
+  it('localiza o slot equipado pelo instanceId', () => {
+    const first = makeInstance('fixture_rifle');
+    const second = makeInstance('fixture_rifle');
+    const loadout = {
+      weapon: first,
+      weapons: [first, second] as const,
+      activeIndex: 0 as const,
+    };
+
+    expect(findEquippedSlotIndex(loadout, first.instanceId)).toBe(0);
+    expect(findEquippedSlotIndex(loadout, second.instanceId)).toBe(1);
+    expect(findEquippedSlotIndex(loadout, 'ausente')).toBeNull();
+  });
+
+  it('conta mods acoplados para o resumo do card', () => {
+    expect(attachedModCount(null)).toBe(0);
+    expect(attachedModCount(makeInstance('fixture_rifle'))).toBe(0);
+
+    const weapon = makeInstance('fixture_rifle', 1, {
+      mods: {
+        optic: makeInstance('fixture_scrap'),
+        magazine: makeInstance('fixture_scrap'),
+      },
+    });
+
+    expect(attachedModCount(weapon)).toBe(2);
   });
 });

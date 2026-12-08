@@ -9,9 +9,14 @@
 import { ITEM_DEFS, STASH_GRID, getItemDef } from './items';
 import type { EquipSlot, InventoryGrid, ItemId, ItemInstance } from './items';
 import { autoPlace, canPlace, placeItem } from './inventoryMath';
+import type { WeaponSlotIndex } from './state';
 import { getModDef, getWeaponDef } from './weapons';
 
-export const SAVE_VERSION = 1;
+/**
+ * Versão lógica do save. A chave física continua `...:v1` de propósito: saves
+ * existentes na v1 são lidos, migrados em memória e regravados como v2.
+ */
+export const SAVE_VERSION = 2;
 export const SAVE_STORAGE_KEY = 'side-extraction:save:v1';
 export const SAVE_BACKUP_KEY = 'side-extraction:save:v1:backup';
 export const SAVE_CORRUPT_KEY = 'side-extraction:save:v1:corrupt';
@@ -28,18 +33,35 @@ export interface SerializedGrid {
   readonly items: readonly SerializedGridItem[];
 }
 
-export interface SerializedLoadout {
+/** Loadout da v1: uma única arma equipada. */
+export interface SerializedLoadoutV1 {
   readonly weapon: ItemInstance | null;
 }
+
+/** Loadout da v2: dois slots fixos e o índice ativo. */
+export interface SerializedLoadoutV2 {
+  readonly weapons: readonly [ItemInstance | null, ItemInstance | null];
+  readonly activeIndex: WeaponSlotIndex;
+}
+
+/** Alias de compatibilidade: o loadout gravado atualmente é o de dois slots. */
+export type SerializedLoadout = SerializedLoadoutV2;
 
 export interface SaveV1 {
   readonly version: 1;
   readonly savedAt: string;
   readonly stash: SerializedGrid;
-  readonly loadout: SerializedLoadout;
+  readonly loadout: SerializedLoadoutV1;
 }
 
-export type SaveData = SaveV1;
+export interface SaveV2 {
+  readonly version: 2;
+  readonly savedAt: string;
+  readonly stash: SerializedGrid;
+  readonly loadout: SerializedLoadoutV2;
+}
+
+export type SaveData = SaveV2;
 
 export type SaveParseResult =
   | { readonly ok: true; readonly save: SaveData }
@@ -215,7 +237,28 @@ function parseGrid(
   return { ok: true, value: { width, height, items: grid.items } };
 }
 
-function parseLoadout(raw: unknown, seenIds: Set<string>): Parsed<SerializedLoadout> {
+function parseWeapon(
+  raw: unknown,
+  seenIds: Set<string>,
+  context: string,
+): Parsed<ItemInstance> {
+  const weaponResult = parseItemInstance(raw, seenIds, true, context);
+  if (!weaponResult.ok) {
+    return weaponResult;
+  }
+
+  const def = getItemDef(weaponResult.value.defId);
+  if (!def || def.category !== 'weapon' || !getWeaponDef(weaponResult.value.defId)) {
+    return fail(`${context}: ${weaponResult.value.defId} não é uma arma válida`);
+  }
+
+  return weaponResult;
+}
+
+function parseLoadoutV1(
+  raw: unknown,
+  seenIds: Set<string>,
+): Parsed<SerializedLoadoutV1> {
   if (!isRecord(raw)) {
     return fail('loadout: estrutura inválida');
   }
@@ -225,17 +268,62 @@ function parseLoadout(raw: unknown, seenIds: Set<string>): Parsed<SerializedLoad
     return { ok: true, value: { weapon: null } };
   }
 
-  const weaponResult = parseItemInstance(rawWeapon, seenIds, true, 'loadout.weapon');
+  const weaponResult = parseWeapon(rawWeapon, seenIds, 'loadout.weapon');
   if (!weaponResult.ok) {
     return weaponResult;
   }
 
-  const def = getItemDef(weaponResult.value.defId);
-  if (!def || def.category !== 'weapon' || !getWeaponDef(weaponResult.value.defId)) {
-    return fail(`loadout.weapon: ${weaponResult.value.defId} não é uma arma válida`);
+  return { ok: true, value: { weapon: weaponResult.value } };
+}
+
+function parseLoadoutV2(
+  raw: unknown,
+  seenIds: Set<string>,
+): Parsed<SerializedLoadoutV2> {
+  if (!isRecord(raw)) {
+    return fail('loadout: estrutura inválida');
   }
 
-  return { ok: true, value: { weapon: weaponResult.value } };
+  const rawWeapons = raw['weapons'];
+  if (!Array.isArray(rawWeapons) || rawWeapons.length !== 2) {
+    return fail('loadout.weapons: esperados exatamente dois slots');
+  }
+
+  const weapons: [ItemInstance | null, ItemInstance | null] = [null, null];
+
+  for (let index = 0; index < 2; index += 1) {
+    const rawWeapon = rawWeapons[index];
+    if (rawWeapon === null) {
+      continue;
+    }
+
+    const weaponResult = parseWeapon(
+      rawWeapon,
+      seenIds,
+      `loadout.weapons[${index}]`,
+    );
+    if (!weaponResult.ok) {
+      return weaponResult;
+    }
+
+    weapons[index] = weaponResult.value;
+  }
+
+  const rawActiveIndex = raw['activeIndex'];
+  if (rawActiveIndex !== 0 && rawActiveIndex !== 1) {
+    return fail(`loadout.activeIndex: índice inválido (${String(rawActiveIndex)})`);
+  }
+
+  // Um save estruturalmente válido pode apontar para o slot vazio com a outra
+  // arma preenchida; normalizar preserva o stash em vez de descartar tudo.
+  const activeIndex: WeaponSlotIndex =
+    weapons[rawActiveIndex] === null && weapons[rawActiveIndex === 0 ? 1 : 0] !== null
+      ? rawActiveIndex === 0
+        ? 1
+        : 0
+      : rawActiveIndex;
+
+  return { ok: true, value: { weapons, activeIndex } };
 }
 
 function parseSaveValue(raw: unknown): Parsed<SaveData> {
@@ -244,7 +332,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveData> {
   }
 
   const version = raw['version'];
-  if (version !== SAVE_VERSION) {
+  if (version !== 1 && version !== 2) {
     if (version === undefined) {
       return fail('save: versão ausente');
     }
@@ -263,7 +351,27 @@ function parseSaveValue(raw: unknown): Parsed<SaveData> {
     return stashResult;
   }
 
-  const loadoutResult = parseLoadout(raw['loadout'], seenIds);
+  if (version === 1) {
+    const legacyLoadout = parseLoadoutV1(raw['loadout'], seenIds);
+    if (!legacyLoadout.ok) {
+      return legacyLoadout;
+    }
+
+    return {
+      ok: true,
+      value: {
+        version: SAVE_VERSION,
+        savedAt,
+        stash: stashResult.value,
+        loadout: {
+          weapons: [legacyLoadout.value.weapon, null],
+          activeIndex: 0,
+        },
+      },
+    };
+  }
+
+  const loadoutResult = parseLoadoutV2(raw['loadout'], seenIds);
   if (!loadoutResult.ok) {
     return loadoutResult;
   }
@@ -372,6 +480,6 @@ export function createDefaultSave(options: DefaultSaveOptions = {}): SaveData {
     version: SAVE_VERSION,
     savedAt: now.toISOString(),
     stash: { width: grid.width, height: grid.height, items: grid.items },
-    loadout: { weapon },
+    loadout: { weapons: [weapon, null], activeIndex: 0 },
   };
 }

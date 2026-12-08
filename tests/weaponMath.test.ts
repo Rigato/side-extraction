@@ -9,6 +9,7 @@ import type {
 } from '../src/shared/weapons';
 import { MOD_DEFS, WEAPON_DEFS } from '../src/shared/weapons';
 import {
+  RECOIL_LATERAL_SAFE_MAX_DEG,
   RECOIL_SAFE_MAX_DEG,
   applyShotRecoil,
   applyShotSpread,
@@ -16,6 +17,7 @@ import {
   effectiveWeaponStats,
   finishReload,
   pelletAngles,
+  recoilAimOffsetDeg,
   registerShot,
   startReload,
   sweepProjectile,
@@ -38,10 +40,15 @@ const BASE_WEAPON: WeaponDef = {
   spreadMaxDeg: 6,
   spreadRecoveryDegPerSec: 2,
   recoilKickDeg: 2,
+  recoilLateralDeg: 1,
   recoilRecoveryDegPerSec: 4,
+  recoilLateralRecoveryDegPerSec: 3,
   noiseRadius: 100,
   ttlMs: 1000,
 };
+
+const ZERO_RECOIL = { verticalDeg: 0, lateralDeg: 0 };
+const HALF_ROLL = (): number => 0.5;
 
 const BASE_STATS = effectiveWeaponStats(BASE_WEAPON, {});
 
@@ -54,7 +61,7 @@ function makeRuntime(
     reloadingUntil: 0,
     nextShotAt: 0,
     spreadDeg: BASE_STATS.spreadBaseDeg,
-    recoilOffsetDeg: 0,
+    recoil: { ...ZERO_RECOIL },
     ...overrides,
   };
 }
@@ -88,7 +95,9 @@ describe('effectiveWeaponStats', () => {
       'spreadMaxDeg',
       'spreadRecoveryDegPerSec',
       'recoilKickDeg',
+      'recoilLateralDeg',
       'recoilRecoveryDegPerSec',
+      'recoilLateralRecoveryDegPerSec',
       'noiseRadius',
       'ttlMs',
     ] as const;
@@ -122,7 +131,21 @@ describe('effectiveWeaponStats', () => {
     expect(stats.spreadBaseDeg).toBeCloseTo(1.2 * 0.8 * 0.85, 10);
     expect(stats.spreadPerShotDeg).toBeCloseTo(1 * 0.8 * 0.85, 10);
     expect(stats.spreadMaxDeg).toBeCloseTo(6 * 0.8 * 0.85, 10);
-    expect(stats.recoilKickDeg).toBeCloseTo(2.4 * 0.9 * 0.75, 10);
+    expect(stats.recoilKickDeg).toBeCloseTo(
+      pistol.recoilKickDeg * 0.9 * 0.75,
+      10,
+    );
+    expect(stats.recoilLateralDeg).toBeCloseTo(
+      pistol.recoilLateralDeg * 0.9 * 0.75,
+      10,
+    );
+
+    // As recuperações não são penalizadas pelo multiplicador de recuo: o mod
+    // reduz a amplitude do coice, não a velocidade com que a mira volta.
+    expect(stats.recoilRecoveryDegPerSec).toBe(pistol.recoilRecoveryDegPerSec);
+    expect(stats.recoilLateralRecoveryDegPerSec).toBe(
+      pistol.recoilLateralRecoveryDegPerSec,
+    );
 
     // Atributos sem multiplicador correspondente não mudam.
     expect(stats.damage).toBe(pistol.damage);
@@ -207,20 +230,140 @@ describe('dispersão', () => {
 });
 
 describe('recuo', () => {
-  it('soma o kick e respeita o teto seguro', () => {
-    expect(RECOIL_SAFE_MAX_DEG).toBe(24);
-    expect(applyShotRecoil(0, BASE_STATS)).toBe(2);
-    expect(applyShotRecoil(23, BASE_STATS)).toBe(24);
-    expect(applyShotRecoil(24, BASE_STATS)).toBe(24);
-    expect(applyShotRecoil(-3, BASE_STATS)).toBe(0);
+  it('acumula coice vertical e jitter lateral determinístico', () => {
+    const first = applyShotRecoil(ZERO_RECOIL, BASE_STATS, () => 0.75);
+
+    expect(first.verticalDeg).toBe(2);
+    expect(first.lateralDeg).toBeCloseTo(0.5, 10);
+
+    const second = applyShotRecoil(first, BASE_STATS, () => 0);
+
+    expect(second.verticalDeg).toBe(4);
+    expect(second.lateralDeg).toBeCloseTo(-0.5, 10);
   });
 
-  it('recupera linearmente por segundo e nunca fica negativo', () => {
-    expect(updateRecoil(24, 1, BASE_STATS)).toBe(20);
-    expect(updateRecoil(2, 1, BASE_STATS)).toBe(0);
-    expect(updateRecoil(2, 0, BASE_STATS)).toBe(2);
-    expect(updateRecoil(30, 1, BASE_STATS)).toBe(24);
-    expect(updateRecoil(Number.NaN, 1, BASE_STATS)).toBe(0);
+  it('é determinístico com a mesma seed e simétrico nos extremos do RNG', () => {
+    const rolls = [0, 0.25, 0.5, 0.75, 1];
+    let index = 0;
+    const sequenced = (): number => rolls[index++] ?? 0.5;
+    const values = rolls.map(
+      () => applyShotRecoil(ZERO_RECOIL, BASE_STATS, sequenced).lateralDeg,
+    );
+
+    expect(values).toEqual([-1, -0.5, 0, 0.5, 1]);
+
+    const seededA = applyShotRecoil(ZERO_RECOIL, BASE_STATS, mulberry32(42));
+    const seededB = applyShotRecoil(ZERO_RECOIL, BASE_STATS, mulberry32(42));
+    const otherSeed = applyShotRecoil(ZERO_RECOIL, BASE_STATS, mulberry32(43));
+
+    expect(seededA).toEqual(seededB);
+    expect(otherSeed).not.toEqual(seededA);
+  });
+
+  it('recupera vertical e lateral por segundo sem cruzar zero', () => {
+    expect(
+      updateRecoil({ verticalDeg: 24, lateralDeg: -12 }, 2, BASE_STATS),
+    ).toEqual({ verticalDeg: 16, lateralDeg: -6 });
+
+    expect(
+      updateRecoil({ verticalDeg: 2, lateralDeg: 1 }, 1, BASE_STATS),
+    ).toEqual({ verticalDeg: 0, lateralDeg: 0 });
+
+    expect(
+      updateRecoil({ verticalDeg: 10, lateralDeg: -1 }, 0, BASE_STATS),
+    ).toEqual({ verticalDeg: 10, lateralDeg: -1 });
+
+    expect(
+      updateRecoil({ verticalDeg: Number.NaN, lateralDeg: Number.NaN }, 1, BASE_STATS),
+    ).toEqual({ verticalDeg: 0, lateralDeg: 0 });
+  });
+
+  it('clampa vertical, lateral e entradas inválidas nos dois eixos', () => {
+    expect(RECOIL_SAFE_MAX_DEG).toBe(24);
+    expect(RECOIL_LATERAL_SAFE_MAX_DEG).toBe(12);
+
+    expect(
+      updateRecoil({ verticalDeg: 30, lateralDeg: 20 }, 0, BASE_STATS),
+    ).toEqual({ verticalDeg: 24, lateralDeg: 12 });
+
+    expect(
+      applyShotRecoil({ verticalDeg: 23.5, lateralDeg: 11.5 }, BASE_STATS, () => 1),
+    ).toEqual({ verticalDeg: 24, lateralDeg: 12 });
+
+    expect(
+      applyShotRecoil(
+        { verticalDeg: 23.5, lateralDeg: -11.5 },
+        BASE_STATS,
+        () => 0,
+      ),
+    ).toEqual({ verticalDeg: 24, lateralDeg: -12 });
+
+    expect(
+      applyShotRecoil({ verticalDeg: -5, lateralDeg: 0 }, BASE_STATS, HALF_ROLL),
+    ).toEqual({ verticalDeg: 2, lateralDeg: 0 });
+
+    expect(
+      applyShotRecoil(ZERO_RECOIL, BASE_STATS, () => Number.NaN).lateralDeg,
+    ).toBe(0);
+  });
+
+  it('diferença entre armas: SMG acumula rajada; pistola e shotgun são coices secos', () => {
+    const pistol = effectiveWeaponStats(WEAPON_DEFS.weapon_pistol, {});
+    const smg = effectiveWeaponStats(WEAPON_DEFS.weapon_smg, {});
+    const shotgun = effectiveWeaponStats(WEAPON_DEFS.weapon_shotgun, {});
+    const smgIntervalSec = 60_000 / smg.rpm / 1000;
+
+    let smgRecoil = { ...ZERO_RECOIL };
+    for (let shot = 0; shot < 10; shot += 1) {
+      smgRecoil = applyShotRecoil(smgRecoil, smg, HALF_ROLL);
+      smgRecoil = updateRecoil(smgRecoil, smgIntervalSec, smg);
+    }
+
+    const singleSmgKick = applyShotRecoil(ZERO_RECOIL, smg, HALF_ROLL).verticalDeg;
+    expect(smgRecoil.verticalDeg).toBeGreaterThan(singleSmgKick * 2);
+
+    const pistolShot = applyShotRecoil(ZERO_RECOIL, pistol, HALF_ROLL);
+    const pistolAfter = updateRecoil(
+      pistolShot,
+      60_000 / pistol.rpm / 1000,
+      pistol,
+    );
+    expect(pistolAfter.verticalDeg).toBe(0);
+
+    const shotgunShot = applyShotRecoil(ZERO_RECOIL, shotgun, HALF_ROLL);
+    const shotgunAfter = updateRecoil(
+      shotgunShot,
+      60_000 / shotgun.rpm / 1000,
+      shotgun,
+    );
+    expect(shotgunAfter.verticalDeg).toBe(0);
+
+    expect(pistolShot.verticalDeg).toBeGreaterThan(singleSmgKick);
+    expect(shotgunShot.verticalDeg).toBeGreaterThan(pistolShot.verticalDeg);
+  });
+});
+
+describe('recoilAimOffsetDeg', () => {
+  it('sobe a mira nos dois lados e zera o vertical em ±90°', () => {
+    const recoil = { verticalDeg: 4, lateralDeg: 1 };
+
+    expect(recoilAimOffsetDeg(recoil, 0)).toBeCloseTo(-3, 10);
+    expect(recoilAimOffsetDeg(recoil, 180)).toBeCloseTo(5, 10);
+    expect(recoilAimOffsetDeg(recoil, 360)).toBeCloseTo(-3, 10);
+    expect(recoilAimOffsetDeg(recoil, 90)).toBeCloseTo(1, 10);
+    expect(recoilAimOffsetDeg(recoil, -90)).toBeCloseTo(1, 10);
+  });
+
+  it('sanitiza ângulo e componentes inválidos', () => {
+    expect(recoilAimOffsetDeg({ verticalDeg: 0, lateralDeg: 2 }, Number.NaN)).toBe(
+      2,
+    );
+    expect(
+      recoilAimOffsetDeg(
+        { verticalDeg: Number.NaN, lateralDeg: Number.NaN },
+        0,
+      ),
+    ).toBe(0);
   });
 });
 
@@ -229,19 +372,20 @@ describe('canFire e registerShot', () => {
     const state = makeRuntime({ ammoInMagazine: 2 });
 
     expect(canFire(state, 0, BASE_STATS)).toBe(true);
-    registerShot(state, 0, BASE_STATS);
+    registerShot(state, 0, BASE_STATS, HALF_ROLL);
 
     expect(state.ammoInMagazine).toBe(1);
     expect(state.nextShotAt).toBe(100);
     expect(state.spreadDeg).toBe(3);
-    expect(state.recoilOffsetDeg).toBe(2);
+    expect(state.recoil).toEqual({ verticalDeg: 2, lateralDeg: 0 });
 
     expect(canFire(state, 99.9, BASE_STATS)).toBe(false);
     expect(canFire(state, 100, BASE_STATS)).toBe(true);
 
-    registerShot(state, 100, BASE_STATS);
+    registerShot(state, 100, BASE_STATS, () => 1);
     expect(state.ammoInMagazine).toBe(0);
     expect(state.nextShotAt).toBe(200);
+    expect(state.recoil).toEqual({ verticalDeg: 4, lateralDeg: 1 });
     expect(canFire(state, 200, BASE_STATS)).toBe(false);
   });
 
@@ -249,7 +393,7 @@ describe('canFire e registerShot', () => {
     const smgStats = effectiveWeaponStats(WEAPON_DEFS.weapon_smg, {});
     const state = makeRuntime({ ammoInMagazine: smgStats.magazineSize });
 
-    registerShot(state, 0, smgStats);
+    registerShot(state, 0, smgStats, HALF_ROLL);
 
     expect(state.nextShotAt).toBeCloseTo(60_000 / 720, 10);
   });
@@ -265,7 +409,7 @@ describe('canFire e registerShot', () => {
 
   it('não agenda próximo tiro antes do relógio atual', () => {
     const state = makeRuntime();
-    registerShot(state, 500, BASE_STATS);
+    registerShot(state, 500, BASE_STATS, HALF_ROLL);
     expect(state.nextShotAt).toBe(600);
   });
 });

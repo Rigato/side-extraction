@@ -5,24 +5,35 @@ import type { GrapplePhase } from '../../shared/state';
 import { PLAYER_PHYSICS, type Player } from '../entities/Player';
 import {
   GRAPPLE,
+  attemptRopeChange,
+  constrainRopeVelocity,
+  grapplePressAction,
   initialRopeLength,
+  isRopeTaut,
   pathClearsSolids,
   raycastInDirection,
+  reelRopeLength,
+  swingTangent,
+  tautTarget,
   wheelRopeLength,
 } from './grappleMath';
+import type { SweptBox } from './grappleMath';
 import { isGrappleAllowed } from './WeightSystem';
 
 export { GRAPPLE, raycastSolids } from './grappleMath';
 export type { GrappleRayHit } from './grappleMath';
 
 const STANDING_EPSILON = 0.02;
+const MAX_STEP_MS = 50;
 
 /**
- * Grappling hook com corda rígida, balanço por A/D e comprimento controlado
- * pela roda do mouse. O input é toggle: pressionar ancora; pressionar de novo
- * solta (cooldown); soltar o botão não solta a corda. A âncora vem de um
- * raycast direcional da mão na direção do cursor (não exige cursor sobre o
- * sólido). A corda visual sai do socket `hand` do rig.
+ * Grappling hook com corda rígida, balanço tangencial por A/D e recolhimento
+ * contínuo enquanto RMB/E fica pressionado. O input continua toggle:
+ * pressionar ancora; manter pressionado recolhe; soltar para de recolher e
+ * mantém a corda presa; um novo pressionar solta (cooldown). A roda ajusta o
+ * comprimento e a âncora vem de um raycast direcional da mão na direção do
+ * cursor (não exige cursor sobre o sólido). A corda visual sai do socket
+ * `hand` do rig.
  */
 export class GrappleSystem {
   phase: GrapplePhase = 'idle';
@@ -41,6 +52,7 @@ export class GrappleSystem {
   private cooldownUntil = 0;
   private weightRatio = 0.5;
   private wasHeld = false;
+  private reelHeld = false;
   private interactionGuard: (() => boolean) | null = null;
   private feedbackUntil = 0;
   private reelVisualUntil = 0;
@@ -94,6 +106,14 @@ export class GrappleSystem {
     return this.phase === 'attached' || this.phase === 'reeling';
   }
 
+  /**
+   * `true` enquanto o recolhimento contínuo estiver ativo (corda presa e
+   * RMB/E mantido). Exposto para o HUD; o pulso da roda continua na fase.
+   */
+  isReeling(): boolean {
+    return this.isAttached() && this.reelHeld;
+  }
+
   update(time: number, delta: number): void {
     const pointer = this.scene.input.activePointer;
     pointer.updateWorldPoint(this.scene.cameras.main);
@@ -104,34 +124,40 @@ export class GrappleSystem {
     const eDown = this.keyE.isDown;
     const eBlocked = eDown && (this.interactionGuard?.() ?? false);
     const held = pointer.rightButtonDown() || (eDown && !eBlocked);
-    const pressed = held && !this.wasHeld;
-    this.wasHeld = held || eBlocked;
 
     if (this.phase === 'cooldown' && time >= this.cooldownUntil) {
       this.phase = 'idle';
     }
 
-    if (this.phase === 'reeling' && time >= this.reelVisualUntil) {
-      this.phase = 'attached';
+    const action = grapplePressAction(this.phase, held, this.wasHeld);
+    this.wasHeld = held || eBlocked;
+
+    if (action === 'attach') {
+      this.tryAttach(pointer.worldX, pointer.worldY, time);
+    } else if (action === 'release') {
+      // Segundo clique solta a corda; não reancora no mesmo input.
+      this.release(time);
+    } else if (action === 'busy') {
+      this.showFeedback('RECARREGANDO', time);
     }
 
-    if (pressed) {
-      if (this.phase === 'idle') {
-        this.tryAttach(pointer.worldX, pointer.worldY, time);
-      } else if (this.isAttached()) {
-        // Segundo clique solta a corda; não reancora no mesmo input.
-        this.release(time);
-      } else {
-        this.showFeedback('RECARREGANDO', time);
-      }
-    }
+    this.reelHeld = false;
 
     // Toggle: enquanto ancorado, A/D e a roda funcionam mesmo com o botão
     // solto; a corda só sai por novo clique ou pelo pulo ancorado.
     if (this.isAttached()) {
-      // Sem auto-reel: o comprimento só muda pela roda do mouse.
+      // Manter RMB/E pressionado recolhe continuamente. Soltar só interrompe
+      // o recolhimento: a corda continua presa.
+      if (held) {
+        this.reelHeld = true;
+        this.reelBy(delta, time);
+      }
+
       this.applySwing(delta);
       this.applyConstraint();
+
+      this.phase =
+        this.reelHeld || time < this.reelVisualUntil ? 'reeling' : 'attached';
     }
 
     this.updateFeedback(time);
@@ -148,6 +174,7 @@ export class GrappleSystem {
       return;
     }
 
+    this.reelHeld = false;
     this.reelVisualUntil = 0;
     this.phase = 'cooldown';
     this.cooldownUntil = time + GRAPPLE.cooldownMs;
@@ -162,6 +189,7 @@ export class GrappleSystem {
     this.cooldownUntil = 0;
     this.feedbackUntil = 0;
     this.reelVisualUntil = 0;
+    this.reelHeld = false;
     this.wasHeld =
       this.scene.input.activePointer.rightButtonDown() || this.keyE.isDown;
     this.feedbackText.setVisible(false);
@@ -201,20 +229,42 @@ export class GrappleSystem {
     this.phase = 'attached';
   }
 
-  /** A/D bombeiam o balanço; a restrição rígida converte o impulso em tangente. */
+  /** A/D bombeiam o balanço na direção tangente à corda, em qualquer ângulo. */
   private applySwing(delta: number): void {
     const left = this.keyA.isDown;
     const right = this.keyD.isDown;
 
-    if (left === right) {
+    if (left === right || !this.anchor) {
       return;
     }
 
     const axis: -1 | 1 = right ? 1 : -1;
     const body = this.player.arcadeBody;
-    const deltaSeconds = Math.min(delta, 50) / 1000;
-    body.velocity.x += axis * GRAPPLE.swingAcceleration * deltaSeconds;
+    const deltaSeconds = Math.min(delta, MAX_STEP_MS) / 1000;
+    const tangent = swingTangent(
+      this.anchor,
+      { x: this.player.x, y: this.player.y },
+      axis,
+    );
+    const impulse = GRAPPLE.swingAcceleration * deltaSeconds;
+
+    body.velocity.x += tangent.x * impulse;
+    body.velocity.y += tangent.y * impulse;
     this.player.setFacing(axis);
+  }
+
+  /**
+   * Recolhimento contínuo de RMB/E: encurta a corda a `reelSpeed` até
+   * `minRopeLength`, sem atravessar sólidos.
+   */
+  private reelBy(delta: number, time: number): void {
+    if (!this.anchor) {
+      return;
+    }
+
+    const deltaSeconds = Math.min(delta, MAX_STEP_MS) / 1000;
+    this.applyRopeLength(reelRopeLength(this.ropeLength, deltaSeconds), time);
+    this.reelVisualUntil = time + GRAPPLE.reelVisualMs;
   }
 
   /**
@@ -232,9 +282,39 @@ export class GrappleSystem {
       return;
     }
 
-    this.ropeLength = wheelRopeLength(this.ropeLength, deltaY);
-    this.phase = 'reeling';
-    this.reelVisualUntil = this.scene.time.now + GRAPPLE.reelVisualMs;
+    const now = this.scene.time.now;
+    if (this.applyRopeLength(wheelRopeLength(this.ropeLength, deltaY), now)) {
+      this.phase = 'reeling';
+      this.reelVisualUntil = now + GRAPPLE.reelVisualMs;
+    }
+  }
+
+  /**
+   * Aplica o novo comprimento somente se o destino do encurtamento estiver
+   * livre. Devolve `false` quando um sólido bloqueia o recolhimento.
+   */
+  private applyRopeLength(requested: number, time: number): boolean {
+    if (!this.anchor) {
+      return false;
+    }
+
+    const change = attemptRopeChange(
+      this.anchor,
+      { x: this.player.x, y: this.player.y },
+      this.ropeLength,
+      requested,
+      this.solids,
+      this.playerBox(),
+      STANDING_EPSILON,
+    );
+
+    if (change.blocked) {
+      this.showFeedback('CORDA BLOQUEADA', time);
+      return false;
+    }
+
+    this.ropeLength = change.length;
+    return true;
   }
 
   private applyConstraint(): void {
@@ -243,18 +323,19 @@ export class GrappleSystem {
     }
 
     const body = this.player.arcadeBody;
-    const dx = this.anchor.x - this.player.x;
-    const dy = this.anchor.y - this.player.y;
-    const distance = Math.hypot(dx, dy);
+    const position = { x: this.player.x, y: this.player.y };
+    const distance = Math.hypot(
+      this.anchor.x - position.x,
+      this.anchor.y - position.y,
+    );
+    const taut = isRopeTaut(distance, this.ropeLength);
 
-    if (distance > this.ropeLength && distance > 0.0001) {
-      const nx = dx / distance;
-      const ny = dy / distance;
-      const targetX = this.anchor.x - nx * this.ropeLength;
-      const targetY = this.anchor.y - ny * this.ropeLength;
+    // Em folga não há restrição: a gravidade e o Arcade cuidam da queda.
+    if (distance > this.ropeLength) {
+      const target = tautTarget(this.anchor, position, this.ropeLength);
 
-      if (this.canReach(targetX, targetY)) {
-        this.player.setPosition(targetX, targetY);
+      if (this.canReach(target.x, target.y)) {
+        this.player.setPosition(target.x, target.y);
         body.updateFromGameObject();
         // O reposicionamento manual acontece antes do postUpdate do Arcade.
         // Sem sincronizar os snapshots, o postUpdate aplicaria a correção duas
@@ -262,16 +343,32 @@ export class GrappleSystem {
         body.prev.copy(body.position);
         body.prevFrame.copy(body.position);
       }
-
-      const radial = body.velocity.x * nx + body.velocity.y * ny;
-      if (radial < 0) {
-        body.velocity.x -= radial * nx;
-        body.velocity.y -= radial * ny;
-      }
     }
 
-    body.velocity.x *= GRAPPLE.damping;
-    body.velocity.y *= GRAPPLE.damping;
+    const constrained = constrainRopeVelocity(
+      body.velocity,
+      this.anchor,
+      { x: this.player.x, y: this.player.y },
+      this.ropeLength,
+    );
+    body.velocity.x = constrained.x;
+    body.velocity.y = constrained.y;
+
+    if (taut) {
+      // Após remover a radial só resta a tangencial; o damping suave preserva
+      // o balanço e não interfere na queda em folga.
+      body.velocity.x *= GRAPPLE.damping;
+      body.velocity.y *= GRAPPLE.damping;
+    }
+  }
+
+  private playerBox(): SweptBox {
+    return {
+      halfWidth: PLAYER_PHYSICS.width / 2,
+      height: this.player.crouching
+        ? PLAYER_PHYSICS.crouchHeight
+        : PLAYER_PHYSICS.height,
+    };
   }
 
   /**
@@ -279,15 +376,11 @@ export class GrappleSystem {
    * Um delta grande de roda não pode atravessar uma viga/parede fina.
    */
   private canReach(targetX: number, targetY: number): boolean {
-    const height = this.player.crouching
-      ? PLAYER_PHYSICS.crouchHeight
-      : PLAYER_PHYSICS.height;
-
     return pathClearsSolids(
       { x: this.player.x, y: this.player.y },
       { x: targetX, y: targetY },
       this.solids,
-      { halfWidth: PLAYER_PHYSICS.width / 2, height },
+      this.playerBox(),
       STANDING_EPSILON,
     );
   }

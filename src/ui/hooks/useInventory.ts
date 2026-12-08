@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { GameEventMap } from '../../shared/events';
 import { gameBus } from '../../shared/gameBus';
 import type { ContainerId, EquipSlot } from '../../shared/items';
-import type { InventoryUiState } from '../../shared/state';
+import type { InventoryUiState, WeaponSlotIndex } from '../../shared/state';
 
 const subscribe = (onStoreChange: () => void) =>
   gameBus.on('inventory:state', onStoreChange);
@@ -37,12 +37,24 @@ export const inventoryCommands = {
     gameBus.emit('cmd:moveItem', payload);
   },
 
-  equipWeapon(instanceId: string): void {
-    gameBus.emit('cmd:equipWeapon', { instanceId });
+  equipWeapon(instanceId: string, slot?: WeaponSlotIndex): void {
+    const payload: GameEventMap['cmd:equipWeapon'] = { instanceId };
+    if (slot !== undefined) {
+      payload.slot = slot;
+    }
+    gameBus.emit('cmd:equipWeapon', payload);
   },
 
-  unequipWeapon(): void {
-    gameBus.emit('cmd:unequipWeapon', {});
+  unequipWeapon(slot?: WeaponSlotIndex): void {
+    const payload: GameEventMap['cmd:unequipWeapon'] = {};
+    if (slot !== undefined) {
+      payload.slot = slot;
+    }
+    gameBus.emit('cmd:unequipWeapon', payload);
+  },
+
+  switchWeapon(index: WeaponSlotIndex): void {
+    gameBus.emit('cmd:switchWeapon', { index });
   },
 
   attachMod(instanceId: string, slot: EquipSlot): void {

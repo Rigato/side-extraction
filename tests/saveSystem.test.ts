@@ -13,22 +13,44 @@ import {
   parseSave,
   serializeSave,
 } from '../src/shared/persistence';
-import type { SaveData, SaveV1 } from '../src/shared/persistence';
+import type { SaveData, SaveV1, SaveV2 } from '../src/shared/persistence';
 
-type StashItem = SaveV1['stash']['items'][number];
+type StashItem = SaveV2['stash']['items'][number];
 
 const FIXED_NOW = (): Date => new Date('2026-12-07T12:00:00.000Z');
 
 function makeSave(
   items: readonly StashItem[] = [],
-  weapon: ItemInstance | null = null,
+  weapons: [ItemInstance | null, ItemInstance | null] = [null, null],
+  activeIndex: 0 | 1 = 0,
 ): SaveData {
+  const slots: [ItemInstance | null, ItemInstance | null] = [
+    weapons[0],
+    weapons[1],
+  ];
+
+  return {
+    version: 2,
+    savedAt: '2026-12-07T12:00:00.000Z',
+    stash: { width: 12, height: 8, items },
+    loadout: { weapons: slots, activeIndex },
+  };
+}
+
+function makeV1Save(
+  items: readonly StashItem[] = [],
+  weapon: ItemInstance | null = null,
+): SaveV1 {
   return {
     version: 1,
     savedAt: '2026-12-07T12:00:00.000Z',
     stash: { width: 12, height: 8, items },
     loadout: { weapon },
   };
+}
+
+function activeWeaponOf(save: SaveData): ItemInstance | null {
+  return save.loadout.weapons[save.loadout.activeIndex];
 }
 
 function weapon(instanceId: string, defId = 'weapon_smg'): ItemInstance {
@@ -75,8 +97,70 @@ describe('parseSave / serializeSave', () => {
     }
 
     expect(parsed.save).toEqual(save);
+    expect(parsed.save.version).toBe(2);
     expect(parsed.save.stash.items).toHaveLength(18);
-    expect(parsed.save.loadout.weapon?.defId).toBe('weapon_smg');
+    expect(parsed.save.loadout.weapons[0]?.defId).toBe('weapon_smg');
+    expect(parsed.save.loadout.weapons[1]).toBeNull();
+    expect(parsed.save.loadout.activeIndex).toBe(0);
+  });
+
+  it('faz round-trip de dois slots com o índice ativo preservado', () => {
+    const save = makeSave(
+      [],
+      [weapon('w-smg', 'weapon_smg'), weapon('w-shotgun', 'weapon_shotgun')],
+      1,
+    );
+    const parsed = parseSave(serializeSave(save));
+
+    if (!parsed.ok) {
+      throw new Error(parsed.reason);
+    }
+
+    expect(parsed.save).toEqual(save);
+    expect(activeWeaponOf(parsed.save)?.instanceId).toBe('w-shotgun');
+  });
+
+  it('migra SaveV1 para v2 levando a arma para o slot 0 e preservando a stash', () => {
+    const stashItems: StashItem[] = [
+      {
+        instance: { instanceId: 'loot-1', defId: 'loot_scrap', quantity: 1 },
+        x: 0,
+        y: 0,
+      },
+      {
+        instance: { instanceId: 'pistol-stash', defId: 'weapon_pistol', quantity: 1 },
+        x: 2,
+        y: 0,
+      },
+    ];
+    const legacy = makeV1Save(stashItems, weapon('w-legacy', 'weapon_shotgun'));
+    const parsed = parseSave(JSON.stringify(legacy));
+
+    if (!parsed.ok) {
+      throw new Error(parsed.reason);
+    }
+
+    expect(parsed.save.version).toBe(2);
+    expect(parsed.save.stash.items).toHaveLength(2);
+    expect(parsed.save.stash.items.map((entry) => entry.instance.defId).sort()).toEqual([
+      'loot_scrap',
+      'weapon_pistol',
+    ]);
+    expect(parsed.save.loadout.weapons[0]?.instanceId).toBe('w-legacy');
+    expect(parsed.save.loadout.weapons[1]).toBeNull();
+    expect(parsed.save.loadout.activeIndex).toBe(0);
+  });
+
+  it('normaliza activeIndex quando o slot ativo está vazio', () => {
+    const save = makeSave([], [null, weapon('w-slot-1', 'weapon_pistol')], 0);
+    const parsed = parseSave(save);
+
+    if (!parsed.ok) {
+      throw new Error(parsed.reason);
+    }
+
+    expect(parsed.save.loadout.activeIndex).toBe(1);
+    expect(activeWeaponOf(parsed.save)?.instanceId).toBe('w-slot-1');
   });
 
   it('aceita arma com mods válidos no loadout', () => {
@@ -89,7 +173,7 @@ describe('parseSave / serializeSave', () => {
         muzzle: { instanceId: 'mod-2', defId: 'mod_suppressor', quantity: 1 },
       },
     };
-    const save = makeSave([], withMods);
+    const save = makeSave([], [withMods, null]);
     const parsed = parseSave(serializeSave(save));
 
     if (!parsed.ok) {
@@ -112,7 +196,7 @@ describe('parseSave / serializeSave', () => {
     const save = makeSave();
     const raw = JSON.parse(serializeSave(save)) as Record<string, unknown>;
 
-    raw['version'] = 2;
+    raw['version'] = 99;
     const unknown = parseSave(raw);
     expect(unknown.ok).toBe(false);
     if (!unknown.ok) {
@@ -194,21 +278,72 @@ describe('parseSave / serializeSave', () => {
           y: 0,
         },
       ],
-      { instanceId: 'dup-1', defId: 'weapon_pistol', quantity: 1 },
+      [{ instanceId: 'dup-1', defId: 'weapon_pistol', quantity: 1 }, null],
     );
 
     expect(parseSave(save).ok).toBe(false);
   });
 
+  it('rejeita os dois slots com a mesma arma ou array de tamanho errado', () => {
+    const duplicated = makeSave(
+      [],
+      [
+        weapon('w-same', 'weapon_smg'),
+        weapon('w-same', 'weapon_smg'),
+      ],
+    );
+    expect(parseSave(duplicated).ok).toBe(false);
+
+    const shortArray = makeSave();
+    const raw = JSON.parse(serializeSave(shortArray)) as Record<string, unknown>;
+    raw['loadout'] = {
+      weapons: [{ instanceId: 'w-only', defId: 'weapon_smg', quantity: 1 }],
+      activeIndex: 0,
+    };
+    const parsed = parseSave(raw);
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) {
+      expect(parsed.reason).toContain('dois slots');
+    }
+  });
+
+  it('rejeita activeIndex fora de 0/1 e arma inválida no slot', () => {
+    const invalidIndex = makeSave();
+    const rawIndex = JSON.parse(serializeSave(invalidIndex)) as Record<string, unknown>;
+    rawIndex['loadout'] = {
+      weapons: [null, null],
+      activeIndex: 2,
+    };
+    const indexParsed = parseSave(rawIndex);
+    expect(indexParsed.ok).toBe(false);
+    if (!indexParsed.ok) {
+      expect(indexParsed.reason).toContain('activeIndex');
+    }
+
+    const invalidWeapon = makeSave();
+    const rawWeapon = JSON.parse(serializeSave(invalidWeapon)) as Record<string, unknown>;
+    rawWeapon['loadout'] = {
+      weapons: [
+        { instanceId: 'w-bad', defId: 'loot_scrap', quantity: 1 },
+        null,
+      ],
+      activeIndex: 0,
+    };
+    expect(parseSave(rawWeapon).ok).toBe(false);
+  });
+
   it('rejeita mod no slot errado, mod desconhecido e mods em item não-arma', () => {
     const wrongSlot = makeSave(
       [],
-      {
-        instanceId: 'w-1',
-        defId: 'weapon_smg',
-        quantity: 1,
-        mods: { muzzle: { instanceId: 'm-1', defId: 'mod_optic', quantity: 1 } },
-      },
+      [
+        {
+          instanceId: 'w-1',
+          defId: 'weapon_smg',
+          quantity: 1,
+          mods: { muzzle: { instanceId: 'm-1', defId: 'mod_optic', quantity: 1 } },
+        },
+        null,
+      ],
     );
     const wrongSlotParsed = parseSave(wrongSlot);
     expect(wrongSlotParsed.ok).toBe(false);
@@ -218,12 +353,15 @@ describe('parseSave / serializeSave', () => {
 
     const unknownMod = makeSave(
       [],
-      {
-        instanceId: 'w-2',
-        defId: 'weapon_smg',
-        quantity: 1,
-        mods: { optic: { instanceId: 'm-2', defId: 'mod_unknown', quantity: 1 } },
-      },
+      [
+        {
+          instanceId: 'w-2',
+          defId: 'weapon_smg',
+          quantity: 1,
+          mods: { optic: { instanceId: 'm-2', defId: 'mod_unknown', quantity: 1 } },
+        },
+        null,
+      ],
     );
     expect(parseSave(unknownMod).ok).toBe(false);
 
@@ -262,21 +400,59 @@ describe('SaveSystem — carga e recuperação', () => {
 
     const save = system.load();
     expect(save.stash.items).toHaveLength(18);
-    expect(save.loadout.weapon?.defId).toBe('weapon_smg');
+    expect(save.loadout.weapons[0]?.defId).toBe('weapon_smg');
+    expect(save.loadout.weapons[1]).toBeNull();
+    expect(save.loadout.activeIndex).toBe(0);
     expect(storage.getItem(SAVE_STORAGE_KEY)).toBeNull();
   });
 
   it('faz round-trip de gravação e leitura', () => {
     const storage = new MemoryStorage();
     const system = new SaveSystem({ storage, bus: new GameBus(), now: FIXED_NOW });
-    const save = makeSave([], weapon('w-pistol', 'weapon_pistol'));
+    const save = makeSave([], [weapon('w-pistol', 'weapon_pistol'), null]);
 
     expect(system.saveNow(save)).toBe(true);
     const loaded = system.load();
 
-    expect(loaded.loadout.weapon?.instanceId).toBe('w-pistol');
-    expect(loaded.loadout.weapon?.defId).toBe('weapon_pistol');
+    expect(activeWeaponOf(loaded)?.instanceId).toBe('w-pistol');
+    expect(activeWeaponOf(loaded)?.defId).toBe('weapon_pistol');
     expect(storage.getItem(SAVE_STORAGE_KEY)).not.toBeNull();
+    expect(requireOk(storage.getItem(SAVE_STORAGE_KEY)).version).toBe(2);
+  });
+
+  it('lê save v1 da mesma chave, migra para v2 e regrava na versão nova', () => {
+    const storage = new MemoryStorage();
+    const system = new SaveSystem({ storage, bus: new GameBus(), now: FIXED_NOW });
+    const legacy = makeV1Save(
+      [
+        {
+          instance: { instanceId: 'loot-v1', defId: 'loot_scrap', quantity: 1 },
+          x: 0,
+          y: 0,
+        },
+      ],
+      weapon('w-v1', 'weapon_shotgun'),
+    );
+    storage.setItem(SAVE_STORAGE_KEY, JSON.stringify(legacy));
+
+    const loaded = system.load();
+    expect(loaded.version).toBe(2);
+    expect(loaded.stash.items).toHaveLength(1);
+    expect(loaded.loadout.weapons[0]?.instanceId).toBe('w-v1');
+    expect(loaded.loadout.weapons[1]).toBeNull();
+    expect(loaded.loadout.activeIndex).toBe(0);
+
+    // A migração é persistida já na carga (mesma chave física).
+    const migratedRaw = storage.getItem(SAVE_STORAGE_KEY);
+    expect(migratedRaw).not.toBeNull();
+    const migrated = JSON.parse(migratedRaw ?? '{}') as Record<string, unknown>;
+    expect(migrated['version']).toBe(2);
+
+    expect(system.saveNow(loaded)).toBe(true);
+    const persisted = storage.getItem(SAVE_STORAGE_KEY);
+    expect(persisted).not.toBeNull();
+    const raw = JSON.parse(persisted ?? '{}') as Record<string, unknown>;
+    expect(raw['version']).toBe(2);
   });
 
   it('save corrompido vira SAVE_CORRUPT_KEY, limpa a principal e usa defaults com toast', () => {
@@ -308,17 +484,17 @@ describe('SaveSystem — carga e recuperação', () => {
     });
 
     const corrupt = '{"version":1,"stash":';
-    const backupSave = makeSave([], weapon('w-backup', 'weapon_shotgun'));
+    const backupSave = makeSave([], [weapon('w-backup', 'weapon_shotgun'), null]);
     storage.setItem(SAVE_STORAGE_KEY, corrupt);
     storage.setItem(SAVE_BACKUP_KEY, serializeSave(backupSave));
 
     const system = new SaveSystem({ storage, bus, now: FIXED_NOW });
     const save = system.load();
 
-    expect(save.loadout.weapon?.instanceId).toBe('w-backup');
-    expect(save.loadout.weapon?.defId).toBe('weapon_shotgun');
+    expect(activeWeaponOf(save)?.instanceId).toBe('w-backup');
+    expect(activeWeaponOf(save)?.defId).toBe('weapon_shotgun');
     expect(storage.getItem(SAVE_CORRUPT_KEY)).toBe(corrupt);
-    expect(requireOk(storage.getItem(SAVE_STORAGE_KEY)).loadout.weapon?.instanceId).toBe(
+    expect(activeWeaponOf(requireOk(storage.getItem(SAVE_STORAGE_KEY)))?.instanceId).toBe(
       'w-backup',
     );
     expect(
@@ -344,7 +520,7 @@ describe('SaveSystem — carga e recuperação', () => {
     const save = system.load();
 
     expect(save.stash.items).toHaveLength(18);
-    expect(save.loadout.weapon?.defId).toBe('weapon_smg');
+    expect(save.loadout.weapons[0]?.defId).toBe('weapon_smg');
     expect(storage.getItem(SAVE_CORRUPT_KEY)).toBe(corrupt);
     expect(storage.getItem(SAVE_STORAGE_KEY)).toBeNull();
     expect(
@@ -357,16 +533,34 @@ describe('SaveSystem — carga e recuperação', () => {
   it('save principal ausente com backup válido também recupera o backup', () => {
     const storage = new MemoryStorage();
     const bus = new GameBus();
-    const backupSave = makeSave([], weapon('w-backup', 'weapon_pistol'));
+    const backupSave = makeSave([], [weapon('w-backup', 'weapon_pistol'), null]);
     storage.setItem(SAVE_BACKUP_KEY, serializeSave(backupSave));
 
     const system = new SaveSystem({ storage, bus, now: FIXED_NOW });
     const save = system.load();
 
-    expect(save.loadout.weapon?.instanceId).toBe('w-backup');
-    expect(requireOk(storage.getItem(SAVE_STORAGE_KEY)).loadout.weapon?.instanceId).toBe(
+    expect(activeWeaponOf(save)?.instanceId).toBe('w-backup');
+    expect(activeWeaponOf(requireOk(storage.getItem(SAVE_STORAGE_KEY)))?.instanceId).toBe(
       'w-backup',
     );
+  });
+
+  it('migra backup v1 ao recuperar e repõe a principal já em v2', () => {
+    const storage = new MemoryStorage();
+    const bus = new GameBus();
+    const legacy = makeV1Save([], weapon('w-backup-v1', 'weapon_pistol'));
+    storage.setItem(SAVE_STORAGE_KEY, '{ broken');
+    storage.setItem(SAVE_BACKUP_KEY, JSON.stringify(legacy));
+
+    const system = new SaveSystem({ storage, bus, now: FIXED_NOW });
+    const save = system.load();
+
+    expect(save.version).toBe(2);
+    expect(activeWeaponOf(save)?.instanceId).toBe('w-backup-v1');
+    const mainRaw = storage.getItem(SAVE_STORAGE_KEY);
+    expect(mainRaw).not.toBeNull();
+    const raw = JSON.parse(mainRaw ?? '{}') as Record<string, unknown>;
+    expect(raw['version']).toBe(2);
   });
 
   it('versão desconhecida é tratada como corrupção', () => {
@@ -418,8 +612,8 @@ describe('SaveSystem — debounce, backup e reset', () => {  it('agenda com debo
     vi.useFakeTimers();
     const storage = new MemoryStorage();
     const system = new SaveSystem({ storage, bus: new GameBus(), now: FIXED_NOW });
-    const first = makeSave([], weapon('w-first', 'weapon_pistol'));
-    const second = makeSave([], weapon('w-second', 'weapon_shotgun'));
+    const first = makeSave([], [weapon('w-first', 'weapon_pistol'), null]);
+    const second = makeSave([], [weapon('w-second', 'weapon_shotgun'), null]);
 
     system.schedule(first);
     vi.advanceTimersByTime(200);
@@ -430,7 +624,7 @@ describe('SaveSystem — debounce, backup e reset', () => {  it('agenda com debo
 
     vi.advanceTimersByTime(1);
     const loaded = requireOk(storage.getItem(SAVE_STORAGE_KEY));
-    expect(loaded.loadout.weapon?.instanceId).toBe('w-second');
+    expect(activeWeaponOf(loaded)?.instanceId).toBe('w-second');
   });
 
   it('flush grava imediatamente e cancela o timer', () => {
@@ -438,7 +632,7 @@ describe('SaveSystem — debounce, backup e reset', () => {  it('agenda com debo
     const storage = new MemoryStorage();
     const system = new SaveSystem({ storage, bus: new GameBus(), now: FIXED_NOW });
 
-    system.schedule(makeSave([], weapon('w-flush', 'weapon_pistol')));
+    system.schedule(makeSave([], [weapon('w-flush', 'weapon_pistol'), null]));
     system.flush();
 
     expect(storage.getItem(SAVE_STORAGE_KEY)).not.toBeNull();
@@ -450,14 +644,14 @@ describe('SaveSystem — debounce, backup e reset', () => {  it('agenda com debo
     const storage = new MemoryStorage();
     const system = new SaveSystem({ storage, bus: new GameBus(), now: FIXED_NOW });
 
-    system.saveNow(makeSave([], weapon('w-a', 'weapon_pistol')));
-    system.saveNow(makeSave([], weapon('w-b', 'weapon_shotgun')));
+    system.saveNow(makeSave([], [weapon('w-a', 'weapon_pistol'), null]));
+    system.saveNow(makeSave([], [weapon('w-b', 'weapon_shotgun'), null]));
 
     const backup = requireOk(storage.getItem(SAVE_BACKUP_KEY));
-    expect(backup.loadout.weapon?.instanceId).toBe('w-a');
+    expect(activeWeaponOf(backup)?.instanceId).toBe('w-a');
 
     const main = requireOk(storage.getItem(SAVE_STORAGE_KEY));
-    expect(main.loadout.weapon?.instanceId).toBe('w-b');
+    expect(activeWeaponOf(main)?.instanceId).toBe('w-b');
   });
 
   it('não copia lixo para o backup quando a principal está corrompida', () => {
@@ -465,9 +659,9 @@ describe('SaveSystem — debounce, backup e reset', () => {  it('agenda com debo
     const system = new SaveSystem({ storage, bus: new GameBus(), now: FIXED_NOW });
     storage.setItem(SAVE_STORAGE_KEY, '{ broken');
 
-    expect(system.saveNow(makeSave([], weapon('w-ok', 'weapon_pistol')))).toBe(true);
+    expect(system.saveNow(makeSave([], [weapon('w-ok', 'weapon_pistol'), null]))).toBe(true);
     expect(storage.getItem(SAVE_BACKUP_KEY)).toBeNull();
-    expect(requireOk(storage.getItem(SAVE_STORAGE_KEY)).loadout.weapon?.instanceId).toBe('w-ok');
+    expect(activeWeaponOf(requireOk(storage.getItem(SAVE_STORAGE_KEY)))?.instanceId).toBe('w-ok');
   });
 
   it('RESET SAVE limpa as três chaves e o pendente', () => {
@@ -526,14 +720,55 @@ describe('Integração InventorySystem + SaveSystem', () => {
     });
 
     expect(inventoryB.getEquippedWeapon()?.defId).toBe('weapon_pistol');
+    expect(inventoryB.getActiveWeaponSlot()).toBe(1);
+    expect(inventoryB.getWeaponSlots()[0]?.defId).toBe('weapon_smg');
+    expect(inventoryB.getWeaponSlots()[1]?.defId).toBe('weapon_pistol');
 
     const stashDefs = inventoryB.getStash().items.map((entry) => entry.instance.defId);
-    expect(stashDefs).toContain('weapon_smg');
+    expect(stashDefs).not.toContain('weapon_smg');
+    expect(stashDefs).not.toContain('weapon_pistol');
     expect(stashDefs).not.toContain('weapon_shotgun');
 
     const backpackDefs = inventoryB
       .getBackpack()
       .items.map((entry) => entry.instance.defId);
     expect(backpackDefs).toEqual(['item_medkit', 'ammo_9mm', 'loot_scrap']);
+  });
+
+  it('persiste o slot ativo entre sessões', () => {
+    const storage = new MemoryStorage();
+    const busA = new GameBus();
+    const savesA = new SaveSystem({ storage, bus: busA, now: FIXED_NOW });
+    const inventoryA = new InventorySystem({
+      bus: busA,
+      initialSave: savesA.load(),
+      saveSink: savesA,
+      now: FIXED_NOW,
+    });
+
+    const pistol = inventoryA
+      .getStash()
+      .items.find((entry) => entry.instance.defId === 'weapon_pistol');
+    if (!pistol) {
+      throw new Error('Save padrão sem pistol');
+    }
+
+    expect(inventoryA.equipWeapon(pistol.instance.instanceId)).toBe(true);
+    expect(inventoryA.getActiveWeaponSlot()).toBe(1);
+    expect(inventoryA.switchWeapon(0)).toBe(true);
+    inventoryA.saveNow();
+
+    const busB = new GameBus();
+    const savesB = new SaveSystem({ storage, bus: busB, now: FIXED_NOW });
+    const inventoryB = new InventorySystem({
+      bus: busB,
+      initialSave: savesB.load(),
+      saveSink: savesB,
+      now: FIXED_NOW,
+    });
+
+    expect(inventoryB.getActiveWeaponSlot()).toBe(0);
+    expect(inventoryB.getEquippedWeapon()?.defId).toBe('weapon_smg');
+    expect(inventoryB.getWeaponSlots()[1]?.defId).toBe('weapon_pistol');
   });
 });

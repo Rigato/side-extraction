@@ -12,6 +12,7 @@ import type {
   ItemDef,
   ItemInstance,
 } from '../../shared/items';
+import type { WeaponSlotIndex } from '../../shared/state';
 
 /** Lookup de definições; `ITEM_DEFS` (WP1) é a fonte em produção. */
 export type ItemDefLookup = Readonly<Record<string, ItemDef>>;
@@ -30,6 +31,69 @@ export interface Rect {
 
 /** Lado de célula usado pelos overlays quando nenhum tamanho é informado. */
 export const DEFAULT_CELL_SIZE = 30;
+
+/** Distância em px que separa um clique de um arraste. */
+export const DRAG_THRESHOLD_PX = 4;
+
+/** Papel de uma grade dentro de um plano de troca (origem ou destino). */
+export type GridRole = 'source' | 'target';
+
+export interface GridMovePlan {
+  readonly instanceId: string;
+  readonly from: GridRole;
+  readonly to: GridRole;
+  readonly cell: Cell;
+}
+
+export interface SwapPlan {
+  /** `true` quando a troca usa uma célula temporária; `false` no fallback direto. */
+  readonly staged: boolean;
+  readonly moves: readonly GridMovePlan[];
+}
+
+export type DropKind = 'move' | 'swap' | 'invalid';
+
+export interface DropProbeInput {
+  /** Grade que contém a instância arrastada. */
+  readonly sourceGrid: InventoryGrid;
+  /** Grade sob o ponteiro. */
+  readonly targetGrid: InventoryGrid;
+  readonly defs: ItemDefLookup | null | undefined;
+  readonly instance: ItemInstance;
+  /** Célula sob o ponteiro na grade de destino. */
+  readonly pointerCell: Cell;
+  /** Células entre o canto do item e o ponto agarrado no início do arraste. */
+  readonly grabOffset: Cell;
+}
+
+export interface DropProbeResult {
+  readonly kind: DropKind;
+  /** Canto superior esquerdo da prévia na grade de destino. */
+  readonly cell: Cell;
+  /** Instância sob o ponteiro, quando a queda é uma troca. */
+  readonly targetInstanceId: string | null;
+  readonly footprint: GridSize;
+}
+
+export interface FreePlacementOptions {
+  readonly ignoreInstanceIds?: readonly string[];
+  /** Retângulo (em células) que a nova posição não pode tocar. */
+  readonly avoidRect?: RectCells | null;
+}
+
+export interface RectCells {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Formato mínimo do loadout consumido pela UI. */
+export interface LoadoutWeaponView {
+  readonly weapon: ItemInstance | null;
+  readonly weapons: readonly [ItemInstance | null, ItemInstance | null];
+  readonly activeIndex: WeaponSlotIndex;
+}
 
 const FALLBACK_FOOTPRINT: GridSize = { w: 1, h: 1 };
 
@@ -58,6 +122,44 @@ export function itemFootprint(def: ItemDef | null | undefined): GridSize {
 
 export function cellToPx(cell: number, cellSize: number = DEFAULT_CELL_SIZE): number {
   return cell * safeCellSize(cellSize);
+}
+
+/** Converte um offset em px (ex.: ponto agarrado) para offset em células. */
+export function pixelOffsetToCell(
+  offsetX: number,
+  offsetY: number,
+  cellSize: number = DEFAULT_CELL_SIZE,
+): Cell {
+  const size = safeCellSize(cellSize);
+  const x = Number.isFinite(offsetX) ? Math.floor(offsetX / size) : 0;
+  const y = Number.isFinite(offsetY) ? Math.floor(offsetY / size) : 0;
+
+  return { x: Math.max(0, x), y: Math.max(0, y) };
+}
+
+/** Distância euclidiana entre o ponto inicial e o atual do ponteiro. */
+export function dragDistancePx(
+  startX: number,
+  startY: number,
+  currentX: number,
+  currentY: number,
+): number {
+  return Math.hypot(currentX - startX, currentY - startY);
+}
+
+/** Um movimento já deve virar arraste (e não clique)? */
+export function exceedsDragThreshold(
+  startX: number,
+  startY: number,
+  currentX: number,
+  currentY: number,
+  thresholdPx: number = DRAG_THRESHOLD_PX,
+): boolean {
+  const threshold =
+    Number.isFinite(thresholdPx) && thresholdPx > 0
+      ? thresholdPx
+      : DRAG_THRESHOLD_PX;
+  return dragDistancePx(startX, startY, currentX, currentY) >= threshold;
 }
 
 export function gridPixelSize(
@@ -134,16 +236,26 @@ export function findGridItem(
 /**
  * Item sob a célula. A varredura é de trás para frente porque os itens são
  * desenhados na ordem do array: o último por cima recebe o clique.
+ * `ignoreInstanceId` permite perguntar "o que mais ocupa esta célula?".
  */
 export function hitTestGrid(
   items: readonly GridItem[],
   defs: ItemDefLookup | null | undefined,
   cellX: number,
   cellY: number,
+  ignoreInstanceId?: string | null,
 ): GridItem | null {
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index];
     if (!item) {
+      continue;
+    }
+
+    if (
+      ignoreInstanceId !== undefined &&
+      ignoreInstanceId !== null &&
+      item.instance.instanceId === ignoreInstanceId
+    ) {
       continue;
     }
 
@@ -181,6 +293,405 @@ export function clampItemCell(
   };
 }
 
+/** Dois retângulos em células se sobrepõem? */
+export function rectsOverlap(
+  aX: number,
+  aY: number,
+  aWidth: number,
+  aHeight: number,
+  bX: number,
+  bY: number,
+  bWidth: number,
+  bHeight: number,
+): boolean {
+  return (
+    aX < bX + bWidth &&
+    aX + aWidth > bX &&
+    aY < bY + bHeight &&
+    aY + aHeight > bY
+  );
+}
+
+export function cellRect(
+  cell: Cell,
+  footprint: Pick<GridSize, 'w' | 'h'>,
+): RectCells {
+  return {
+    x: cell.x,
+    y: cell.y,
+    width: Math.max(1, Math.trunc(footprint.w)),
+    height: Math.max(1, Math.trunc(footprint.h)),
+  };
+}
+
+export function isSameCell(a: Cell, b: Cell): boolean {
+  return a.x === b.x && a.y === b.y;
+}
+
+/**
+ * Valida um footprint na grade, opcionalmente ignorando instâncias (o próprio
+ * item durante uma prévia de arraste e/ou o item que será trocado).
+ */
+export function canPlaceFootprint(
+  grid: InventoryGrid,
+  footprint: GridSize,
+  cellX: number,
+  cellY: number,
+  defs: ItemDefLookup | null | undefined,
+  ignoreInstanceIds: readonly string[] = [],
+): boolean {
+  const width = Math.max(1, Math.trunc(footprint.w));
+  const height = Math.max(1, Math.trunc(footprint.h));
+
+  if (!Number.isInteger(cellX) || !Number.isInteger(cellY)) {
+    return false;
+  }
+
+  if (
+    cellX < 0 ||
+    cellY < 0 ||
+    cellX + width > grid.width ||
+    cellY + height > grid.height
+  ) {
+    return false;
+  }
+
+  for (const existing of grid.items) {
+    if (ignoreInstanceIds.includes(existing.instance.instanceId)) {
+      continue;
+    }
+
+    const existingFootprint = itemFootprint(
+      resolveItemDef(defs, existing.instance.defId),
+    );
+    if (
+      rectsOverlap(
+        cellX,
+        cellY,
+        width,
+        height,
+        existing.x,
+        existing.y,
+        existingFootprint.w,
+        existingFootprint.h,
+      )
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+export function canPlaceInstance(
+  grid: InventoryGrid,
+  instance: ItemInstance,
+  defs: ItemDefLookup | null | undefined,
+  cellX: number,
+  cellY: number,
+  ignoreInstanceId?: string | null,
+): boolean {
+  const footprint = itemFootprint(resolveItemDef(defs, instance.defId));
+  return canPlaceFootprint(
+    grid,
+    footprint,
+    cellX,
+    cellY,
+    defs,
+    ignoreInstanceId ? [ignoreInstanceId] : [],
+  );
+}
+
+/** Primeira posição livre em varredura linha a linha; `null` se não couber. */
+export function findFreePlacement(
+  grid: InventoryGrid,
+  footprint: GridSize,
+  defs: ItemDefLookup | null | undefined,
+  options: FreePlacementOptions = {},
+): Cell | null {
+  const width = Math.max(1, Math.trunc(footprint.w));
+  const height = Math.max(1, Math.trunc(footprint.h));
+  const maxY = grid.height - height;
+  const maxX = grid.width - width;
+  const ignore = options.ignoreInstanceIds ?? [];
+  const avoid = options.avoidRect ?? null;
+
+  for (let y = 0; y <= maxY; y += 1) {
+    for (let x = 0; x <= maxX; x += 1) {
+      if (
+        avoid &&
+        rectsOverlap(x, y, width, height, avoid.x, avoid.y, avoid.width, avoid.height)
+      ) {
+        continue;
+      }
+
+      if (canPlaceFootprint(grid, { w: width, h: height }, x, y, defs, ignore)) {
+        return { x, y };
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Os dois itens cabem nas posições um do outro, ignorando apenas os dois?
+ * É a checagem pura usada antes de oferecer SWAP na célula ocupada.
+ */
+export function canSwapItems(
+  sourceGrid: InventoryGrid,
+  sourceInstanceId: string,
+  targetGrid: InventoryGrid,
+  targetInstanceId: string,
+  defs: ItemDefLookup | null | undefined,
+): boolean {
+  if (sourceInstanceId === targetInstanceId) {
+    return false;
+  }
+
+  const source = findGridItem(sourceGrid, sourceInstanceId);
+  const target = findGridItem(targetGrid, targetInstanceId);
+  if (!source || !target) {
+    return false;
+  }
+
+  const sourceFootprint = itemFootprint(
+    resolveItemDef(defs, source.instance.defId),
+  );
+  const targetFootprint = itemFootprint(
+    resolveItemDef(defs, target.instance.defId),
+  );
+  const ignore = [sourceInstanceId, targetInstanceId];
+
+  if (
+    !canPlaceFootprint(
+      targetGrid,
+      sourceFootprint,
+      target.x,
+      target.y,
+      defs,
+      ignore,
+    )
+  ) {
+    return false;
+  }
+
+  if (
+    !canPlaceFootprint(
+      sourceGrid,
+      targetFootprint,
+      source.x,
+      source.y,
+      defs,
+      ignore,
+    )
+  ) {
+    return false;
+  }
+
+  // Na mesma grade, as posições trocadas não podem se sobrepor.
+  if (sourceGrid === targetGrid) {
+    return !rectsOverlap(
+      target.x,
+      target.y,
+      sourceFootprint.w,
+      sourceFootprint.h,
+      source.x,
+      source.y,
+      targetFootprint.w,
+      targetFootprint.h,
+    );
+  }
+
+  return true;
+}
+
+/**
+ * Plano de movimentos para efetivar uma troca usando apenas `cmd:moveItem`.
+ *
+ * O `InventorySystem` valida cada movimento contra as células ocupadas, então
+ * a troca é encenada numa célula livre quando existe (3 movimentos). Sem célula
+ * livre, devolve o movimento direto sobre a célula ocupada — o handler do
+ * Phaser deve interpretá-lo como troca atômica.
+ */
+export function planSwapMoves(
+  sourceGrid: InventoryGrid,
+  sourceInstanceId: string,
+  targetGrid: InventoryGrid,
+  targetInstanceId: string,
+  defs: ItemDefLookup | null | undefined,
+): SwapPlan | null {
+  if (
+    !canSwapItems(
+      sourceGrid,
+      sourceInstanceId,
+      targetGrid,
+      targetInstanceId,
+      defs,
+    )
+  ) {
+    return null;
+  }
+
+  const source = findGridItem(sourceGrid, sourceInstanceId);
+  const target = findGridItem(targetGrid, targetInstanceId);
+  if (!source || !target) {
+    return null;
+  }
+
+  const sourceFootprint = itemFootprint(
+    resolveItemDef(defs, source.instance.defId),
+  );
+  const targetFootprint = itemFootprint(
+    resolveItemDef(defs, target.instance.defId),
+  );
+  const sameGrid = sourceGrid === targetGrid;
+  const sourceOrigin = { x: source.x, y: source.y };
+  const targetOrigin = { x: target.x, y: target.y };
+
+  // 1) O item arrastado sai para uma célula temporária do destino.
+  const stagingForSource = findFreePlacement(targetGrid, sourceFootprint, defs, {
+    ignoreInstanceIds: sameGrid ? [sourceInstanceId] : [],
+    avoidRect: sameGrid
+      ? cellRect(sourceOrigin, sourceFootprint)
+      : null,
+  });
+
+  if (stagingForSource) {
+    return {
+      staged: true,
+      moves: [
+        {
+          instanceId: sourceInstanceId,
+          from: 'source',
+          to: 'target',
+          cell: stagingForSource,
+        },
+        {
+          instanceId: targetInstanceId,
+          from: 'target',
+          to: 'source',
+          cell: sourceOrigin,
+        },
+        {
+          instanceId: sourceInstanceId,
+          from: 'target',
+          to: 'target',
+          cell: targetOrigin,
+        },
+      ],
+    };
+  }
+
+  // 2) Alternativa: o item de destino sai primeiro para a grade de origem.
+  const stagingForTarget = findFreePlacement(sourceGrid, targetFootprint, defs, {
+    ignoreInstanceIds: sameGrid ? [targetInstanceId] : [],
+    avoidRect: sameGrid
+      ? cellRect(targetOrigin, targetFootprint)
+      : null,
+  });
+
+  if (stagingForTarget) {
+    return {
+      staged: true,
+      moves: [
+        {
+          instanceId: targetInstanceId,
+          from: 'target',
+          to: 'source',
+          cell: stagingForTarget,
+        },
+        {
+          instanceId: sourceInstanceId,
+          from: 'source',
+          to: 'target',
+          cell: targetOrigin,
+        },
+        {
+          instanceId: targetInstanceId,
+          from: 'source',
+          to: 'source',
+          cell: sourceOrigin,
+        },
+      ],
+    };
+  }
+
+  // 3) Grade lotada: um único movimento direto (troca atômica no handler).
+  return {
+    staged: false,
+    moves: [
+      {
+        instanceId: sourceInstanceId,
+        from: 'source',
+        to: 'target',
+        cell: targetOrigin,
+      },
+    ],
+  };
+}
+
+/**
+ * Resolve a prévia de uma queda: mover para célula vazia, trocar com o item
+ * sob o ponteiro ou rejeitar. Não emite comandos; apenas matemática.
+ */
+export function probeDrop(input: DropProbeInput): DropProbeResult {
+  const footprint = itemFootprint(
+    resolveItemDef(input.defs, input.instance.defId),
+  );
+  const grabX = Math.max(0, Math.trunc(input.grabOffset.x));
+  const grabY = Math.max(0, Math.trunc(input.grabOffset.y));
+  const origin = clampItemCell(
+    input.pointerCell.x - grabX,
+    input.pointerCell.y - grabY,
+    footprint.w,
+    footprint.h,
+    input.targetGrid.width,
+    input.targetGrid.height,
+  );
+
+  const occupant = hitTestGrid(
+    input.targetGrid.items,
+    input.defs,
+    input.pointerCell.x,
+    input.pointerCell.y,
+    input.instance.instanceId,
+  );
+
+  if (occupant) {
+    const swap = canSwapItems(
+      input.sourceGrid,
+      input.instance.instanceId,
+      input.targetGrid,
+      occupant.instance.instanceId,
+      input.defs,
+    );
+
+    return {
+      kind: swap ? 'swap' : 'invalid',
+      cell: { x: occupant.x, y: occupant.y },
+      targetInstanceId: occupant.instance.instanceId,
+      footprint,
+    };
+  }
+
+  const canPlace = canPlaceInstance(
+    input.targetGrid,
+    input.instance,
+    input.defs,
+    origin.x,
+    origin.y,
+    input.instance.instanceId,
+  );
+
+  return {
+    kind: canPlace ? 'move' : 'invalid',
+    cell: origin,
+    targetInstanceId: null,
+    footprint,
+  };
+}
+
 /** Peso de uma instância em kg, incluindo os mods acoplados. */
 export function instanceWeightKg(
   instance: ItemInstance,
@@ -207,6 +718,54 @@ export function gridWeightKg(
     (total, item) => total + instanceWeightKg(item.instance, defs),
     0,
   );
+}
+
+/** Células ocupadas somando a área do footprint de cada item. */
+export function gridUsedCells(
+  grid: InventoryGrid,
+  defs: ItemDefLookup | null | undefined,
+): number {
+  return grid.items.reduce((total, item) => {
+    const footprint = itemFootprint(resolveItemDef(defs, item.instance.defId));
+    return total + footprint.w * footprint.h;
+  }, 0);
+}
+
+/**
+ * Arma ativa do loadout. A UI prefere `weapons[activeIndex]`; `weapon` é
+ * apenas o espelho mantido pelo contrato e serve de fallback defensivo.
+ */
+export function activeLoadoutWeapon(
+  loadout: LoadoutWeaponView,
+): ItemInstance | null {
+  return loadout.weapons[loadout.activeIndex] ?? loadout.weapon;
+}
+
+/** Slot (0/1) que contém a instância, considerando o espelho `weapon`. */
+export function findEquippedSlotIndex(
+  loadout: LoadoutWeaponView,
+  instanceId: string,
+): WeaponSlotIndex | null {
+  for (const index of [0, 1] as const) {
+    if (loadout.weapons[index]?.instanceId === instanceId) {
+      return index;
+    }
+  }
+
+  if (loadout.weapon?.instanceId === instanceId) {
+    return loadout.activeIndex;
+  }
+
+  return null;
+}
+
+/** Quantidade de mods acoplados (0..4) para o resumo do card de arma. */
+export function attachedModCount(weapon: ItemInstance | null): number {
+  if (!weapon?.mods) {
+    return 0;
+  }
+
+  return Object.values(weapon.mods).filter(Boolean).length;
 }
 
 /** Formata kg para leitura compacta do HUD (ponto decimal, sem separador). */

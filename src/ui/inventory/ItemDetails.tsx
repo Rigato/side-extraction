@@ -6,6 +6,7 @@ import {
   type ItemDef,
   type ItemInstance,
 } from '../../shared/items';
+import type { WeaponSlotIndex } from '../../shared/state';
 import {
   formatWeightKg,
   instanceWeightKg,
@@ -26,8 +27,12 @@ export interface ItemDetailsProps {
   defs?: ItemDefLookup;
   equippedWeapon?: ItemInstance | null;
   equipped?: boolean;
+  /** Slot em que a arma selecionada está equipada, quando houver. */
+  equippedSlot?: WeaponSlotIndex | null;
+  /** Slot que receberá EQUIPAR; segue o loadout ativo. */
+  activeWeaponSlot?: WeaponSlotIndex;
   onMove?: (to: ContainerId) => void;
-  onEquip?: () => void;
+  onEquip?: (slot?: WeaponSlotIndex) => void;
   onUse?: () => void;
   onAttachMod?: (slot: EquipSlot) => void;
   onDetachMod?: (slot: EquipSlot) => void;
@@ -61,6 +66,8 @@ export function ItemDetails({
   defs: defsOverride,
   equippedWeapon,
   equipped = false,
+  equippedSlot = null,
+  activeWeaponSlot = 0,
   onMove,
   onEquip,
   onUse,
@@ -122,6 +129,9 @@ export function ItemDetails({
                   : `${item.instance.quantity}`
               }
             />
+            {equippedSlot !== null && (
+              <StatRow label="LOADOUT" value={`SLOT ${equippedSlot + 1}`} />
+            )}
           </dl>
 
           {category === 'weapon' && (
@@ -174,9 +184,26 @@ export function ItemDetails({
 
             <div className="grid grid-cols-2 gap-1.5">
               {canEquip && (
-                <button type="button" onClick={onEquip} className={ACTION}>
-                  EQUIPAR
-                </button>
+                <>
+                  {[0, 1].map((slot) => (
+                    <button
+                      key={slot}
+                      type="button"
+                      onClick={() => onEquip?.(slot === 0 ? 0 : 1)}
+                      className={
+                        slot === activeWeaponSlot
+                          ? `border border-amber/55 px-2 py-1.5 text-[9px] tracking-[0.16em] text-amber transition-colors hover:bg-amber/10`
+                          : ACTION
+                      }
+                      aria-label={`Equipar no slot ${slot + 1} do loadout`}
+                      title={`Equipar no slot ${slot + 1}${
+                        slot === activeWeaponSlot ? ' (ativo)' : ''
+                      }`}
+                    >
+                      EQUIPAR S{slot + 1}
+                    </button>
+                  ))}
+                </>
               )}
               {canUse && (
                 <button type="button" onClick={onUse} className={ACTION}>
@@ -192,7 +219,7 @@ export function ItemDetails({
 
             {category === 'mod' && (
               <div className="border-t border-line pt-2">
-                <p className="text-[8px] tracking-[0.16em] text-muted">ACOPLAR NA ARMA EQUIPADA</p>
+                <p className="text-[8px] tracking-[0.16em] text-muted">ACOPLAR NA ARMA ATIVA</p>
                 <div className="mt-1 grid grid-cols-4 gap-1">
                   {EQUIP_SLOT_ORDER.map((slot) => (
                     <button

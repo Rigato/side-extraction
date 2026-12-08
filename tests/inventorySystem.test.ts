@@ -6,6 +6,7 @@ import type { ToastPayload } from '../src/shared/events';
 import { GameBus } from '../src/shared/gameBus';
 import { BACKPACK_GRID, STASH_GRID } from '../src/shared/items';
 import type { InventoryGrid, ItemDef, ItemInstance } from '../src/shared/items';
+import type { SaveData } from '../src/shared/persistence';
 
 function makeSystem(options: Partial<InventorySystemOptions> = {}): {
   system: InventorySystem;
@@ -68,6 +69,54 @@ function captureToasts(bus: GameBus): ToastPayload[] {
   return toasts;
 }
 
+/**
+ * Save com a stash 12×8 lotada (sucata 1×1). Opcionalmente reserva 2×1 para
+ * uma pistola, usada nos testes de substituição/desequipamento sem espaço.
+ */
+function makeFullStashSave(stashWeapon: 'weapon_pistol' | null): SaveData {
+  const items: Array<{ instance: ItemInstance; x: number; y: number }> = [];
+  const occupied = new Set<string>();
+
+  if (stashWeapon) {
+    items.push({
+      instance: { instanceId: 'stash-pistol', defId: stashWeapon, quantity: 1 },
+      x: 0,
+      y: 0,
+    });
+    occupied.add('0,0');
+    occupied.add('1,0');
+  }
+
+  let index = 0;
+  for (let y = 0; y < STASH_GRID.h; y += 1) {
+    for (let x = 0; x < STASH_GRID.w; x += 1) {
+      if (occupied.has(`${x},${y}`)) {
+        continue;
+      }
+      items.push({
+        instance: {
+          instanceId: `stash-scrap-${index.toString().padStart(3, '0')}`,
+          defId: 'loot_scrap',
+          quantity: 1,
+        },
+        x,
+        y,
+      });
+      index += 1;
+    }
+  }
+
+  return {
+    version: 2,
+    savedAt: '2026-12-07T12:00:00.000Z',
+    stash: { width: STASH_GRID.w, height: STASH_GRID.h, items },
+    loadout: {
+      weapons: [{ instanceId: 'stash-smg', defId: 'weapon_smg', quantity: 1 }, null],
+      activeIndex: 0,
+    },
+  };
+}
+
 describe('InventorySystem — estado inicial', () => {
   it('carrega stash 12×8, mochila 8×6, SMG equipada e kit inicial', () => {
     const { system, bus, ratios } = makeSystem();
@@ -78,6 +127,9 @@ describe('InventorySystem — estado inicial', () => {
     expect(system.getBackpack().height).toBe(BACKPACK_GRID.h);
 
     expect(system.getEquippedWeapon()?.defId).toBe('weapon_smg');
+    expect(system.getActiveWeaponSlot()).toBe(0);
+    expect(system.getWeaponSlots()[0]?.defId).toBe('weapon_smg');
+    expect(system.getWeaponSlots()[1]).toBeNull();
     expect(ratios[0]).toBeCloseTo(0.05);
 
     expect(countBackpack(system, 'item_medkit')).toBe(1);
@@ -98,6 +150,9 @@ describe('InventorySystem — estado inicial', () => {
     expect(ui?.revision).toBe(1);
     expect(ui?.weight.band).toBe('light');
     expect(ui?.loadout.weapon?.defId).toBe('weapon_smg');
+    expect(ui?.loadout.weapons[0]?.defId).toBe('weapon_smg');
+    expect(ui?.loadout.weapons[1]).toBeNull();
+    expect(ui?.loadout.activeIndex).toBe(0);
   });
 
   it('devolve os quatro slots de mods, todos vazios no início', () => {
@@ -225,26 +280,219 @@ describe('InventorySystem — movimentação', () => {
 });
 
 describe('InventorySystem — armas e mods', () => {
-  it('equipa uma arma da stash devolvendo a anterior à stash, e desequipa', () => {
+  it('equipa a segunda arma no primeiro slot vazio e ativa o slot', () => {
     const { system } = makeSystem();
     const pistolId = stashId(system, 'weapon_pistol');
 
     expect(system.equipWeapon(pistolId)).toBe(true);
+    expect(system.getActiveWeaponSlot()).toBe(1);
     expect(system.getEquippedWeapon()?.defId).toBe('weapon_pistol');
-    expect(findEntry(system.getStash(), 'weapon_smg')).toBeDefined();
-    expect(findEntry(system.getBackpack(), 'weapon_smg')).toBeUndefined();
+    expect(system.getWeaponSlots()[0]?.defId).toBe('weapon_smg');
+    expect(system.getWeaponSlots()[1]?.defId).toBe('weapon_pistol');
+    expect(findEntry(system.getStash(), 'weapon_pistol')).toBeUndefined();
+    expect(findEntry(system.getStash(), 'weapon_smg')).toBeUndefined();
 
     const hud = system.getWeaponHudState({ ammoInMagazine: 12, magazineSize: 12 });
+    expect(hud?.activeIndex).toBe(1);
     expect(hud?.name).toBe('Pistola 9mm');
     expect(hud?.ammoInMagazine).toBe(12);
     expect(hud?.reserveAmmo).toBe(60);
     expect(hud?.magazineSize).toBe(12);
+    expect(hud?.slots[0]).toMatchObject({
+      name: 'SMG 9mm',
+      ammoInMagazine: 0,
+      magazineSize: 30,
+      reserveAmmo: 60,
+    });
+    expect(hud?.slots[1].name).toBe('Pistola 9mm');
 
     expect(system.unequipWeapon()).toBe(true);
-    expect(system.getEquippedWeapon()).toBeNull();
+    expect(system.getEquippedWeapon()?.defId).toBe('weapon_smg');
+    expect(system.getActiveWeaponSlot()).toBe(0);
     expect(findEntry(system.getBackpack(), 'weapon_pistol')).toBeDefined();
+    expect(system.getWeaponSlots()[1]).toBeNull();
+  });
+
+  it('substitui a arma do slot pedido devolvendo a anterior à stash de origem', () => {
+    const { system } = makeSystem();
+    const pistolId = stashId(system, 'weapon_pistol');
+
+    expect(system.equipWeapon(pistolId, 0)).toBe(true);
+    expect(system.getWeaponSlots()[0]?.defId).toBe('weapon_pistol');
+    expect(system.getWeaponSlots()[1]).toBeNull();
+    expect(system.getActiveWeaponSlot()).toBe(0);
     expect(findEntry(system.getStash(), 'weapon_smg')).toBeDefined();
-    expect(system.getWeaponHudState()).toBeNull();
+    expect(findEntry(system.getStash(), 'weapon_pistol')).toBeUndefined();
+  });
+
+  it('devolve a arma substituída à mochila quando a nova veio de lá', () => {
+    const { system } = makeSystem();
+    const pistolId = stashId(system, 'weapon_pistol');
+    expect(system.moveItem('stash', 'backpack', pistolId)).toBe(true);
+
+    expect(system.equipWeapon(pistolId, 0)).toBe(true);
+    expect(findEntry(system.getBackpack(), 'weapon_smg')).toBeDefined();
+    expect(findEntry(system.getStash(), 'weapon_smg')).toBeUndefined();
+    expect(findEntry(system.getBackpack(), 'weapon_pistol')).toBeUndefined();
+    expect(system.getBackpackWeightKg()).toBeCloseTo(4.6, 6);
+  });
+
+  it('cai para a stash quando a arma substituída não cabe na mochila de origem', () => {
+    const { system } = makeSystem();
+    const pistolId = stashId(system, 'weapon_pistol');
+    expect(system.moveItem('stash', 'backpack', pistolId)).toBe(true);
+    expect(system.addLoot('loot_scrap', 42)).toBe(true);
+
+    expect(system.equipWeapon(pistolId, 0)).toBe(true);
+    expect(findEntry(system.getStash(), 'weapon_smg')).toBeDefined();
+    expect(findEntry(system.getBackpack(), 'weapon_smg')).toBeUndefined();
+    expect(findEntry(system.getBackpack(), 'weapon_pistol')).toBeUndefined();
+    expect(system.getBackpackWeightKg()).toBeCloseTo(23, 6);
+  });
+
+  it('aborta sem alterar nada quando nenhum container comporta a arma substituída', () => {
+    const save = makeFullStashSave('weapon_pistol');
+    const { system, bus } = makeSystem({ initialSave: save });
+    const toasts = captureToasts(bus);
+
+    expect(system.moveItem('stash', 'backpack', 'stash-pistol')).toBe(true);
+    expect(system.addLoot('loot_scrap', 42)).toBe(true);
+    const stashBefore = system.getStash().items.length;
+
+    expect(system.equipWeapon('stash-pistol', 0)).toBe(false);
+    expect(toasts.at(-1)?.tone).toBe('warning');
+    expect(system.getWeaponSlots()[0]?.instanceId).toBe('stash-smg');
+    expect(findEntry(system.getBackpack(), 'weapon_pistol')?.instance.instanceId).toBe(
+      'stash-pistol',
+    );
+    expect(system.getStash().items).toHaveLength(stashBefore);
+  });
+
+  it('equipar uma arma já equipada apenas ativa o slot dela', () => {
+    const { system } = makeSystem();
+    const pistolId = stashId(system, 'weapon_pistol');
+    expect(system.equipWeapon(pistolId)).toBe(true);
+    const smgId = system.getWeaponSlots()[0]?.instanceId;
+    if (!smgId) {
+      throw new Error('SMG não equipada');
+    }
+
+    expect(system.equipWeapon(smgId)).toBe(true);
+    expect(system.getActiveWeaponSlot()).toBe(0);
+    expect(system.getEquippedWeapon()?.defId).toBe('weapon_smg');
+    expect(findEntry(system.getStash(), 'weapon_smg')).toBeUndefined();
+    expect(
+      system.getStash().items.filter((entry) => entry.instance.defId === 'weapon_smg'),
+    ).toHaveLength(0);
+  });
+
+  it('desequipa o slot ativo para a mochila e cai para a outra arma', () => {
+    const { system } = makeSystem();
+    const pistolId = stashId(system, 'weapon_pistol');
+    expect(system.equipWeapon(pistolId)).toBe(true);
+    const weightBefore = system.getBackpackWeightKg();
+
+    expect(system.unequipWeapon()).toBe(true);
+    expect(findEntry(system.getBackpack(), 'weapon_pistol')).toBeDefined();
+    expect(system.getActiveWeaponSlot()).toBe(0);
+    expect(system.getEquippedWeapon()?.defId).toBe('weapon_smg');
+    expect(system.getBackpackWeightKg()).toBeCloseTo(weightBefore + 1.2, 6);
+  });
+
+  it('desequipa para a stash quando a mochila está cheia', () => {
+    const { system } = makeSystem();
+    expect(system.addLoot('loot_scrap', 44)).toBe(true);
+
+    expect(system.unequipWeapon()).toBe(true);
+    expect(findEntry(system.getStash(), 'weapon_smg')).toBeDefined();
+    expect(system.getEquippedWeapon()).toBeNull();
+    expect(system.getWeaponSlots()).toEqual([null, null]);
+  });
+
+  it('não desequipa quando mochila e stash estão cheias', () => {
+    const { system, bus } = makeSystem({ initialSave: makeFullStashSave(null) });
+    const toasts = captureToasts(bus);
+    expect(system.addLoot('loot_scrap', 44)).toBe(true);
+
+    expect(system.unequipWeapon()).toBe(false);
+    expect(toasts.at(-1)?.tone).toBe('warning');
+    expect(system.getEquippedWeapon()?.defId).toBe('weapon_smg');
+  });
+
+  it('switchWeapon recusa slot vazio e troca entre armas sem mudar o peso', () => {
+    const { system, bus } = makeSystem();
+    const toasts = captureToasts(bus);
+
+    expect(system.switchWeapon(1)).toBe(false);
+    expect(toasts.at(-1)?.tone).toBe('info');
+    expect(system.getActiveWeaponSlot()).toBe(0);
+
+    const pistolId = stashId(system, 'weapon_pistol');
+    expect(system.equipWeapon(pistolId)).toBe(true);
+    const weightBefore = system.getBackpackWeightKg();
+    const revisionBefore = system.getInventoryUiState().revision;
+
+    expect(system.switchWeapon(0)).toBe(true);
+    expect(system.getActiveWeaponSlot()).toBe(0);
+    expect(system.getEquippedWeapon()?.defId).toBe('weapon_smg');
+    expect(system.getBackpackWeightKg()).toBeCloseTo(weightBefore, 6);
+    expect(system.getInventoryUiState().revision).toBe(revisionBefore + 1);
+    expect(bus.getInventory()?.loadout.activeIndex).toBe(0);
+    expect(bus.getInventory()?.loadout.weapon?.defId).toBe('weapon_smg');
+  });
+
+  it('mods acoplam e desacoplam sempre na arma ativa', () => {
+    const { system } = makeSystem();
+    const pistolId = stashId(system, 'weapon_pistol');
+    expect(system.equipWeapon(pistolId)).toBe(true);
+
+    const opticId = stashId(system, 'mod_optic');
+    expect(system.attachMod(opticId, 'optic')).toBe(true);
+    expect(system.getWeaponSlots()[1]?.mods?.optic?.instanceId).toBe(opticId);
+    expect(system.getWeaponSlots()[0]?.mods).toBeUndefined();
+
+    const hudWithPistolActive = system.getWeaponHudState({
+      ammoInMagazine: 6,
+      magazineSize: 12,
+    });
+    expect(hudWithPistolActive?.slots[0].attachedMods.optic).toBeNull();
+    expect(hudWithPistolActive?.slots[1].attachedMods.optic).toBe('Mira óptica');
+    expect(hudWithPistolActive?.slots[1].magazineSize).toBe(12);
+
+    expect(system.switchWeapon(0)).toBe(true);
+    expect(system.getAttachedMods().optic).toBeNull();
+
+    const foregripId = stashId(system, 'mod_foregrip');
+    expect(system.attachMod(foregripId, 'underbarrel')).toBe(true);
+    expect(system.getWeaponSlots()[0]?.mods?.underbarrel?.instanceId).toBe(foregripId);
+
+    expect(system.switchWeapon(1)).toBe(true);
+    expect(system.getAttachedMods().optic?.defId).toBe('mod_optic');
+    expect(system.getAttachedMods().underbarrel).toBeNull();
+    expect(system.detachMod('optic')).toBe(true);
+    expect(system.getAttachedMods().optic).toBeNull();
+
+    const extendedMagId = stashId(system, 'mod_extended_mag');
+    expect(system.attachMod(extendedMagId, 'magazine')).toBe(true);
+    expect(system.switchWeapon(0)).toBe(true);
+
+    const hudWithSmgActive = system.getWeaponHudState({
+      ammoInMagazine: 30,
+      magazineSize: 30,
+    });
+    expect(hudWithSmgActive?.slots[0].attachedMods.underbarrel).toBe('Empunhadura');
+    expect(hudWithSmgActive?.slots[1].attachedMods.magazine).toBe(
+      'Carregador estendido',
+    );
+    // Slot inativo usa a capacidade base da definição, não a do runtime ativo.
+    expect(hudWithSmgActive?.slots[1].magazineSize).toBe(12);
+
+    expect(system.switchWeapon(1)).toBe(true);
+    expect(system.getAttachedMods().magazine?.defId).toBe('mod_extended_mag');
+    expect(system.getAttachedMods().underbarrel).toBeNull();
+
+    expect(system.switchWeapon(0)).toBe(true);
+    expect(system.getAttachedMods().underbarrel?.defId).toBe('mod_foregrip');
   });
 
   it('recusa item que não é arma', () => {
@@ -462,6 +710,24 @@ describe('InventorySystem — uso, morte e comandos', () => {
     expect(system.getAttachedMods().optic).toBeNull();
   });
 
+  it('executa cmd:equipWeapon com slot, cmd:switchWeapon e cmd:unequipWeapon', () => {
+    const { system, bus } = makeSystem();
+    const pistolId = stashId(system, 'weapon_pistol');
+
+    bus.emit('cmd:equipWeapon', { instanceId: pistolId, slot: 1 });
+    expect(system.getWeaponSlots()[1]?.defId).toBe('weapon_pistol');
+    expect(system.getActiveWeaponSlot()).toBe(1);
+
+    bus.emit('cmd:switchWeapon', { index: 0 });
+    expect(system.getActiveWeaponSlot()).toBe(0);
+    expect(system.getEquippedWeapon()?.defId).toBe('weapon_smg');
+
+    bus.emit('cmd:unequipWeapon', { slot: 1 });
+    expect(system.getWeaponSlots()[1]).toBeNull();
+    expect(findEntry(system.getBackpack(), 'weapon_pistol')).toBeDefined();
+    expect(system.getActiveWeaponSlot()).toBe(0);
+  });
+
   it('cmd:resetSave chama o SaveSink, restaura defaults e não agenda save', () => {
     const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
     const { system, bus } = makeSystem({ saveSink: sink });
@@ -475,6 +741,8 @@ describe('InventorySystem — uso, morte e comandos', () => {
     expect(vi.mocked(sink.schedule).mock.calls).toHaveLength(scheduledBeforeReset);
     expect(system.getStash().items).toHaveLength(18);
     expect(system.getEquippedWeapon()?.defId).toBe('weapon_smg');
+    expect(system.getActiveWeaponSlot()).toBe(0);
+    expect(system.getWeaponSlots()[1]).toBeNull();
     expect(system.getBackpack().items).toHaveLength(3);
     expect(countBackpack(system, 'ammo_9mm')).toBe(60);
   });
@@ -491,7 +759,10 @@ describe('InventorySystem — uso, morte e comandos', () => {
     expect(sink.flush).toHaveBeenCalledTimes(1);
 
     const save = vi.mocked(sink.schedule).mock.calls.at(-1)?.[0];
-    expect(save?.stash.items).toHaveLength(18);
-    expect(save?.loadout.weapon?.defId).toBe('weapon_pistol');
+    expect(save?.stash.items).toHaveLength(17);
+    expect(findEntry(system.getStash(), 'weapon_pistol')).toBeUndefined();
+    expect(save?.loadout.weapons[0]?.defId).toBe('weapon_smg');
+    expect(save?.loadout.weapons[1]?.defId).toBe('weapon_pistol');
+    expect(save?.loadout.activeIndex).toBe(1);
   });
 });

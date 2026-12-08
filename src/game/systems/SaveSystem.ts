@@ -120,6 +120,7 @@ export class SaveSystem implements SaveSink {
 
     const parsed = parseSave(raw);
     if (parsed.ok) {
+      this.persistMigrationIfNeeded(raw, parsed.save);
       return parsed.save;
     }
 
@@ -209,8 +210,9 @@ export class SaveSystem implements SaveSink {
   }
 
   /**
-   * Tenta recuperar o último backup válido. Em sucesso, o bruto do backup é
-   * republicado como principal para restaurar a persistência normal.
+   * Tenta recuperar o último backup válido. Em sucesso, o backup é republicado
+   * como principal na versão atual (v1 é migrado) para restaurar a persistência
+   * normal.
    */
   private loadBackup(): SaveData | null {
     if (!this.storage) {
@@ -234,13 +236,54 @@ export class SaveSystem implements SaveSink {
     }
 
     try {
-      this.storage.setItem(SAVE_STORAGE_KEY, raw);
+      // Backup já na versão atual é republicado byte a byte; v1 é migrado.
+      const payload =
+        this.readSaveVersion(raw) === SAVE_VERSION ? raw : serializeSave(parsed.save);
+      this.storage.setItem(SAVE_STORAGE_KEY, payload);
     } catch {
       // Recuperar em memória ainda é melhor que defaults; a próxima gravação
       // tenta restaurar a chave principal novamente.
     }
 
     return parsed.save;
+  }
+
+  /**
+   * Lê apenas a versão lógica de um save bruto. Entradas inválidas devolvem
+   * `undefined`; a validação completa continua em `parseSave`.
+   */
+  private readSaveVersion(raw: string): unknown {
+    try {
+      const value = JSON.parse(raw) as unknown;
+      return typeof value === 'object' && value !== null
+        ? (value as Record<string, unknown>)['version']
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Regrava um save antigo (v1) como v2 assim que ele é lido.
+   *
+   * A chave física é a mesma; só a versão lógica muda. Falhas de escrita são
+   * ignoradas porque o próximo autosave tenta novamente.
+   */
+  private persistMigrationIfNeeded(raw: string, save: SaveData): void {
+    if (!this.storage) {
+      return;
+    }
+
+    if (this.readSaveVersion(raw) === SAVE_VERSION) {
+      return;
+    }
+
+    try {
+      this.storage.setItem(SAVE_STORAGE_KEY, serializeSave(save));
+    } catch {
+      // melhor manter o save v1 válido do que perder a sessão por uma falha
+      // transitória de escrita; a próxima gravação normal persiste v2.
+    }
   }
 
   private writePending(): boolean {

@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { gameBus } from '../../shared/gameBus';
-import type { EquipSlot } from '../../shared/items';
+import type { EquipSlot, ItemInstance } from '../../shared/items';
 import { getItemDef } from '../../shared/items';
 import type {
   InventoryPort,
@@ -21,6 +21,7 @@ import {
   effectiveWeaponStats,
   finishReload as applyFinishReload,
   pelletAngles,
+  recoilAimOffsetDeg,
   registerShot,
   startReload,
   updateRecoil,
@@ -143,7 +144,7 @@ export class WeaponSystem {
       Math.min(Math.max(Number.isFinite(delta) ? delta : 0, 0), MAX_RECOVERY_STEP_MS) /
       1000;
     state.spreadDeg = updateSpread(state.spreadDeg, dtSec, stats);
-    state.recoilOffsetDeg = updateRecoil(state.recoilOffsetDeg, dtSec, stats);
+    state.recoil = updateRecoil(state.recoil, dtSec, stats);
 
     // Recarga vence o tiro: completa primeiro e só então deixa `canFire`
     // liberar o próximo disparo.
@@ -219,59 +220,101 @@ export class WeaponSystem {
     this.player.rig.setWeaponVisual(null);
   }
 
-  /** Estado consumido pelo StatePublisher/HUD do WP9. */
+  /**
+   * Estado consumido pelo StatePublisher/HUD do WP9.
+   *
+   * Os dois slots do loadout são publicados de verdade. O slot ativo usa o
+   * runtime da sessão (munição, recarga, dispersão e capacidade efetiva com
+   * mods); o inativo exibe nome, capacidade base da definição, reserva e mods,
+   * sem inventar munição de carregador que não está em uso.
+   */
   getHudState(): WeaponHudState | null {
-    const active = this.active;
-    if (!active) {
+    const weapons = this.inventoryPort.getWeaponSlots();
+    const activeIndex = this.inventoryPort.getActiveWeaponSlot();
+    const activeWeapon = weapons[activeIndex];
+
+    if (!activeWeapon) {
       return null;
     }
 
-    const mods = this.inventoryPort.getAttachedMods();
     const now = this.scene.time.now;
-    const modName = (slot: EquipSlot): string | null => {
-      const instance = mods[slot];
-      if (!instance) {
-        return null;
-      }
-      return getItemDef(instance.defId)?.name ?? instance.defId;
-    };
-
-    const activeSlot: WeaponSlotHud = {
-      name: getItemDef(active.defId)?.name ?? active.defId,
-      ammoInMagazine: Math.max(0, Math.floor(active.state.ammoInMagazine)),
-      magazineSize: active.stats.magazineSize,
-      reserveAmmo: this.inventoryPort.countAmmo(active.def.ammoType),
-      attachedMods: {
-        muzzle: modName('muzzle'),
-        optic: modName('optic'),
-        underbarrel: modName('underbarrel'),
-        magazine: modName('magazine'),
-      },
-    };
-    const emptySlot: WeaponSlotHud = {
-      name: null,
-      ammoInMagazine: 0,
-      magazineSize: 0,
-      reserveAmmo: 0,
-      attachedMods: { muzzle: null, optic: null, underbarrel: null, magazine: null },
-    };
-    const activeIndex = this.inventoryPort.getActiveWeaponSlot();
-    const slots: [WeaponSlotHud, WeaponSlotHud] =
-      activeIndex === 0 ? [activeSlot, emptySlot] : [emptySlot, activeSlot];
+    const activeSlot = this.buildSlotHud(activeWeapon, true);
+    const slots: [WeaponSlotHud, WeaponSlotHud] = [
+      activeIndex === 0 ? activeSlot : this.buildSlotHud(weapons[0], false),
+      activeIndex === 1 ? activeSlot : this.buildSlotHud(weapons[1], false),
+    ];
+    const activeState = this.states.get(activeWeapon.instanceId);
+    const activeDef = getWeaponDef(activeWeapon.defId);
 
     return {
       activeIndex,
       ...activeSlot,
-      name: activeSlot.name ?? active.defId,
-      reloading: active.state.reloadingUntil > now,
-      spreadDeg: active.state.spreadDeg,
+      name: activeSlot.name ?? activeWeapon.defId,
+      reloading: activeState !== undefined && activeState.reloadingUntil > now,
+      spreadDeg:
+        activeState?.spreadDeg ?? activeDef?.spreadBaseDeg ?? 0,
       slots,
+    };
+  }
+
+  private buildSlotHud(weapon: ItemInstance | null, active: boolean): WeaponSlotHud {
+    if (!weapon) {
+      return {
+        name: null,
+        ammoInMagazine: 0,
+        magazineSize: 0,
+        reserveAmmo: 0,
+        attachedMods: { muzzle: null, optic: null, underbarrel: null, magazine: null },
+      };
+    }
+
+    const def = getItemDef(weapon.defId);
+    const weaponDef = getWeaponDef(weapon.defId);
+    const attachedMods: Record<EquipSlot, string | null> = {
+      muzzle: null,
+      optic: null,
+      underbarrel: null,
+      magazine: null,
+    };
+
+    for (const slot of MOD_SLOTS) {
+      const mod = weapon.mods?.[slot];
+      if (mod) {
+        attachedMods[slot] = getItemDef(mod.defId)?.name ?? mod.defId;
+      }
+    }
+
+    const state = this.states.get(weapon.instanceId);
+    const stats =
+      active && weaponDef
+        ? effectiveWeaponStats(weaponDef, this.readMods(weapon))
+        : null;
+    const magazineSize = stats?.magazineSize ?? weaponDef?.magazineSize ?? 0;
+    const ammoInMagazine = active
+      ? Math.min(
+          magazineSize,
+          Math.max(0, Math.floor(state?.ammoInMagazine ?? magazineSize)),
+        )
+      : 0;
+
+    return {
+      name: def?.name ?? weapon.defId,
+      ammoInMagazine,
+      magazineSize,
+      reserveAmmo: weaponDef ? this.inventoryPort.countAmmo(weaponDef.ammoType) : 0,
+      attachedMods,
     };
   }
 
   /** Recuo visual atual (graus), lido pelo provider do AimSystem. */
   getRecoilOffsetDeg(): number {
-    return this.active?.state.recoilOffsetDeg ?? 0;
+    const weapon = this.inventoryPort.getEquippedWeapon();
+    const state = weapon ? this.states.get(weapon.instanceId) : undefined;
+    if (!state) {
+      return 0;
+    }
+
+    return recoilAimOffsetDeg(state.recoil, this.player.aimAngle);
   }
 
   /** Dispersão atual (cone total, em graus). */
@@ -327,13 +370,14 @@ export class WeaponSystem {
       reloadingUntil: 0,
       nextShotAt: 0,
       spreadDeg: stats.spreadBaseDeg,
-      recoilOffsetDeg: 0,
+      recoil: { verticalDeg: 0, lateralDeg: 0 },
     };
   }
 
   /**
    * Lê o loadout e mantém `active`/visual alinhados. Não toca em timers; é
-   * seguro chamar com a UI pausada.
+   * seguro chamar com a UI pausada. Ao trocar de slot, o runtime da arma
+   * anterior permanece no Map por `instanceId`, preservando a munição dela.
    */
   private syncActiveWeapon(): ActiveWeapon | null {
     const equipped = this.inventoryPort.getEquippedWeapon();
@@ -348,7 +392,7 @@ export class WeaponSystem {
       return null;
     }
 
-    const stats = effectiveWeaponStats(def, this.readMods());
+    const stats = effectiveWeaponStats(def, this.readMods(equipped));
     let active = this.active;
 
     if (
@@ -382,12 +426,16 @@ export class WeaponSystem {
     return active;
   }
 
-  private readMods(): Partial<Record<EquipSlot, ModDef>> {
-    const attached = this.inventoryPort.getAttachedMods();
+  private readMods(
+    weapon: ItemInstance | null,
+  ): Partial<Record<EquipSlot, ModDef>> {
     const mods: Partial<Record<EquipSlot, ModDef>> = {};
+    if (!weapon?.mods) {
+      return mods;
+    }
 
     for (const slot of MOD_SLOTS) {
-      const instance = attached[slot];
+      const instance = weapon.mods[slot];
       if (!instance) {
         continue;
       }
@@ -435,9 +483,11 @@ export class WeaponSystem {
     const muzzle = this.player.rig.getMuzzleWorldPoint();
     const stats = active.stats;
     const spread = active.state.spreadDeg;
+    // O AimSystem já somou o offset de recuo a `player.aimAngle`; os pellets
+    // saem no ponto de mira desviado, não no ângulo cru do cursor.
     const aimAngle = this.player.aimAngle;
 
-    registerShot(active.state, now, stats);
+    registerShot(active.state, now, stats, this.rng);
 
     const angles = pelletAngles(aimAngle, spread, stats.pellets, this.rng);
 

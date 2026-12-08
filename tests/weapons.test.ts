@@ -82,10 +82,33 @@ describe('WEAPON_DEFS', () => {
       expect(def.spreadMaxDeg).toBeGreaterThanOrEqual(def.spreadBaseDeg);
       expect(def.spreadRecoveryDegPerSec).toBeGreaterThan(0);
       expect(def.recoilKickDeg).toBeGreaterThanOrEqual(0);
+      expect(def.recoilLateralDeg).toBeGreaterThanOrEqual(0);
       expect(def.recoilRecoveryDegPerSec).toBeGreaterThan(0);
+      expect(def.recoilLateralRecoveryDegPerSec).toBeGreaterThan(0);
       expect(def.noiseRadius).toBeGreaterThan(0);
       expect(def.ttlMs).toBeGreaterThan(0);
     }
+  });
+
+  it('calibra o recuo por calibre: pistola seca, SMG acumulada e shotgun pesada', () => {
+    const pistol = WEAPON_DEFS.weapon_pistol;
+    const smg = WEAPON_DEFS.weapon_smg;
+    const shotgun = WEAPON_DEFS.weapon_shotgun;
+
+    expect(pistol.recoilKickDeg).toBeGreaterThan(smg.recoilKickDeg);
+    expect(shotgun.recoilKickDeg).toBeGreaterThan(pistol.recoilKickDeg);
+
+    // SMG recupera devagar para a rajada subir; pistola/shotgun recuperam
+    // quase todo o coice dentro do intervalo entre tiros.
+    expect(smg.recoilRecoveryDegPerSec).toBeLessThan(pistol.recoilRecoveryDegPerSec);
+    expect(
+      (pistol.recoilRecoveryDegPerSec * (60_000 / pistol.rpm)) / 1000,
+    ).toBeGreaterThan(pistol.recoilKickDeg);
+    expect((smg.recoilRecoveryDegPerSec * (60_000 / smg.rpm)) / 1000).toBeLessThan(
+      smg.recoilKickDeg,
+    );
+
+    expect(shotgun.recoilLateralDeg).toBeGreaterThan(smg.recoilLateralDeg);
   });
 });
 

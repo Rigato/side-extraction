@@ -9,6 +9,17 @@ import type { Vec2 } from './state';
 
 export type FireMode = 'semi' | 'auto';
 
+/**
+ * Recuo acumulado de uma arma, em dois componentes.
+ *
+ * `verticalDeg` guarda o coice (sempre ≥ 0; sobe na tela) e `lateralDeg` o
+ * desvio lateral com sinal. Os dois decaem com o tempo a taxas próprias.
+ */
+export interface RecoilState {
+  verticalDeg: number;
+  lateralDeg: number;
+}
+
 export interface WeaponDef {
   readonly id: ItemId;
   readonly ammoType: AmmoType;
@@ -23,8 +34,14 @@ export interface WeaponDef {
   readonly spreadPerShotDeg: number;
   readonly spreadMaxDeg: number;
   readonly spreadRecoveryDegPerSec: number;
+  /** Coice vertical por tiro (graus). */
   readonly recoilKickDeg: number;
+  /** Magnitude máxima do jitter lateral por tiro (graus, ±). */
+  readonly recoilLateralDeg: number;
+  /** Recuperação vertical por segundo. */
   readonly recoilRecoveryDegPerSec: number;
+  /** Recuperação lateral por segundo (aproxima o desvio de zero). */
+  readonly recoilLateralRecoveryDegPerSec: number;
   readonly noiseRadius: number;
   readonly ttlMs: number;
 }
@@ -59,7 +76,9 @@ export interface EffectiveWeaponStats {
   readonly spreadMaxDeg: number;
   readonly spreadRecoveryDegPerSec: number;
   readonly recoilKickDeg: number;
+  readonly recoilLateralDeg: number;
   readonly recoilRecoveryDegPerSec: number;
+  readonly recoilLateralRecoveryDegPerSec: number;
   readonly noiseRadius: number;
   readonly ttlMs: number;
 }
@@ -72,7 +91,7 @@ export interface WeaponRuntimeState {
   reloadingUntil: number;
   nextShotAt: number;
   spreadDeg: number;
-  recoilOffsetDeg: number;
+  recoil: RecoilState;
 }
 
 /** Alvo retangular para a varredura contínua de projétil. */
@@ -125,8 +144,11 @@ export const WEAPON_TUNING = {
     spreadPerShotDeg: 1.0,
     spreadMaxDeg: 6.0,
     spreadRecoveryDegPerSec: 6.0,
-    recoilKickDeg: 2.4,
-    recoilRecoveryDegPerSec: 15,
+    // Pistola: coice único e seco, recuperação rápida entre os 250 ms do ciclo.
+    recoilKickDeg: 3.0,
+    recoilLateralDeg: 0.7,
+    recoilRecoveryDegPerSec: 16,
+    recoilLateralRecoveryDegPerSec: 12,
     noiseRadius: 550,
     ttlMs: 1500,
   },
@@ -141,8 +163,11 @@ export const WEAPON_TUNING = {
     spreadPerShotDeg: 0.55,
     spreadMaxDeg: 8.0,
     spreadRecoveryDegPerSec: 7.0,
-    recoilKickDeg: 0.9,
-    recoilRecoveryDegPerSec: 18,
+    // SMG: subida rápida acumulada; recuperação baixa no intervalo de 83 ms.
+    recoilKickDeg: 0.8,
+    recoilLateralDeg: 0.55,
+    recoilRecoveryDegPerSec: 5.0,
+    recoilLateralRecoveryDegPerSec: 7.0,
     noiseRadius: 700,
     ttlMs: 1250,
   },
@@ -158,8 +183,11 @@ export const WEAPON_TUNING = {
     spreadPerShotDeg: 2.0,
     spreadMaxDeg: 12.0,
     spreadRecoveryDegPerSec: 9.0,
-    recoilKickDeg: 6.0,
-    recoilRecoveryDegPerSec: 20,
+    // Shotgun: coice pesado, quase recuperado no intervalo de 800 ms.
+    recoilKickDeg: 8.0,
+    recoilLateralDeg: 2.2,
+    recoilRecoveryDegPerSec: 11,
+    recoilLateralRecoveryDegPerSec: 9,
     noiseRadius: 950,
     ttlMs: 900,
   },
