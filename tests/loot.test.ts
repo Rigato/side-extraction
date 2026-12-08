@@ -1,0 +1,276 @@
+import { describe, expect, it } from 'vitest';
+import { ENEMY_ARCHETYPES } from '../src/shared/combat';
+import {
+  getLootTable,
+  LOOT_TABLES,
+  rollLootTable,
+  validateLootTable,
+  type LootEntry,
+  type LootTable,
+  type LootTableId,
+} from '../src/shared/loot';
+import { mulberry32 } from '../src/shared/rng';
+
+function entry(defId: string, min = 1, max = 1, weight = 1): LootEntry {
+  return { defId, min, max, weight };
+}
+
+function expectWeights(table: LootTable, expected: readonly (readonly [string, number])[]): void {
+  expect(table.entries.map((item) => [item.defId, item.weight])).toEqual(expected);
+}
+
+const TABLE_IDS: readonly LootTableId[] = [
+  'common_crate',
+  'rare_crate',
+  'scavenger_loot',
+  'corporate_loot',
+];
+
+describe('LOOT_TABLES', () => {
+  it('common_crate: 2 rolagens e pesos da seção 7.4', () => {
+    expect(LOOT_TABLES.common_crate.rolls).toBe(2);
+    expectWeights(LOOT_TABLES.common_crate, [
+      ['ammo_9mm', 35],
+      ['loot_scrap', 30],
+      ['loot_medsupplies', 20],
+      ['item_medkit', 10],
+      ['mod_compensator', 5],
+    ]);
+  });
+
+  it('rare_crate: 3 rolagens e pesos da seção 7.4', () => {
+    expect(LOOT_TABLES.rare_crate.rolls).toBe(3);
+    expectWeights(LOOT_TABLES.rare_crate, [
+      ['loot_electronics', 30],
+      ['ammo_12g', 20],
+      ['item_medkit', 20],
+      ['mod_optic', 15],
+      ['mod_extended_mag', 10],
+      ['weapon_pistol', 5],
+    ]);
+  });
+
+  it('scavenger_loot: 1 rolagem e pesos da seção 7.4', () => {
+    expect(LOOT_TABLES.scavenger_loot.rolls).toBe(1);
+    expectWeights(LOOT_TABLES.scavenger_loot, [
+      ['loot_scrap', 50],
+      ['ammo_9mm', 30],
+      ['loot_medsupplies', 15],
+      ['mod_foregrip', 5],
+    ]);
+  });
+
+  it('corporate_loot: 2 rolagens e pesos da seção 7.4', () => {
+    expect(LOOT_TABLES.corporate_loot.rolls).toBe(2);
+    expectWeights(LOOT_TABLES.corporate_loot, [
+      ['loot_electronics', 40],
+      ['ammo_9mm', 25],
+      ['item_medkit', 15],
+      ['mod_optic', 10],
+      ['mod_extended_mag', 7],
+      ['weapon_shotgun', 3],
+    ]);
+  });
+
+  it('os pesos somam 100 em todas as tabelas', () => {
+    for (const id of TABLE_IDS) {
+      const total = LOOT_TABLES[id].entries.reduce((sum, item) => sum + item.weight, 0);
+      expect(total, id).toBe(100);
+    }
+  });
+
+  it('mantém garantidos fora das tabelas canônicas (regra do container)', () => {
+    for (const id of TABLE_IDS) {
+      expect(LOOT_TABLES[id].guaranteed ?? [], id).toEqual([]);
+    }
+  });
+
+  it('getLootTable resolve as tabelas canônicas e rejeita desconhecidas', () => {
+    for (const id of TABLE_IDS) {
+      expect(getLootTable(id)).toBe(LOOT_TABLES[id]);
+    }
+    expect(getLootTable('')).toBeNull();
+    expect(getLootTable('nope')).toBeNull();
+  });
+
+  it('ids de loot dos arquétipos existem', () => {
+    expect(getLootTable(ENEMY_ARCHETYPES.scavenger.lootTableId)).toBe(LOOT_TABLES.scavenger_loot);
+    expect(getLootTable(ENEMY_ARCHETYPES.corporate.lootTableId)).toBe(LOOT_TABLES.corporate_loot);
+  });
+});
+
+describe('rollLootTable', () => {
+  it('é determinístico pela seed', () => {
+    const first = rollLootTable(LOOT_TABLES.rare_crate, mulberry32(20261207));
+    const second = rollLootTable(LOOT_TABLES.rare_crate, mulberry32(20261207));
+    expect(first).toEqual(second);
+
+    const other = rollLootTable(LOOT_TABLES.rare_crate, mulberry32(20261208));
+    expect(other).not.toEqual(first);
+  });
+
+  it('respeita o número de rolagens de cada tabela', () => {
+    expect(rollLootTable(LOOT_TABLES.common_crate, mulberry32(11))).toHaveLength(2);
+    expect(rollLootTable(LOOT_TABLES.rare_crate, mulberry32(11))).toHaveLength(3);
+    expect(rollLootTable(LOOT_TABLES.scavenger_loot, mulberry32(11))).toHaveLength(1);
+    expect(rollLootTable(LOOT_TABLES.corporate_loot, mulberry32(11))).toHaveLength(2);
+  });
+
+  it('acrescenta todos os garantidos depois das rolagens', () => {
+    const table: LootTable = {
+      id: 'container_guaranteed',
+      rolls: 1,
+      entries: [entry('loot_scrap', 1, 1, 1)],
+      guaranteed: [entry('item_medkit', 1, 1, 0), entry('ammo_9mm', 12, 12, 0)],
+    };
+
+    const result = rollLootTable(table, mulberry32(3));
+    expect(result).toHaveLength(3);
+    expect(result[0]).toEqual({ defId: 'loot_scrap', quantity: 1 });
+    expect(result.slice(1)).toEqual([
+      { defId: 'item_medkit', quantity: 1 },
+      { defId: 'ammo_9mm', quantity: 12 },
+    ]);
+  });
+
+  it('aceita tabela só de garantidos com zero rolagens', () => {
+    const table: LootTable = {
+      id: 'guaranteed_only',
+      rolls: 0,
+      entries: [],
+      guaranteed: [entry('item_medkit'), entry('ammo_9mm', 10, 10, 0)],
+    };
+
+    expect(rollLootTable(table, mulberry32(1))).toEqual([
+      { defId: 'item_medkit', quantity: 1 },
+      { defId: 'ammo_9mm', quantity: 10 },
+    ]);
+  });
+
+  it('sorteia quantidades inteiras dentro de min..max', () => {
+    const table: LootTable = {
+      id: 'ranges',
+      rolls: 300,
+      entries: [entry('loot_scrap', 2, 4, 1), entry('ammo_9mm', 5, 9, 1)],
+    };
+
+    const result = rollLootTable(table, mulberry32(99));
+    expect(result).toHaveLength(300);
+
+    const seen = new Set<string>();
+    for (const roll of result) {
+      seen.add(roll.defId);
+      const source = table.entries.find((item) => item.defId === roll.defId);
+      expect(source, roll.defId).toBeDefined();
+      if (!source) {
+        continue;
+      }
+      expect(Number.isInteger(roll.quantity)).toBe(true);
+      expect(roll.quantity).toBeGreaterThanOrEqual(source.min);
+      expect(roll.quantity).toBeLessThanOrEqual(source.max);
+    }
+
+    expect([...seen].sort()).toEqual(['ammo_9mm', 'loot_scrap']);
+  });
+
+  it('distribuição de 10k rolagens respeita os pesos dentro da tolerância', () => {
+    const table: LootTable = { ...LOOT_TABLES.common_crate, rolls: 1 };
+    const samples = 10_000;
+    const rng = mulberry32(424242);
+    const counts = new Map<string, number>();
+
+    for (let index = 0; index < samples; index += 1) {
+      for (const roll of rollLootTable(table, rng)) {
+        counts.set(roll.defId, (counts.get(roll.defId) ?? 0) + 1);
+      }
+    }
+
+    const totalWeight = table.entries.reduce((sum, item) => sum + item.weight, 0);
+    const tolerance = 0.012;
+
+    for (const item of table.entries) {
+      const expected = item.weight / totalWeight;
+      const observed = (counts.get(item.defId) ?? 0) / samples;
+      expect(
+        Math.abs(observed - expected),
+        `${item.defId}: esperado ${expected.toFixed(4)}, observado ${observed.toFixed(4)}`,
+      ).toBeLessThanOrEqual(tolerance);
+    }
+  });
+});
+
+describe('tabelas inválidas', () => {
+  const validEntries = [entry('loot_scrap', 1, 1, 1)];
+
+  function bad(overrides: Partial<LootTable>): LootTable {
+    return { id: 'bad_table', rolls: 1, entries: validEntries, ...overrides };
+  }
+
+  it('rejeita defId vazio', () => {
+    expect(() => rollLootTable(bad({ entries: [entry('   ')] }), mulberry32(1))).toThrow(
+      /defId vazio/,
+    );
+  });
+
+  it('rejeita peso zero ou negativo', () => {
+    expect(() =>
+      rollLootTable(bad({ entries: [entry('loot_scrap', 1, 1, 0)] }), mulberry32(1)),
+    ).toThrow(/peso inválido/);
+    expect(() =>
+      rollLootTable(bad({ entries: [entry('loot_scrap', 1, 1, -5)] }), mulberry32(1)),
+    ).toThrow(/peso inválido/);
+  });
+
+  it('rejeita tabela sem nenhum peso válido', () => {
+    expect(() =>
+      rollLootTable(
+        bad({ entries: [entry('loot_scrap', 1, 1, 0), entry('ammo_9mm', 1, 1, -1)] }),
+        mulberry32(1),
+      ),
+    ).toThrow(/peso inválido/);
+  });
+
+  it('rejeita min > max', () => {
+    expect(() =>
+      rollLootTable(bad({ entries: [entry('loot_scrap', 3, 2, 1)] }), mulberry32(1)),
+    ).toThrow(/intervalo inválido/);
+  });
+
+  it('rejeita min menor que 1', () => {
+    expect(() =>
+      rollLootTable(bad({ entries: [entry('loot_scrap', 0, 2, 1)] }), mulberry32(1)),
+    ).toThrow(/intervalo inválido/);
+  });
+
+  it('rejeita rolls negativo ou fracionário', () => {
+    expect(() => rollLootTable(bad({ rolls: -1 }), mulberry32(1))).toThrow(/rolls/);
+    expect(() => rollLootTable(bad({ rolls: 1.5 }), mulberry32(1))).toThrow(/rolls/);
+  });
+
+  it('rejeita tabela totalmente vazia', () => {
+    expect(() => rollLootTable(bad({ rolls: 0, entries: [] }), mulberry32(1))).toThrow(
+      /sem entradas/,
+    );
+  });
+
+  it('rejeita rolls > 0 sem entradas mesmo com garantidos', () => {
+    expect(() =>
+      rollLootTable(
+        bad({ rolls: 1, entries: [], guaranteed: [entry('item_medkit')] }),
+        mulberry32(1),
+      ),
+    ).toThrow(/ao menos uma entrada/);
+  });
+
+  it('rejeita garantido com intervalo inválido', () => {
+    expect(() =>
+      rollLootTable(bad({ guaranteed: [entry('item_medkit', 2, 1, 0)] }), mulberry32(1)),
+    ).toThrow(/intervalo inválido/);
+  });
+
+  it('validateLootTable aceita as tabelas canônicas', () => {
+    for (const id of TABLE_IDS) {
+      expect(() => validateLootTable(LOOT_TABLES[id])).not.toThrow();
+    }
+  });
+});

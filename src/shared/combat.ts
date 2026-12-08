@@ -40,3 +40,208 @@ export interface PerceptionInput {
   readonly target: Vec2;
   readonly solids: readonly RectLike[];
 }
+
+/**
+ * Matriz simétrica de relações entre facções.
+ * Jogador é hostil às duas facções de inimigos; sucateiros e corporativos
+ * também se atacam entre si. Mesma facção é sempre amigável.
+ */
+export const FACTION_RELATIONS = {
+  player: {
+    player: 'friendly',
+    scavenger: 'hostile',
+    corporate: 'hostile',
+  },
+  scavenger: {
+    player: 'hostile',
+    scavenger: 'friendly',
+    corporate: 'hostile',
+  },
+  corporate: {
+    player: 'hostile',
+    scavenger: 'hostile',
+    corporate: 'friendly',
+  },
+} as const satisfies Readonly<Record<FactionId, Readonly<Record<FactionId, Relation>>>>;
+
+export function getRelation(source: FactionId, target: FactionId): Relation {
+  return FACTION_RELATIONS[source][target];
+}
+
+/** Só há dano entre facções hostis; aliados e a própria facção são imunes. */
+export function canDamage(source: FactionId, target: FactionId): boolean {
+  return getRelation(source, target) === 'hostile';
+}
+
+export type EnemyArchetypeId = 'scavenger' | 'corporate';
+
+/** Stats da seção 7.3 do plano da Etapa 2. */
+export const ENEMY_ARCHETYPES: Readonly<Record<EnemyArchetypeId, EnemyArchetype>> = {
+  scavenger: {
+    id: 'scavenger',
+    name: 'Sucateiro',
+    faction: 'scavenger',
+    hp: 45,
+    speed: 70,
+    sightRange: 420,
+    sightConeDeg: 140,
+    fireRange: 340,
+    damage: 7,
+    rpm: 120,
+    burst: 1,
+    spreadDeg: 5,
+    projectileSpeed: 900,
+    lootTableId: 'scavenger_loot',
+  },
+  corporate: {
+    id: 'corporate',
+    name: 'Soldado Corporativo',
+    faction: 'corporate',
+    hp: 85,
+    speed: 95,
+    sightRange: 560,
+    sightConeDeg: 120,
+    fireRange: 480,
+    damage: 10,
+    rpm: 500,
+    burst: 3,
+    spreadDeg: 2.5,
+    projectileSpeed: 1100,
+    lootTableId: 'corporate_loot',
+  },
+};
+
+/** Busca por id sem cast; devolve null para ids desconhecidos. */
+export function getEnemyArchetype(id: string): EnemyArchetype | null {
+  if (id === 'scavenger' || id === 'corporate') {
+    return ENEMY_ARCHETYPES[id];
+  }
+  return null;
+}
+
+const DEG_PER_RAD = 180 / Math.PI;
+const CONE_EPSILON_DEG = 1e-9;
+const SEGMENT_EPSILON = 1e-12;
+
+/** Normaliza graus para [0, 360); valores não finitos viram 0. */
+export function normalizeAngleDeg(angleDeg: number): number {
+  if (!Number.isFinite(angleDeg)) {
+    return 0;
+  }
+
+  const wrapped = angleDeg % 360;
+  return wrapped < 0 ? wrapped + 360 : wrapped;
+}
+
+/**
+ * Menor diferença assinada entre dois ângulos, em [-180, 180].
+ * Positivo = sentido horário na tela (Y para baixo).
+ */
+export function angleDeltaDeg(aDeg: number, bDeg: number): number {
+  const diff = normalizeAngleDeg(aDeg) - normalizeAngleDeg(bDeg);
+
+  if (diff > 180) {
+    return diff - 360;
+  }
+  if (diff < -180) {
+    return diff + 360;
+  }
+
+  return diff;
+}
+
+/**
+ * `coneDeg` é o ângulo total do cone (ex.: 140 = ±70 em torno da mira).
+ * Bordas contam como dentro; alvo coincidente com a origem também.
+ */
+export function coneContains(
+  origin: Vec2,
+  facingDeg: number,
+  coneDeg: number,
+  target: Vec2,
+): boolean {
+  if (!Number.isFinite(facingDeg) || !Number.isFinite(coneDeg) || coneDeg < 0) {
+    return false;
+  }
+
+  const dx = target.x - origin.x;
+  const dy = target.y - origin.y;
+
+  if (dx === 0 && dy === 0) {
+    return true;
+  }
+
+  const targetDeg = Math.atan2(dy, dx) * DEG_PER_RAD;
+  return Math.abs(angleDeltaDeg(targetDeg, facingDeg)) <= coneDeg / 2 + CONE_EPSILON_DEG;
+}
+
+/** Segmento × AABB, inclusivo nas bordas. */
+export function segmentIntersectsRect(from: Vec2, to: Vec2, rect: RectLike): boolean {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+
+  let tMin = 0;
+  let tMax = 1;
+
+  if (Math.abs(dx) <= SEGMENT_EPSILON) {
+    if (from.x < rect.x || from.x > rect.x + rect.width) {
+      return false;
+    }
+  } else {
+    const inverseDx = 1 / dx;
+    let t1 = (rect.x - from.x) * inverseDx;
+    let t2 = (rect.x + rect.width - from.x) * inverseDx;
+
+    if (t1 > t2) {
+      const swap = t1;
+      t1 = t2;
+      t2 = swap;
+    }
+
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+
+    if (tMin > tMax) {
+      return false;
+    }
+  }
+
+  if (Math.abs(dy) <= SEGMENT_EPSILON) {
+    if (from.y < rect.y || from.y > rect.y + rect.height) {
+      return false;
+    }
+  } else {
+    const inverseDy = 1 / dy;
+    let t1 = (rect.y - from.y) * inverseDy;
+    let t2 = (rect.y + rect.height - from.y) * inverseDy;
+
+    if (t1 > t2) {
+      const swap = t1;
+      t1 = t2;
+      t2 = swap;
+    }
+
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+
+    if (tMin > tMax) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * linha de visão livre quando nenhum sólido intersecta o segmento `from → to`.
+ * Um sólido que contém uma das pontas também bloqueia (caso conservador).
+ */
+export function hasLineOfSight(from: Vec2, to: Vec2, solids: readonly RectLike[]): boolean {
+  for (const solid of solids) {
+    if (segmentIntersectsRect(from, to, solid)) {
+      return false;
+    }
+  }
+
+  return true;
+}

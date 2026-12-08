@@ -90,3 +90,191 @@ export interface ProjectileSweepResult {
   readonly y: number;
   readonly distance: number;
 }
+
+/* -------------------------------------------------------------------------- */
+/* Conteúdo inicial — seção 7.1 do plano da Etapa 2                            */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Números de balística que não estão tabelados no plano.
+ *
+ * Os valores tabelados (dano, rpm, carregador e recarga) estão repetidos aqui
+ * para manter uma única fonte de tuning. `damage` é por projétil/pellet, então
+ * a shotgun causa `damage × pellets` quando todos os pellets acertam.
+ *
+ * `ttlMs` é o tempo de vida do projétil; junto de `projectileSpeed`, define o
+ * alcance máximo aproximado em px.
+ */
+export const WEAPON_TUNING = {
+  weapon_pistol: {
+    damage: 16,
+    pellets: 1,
+    rpm: 240,
+    magazineSize: 12,
+    reloadMs: 1100,
+    projectileSpeed: 1350,
+    spreadBaseDeg: 1.2,
+    spreadPerShotDeg: 1.0,
+    spreadMaxDeg: 6.0,
+    spreadRecoveryDegPerSec: 6.0,
+    recoilKickDeg: 2.4,
+    recoilRecoveryDegPerSec: 15,
+    noiseRadius: 550,
+    ttlMs: 1500,
+  },
+  weapon_smg: {
+    damage: 10,
+    pellets: 1,
+    rpm: 720,
+    magazineSize: 30,
+    reloadMs: 1600,
+    projectileSpeed: 1200,
+    spreadBaseDeg: 1.6,
+    spreadPerShotDeg: 0.55,
+    spreadMaxDeg: 8.0,
+    spreadRecoveryDegPerSec: 7.0,
+    recoilKickDeg: 0.9,
+    recoilRecoveryDegPerSec: 18,
+    noiseRadius: 700,
+    ttlMs: 1250,
+  },
+  weapon_shotgun: {
+    // O plano não tabela o dano da shotgun; 9 por pellet = 54 no total.
+    damage: 9,
+    pellets: 6,
+    rpm: 75,
+    magazineSize: 6,
+    reloadMs: 2300,
+    projectileSpeed: 1050,
+    spreadBaseDeg: 5.5,
+    spreadPerShotDeg: 2.0,
+    spreadMaxDeg: 12.0,
+    spreadRecoveryDegPerSec: 9.0,
+    recoilKickDeg: 6.0,
+    recoilRecoveryDegPerSec: 20,
+    noiseRadius: 950,
+    ttlMs: 900,
+  },
+} as const;
+
+/** Definições das três armas do conteúdo inicial. */
+export const WEAPON_DEFS = {
+  weapon_pistol: {
+    id: 'weapon_pistol',
+    ammoType: '9mm',
+    fireMode: 'semi',
+    ...WEAPON_TUNING.weapon_pistol,
+  },
+  weapon_smg: {
+    id: 'weapon_smg',
+    ammoType: '9mm',
+    fireMode: 'auto',
+    ...WEAPON_TUNING.weapon_smg,
+  },
+  weapon_shotgun: {
+    id: 'weapon_shotgun',
+    ammoType: '12g',
+    fireMode: 'semi',
+    ...WEAPON_TUNING.weapon_shotgun,
+  },
+} as const satisfies Readonly<Record<string, WeaponDef>>;
+
+/**
+ * Mods do conteúdo inicial.
+ *
+ * `mod_suppressor` e `mod_compensator` disputam o slot `muzzle` (o inventário
+ * não permite acoplar os dois ao mesmo tempo).
+ */
+export const MOD_DEFS = {
+  mod_suppressor: {
+    id: 'mod_suppressor',
+    slot: 'muzzle',
+    noiseMultiplier: 0.55,
+    damageMultiplier: 0.95,
+  },
+  mod_compensator: {
+    id: 'mod_compensator',
+    slot: 'muzzle',
+    spreadMultiplier: 0.8,
+    recoilMultiplier: 0.9,
+  },
+  mod_optic: {
+    id: 'mod_optic',
+    slot: 'optic',
+    spreadMultiplier: 0.85,
+  },
+  mod_foregrip: {
+    id: 'mod_foregrip',
+    slot: 'underbarrel',
+    recoilMultiplier: 0.75,
+  },
+  mod_extended_mag: {
+    id: 'mod_extended_mag',
+    slot: 'magazine',
+    magazineMultiplier: 1.5,
+    reloadMultiplier: 1.15,
+  },
+} as const satisfies Readonly<Record<string, ModDef>>;
+
+/** Cura do medkit, conforme seção 7.1. */
+export const MEDKIT_HEAL_AMOUNT = 35;
+
+/** Intervalo mínimo entre usos do medkit (evita spam no mesmo frame). */
+export const MEDKIT_COOLDOWN_MS = 800;
+
+/** Granada (stretch): dano, raio e fusível da seção 7.1. */
+export const GRENADE_DAMAGE = 60;
+export const GRENADE_RADIUS_PX = 160;
+export const GRENADE_FUSE_MS = 1600;
+
+/**
+ * Estatísticas da granada.
+ *
+ * O tipo `ConsumableDef` só carrega cura/cooldown; os números de explosão
+ * ficam aqui para o sistema de projéteis/explosão consumir sem hardcode.
+ */
+export const GRENADE_DEF = {
+  id: 'item_grenade',
+  damage: GRENADE_DAMAGE,
+  radiusPx: GRENADE_RADIUS_PX,
+  fuseMs: GRENADE_FUSE_MS,
+} as const;
+
+/**
+ * Consumíveis e explosivos.
+ *
+ * A granada aparece aqui para que o inventário encontre a definição pelo
+ * `defId`; `cooldownMs` representa o intervalo/fusível entre arremessos.
+ */
+export const CONSUMABLE_DEFS = {
+  item_medkit: {
+    id: 'item_medkit',
+    healAmount: MEDKIT_HEAL_AMOUNT,
+    cooldownMs: MEDKIT_COOLDOWN_MS,
+  },
+  item_grenade: {
+    id: 'item_grenade',
+    cooldownMs: GRENADE_FUSE_MS,
+  },
+} as const satisfies Readonly<Record<string, ConsumableDef>>;
+
+/** Resolve uma arma por `defId`; devolve `undefined` para id desconhecido. */
+export function getWeaponDef(defId: ItemId): WeaponDef | undefined {
+  return Object.hasOwn(WEAPON_DEFS, defId)
+    ? WEAPON_DEFS[defId as keyof typeof WEAPON_DEFS]
+    : undefined;
+}
+
+/** Resolve um mod por `defId`; devolve `undefined` para id desconhecido. */
+export function getModDef(defId: ItemId): ModDef | undefined {
+  return Object.hasOwn(MOD_DEFS, defId)
+    ? MOD_DEFS[defId as keyof typeof MOD_DEFS]
+    : undefined;
+}
+
+/** Resolve um consumível/explosivo por `defId`. */
+export function getConsumableDef(defId: ItemId): ConsumableDef | undefined {
+  return Object.hasOwn(CONSUMABLE_DEFS, defId)
+    ? CONSUMABLE_DEFS[defId as keyof typeof CONSUMABLE_DEFS]
+    : undefined;
+}

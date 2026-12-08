@@ -1,4 +1,5 @@
 import { clamp } from '../../shared/math';
+import type { WeightBand } from '../../shared/state';
 
 /**
  * Faixas de peso do GDD (plano, seção 9.4).
@@ -6,8 +7,11 @@ import { clamp } from '../../shared/math';
  * `weightRatio` é um número de debug 0..1.2: 1.0 = 100% da capacidade
  * (40 kg). Acima de 1.0 o operador fica sobrecarregado e não pode usar o
  * grappling hook.
+ *
+ * O tipo canônico vive em `state.ts` (contrato do snapshot) e é reexportado
+ * aqui para consumidores do WeightSystem.
  */
-export type WeightBand = 'light' | 'nominal' | 'heavy' | 'overloaded';
+export type { WeightBand };
 
 export interface WeightProfile {
   readonly band: WeightBand;
@@ -109,4 +113,18 @@ export function isGrappleAllowed(ratio: number): boolean {
 /** Peso em kg exibido no HUD: 1.0 = 40 kg, saturado em 40 kg. */
 export function weightRatioToKg(ratio: number): number {
   return Math.min(clampWeightRatio(ratio), 1) * WEIGHT_LIMITS.maxKg;
+}
+
+/**
+ * Converte massa em kg para o ratio de peso: `clamp(kg / 40, 0, 1.2)`.
+ *
+ * 40 kg ⇒ 1.0 (capacidade nominal) e 48 kg ⇒ 1.2 (teto). `NaN` cai em 0;
+ * infinito satura no limite correspondente.
+ */
+export function kgToWeightRatio(kg: number): number {
+  if (Number.isNaN(kg)) {
+    return WEIGHT_LIMITS.minRatio;
+  }
+
+  return clamp(kg / WEIGHT_LIMITS.maxKg, WEIGHT_LIMITS.minRatio, WEIGHT_LIMITS.maxRatio);
 }

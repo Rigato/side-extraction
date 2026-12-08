@@ -1,0 +1,67 @@
+import { useSyncExternalStore } from 'react';
+import type { GameEventMap } from '../../shared/events';
+import { gameBus } from '../../shared/gameBus';
+import type { ContainerId, EquipSlot } from '../../shared/items';
+import type { InventoryUiState } from '../../shared/state';
+
+const subscribe = (onStoreChange: () => void) =>
+  gameBus.on('inventory:state', onStoreChange);
+
+const getSnapshot = (): InventoryUiState | null => gameBus.getInventory();
+
+/**
+ * Estado de inventário publicado pelo Phaser. O primeiro render já lê o valor
+ * retido no GameBus, mesmo que o React monte depois do boot.
+ */
+export function useInventory(): InventoryUiState | null {
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/**
+ * Comandos de inventário do React para o Phaser. São funções estáveis, sem
+ * estado local: componentes podem chamá-las diretamente.
+ */
+export const inventoryCommands = {
+  moveItem(
+    from: ContainerId,
+    to: ContainerId,
+    instanceId: string,
+    x?: number,
+    y?: number,
+  ): void {
+    const payload: GameEventMap['cmd:moveItem'] = { from, to, instanceId };
+    if (x !== undefined && y !== undefined) {
+      payload.x = x;
+      payload.y = y;
+    }
+    gameBus.emit('cmd:moveItem', payload);
+  },
+
+  equipWeapon(instanceId: string): void {
+    gameBus.emit('cmd:equipWeapon', { instanceId });
+  },
+
+  unequipWeapon(): void {
+    gameBus.emit('cmd:unequipWeapon', undefined);
+  },
+
+  attachMod(instanceId: string, slot: EquipSlot): void {
+    gameBus.emit('cmd:attachMod', { instanceId, slot });
+  },
+
+  detachMod(slot: EquipSlot): void {
+    gameBus.emit('cmd:detachMod', { slot });
+  },
+
+  useItem(instanceId: string): void {
+    gameBus.emit('cmd:useItem', { instanceId });
+  },
+
+  resetSave(): void {
+    gameBus.emit('cmd:resetSave', undefined);
+  },
+
+  closeUi(): void {
+    gameBus.emit('cmd:closeUi', undefined);
+  },
+};

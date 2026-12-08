@@ -1,8 +1,8 @@
 /**
  * Contratos base de itens e inventário.
  *
- * WP0 congela apenas tipos e constantes; a tabela de itens e a matemática de
- * grade são do WP1. Este módulo não importa Phaser nem React.
+ * WP0 congelou tipos e constantes; o WP1 adiciona a tabela canônica de itens
+ * (`ITEM_DEFS`) e os helpers de item. Este módulo não importa Phaser nem React.
  */
 
 export type ItemId = string;
@@ -72,3 +72,180 @@ export const MAX_CARRY_WEIGHT_KG = 40;
 
 /** Ratio máximo aceito pelo WeightSystem (48 kg). */
 export const MAX_WEIGHT_RATIO = 1.2;
+
+/**
+ * Definições canônicas de todos os itens do v0.2 (plano, seção 7.1).
+ *
+ * Apenas metadados de inventário; atributos de arma/mod/consumível vivem em
+ * `weapons.ts` (WP2). Mods soltos ocupam a grade normalmente.
+ */
+const ITEM_DEFINITIONS = {
+  weapon_pistol: {
+    id: 'weapon_pistol',
+    name: 'Pistola 9mm',
+    category: 'weapon',
+    grid: { w: 2, h: 1 },
+    weightKg: 1.2,
+    stackMax: 1,
+    value: 180,
+  },
+  weapon_smg: {
+    id: 'weapon_smg',
+    name: 'SMG 9mm',
+    category: 'weapon',
+    grid: { w: 3, h: 2 },
+    weightKg: 2.6,
+    stackMax: 1,
+    value: 320,
+  },
+  weapon_shotgun: {
+    id: 'weapon_shotgun',
+    name: 'Shotgun 12g',
+    category: 'weapon',
+    grid: { w: 4, h: 2 },
+    weightKg: 4.4,
+    stackMax: 1,
+    value: 450,
+  },
+  mod_suppressor: {
+    id: 'mod_suppressor',
+    name: 'Silenciador',
+    category: 'mod',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.4,
+    stackMax: 1,
+    value: 70,
+  },
+  mod_compensator: {
+    id: 'mod_compensator',
+    name: 'Compensador',
+    category: 'mod',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.3,
+    stackMax: 1,
+    value: 50,
+  },
+  mod_optic: {
+    id: 'mod_optic',
+    name: 'Mira óptica',
+    category: 'mod',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.25,
+    stackMax: 1,
+    value: 65,
+  },
+  mod_foregrip: {
+    id: 'mod_foregrip',
+    name: 'Empunhadura',
+    category: 'mod',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.3,
+    stackMax: 1,
+    value: 45,
+  },
+  mod_extended_mag: {
+    id: 'mod_extended_mag',
+    name: 'Carregador estendido',
+    category: 'mod',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.35,
+    stackMax: 1,
+    value: 90,
+  },
+  item_medkit: {
+    id: 'item_medkit',
+    name: 'Medkit',
+    category: 'consumable',
+    grid: { w: 1, h: 2 },
+    weightKg: 0.9,
+    stackMax: 1,
+    value: 60,
+  },
+  item_grenade: {
+    id: 'item_grenade',
+    name: 'Granada',
+    category: 'explosive',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.5,
+    stackMax: 1,
+    value: 80,
+  },
+  ammo_9mm: {
+    id: 'ammo_9mm',
+    name: 'Munição 9mm',
+    category: 'ammo',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.01,
+    stackMax: 120,
+    value: 1,
+    ammoType: '9mm',
+  },
+  ammo_12g: {
+    id: 'ammo_12g',
+    name: 'Munição 12g',
+    category: 'ammo',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.04,
+    stackMax: 40,
+    value: 3,
+    ammoType: '12g',
+  },
+  loot_scrap: {
+    id: 'loot_scrap',
+    name: 'Sucata',
+    category: 'loot',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.5,
+    stackMax: 1,
+    value: 10,
+  },
+  loot_electronics: {
+    id: 'loot_electronics',
+    name: 'Eletrônicos',
+    category: 'loot',
+    grid: { w: 1, h: 2 },
+    weightKg: 0.8,
+    stackMax: 1,
+    value: 35,
+  },
+  loot_medsupplies: {
+    id: 'loot_medsupplies',
+    name: 'Suprimentos médicos',
+    category: 'loot',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.4,
+    stackMax: 1,
+    value: 20,
+  },
+} as const satisfies Readonly<Record<ItemId, ItemDef>>;
+
+/** IDs conhecidos da tabela canônica. */
+export type KnownItemId = keyof typeof ITEM_DEFINITIONS;
+
+/** Tabela única de itens; imutável para os consumidores. */
+export const ITEM_DEFS: Readonly<Record<ItemId, ItemDef>> = ITEM_DEFINITIONS;
+
+/** Busca uma definição; devolve `undefined` para defId desconhecido. */
+export function getItemDef(
+  defId: ItemId,
+  defs: Readonly<Record<ItemId, ItemDef>> = ITEM_DEFS,
+): ItemDef | undefined {
+  return defs[defId];
+}
+
+/** Busca uma definição e lança se o defId não existir na tabela. */
+export function requireItemDef(
+  defId: ItemId,
+  defs: Readonly<Record<ItemId, ItemDef>> = ITEM_DEFS,
+): ItemDef {
+  const def = getItemDef(defId, defs);
+  if (!def) {
+    throw new Error(`Item desconhecido: ${defId}`);
+  }
+  return def;
+}
+
+/** Um item só empilha quando `stackMax > 1`. */
+export function isStackable(def: ItemDef): boolean {
+  return def.stackMax > 1;
+}

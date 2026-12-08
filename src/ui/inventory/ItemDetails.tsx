@@ -1,0 +1,222 @@
+import {
+  ITEM_DEFS,
+  type ContainerId,
+  type EquipSlot,
+  type GridItem,
+  type ItemDef,
+  type ItemInstance,
+} from '../../shared/items';
+import {
+  formatWeightKg,
+  instanceWeightKg,
+  itemFootprint,
+  resolveItemDef,
+  type ItemDefLookup,
+} from './inventoryViewMath';
+import {
+  EQUIP_SLOT_LABEL,
+  EQUIP_SLOT_ORDER,
+  EQUIP_SLOT_SHORT,
+} from './LoadoutPanel';
+
+export interface ItemDetailsProps {
+  item: GridItem | null;
+  def?: ItemDef | null;
+  container?: ContainerId | null;
+  defs?: ItemDefLookup;
+  equippedWeapon?: ItemInstance | null;
+  equipped?: boolean;
+  onMove?: (to: ContainerId) => void;
+  onEquip?: () => void;
+  onUse?: () => void;
+  onAttachMod?: (slot: EquipSlot) => void;
+  onDetachMod?: (slot: EquipSlot) => void;
+  onUnequip?: () => void;
+  className?: string;
+}
+
+const ACTION =
+  'border border-line px-2 py-1.5 text-[9px] tracking-[0.16em] text-muted transition-colors hover:border-ink/50 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40';
+
+const PRIMARY_ACTION =
+  'border border-cyan/50 px-2 py-1.5 text-[9px] tracking-[0.16em] text-cyan transition-colors hover:bg-cyan/10 disabled:cursor-not-allowed disabled:opacity-40';
+
+function StatRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-2">
+      <dt className="text-muted">{label}</dt>
+      <dd className="text-right text-ink">{value}</dd>
+    </div>
+  );
+}
+
+/**
+ * Detalhes e ações do item selecionado. Todos os comandos chegam por callback;
+ * este componente não conhece o Event Bus.
+ */
+export function ItemDetails({
+  item,
+  def,
+  container,
+  defs: defsOverride,
+  equippedWeapon,
+  equipped = false,
+  onMove,
+  onEquip,
+  onUse,
+  onAttachMod,
+  onDetachMod,
+  onUnequip,
+  className,
+}: ItemDetailsProps) {
+  const defs = defsOverride ?? ITEM_DEFS;
+  const category = def?.category ?? null;
+  const name = def?.name ?? item?.instance.defId ?? '';
+  const footprint = itemFootprint(def);
+  const targetContainer: ContainerId | null =
+    container === 'backpack' ? 'stash' : container === 'stash' ? 'backpack' : null;
+  const canMove = Boolean(item && targetContainer && onMove);
+  const canEquip = Boolean(item && category === 'weapon' && onEquip && !equipped);
+  const canUse = Boolean(
+    item && (category === 'consumable' || category === 'explosive') && onUse,
+  );
+  const weight = item ? instanceWeightKg(item.instance, defs) : 0;
+  const value = item ? (def?.value ?? 0) * item.instance.quantity : 0;
+
+  return (
+    <section className={`border border-line bg-panel-2/50 p-3 ${className ?? ''}`}>
+      <div className="flex items-center justify-between border-b border-line pb-1.5">
+        <p className="text-[10px] tracking-[0.22em] text-muted">ITEM // DETALHES</p>
+        {def && (
+          <span className="border border-line px-1.5 py-0.5 text-[8px] tracking-[0.14em] text-muted">
+            {def.category.toUpperCase()}
+          </span>
+        )}
+      </div>
+
+      {!item ? (
+        <div className="mt-3 border border-dashed border-line/80 px-3 py-5 text-center">
+          <p className="text-[9px] tracking-[0.18em] text-muted">NENHUM ITEM SELECIONADO</p>
+          <p className="mt-1.5 text-[8px] leading-relaxed tracking-[0.08em] text-muted/70">
+            Clique em um item para inspecionar e agir.
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="mt-2.5">
+            <p className="truncate text-[13px] tracking-[0.08em] text-ink">{name}</p>
+            <p className="mt-1 truncate text-[8px] tracking-[0.08em] text-muted/70">
+              {item.instance.instanceId}
+            </p>
+          </div>
+
+          <dl className="mt-2.5 space-y-1 text-[9px] tracking-[0.06em]">
+            <StatRow label="PESO" value={formatWeightKg(weight)} />
+            <StatRow label="VALOR" value={`${value.toFixed(0)} CR`} />
+            <StatRow label="GRADE" value={`${footprint.w}×${footprint.h}`} />
+            <StatRow
+              label="QUANTIDADE"
+              value={
+                def && def.stackMax > 1
+                  ? `${item.instance.quantity} / ${def.stackMax}`
+                  : `${item.instance.quantity}`
+              }
+            />
+          </dl>
+
+          {category === 'weapon' && (
+            <div className="mt-2.5 border-t border-line pt-2">
+              <p className="text-[8px] tracking-[0.16em] text-muted">MODS ACOPLADOS</p>
+              <ul className="mt-1 space-y-0.5 text-[9px]">
+                {EQUIP_SLOT_ORDER.map((slot) => {
+                  const mod = item.instance.mods?.[slot] ?? null;
+                  const modDef = mod ? resolveItemDef(defs, mod.defId) : null;
+
+                  return (
+                    <li key={slot} className="flex items-center justify-between gap-2">
+                      <span className="text-muted">{EQUIP_SLOT_LABEL[slot]}</span>
+                      <span
+                        className={`flex min-w-0 items-center gap-1 ${
+                          mod ? 'text-cyan' : 'text-muted/60'
+                        }`}
+                      >
+                        <span className="truncate">
+                          {mod ? (modDef?.name ?? mod.defId) : '—'}
+                        </span>
+                        {mod && onDetachMod && (
+                          <button
+                            type="button"
+                            onClick={() => onDetachMod(slot)}
+                            aria-label={`Remover ${EQUIP_SLOT_LABEL[slot]}`}
+                            className="shrink-0 px-0.5 text-[10px] leading-none text-muted transition-colors hover:text-rust"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
+          <div className="mt-2.5 space-y-1.5 border-t border-line pt-2">
+            {canMove && targetContainer && (
+              <button
+                type="button"
+                onClick={() => onMove?.(targetContainer)}
+                className={`w-full ${PRIMARY_ACTION}`}
+              >
+                MOVER PARA {targetContainer === 'backpack' ? 'MOCHILA' : 'STASH'}
+              </button>
+            )}
+
+            <div className="grid grid-cols-2 gap-1.5">
+              {canEquip && (
+                <button type="button" onClick={onEquip} className={ACTION}>
+                  EQUIPAR
+                </button>
+              )}
+              {canUse && (
+                <button type="button" onClick={onUse} className={ACTION}>
+                  USAR
+                </button>
+              )}
+              {equipped && onUnequip && (
+                <button type="button" onClick={onUnequip} className={ACTION}>
+                  DESEQUIPAR
+                </button>
+              )}
+            </div>
+
+            {category === 'mod' && (
+              <div className="border-t border-line pt-2">
+                <p className="text-[8px] tracking-[0.16em] text-muted">ACOPLAR NA ARMA EQUIPADA</p>
+                <div className="mt-1 grid grid-cols-4 gap-1">
+                  {EQUIP_SLOT_ORDER.map((slot) => (
+                    <button
+                      key={slot}
+                      type="button"
+                      disabled={!equippedWeapon || !onAttachMod}
+                      onClick={() => onAttachMod?.(slot)}
+                      title={EQUIP_SLOT_LABEL[slot]}
+                      className="border border-line px-1 py-1 text-[8px] tracking-[0.08em] text-muted transition-colors hover:border-cyan/50 hover:text-cyan disabled:cursor-not-allowed disabled:opacity-35"
+                    >
+                      {EQUIP_SLOT_SHORT[slot]}
+                    </button>
+                  ))}
+                </div>
+                {!equippedWeapon && (
+                  <p className="mt-1 text-[8px] leading-relaxed text-muted/70">
+                    Sem arma equipada para receber o mod.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
