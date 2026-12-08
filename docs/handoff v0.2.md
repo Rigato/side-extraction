@@ -68,6 +68,15 @@ Este handoff descreve **o que existe**, **o que não existe** e **o que não pod
 
 **Diretriz de personagens humanoides (2026-12-08):** todo personagem humanoide — jogador, inimigos e NPCs futuros — usa o mesmo esquema, proporção e tamanho: **80 px de altura**, ~**3,08 cabeças**, cabeça 26, tronco 28, pernas 26, pés em `y=0` e collider **20×78** (52 agachado). A variação permitida é paleta, equipamento e acessórios; **nunca** proporção, altura ou esquema de montagem. Vale para visuais procedurais e para os PNGs futuros. A diretriz está registrada também no **GDD §5**, atualizado com autorização explícita do usuário.
 
+### 0.3 Ajustes de HUD e humanoides (2026-12-08)
+
+**Validação:** **474 testes / 24 arquivos**, typecheck e build verdes; QA focado PASS (uma falha minor em 1280×720 corrigida e revalidada **9/9**).
+
+- **HUD:** painel de arma no canto superior esquerdo, header compacto logo abaixo; telemetria colapsável e iniciando recolhida; OPERATOR STATUS compacto e colapsável (em viewport com altura < 800 px inicia recolhido; expandido limita a 192 px com scroll). Botões RESET/SIMULAR MORTE mantidos.
+- **Cursor:** o cursor do sistema voltou a aparecer em gameplay; a retícula continua.
+- **Humanoides:** inimigos redimensionados para o mesmo esquema do operador (80 px / 3,08 cabeças; cabeça 26, tronco 28, pernas 26; collider 20×78). Sucateiro e Corporativo diferem só em paleta/acessórios.
+- **Nits conhecidos:** nomes de cards 1×1 e motivos de socket truncados na grade (completos em detalhes/tooltip); marcadores do lab densos; os bounds do inimigo morto descem ~39 px abaixo do piso por causa da rotação em torno dos pés (cosmético).
+
 ---
 
 ## 1. Leia primeiro

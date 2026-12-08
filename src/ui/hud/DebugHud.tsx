@@ -195,7 +195,10 @@ function Telemetry({ state }: { state: GameState | null }) {
 }
 
 function Vitals({ state }: { state: GameState | null }) {
-  const [open, setOpen] = useState(true);
+  // Em viewports baixos (< 800 px) o painel começa recolhido e, se expandido,
+  // limita a altura com scroll para não sobrepor o header.
+  const shortViewport = window.innerHeight < 800;
+  const [open, setOpen] = useState(() => !shortViewport);
   const bodyId = useId();
   const run = state?.run;
   const player = state?.player;
@@ -243,7 +246,13 @@ function Vitals({ state }: { state: GameState | null }) {
         </span>
       </button>
 
-      <div id={bodyId} hidden={!open} className="border-t border-line px-3 pb-3 pt-2">
+      <div
+        id={bodyId}
+        hidden={!open}
+        className={`border-t border-line px-3 pb-3 pt-2 ${
+          shortViewport ? 'max-h-48 overflow-y-auto' : ''
+        }`}
+      >
         <div className="grid grid-cols-2 gap-2">
           <Meter
             label="HP"

@@ -156,3 +156,19 @@ Rodada seguinte à §7, com 6 novos pedidos do usuário. A proporção, que na �
 **Validação:** `typecheck`, `test:run` (**467 testes / 23 arquivos**) e `build` verdes; QA focado em navegador **83/83 checks**, 0 blockers/majors. Cobertura: pêndulo em ângulo oscilando, recolhimento RMB/E sem desancorar, Espaço desancorando/pulando, agachar bloqueado, folga caindo até taut, retícula deslocando 22,6 px com recuo e gap crescendo, shake hierarquizado, mods compatíveis/duplo clique, contraste, 80 px/3,08 cabeças com cotovelo abaixo e coronha a 0,000 px do apoio, túnel, plataformas, câmera, alcance 768 e regressões de 2 armas/inventário/container/morte/save/lab.
 
 **Ressalvas:** engate em viga acima com o jogador ainda apoiado na plataforma não o arranca do chão (o pêndulo atua sem apoio); nomes de cards 1×1 e motivos de socket são truncados na grade (completos em detalhes/tooltip); marcadores do lab densos. O **GDD §5** foi atualizado para o esquema de 3 cabeças com autorização explícita do usuário; a especificação técnica permanece inalterada.
+
+---
+
+## 9. Ajustes de HUD e humanoides (2026-12-08)
+
+Rodada de refinamento de interface e padronização dos humanoides.
+
+| Pedido | Resultado |
+|---|---|
+| Mesma proporção/tamanho/esquema para todos os humanoides | Inimigos no mesmo esquema do operador: 80 px / 3,08 cabeças, cabeça 26, tronco 28, pernas 26, collider 20×78. Diretriz registrada no GDD §5 e no handoff. |
+| Cursor visível novamente | Removido o esconder do cursor; a retícula permanece. |
+| Telemetria colapsável e recolhida | Inicia recolhida; botão com `aria-expanded` e +/−. |
+| Operator status menor e colapsável | Compactado e com toggle; em viewport < 800 px inicia recolhido e o expandido fica em 192 px com scroll. |
+| Painel de arma no topo esquerdo | Movido para o canto; header reorganizado abaixo dele. |
+
+**Validação:** `typecheck`, `test:run` (**474 testes / 24 arquivos**) e `build` verdes; QA focado PASS, com sobreposição minor em 1280×720 corrigida e revalidada **9/9** (bounds: header 455 < Vitals 468). Nits restantes: cards 1×1 truncados, marcadores do lab densos e bounds do inimigo morto abaixo do piso.
