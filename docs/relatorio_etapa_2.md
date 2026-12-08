@@ -168,7 +168,7 @@ Rodada de refinamento de interface e padronização dos humanoides.
 | Mesma proporção/tamanho/esquema para todos os humanoides | Inimigos no mesmo esquema do operador: 80 px / 3,08 cabeças, cabeça 26, tronco 28, pernas 26, collider 20×78. Diretriz registrada no GDD §5 e no handoff. |
 | Cursor visível novamente | Removido o esconder do cursor; a retícula permanece. |
 | Telemetria colapsável e recolhida | Inicia recolhida; botão com `aria-expanded` e +/−. |
-| Operator status menor e colapsável | Compactado e com toggle; em viewport < 800 px inicia recolhido e o expandido fica em 144 px com scroll, com RESET/SIMULAR MORTE em rodapé fixo sempre clicável. |
+| Operator status menor e colapsável | Compactado e com toggle; em viewport < 800 px inicia recolhido e o expandido fica em 144 px com scroll, com RESET GERAL (confirmação em 2 cliques; sala + stash/loadout/mochila) e SIMULAR MORTE em rodapé fixo sempre clicável; Backspace segue como reset rápido da sala. |
 | Painel de arma no topo esquerdo | Movido para o canto; header reorganizado abaixo dele. |
 
 **Validação:** `typecheck`, `test:run` (**474 testes / 24 arquivos**) e `build` verdes; QA focado PASS, com sobreposição minor em 1280×720 corrigida e revalidada **9/9** (bounds: header 455 < Vitals 468). Nits restantes: cards 1×1 truncados, marcadores do lab densos e bounds do inimigo morto abaixo do piso.

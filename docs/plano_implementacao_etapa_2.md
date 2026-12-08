@@ -1374,7 +1374,7 @@ Substitui parte da §17.1 (grapple) e conclui a investigação de proporção da
 
 ### 17.3 Ajustes de HUD e humanoides (2026-12-08)
 
-- **HUD:** painel de arma no topo esquerdo; header compacto abaixo; telemetria colapsável iniciando recolhida; OPERATOR STATUS compacto e colapsável (viewport < 800 px de altura inicia recolhido e o expandido tem `max-h-36` com scroll); RESET ROOM/SIMULAR MORTE num rodapé fixo sempre clicável.
+- **HUD:** painel de arma no topo esquerdo; header compacto abaixo; telemetria colapsável iniciando recolhida; OPERATOR STATUS compacto e colapsável (viewport < 800 px de altura inicia recolhido e o expandido tem `max-h-36` com scroll); RESET GERAL (2 cliques: sala + stash/loadout/mochila) e SIMULAR MORTE num rodapé fixo sempre clicável; Backspace segue como reset rápido da sala.
 - **Cursor:** removido o `setDefaultCursor('none')`; o cursor do sistema fica visível e a retícula permanece.
 - **Humanoides:** inimigos no mesmo esquema do operador (80 px / 3,08 cabeças, collider 20×78); diferenças só de paleta/acessórios. Diretriz no GDD §5 e no handoff v0.2.
 - **Validação:** 474 testes / 24 arquivos; typecheck/build; QA focado PASS com falha minor de sobreposição em 1280×720 corrigida e revalidada 9/9.

@@ -72,7 +72,7 @@ Este handoff descreve **o que existe**, **o que não existe** e **o que não pod
 
 **Validação:** **474 testes / 24 arquivos**, typecheck e build verdes; QA focado PASS (uma falha minor em 1280×720 corrigida e revalidada **9/9**).
 
-- **HUD:** painel de arma no canto superior esquerdo, header compacto logo abaixo; telemetria colapsável e iniciando recolhida; OPERATOR STATUS compacto e colapsável (em viewport com altura < 800 px inicia recolhido; expandido limita a 144 px com scroll). RESET ROOM/SIMULAR MORTE ficam num rodapé fixo, sempre clicável inclusive sobre os overlays.
+- **HUD:** painel de arma no canto superior esquerdo, header compacto logo abaixo; telemetria colapsável e iniciando recolhida; OPERATOR STATUS compacto e colapsável (em viewport com altura < 800 px inicia recolhido; expandido limita a 144 px com scroll). RESET GERAL (confirmação em 2 cliques; reseta sala + stash/loadout/mochila) e SIMULAR MORTE ficam num rodapé fixo, sempre clicável inclusive sobre os overlays; Backspace mantém o reset rápido só da sala.
 - **Cursor:** o cursor do sistema voltou a aparecer em gameplay; a retícula continua.
 - **Humanoides:** inimigos redimensionados para o mesmo esquema do operador (80 px / 3,08 cabeças; cabeça 26, tronco 28, pernas 26; collider 20×78). Sucateiro e Corporativo diferem só em paleta/acessórios.
 - **Nits conhecidos:** nomes de cards 1×1 e motivos de socket truncados na grade (completos em detalhes/tooltip); marcadores do lab densos; os bounds do inimigo morto descem ~39 px abaixo do piso por causa da rotação em torno dos pés (cosmético).

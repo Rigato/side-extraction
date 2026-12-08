@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { CatalogStatus } from '../../shared/assets';
 import { gameBus } from '../../shared/gameBus';
 import type { GameState, GrapplePhase } from '../../shared/state';
@@ -200,6 +200,15 @@ function Vitals({ state }: { state: GameState | null }) {
   // rodapé fixo de ações de debug (sempre visível fora do corpo rolável).
   const shortViewport = window.innerHeight < 800;
   const [open, setOpen] = useState(() => !shortViewport);
+  // Reset geral exige confirmação: 1º clique arma, 2º executa (janela de 3 s).
+  const [resetArmed, setResetArmed] = useState(false);
+  useEffect(() => {
+    if (!resetArmed) {
+      return;
+    }
+    const timer = window.setTimeout(() => setResetArmed(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [resetArmed]);
   const bodyId = useId();
   const run = state?.run;
   const player = state?.player;
@@ -317,10 +326,23 @@ function Vitals({ state }: { state: GameState | null }) {
       <div className="relative z-50 grid grid-cols-2 gap-2 border-t border-line bg-panel/95 px-3 pb-3 pt-2">
         <button
           type="button"
-          onClick={() => gameBus.emit('debug:resetRoom', undefined)}
-          className="pointer-events-auto border border-amber/50 px-2 py-1.5 text-[9px] tracking-[0.16em] text-amber transition-colors hover:border-amber hover:bg-amber/10"
+          onClick={() => {
+            if (!resetArmed) {
+              setResetArmed(true);
+              return;
+            }
+            setResetArmed(false);
+            gameBus.emit('cmd:resetSave', undefined);
+            gameBus.emit('debug:resetRoom', undefined);
+          }}
+          title="Reseta a sala, a stash, o loadout e a mochila"
+          className={`pointer-events-auto border px-2 py-1.5 text-[9px] tracking-[0.16em] transition-colors ${
+            resetArmed
+              ? 'border-rust bg-rust/15 text-rust hover:bg-rust/25'
+              : 'border-amber/50 text-amber hover:border-amber hover:bg-amber/10'
+          }`}
         >
-          RESET ROOM
+          {resetArmed ? 'CONFIRMAR?' : 'RESET GERAL'}
         </button>
         <button
           type="button"
