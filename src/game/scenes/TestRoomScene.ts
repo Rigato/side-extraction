@@ -23,6 +23,7 @@ import {
   type ProjectileTarget,
 } from '../systems/ProjectileSystem';
 import { SaveSystem } from '../systems/SaveSystem';
+import { ReticleSystem } from '../systems/ReticleSystem';
 import { StatePublisher } from '../systems/StatePublisher';
 import { WeaponSystem } from '../systems/WeaponSystem';
 
@@ -104,6 +105,7 @@ export class TestRoomScene extends Phaser.Scene {
   private noise!: NoiseSystem;
   private enemyAi!: EnemyAiSystem;
   private weapon!: WeaponSystem;
+  private reticle!: ReticleSystem;
   private interaction!: InteractionSystem;
   private loot!: LootSystem;
   private containers: Container[] = [];
@@ -253,6 +255,13 @@ export class TestRoomScene extends Phaser.Scene {
       this.aim,
     );
 
+    this.reticle = new ReticleSystem(
+      this,
+      this.player,
+      () => gameBus.getUiMode(),
+      () => this.weapon.getSpreadDeg(),
+    );
+
     this.interaction = new InteractionSystem({
       getPlayerPosition: () => ({ x: this.player.x, y: this.player.y }),
       isGameplayActive: () => this.isGameplayActive(),
@@ -360,6 +369,10 @@ export class TestRoomScene extends Phaser.Scene {
     } else if (uiMode === 'container') {
       this.handleContainerCloseInput();
     }
+
+    // Roda em todos os modos: desenha a retícula após a mira quando jogando e
+    // esconde/restaura o cursor quando uma UI está aberta.
+    this.reticle.update(delta);
 
     this.loot.update();
     this.player.syncRig(time, delta);
@@ -796,6 +809,7 @@ export class TestRoomScene extends Phaser.Scene {
     this.saveSystem?.dispose();
 
     this.weapon?.destroy();
+    this.reticle?.destroy();
     this.projectiles?.destroy();
     this.enemyAi?.destroy();
     this.loot?.destroy();
