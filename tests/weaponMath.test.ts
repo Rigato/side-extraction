@@ -405,6 +405,7 @@ describe('sweepProjectile', () => {
       x: 2000,
       y: -200,
       distance: 2000,
+      normal: null,
     });
   });
 
@@ -557,5 +558,126 @@ describe('sweepProjectile', () => {
     expect(result.distance).toBe(0);
     expect(result.x).toBe(0);
     expect(result.y).toBe(0);
+    expect(result.normal).toBeNull();
+  });
+});
+
+describe('sweepProjectile — normal de contato', () => {
+  it('aponta para a origem em hit horizontal pela esquerda e pela direita', () => {
+    const fromLeft = sweepProjectile(
+      { x: 0, y: 0 },
+      { x: 1000, y: 0 },
+      [BEAM_16],
+      [],
+    );
+
+    expect(fromLeft.hit).toBe('solid');
+    expect(fromLeft.normal).toEqual({ x: -1, y: 0 });
+
+    const fromRight = sweepProjectile(
+      { x: 1000, y: 0 },
+      { x: 0, y: 0 },
+      [BEAM_16],
+      [],
+    );
+
+    expect(fromRight.hit).toBe('solid');
+    expect(fromRight.x).toBeCloseTo(516, 10);
+    expect(fromRight.normal).toEqual({ x: 1, y: 0 });
+  });
+
+  it('aponta para a origem em hit vertical por cima e por baixo', () => {
+    const beam: RectLike = { x: -100, y: 400, width: 200, height: 16 };
+
+    const fromTop = sweepProjectile(
+      { x: 0, y: 0 },
+      { x: 0, y: 1000 },
+      [beam],
+      [],
+    );
+
+    expect(fromTop.hit).toBe('solid');
+    expect(fromTop.y).toBeCloseTo(400, 10);
+    expect(fromTop.normal).toEqual({ x: 0, y: -1 });
+
+    const fromBottom = sweepProjectile(
+      { x: 0, y: 1000 },
+      { x: 0, y: 0 },
+      [beam],
+      [],
+    );
+
+    expect(fromBottom.hit).toBe('solid');
+    expect(fromBottom.y).toBeCloseTo(416, 10);
+    expect(fromBottom.normal).toEqual({ x: 0, y: 1 });
+  });
+
+  it('em diagonal usa o eixo de entrada e prefere X no empate', () => {
+    const solid: RectLike = { x: 50, y: 50, width: 10, height: 10 };
+
+    const tie = sweepProjectile(
+      { x: 0, y: 0 },
+      { x: 100, y: 100 },
+      [solid],
+      [],
+    );
+    expect(tie.hit).toBe('solid');
+    expect(tie.normal).toEqual({ x: -1, y: 0 });
+
+    const fromTop = sweepProjectile(
+      { x: 55, y: 0 },
+      { x: 56, y: 100 },
+      [solid],
+      [],
+    );
+    expect(fromTop.hit).toBe('solid');
+    expect(fromTop.y).toBeCloseTo(50, 10);
+    expect(fromTop.normal).toEqual({ x: 0, y: -1 });
+  });
+
+  it('com origem dentro do sólido devolve a direção oposta normalizada', () => {
+    const straight = sweepProjectile(
+      { x: 508, y: 0 },
+      { x: 2000, y: 0 },
+      [BEAM_16],
+      [],
+    );
+    expect(straight.hit).toBe('solid');
+    expect(straight.distance).toBe(0);
+    expect(straight.normal).toEqual({ x: -1, y: 0 });
+
+    const diagonal = sweepProjectile(
+      { x: 508, y: 0 },
+      { x: 608, y: 100 },
+      [BEAM_16],
+      [],
+    );
+    expect(diagonal.distance).toBe(0);
+    const diagonalNormal = diagonal.normal;
+    expect(diagonalNormal).not.toBeNull();
+    expect(diagonalNormal?.x).toBeCloseTo(-Math.SQRT1_2, 10);
+    expect(diagonalNormal?.y).toBeCloseTo(-Math.SQRT1_2, 10);
+
+    const degenerate = sweepProjectile(
+      { x: 508, y: 0 },
+      { x: 508, y: 0 },
+      [BEAM_16],
+      [],
+    );
+    expect(degenerate.hit).toBe('solid');
+    expect(degenerate.distance).toBe(0);
+    expect(degenerate.normal).toEqual({ x: 0, y: 0 });
+  });
+
+  it('sem contato devolve normal null', () => {
+    const result = sweepProjectile(
+      { x: 10, y: 20 },
+      { x: 110, y: 220 },
+      [],
+      [],
+    );
+
+    expect(result.hit).toBeNull();
+    expect(result.normal).toBeNull();
   });
 });

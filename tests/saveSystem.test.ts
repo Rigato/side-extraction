@@ -299,6 +299,76 @@ describe('SaveSystem — carga e recuperação', () => {
     expect(toasts.some((toast) => toast.tone === 'warning')).toBe(true);
   });
 
+  it('save principal corrompido com backup válido recupera e republica o backup', () => {
+    const storage = new MemoryStorage();
+    const bus = new GameBus();
+    const toasts: ToastPayload[] = [];
+    bus.on('ui:toast', (toast) => {
+      toasts.push(toast);
+    });
+
+    const corrupt = '{"version":1,"stash":';
+    const backupSave = makeSave([], weapon('w-backup', 'weapon_shotgun'));
+    storage.setItem(SAVE_STORAGE_KEY, corrupt);
+    storage.setItem(SAVE_BACKUP_KEY, serializeSave(backupSave));
+
+    const system = new SaveSystem({ storage, bus, now: FIXED_NOW });
+    const save = system.load();
+
+    expect(save.loadout.weapon?.instanceId).toBe('w-backup');
+    expect(save.loadout.weapon?.defId).toBe('weapon_shotgun');
+    expect(storage.getItem(SAVE_CORRUPT_KEY)).toBe(corrupt);
+    expect(requireOk(storage.getItem(SAVE_STORAGE_KEY)).loadout.weapon?.instanceId).toBe(
+      'w-backup',
+    );
+    expect(
+      toasts.some(
+        (toast) => toast.tone === 'warning' && toast.message.includes('Backup recuperado'),
+      ),
+    ).toBe(true);
+  });
+
+  it('save principal e backup inválidos caem nos defaults preservando o bruto', () => {
+    const storage = new MemoryStorage();
+    const bus = new GameBus();
+    const toasts: ToastPayload[] = [];
+    bus.on('ui:toast', (toast) => {
+      toasts.push(toast);
+    });
+
+    const corrupt = '{"version":1,"stash":';
+    storage.setItem(SAVE_STORAGE_KEY, corrupt);
+    storage.setItem(SAVE_BACKUP_KEY, '{ broken backup');
+
+    const system = new SaveSystem({ storage, bus, now: FIXED_NOW });
+    const save = system.load();
+
+    expect(save.stash.items).toHaveLength(18);
+    expect(save.loadout.weapon?.defId).toBe('weapon_smg');
+    expect(storage.getItem(SAVE_CORRUPT_KEY)).toBe(corrupt);
+    expect(storage.getItem(SAVE_STORAGE_KEY)).toBeNull();
+    expect(
+      toasts.some(
+        (toast) => toast.tone === 'warning' && toast.message.includes('padrões'),
+      ),
+    ).toBe(true);
+  });
+
+  it('save principal ausente com backup válido também recupera o backup', () => {
+    const storage = new MemoryStorage();
+    const bus = new GameBus();
+    const backupSave = makeSave([], weapon('w-backup', 'weapon_pistol'));
+    storage.setItem(SAVE_BACKUP_KEY, serializeSave(backupSave));
+
+    const system = new SaveSystem({ storage, bus, now: FIXED_NOW });
+    const save = system.load();
+
+    expect(save.loadout.weapon?.instanceId).toBe('w-backup');
+    expect(requireOk(storage.getItem(SAVE_STORAGE_KEY)).loadout.weapon?.instanceId).toBe(
+      'w-backup',
+    );
+  });
+
   it('versão desconhecida é tratada como corrupção', () => {
     const storage = new MemoryStorage();
     const bus = new GameBus();

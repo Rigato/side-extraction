@@ -66,7 +66,8 @@ function resolveDefaultStorage(): StorageLike | null {
  *
  * Regras:
  * - `load()` nunca lança; save corrompido/de versão desconhecida é movido
- *   para `SAVE_CORRUPT_KEY` e os defaults são devolvidos com toast.
+ *   para `SAVE_CORRUPT_KEY`, o backup é tentado e, se também falhar, os
+ *   defaults são devolvidos com toast.
  * - Toda gravação bem-sucedida copia o save anterior válido para o backup.
  * - `REMOVE SAVE` (`reset`) limpa as três chaves.
  */
@@ -86,7 +87,10 @@ export class SaveSystem implements SaveSink {
     this.now = options.now ?? ((): Date => new Date());
   }
 
-  /** Lê o save principal; cai para defaults em ausência/corrupção. */
+  /**
+   * Lê o save principal; se ele estiver ausente/corrompido, tenta o backup
+   * antes de cair nos defaults. O bruto corrompido nunca é descartado.
+   */
   load(): SaveData {
     if (!this.storage) {
       return this.createDefaults();
@@ -96,11 +100,21 @@ export class SaveSystem implements SaveSink {
     try {
       raw = this.storage.getItem(SAVE_STORAGE_KEY);
     } catch {
+      const recovered = this.loadBackup();
+      if (recovered) {
+        this.toast('warning', 'Falha ao ler o save principal. Backup recuperado.');
+        return recovered;
+      }
       this.toast('error', 'Falha ao ler o save. Usando padrões.');
       return this.createDefaults();
     }
 
     if (raw === null) {
+      const recovered = this.loadBackup();
+      if (recovered) {
+        this.toast('warning', 'Save principal ausente. Backup recuperado.');
+        return recovered;
+      }
       return this.createDefaults();
     }
 
@@ -110,7 +124,19 @@ export class SaveSystem implements SaveSink {
     }
 
     this.moveToCorrupt(raw);
-    this.toast('warning', `Save corrompido (${parsed.reason}). Usando padrões.`);
+    const recovered = this.loadBackup();
+    if (recovered) {
+      this.toast(
+        'warning',
+        `Save principal corrompido (${parsed.reason}). Backup recuperado.`,
+      );
+      return recovered;
+    }
+
+    this.toast(
+      'warning',
+      `Save corrompido (${parsed.reason}). Backup inválido; usando padrões.`,
+    );
     return this.createDefaults();
   }
 
@@ -180,6 +206,41 @@ export class SaveSystem implements SaveSink {
 
   private createDefaults(): SaveData {
     return createDefaultSave({ now: this.now });
+  }
+
+  /**
+   * Tenta recuperar o último backup válido. Em sucesso, o bruto do backup é
+   * republicado como principal para restaurar a persistência normal.
+   */
+  private loadBackup(): SaveData | null {
+    if (!this.storage) {
+      return null;
+    }
+
+    let raw: string | null;
+    try {
+      raw = this.storage.getItem(SAVE_BACKUP_KEY);
+    } catch {
+      return null;
+    }
+
+    if (raw === null) {
+      return null;
+    }
+
+    const parsed = parseSave(raw);
+    if (!parsed.ok) {
+      return null;
+    }
+
+    try {
+      this.storage.setItem(SAVE_STORAGE_KEY, raw);
+    } catch {
+      // Recuperar em memória ainda é melhor que defaults; a próxima gravação
+      // tenta restaurar a chave principal novamente.
+    }
+
+    return parsed.save;
   }
 
   private writePending(): boolean {

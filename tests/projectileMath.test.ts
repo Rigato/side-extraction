@@ -101,6 +101,7 @@ describe('varredura contínua de projétil', () => {
       x: step.to.x,
       y: step.to.y,
       distance: step.distance,
+      normal: null,
     });
   });
 

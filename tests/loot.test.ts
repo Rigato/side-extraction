@@ -212,6 +212,19 @@ describe('tabelas inválidas', () => {
     );
   });
 
+  it('defId inexistente lança', () => {
+    expect(() =>
+      rollLootTable(bad({ entries: [entry('item_inexistente')] }), mulberry32(1)),
+    ).toThrow(/defId inexistente "item_inexistente"/);
+
+    expect(() =>
+      rollLootTable(
+        bad({ guaranteed: [entry('item_fantasma', 1, 1, 0)] }),
+        mulberry32(1),
+      ),
+    ).toThrow(/defId inexistente "item_fantasma"/);
+  });
+
   it('rejeita peso zero ou negativo', () => {
     expect(() =>
       rollLootTable(bad({ entries: [entry('loot_scrap', 1, 1, 0)] }), mulberry32(1)),

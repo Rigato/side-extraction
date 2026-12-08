@@ -5,6 +5,7 @@
  * são do WP2.
  */
 import type { AmmoType, EquipSlot, ItemId } from './items';
+import type { Vec2 } from './state';
 
 export type FireMode = 'semi' | 'auto';
 
@@ -89,6 +90,13 @@ export interface ProjectileSweepResult {
   readonly x: number;
   readonly y: number;
   readonly distance: number;
+  /**
+   * Normal da superfície no ponto de entrada, apontando para o lado de origem
+   * (ex.: deslocamento em +X ⇒ `(-1, 0)`). Origem dentro do AABB devolve a
+   * direção oposta normalizada (ou `{ x: 0, y: 0 }` se o segmento é nulo).
+   * `null` quando não há contato.
+   */
+  readonly normal: Vec2 | null;
 }
 
 /* -------------------------------------------------------------------------- */

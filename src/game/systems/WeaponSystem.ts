@@ -125,49 +125,12 @@ export class WeaponSystem {
     const semiQueued = this.semiShotQueued;
     this.semiShotQueued = false;
 
-    const equipped = this.inventoryPort.getEquippedWeapon();
-    const def = equipped ? getWeaponDef(equipped.defId) : undefined;
-
-    if (!equipped || !def) {
-      if (this.active || this.visualDefId !== null) {
-        this.active = null;
-        this.visualDefId = null;
-        this.player.rig.setWeaponVisual(null);
-      }
+    const active = this.syncActiveWeapon();
+    if (!active) {
       return;
     }
 
-    const stats = effectiveWeaponStats(def, this.readMods());
-    let active = this.active;
-
-    if (
-      !active ||
-      active.instanceId !== equipped.instanceId ||
-      active.defId !== equipped.defId
-    ) {
-      const state =
-        this.states.get(equipped.instanceId) ??
-        this.createRuntime(equipped.instanceId, stats);
-      this.states.set(equipped.instanceId, state);
-
-      active = {
-        instanceId: equipped.instanceId,
-        defId: equipped.defId,
-        def,
-        stats,
-        state,
-      };
-      this.active = active;
-
-      if (this.visualDefId !== equipped.defId) {
-        this.visualDefId = equipped.defId;
-        this.player.rig.setWeaponVisual(equipped.defId);
-      }
-    } else {
-      active.def = def;
-      active.stats = stats;
-    }
-
+    const stats = active.stats;
     const state = active.state;
 
     // Mods podem mudar a capacidade (carregador estendido) e o teto de
@@ -196,10 +159,64 @@ export class WeaponSystem {
       this.tryStartReload(active, now);
     }
 
-    const wantsFire = def.fireMode === 'auto' ? held : semiQueued;
+    const wantsFire = active.def.fireMode === 'auto' ? held : semiQueued;
     if (wantsFire && canFire(state, now, stats)) {
       this.fire(active, now);
     }
+  }
+
+  /**
+   * Sincroniza arma equipada, stats e visual sem avançar timers. Diferente de
+   * `update(0)`, não conclui recarga nem libera cadência; a cena chama ao
+   * retomar a UI para refletir troca/equipamento feitos no overlay.
+   */
+  refreshEquipment(): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    this.syncActiveWeapon();
+  }
+
+  /**
+   * Desloca os deadlines de recarga/cadência por uma pausa de UI.
+   *
+   * No Phaser 3.90 `Phaser.Time.Clock.update` grava `now = time` ANTES de
+   * checar `paused`, então `time.paused = true` pausa TimerEvents mas NÃO
+   * congela `scene.time.now` (verificado em `node_modules/phaser/src/time/
+   * Clock.js`). A cena mede a duração real da pausa e chama este método ao
+   * retomar; nenhum timer é concluído artificialmente por `update(0)`.
+   *
+   * Todos os runtimes conhecidos são deslocados: a arma pode ser trocada
+   * durante o inventário aberto e depois reequipada.
+   */
+  shiftTimers(pausedMs: number): void {
+    if (!Number.isFinite(pausedMs) || pausedMs <= 0) {
+      return;
+    }
+
+    for (const state of this.states.values()) {
+      if (state.reloadingUntil > 0) {
+        state.reloadingUntil += pausedMs;
+      }
+      if (state.nextShotAt > 0) {
+        state.nextShotAt += pausedMs;
+      }
+    }
+  }
+
+  /**
+   * RESET SAVE: descarta munição, cadência e recarga acumuladas.
+   *
+   * `createDefaultSave` reutiliza instanceIds determinísticos; sem limpar o
+   * Map de runtimes, a arma "nova" herdaria o runtime da sessão anterior.
+   */
+  resetRuntimeStates(): void {
+    this.states.clear();
+    this.active = null;
+    this.visualDefId = null;
+    this.semiShotQueued = false;
+    this.player.rig.setWeaponVisual(null);
   }
 
   /** Estado consumido pelo StatePublisher/HUD do WP9. */
@@ -295,6 +312,57 @@ export class WeaponSystem {
       spreadDeg: stats.spreadBaseDeg,
       recoilOffsetDeg: 0,
     };
+  }
+
+  /**
+   * Lê o loadout e mantém `active`/visual alinhados. Não toca em timers; é
+   * seguro chamar com a UI pausada.
+   */
+  private syncActiveWeapon(): ActiveWeapon | null {
+    const equipped = this.inventoryPort.getEquippedWeapon();
+    const def = equipped ? getWeaponDef(equipped.defId) : undefined;
+
+    if (!equipped || !def) {
+      if (this.active || this.visualDefId !== null) {
+        this.active = null;
+        this.visualDefId = null;
+        this.player.rig.setWeaponVisual(null);
+      }
+      return null;
+    }
+
+    const stats = effectiveWeaponStats(def, this.readMods());
+    let active = this.active;
+
+    if (
+      !active ||
+      active.instanceId !== equipped.instanceId ||
+      active.defId !== equipped.defId
+    ) {
+      const state =
+        this.states.get(equipped.instanceId) ??
+        this.createRuntime(equipped.instanceId, stats);
+      this.states.set(equipped.instanceId, state);
+
+      active = {
+        instanceId: equipped.instanceId,
+        defId: equipped.defId,
+        def,
+        stats,
+        state,
+      };
+      this.active = active;
+
+      if (this.visualDefId !== equipped.defId) {
+        this.visualDefId = equipped.defId;
+        this.player.rig.setWeaponVisual(equipped.defId);
+      }
+    } else {
+      active.def = def;
+      active.stats = stats;
+    }
+
+    return active;
   }
 
   private readMods(): Partial<Record<EquipSlot, ModDef>> {

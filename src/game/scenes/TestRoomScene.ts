@@ -114,6 +114,8 @@ export class TestRoomScene extends Phaser.Scene {
   private keyEscape!: Phaser.Input.Keyboard.Key;
   private keyBackspace!: Phaser.Input.Keyboard.Key;
   private onPageHide: (() => void) | null = null;
+  /** Instante da entrada na pausa de UI; `null` quando o gameplay está ativo. */
+  private uiPausedAt: number | null = null;
 
   private solids: Phaser.Geom.Rectangle[] = [];
   private platformObjects: Phaser.GameObjects.TileSprite[] = [];
@@ -137,6 +139,8 @@ export class TestRoomScene extends Phaser.Scene {
     this.unsubscribers = [];
     this.cleanedUp = false;
     this.deathHandled = false;
+    this.uiPausedAt = null;
+    this.time.paused = false;
 
     this.cameras.main.setBackgroundColor('#0b100e');
     this.physics.world.setBounds(0, 0, WORLD.width, WORLD.height);
@@ -228,7 +232,13 @@ export class TestRoomScene extends Phaser.Scene {
       projectileSpawner: this.projectiles,
       getPlayerTarget: () => this.player,
       combat: this.combat,
-      platforms: [...this.platformObjects, ...this.containerObjects],
+      // Correção N2: o caixote da Etapa 1 também é degrau/cobertura; sem ele
+      // aqui os inimigos atravessavam o corpo estático.
+      platforms: [
+        ...this.platformObjects,
+        ...this.containerObjects,
+        ...(this.crate ? [this.crate] : []),
+      ],
     });
 
     this.weapon = new WeaponSystem(
@@ -294,6 +304,13 @@ export class TestRoomScene extends Phaser.Scene {
       gameBus.on('cmd:simulateDeath', () => {
         this.player.debugKill();
       }),
+      // Correção F6: `createDefaultSave` repete os instanceIds, então o runtime
+      // de arma da sessão anterior precisa ser descartado. O InventorySystem
+      // já restaurou os defaults; limpar o Map não depende da ordem disso.
+      gameBus.on('cmd:resetSave', () => {
+        this.weapon.resetRuntimeStates();
+        this.statePublisher.publish();
+      }),
       gameBus.on('container:state', (state) => {
         if (state !== null) {
           const mode = gameBus.getUiMode();
@@ -331,10 +348,12 @@ export class TestRoomScene extends Phaser.Scene {
       this.player.rig.root.setPosition(this.player.x, this.player.y);
       this.aim.update();
       this.weapon.update(delta);
+      // Correção F4: a interação atualiza ANTES do grapple para o guard do `E`
+      // enxergar o alvo do frame corrente. Nada depende da ordem inversa.
+      this.interaction.update();
       this.grapple.update(time, delta);
       this.enemyAi.update(delta);
       this.projectiles.update(delta);
-      this.interaction.update();
       this.handleInteractionInput();
     } else if (uiMode === 'container') {
       this.handleContainerCloseInput();
@@ -429,21 +448,39 @@ export class TestRoomScene extends Phaser.Scene {
     }
   }
 
+  /**
+   * Entra/sai do modo de UI, pausando física E relógio da cena.
+   *
+   * Verificado no fonte do Phaser 3.90 (`src/time/Clock.js`): `update()` grava
+   * `now = time` ANTES de checar `paused`. Portanto `this.time.paused = true`
+   * pausa TimerEvents, mas NÃO congela `scene.time.now`. Por isso a cena
+   * cronometra a pausa e desloca os deadlines de recarga/cadência via
+   * `WeaponSystem.shiftTimers` ao retomar. Nenhum timer é concluído com
+   * `update(0)`.
+   */
   private setUiMode(mode: UiMode): void {
     if (mode === 'game') {
+      this.time.paused = false;
       this.physics.world.resume();
+
+      if (this.uiPausedAt !== null) {
+        const pausedMs = Math.max(0, this.time.now - this.uiPausedAt);
+        this.uiPausedAt = null;
+        this.weapon?.shiftTimers(pausedMs);
+      }
+
+      // Reflete troca/equipamento feito na UI parada sem avançar timers.
+      this.weapon?.refreshEquipment();
     } else {
+      if (this.uiPausedAt === null) {
+        this.uiPausedAt = this.time.now;
+      }
       this.player.arcadeBody.setVelocity(0, 0);
       this.physics.world.pause();
+      this.time.paused = true;
     }
 
     gameBus.publishUiMode(mode);
-
-    // Sincroniza troca/equipamento feito na UI parada antes do próximo
-    // snapshot; update(0) não avança timers nem cadência.
-    if (mode === 'game' && this.weapon) {
-      this.weapon.update(0);
-    }
 
     if (this.statePublisher) {
       this.statePublisher.publish();
@@ -759,5 +796,6 @@ export class TestRoomScene extends Phaser.Scene {
 
     this.grapple?.destroy();
     this.physics.world.resume();
+    this.time.paused = false;
   }
 }

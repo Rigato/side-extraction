@@ -275,71 +275,94 @@ export function pelletAngles(
   return angles;
 }
 
+interface SlabInterval {
+  readonly enter: number;
+  readonly exit: number;
+}
+
+interface RectEntry {
+  readonly t: number;
+  readonly normal: Vec2;
+}
+
+/** Intervalo `t` em que o raio cruza um slab (eixo), ou `null` se paralelo fora. */
+function slabInterval(
+  origin: number,
+  delta: number,
+  min: number,
+  max: number,
+): SlabInterval | null {
+  if (delta === 0) {
+    return origin < min || origin > max
+      ? null
+      : { enter: Number.NEGATIVE_INFINITY, exit: Number.POSITIVE_INFINITY };
+  }
+
+  const first = (min - origin) / delta;
+  const second = (max - origin) / delta;
+
+  return first <= second
+    ? { enter: first, exit: second }
+    : { enter: second, exit: first };
+}
+
 /**
- * Entrada do segmento num AABB (slab method), em `t ∈ [0, 1]`.
+ * Entrada do segmento num AABB (slab method), em `t ∈ [0, 1]`, com a normal
+ * da face de entrada.
  *
- * Devolve `0` quando a origem já está dentro do retângulo. AABB com largura ou
- * altura negativa é normalizado. Retorna `null` se não houver interseção no
- * trecho.
+ * A normal aponta para o lado de origem: deslocamento em +X entra por `(-1,0)`,
+ * em -X por `(1,0)`, em +Y por `(0,-1)` e em -Y por `(0,1)`. O eixo escolhido é
+ * o que determinou o `t` de entrada; em empate o eixo X vence. Origem já dentro
+ * do retângulo devolve `t = 0` e a direção oposta normalizada (ou `{0,0}` para
+ * segmento nulo). AABB com largura ou altura negativa é normalizado. Retorna
+ * `null` se não houver interseção no trecho.
  */
-function segmentRectEntryT(
+function segmentRectEntry(
   originX: number,
   originY: number,
   dx: number,
   dy: number,
   rect: RectLike,
-): number | null {
+): RectEntry | null {
   const minX = Math.min(rect.x, rect.x + rect.width);
   const maxX = Math.max(rect.x, rect.x + rect.width);
   const minY = Math.min(rect.y, rect.y + rect.height);
   const maxY = Math.max(rect.y, rect.y + rect.height);
 
-  let tMin = 0;
-  let tMax = 1;
+  const xSlab = slabInterval(originX, dx, minX, maxX);
+  const ySlab = slabInterval(originY, dy, minY, maxY);
 
-  if (dx === 0) {
-    if (originX < minX || originX > maxX) {
-      return null;
-    }
-  } else {
-    let tEnter = (minX - originX) / dx;
-    let tExit = (maxX - originX) / dx;
-    if (tEnter > tExit) {
-      const swap = tEnter;
-      tEnter = tExit;
-      tExit = swap;
-    }
-
-    tMin = Math.max(tMin, tEnter);
-    tMax = Math.min(tMax, tExit);
-
-    if (tMin > tMax) {
-      return null;
-    }
+  if (xSlab === null || ySlab === null) {
+    return null;
   }
 
-  if (dy === 0) {
-    if (originY < minY || originY > maxY) {
-      return null;
-    }
-  } else {
-    let tEnter = (minY - originY) / dy;
-    let tExit = (maxY - originY) / dy;
-    if (tEnter > tExit) {
-      const swap = tEnter;
-      tEnter = tExit;
-      tExit = swap;
-    }
+  const enter = Math.max(xSlab.enter, ySlab.enter);
+  const exit = Math.min(xSlab.exit, ySlab.exit);
 
-    tMin = Math.max(tMin, tEnter);
-    tMax = Math.min(tMax, tExit);
-
-    if (tMin > tMax) {
-      return null;
-    }
+  if (enter > exit || exit < 0 || enter > 1) {
+    return null;
   }
 
-  return tMin;
+  if (enter <= 0) {
+    const length = Math.hypot(dx, dy);
+    return {
+      t: 0,
+      normal:
+        length === 0
+          ? { x: 0, y: 0 }
+          : {
+              x: dx === 0 ? 0 : -dx / length,
+              y: dy === 0 ? 0 : -dy / length,
+            },
+    };
+  }
+
+  const useX = xSlab.enter >= ySlab.enter;
+  const normal: Vec2 = useX
+    ? { x: dx > 0 ? -1 : 1, y: 0 }
+    : { x: 0, y: dy > 0 ? -1 : 1 };
+
+  return { t: enter, normal };
 }
 
 /**
@@ -362,22 +385,25 @@ export function sweepProjectile(
   let bestT = Number.POSITIVE_INFINITY;
   let hit: 'solid' | 'target' | null = null;
   let targetId: string | null = null;
+  let bestNormal: Vec2 | null = null;
 
   for (const solid of solids) {
-    const t = segmentRectEntryT(from.x, from.y, dx, dy, solid);
-    if (t !== null && t < bestT) {
-      bestT = t;
+    const entry = segmentRectEntry(from.x, from.y, dx, dy, solid);
+    if (entry !== null && entry.t < bestT) {
+      bestT = entry.t;
       hit = 'solid';
       targetId = null;
+      bestNormal = entry.normal;
     }
   }
 
   for (const target of targets) {
-    const t = segmentRectEntryT(from.x, from.y, dx, dy, target);
-    if (t !== null && t < bestT) {
-      bestT = t;
+    const entry = segmentRectEntry(from.x, from.y, dx, dy, target);
+    if (entry !== null && entry.t < bestT) {
+      bestT = entry.t;
       hit = 'target';
       targetId = target.id;
+      bestNormal = entry.normal;
     }
   }
 
@@ -388,6 +414,7 @@ export function sweepProjectile(
       x: to.x,
       y: to.y,
       distance: length,
+      normal: null,
     };
   }
 
@@ -397,5 +424,6 @@ export function sweepProjectile(
     x: from.x + dx * bestT,
     y: from.y + dy * bestT,
     distance: length * bestT,
+    normal: bestNormal,
   };
 }

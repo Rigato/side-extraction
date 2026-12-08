@@ -1,7 +1,7 @@
 /**
  * Contratos de loot. WP0 congela os tipos; tabelas e rolagem são do WP3.
  */
-import type { ItemId } from './items';
+import { getItemDef, type ItemId } from './items';
 import { pickWeighted, randomInt, type Rng } from './rng';
 
 export interface LootEntry {
@@ -108,6 +108,12 @@ function validateEntry(
 ): void {
   if (item.defId.trim() === '') {
     throw new Error(`Loot table "${tableId}": defId vazio em ${list}[${index}].`);
+  }
+
+  if (getItemDef(item.defId) === undefined) {
+    throw new Error(
+      `Loot table "${tableId}": defId inexistente "${item.defId}" em ${list}[${index}]; registre o item em ITEM_DEFS.`,
+    );
   }
 
   if (list === 'entries' && (!Number.isFinite(item.weight) || item.weight <= 0)) {
