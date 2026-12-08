@@ -196,7 +196,8 @@ function Telemetry({ state }: { state: GameState | null }) {
 
 function Vitals({ state }: { state: GameState | null }) {
   // Em viewports baixos (< 800 px) o painel começa recolhido e, se expandido,
-  // limita a altura com scroll para não sobrepor o header.
+  // limita a altura com scroll para não sobrepor o header. O limite desconta o
+  // rodapé fixo de ações de debug (sempre visível fora do corpo rolável).
   const shortViewport = window.innerHeight < 800;
   const [open, setOpen] = useState(() => !shortViewport);
   const bodyId = useId();
@@ -250,7 +251,7 @@ function Vitals({ state }: { state: GameState | null }) {
         id={bodyId}
         hidden={!open}
         className={`border-t border-line px-3 pb-3 pt-2 ${
-          shortViewport ? 'max-h-48 overflow-y-auto' : ''
+          shortViewport ? 'max-h-36 overflow-y-auto' : ''
         }`}
       >
         <div className="grid grid-cols-2 gap-2">
@@ -305,22 +306,29 @@ function Vitals({ state }: { state: GameState | null }) {
           </p>
         </div>
 
-        <div className="mt-2 grid grid-cols-2 gap-2 border-t border-line pt-2">
-          <button
-            type="button"
-            onClick={() => gameBus.emit('debug:resetRoom', undefined)}
-            className="pointer-events-auto border border-amber/50 px-2 py-1.5 text-[9px] tracking-[0.16em] text-amber transition-colors hover:border-amber hover:bg-amber/10"
-          >
-            RESET ROOM
-          </button>
-          <button
-            type="button"
-            onClick={() => gameBus.emit('cmd:simulateDeath', undefined)}
-            className="pointer-events-auto border border-rust/50 px-2 py-1.5 text-[9px] tracking-[0.16em] text-rust transition-colors hover:border-rust hover:bg-rust/10"
-          >
-            SIMULAR MORTE
-          </button>
-        </div>
+      </div>
+
+      {/*
+       * Ações de debug ficam fora do corpo colapsável/rolável: no viewport
+       * baixo o painel começa recolhido e o corpo limita a altura com scroll,
+       * então os botões sumiam ou ficavam abaixo do corte (clique ia para o
+       * canvas). O z-50 mantém o rodapé clicável sobre os overlays modais.
+       */}
+      <div className="relative z-50 grid grid-cols-2 gap-2 border-t border-line bg-panel/95 px-3 pb-3 pt-2">
+        <button
+          type="button"
+          onClick={() => gameBus.emit('debug:resetRoom', undefined)}
+          className="pointer-events-auto border border-amber/50 px-2 py-1.5 text-[9px] tracking-[0.16em] text-amber transition-colors hover:border-amber hover:bg-amber/10"
+        >
+          RESET ROOM
+        </button>
+        <button
+          type="button"
+          onClick={() => gameBus.emit('cmd:simulateDeath', undefined)}
+          className="pointer-events-auto border border-rust/50 px-2 py-1.5 text-[9px] tracking-[0.16em] text-rust transition-colors hover:border-rust hover:bg-rust/10"
+        >
+          SIMULAR MORTE
+        </button>
       </div>
     </section>
   );
