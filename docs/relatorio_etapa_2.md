@@ -5,7 +5,7 @@
 > **Escopo:** inventário/peso real/stash/loadout; armas/tiro/recuo/mods; inimigos/facções/loot/containers.
 > **Fontes:** `docs/gdd-preliminar.md`, `docs/especificacao-tecnica.md`, `docs/handoff v0.1.md`, `docs/plano_implementacao_etapa_2.md`.
 
-Este relatório resume o que a Etapa 2 entregou, como foi validado e o que permanece como limitação. O GDD e a especificação técnica continuam protegidos e inalterados.
+Este relatório resume o que a Etapa 2 entregou, como foi validado e o que permanece como limitação. O GDD e a especificação técnica permanecem protegidos; o GDD recebeu apenas a atualização autorizada da diretriz de proporção registrada na §8.
 
 ---
 
@@ -155,4 +155,4 @@ Rodada seguinte à §7, com 6 novos pedidos do usuário. A proporção, que na �
 
 **Validação:** `typecheck`, `test:run` (**467 testes / 23 arquivos**) e `build` verdes; QA focado em navegador **83/83 checks**, 0 blockers/majors. Cobertura: pêndulo em ângulo oscilando, recolhimento RMB/E sem desancorar, Espaço desancorando/pulando, agachar bloqueado, folga caindo até taut, retícula deslocando 22,6 px com recuo e gap crescendo, shake hierarquizado, mods compatíveis/duplo clique, contraste, 80 px/3,08 cabeças com cotovelo abaixo e coronha a 0,000 px do apoio, túnel, plataformas, câmera, alcance 768 e regressões de 2 armas/inventário/container/morte/save/lab.
 
-**Ressalvas:** engate em viga acima com o jogador ainda apoiado na plataforma não o arranca do chão (o pêndulo atua sem apoio); nomes de cards 1×1 e motivos de socket são truncados na grade (completos em detalhes/tooltip); marcadores do lab densos. A proporção de 3 cabeças diverge do GDD (4–4,5), que permanece protegido e não foi alterado.
+**Ressalvas:** engate em viga acima com o jogador ainda apoiado na plataforma não o arranca do chão (o pêndulo atua sem apoio); nomes de cards 1×1 e motivos de socket são truncados na grade (completos em detalhes/tooltip); marcadores do lab densos. O **GDD §5** foi atualizado para o esquema de 3 cabeças com autorização explícita do usuário; a especificação técnica permanece inalterada.

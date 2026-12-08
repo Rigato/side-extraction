@@ -1,9 +1,10 @@
 /**
  * Inimigo da sala de teste.
  *
- * O corpo físico é um Arcade Sprite invisível de 28×92 px com origem nos pés
- * (92 px para caber no túnel de 96 px da seção 7.3; a silhueta visual tem
- * ~110 px). O desenho é um placeholder procedural por facção, sem catálogo.
+ * O corpo físico é um Arcade Sprite invisível de 20×78 px com origem nos pés,
+ * o mesmo collider do operador. A silhueta visual de 80 px segue o esquema
+ * canônico de `enemyProportions.ts` (cabeça 26, tronco 28, pernas 26) e é um
+ * placeholder procedural por facção, sem catálogo.
  */
 import Phaser from 'phaser';
 import {
@@ -16,18 +17,24 @@ import type { Damageable } from '../../shared/ports';
 import type { Facing, Vec2 } from '../../shared/state';
 import { aimAngleDeg, type EnemyAiState } from '../systems/enemyAiMath';
 import type { EnemySpawnConfig } from './enemies/enemyArchetypes';
+import {
+  ENEMY_RIG,
+  HUMANOID_COLLIDER,
+  HUMANOID_TOTAL_HEIGHT,
+} from './enemies/enemyProportions';
 import { EnemyVisual } from './enemies/enemyVisual';
 
 export const ENEMY_PHYSICS = {
-  width: 28,
-  height: 92,
-  eyeHeight: 70,
-  visualHeight: 110,
+  width: HUMANOID_COLLIDER.width,
+  height: HUMANOID_COLLIDER.height,
+  eyeHeight: ENEMY_RIG.eyeHeight,
+  visualHeight: HUMANOID_TOTAL_HEIGHT,
 } as const;
 
 const BODY_TEXTURE_KEY = 'fx:enemy-body';
-const MUZZLE_LENGTH = 32;
-const SHOULDER_Y = -78;
+const MUZZLE_LENGTH = ENEMY_RIG.muzzleReach;
+const SHOULDER_X = ENEMY_RIG.shoulderX;
+const SHOULDER_Y = ENEMY_RIG.shoulderY;
 
 function ensureBodyTexture(scene: Phaser.Scene): string {
   if (!scene.textures.exists(BODY_TEXTURE_KEY)) {
@@ -107,12 +114,10 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite implements Damageable {
     return this.body as Phaser.Physics.Arcade.Body;
   }
 
-  /** Centro do corpo, usado como alvo de dano/projéteis. */
+  /** Centro do corpo físico, usado como alvo de dano/projéteis. */
   get center(): Vec2 {
-    return {
-      x: this.x,
-      y: this.y - ENEMY_PHYSICS.height / 2,
-    };
+    const body = this.arcadeBody;
+    return { x: body.center.x, y: body.center.y };
   }
 
   /** Olho para percepção/LOS, acima do centro do corpo. */
@@ -158,7 +163,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite implements Damageable {
     const radians = (this.aimAngle * Math.PI) / 180;
 
     return {
-      x: this.x + this.facing * 6 + Math.cos(radians) * MUZZLE_LENGTH,
+      x: this.x + this.facing * SHOULDER_X + Math.cos(radians) * MUZZLE_LENGTH,
       y: this.y + SHOULDER_Y + Math.sin(radians) * MUZZLE_LENGTH,
     };
   }

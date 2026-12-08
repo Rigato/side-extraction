@@ -1,3 +1,4 @@
+import { useId, useState } from 'react';
 import type { CatalogStatus } from '../../shared/assets';
 import { gameBus } from '../../shared/gameBus';
 import type { GameState, GrapplePhase } from '../../shared/state';
@@ -72,6 +73,17 @@ function glyph(active: boolean, on: string, off: string): string {
   return active ? on : off;
 }
 
+function CollapseGlyph({ open }: { open: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-flex h-4 w-4 shrink-0 items-center justify-center border border-line text-[11px] leading-none text-cyan"
+    >
+      {open ? '−' : '+'}
+    </span>
+  );
+}
+
 function Row({
   label,
   value,
@@ -90,6 +102,8 @@ function Row({
 }
 
 function Telemetry({ state }: { state: GameState | null }) {
+  const [open, setOpen] = useState(false);
+  const bodyId = useId();
   const player = state?.player;
   const run = state?.run;
   const status = useCatalog().status;
@@ -97,69 +111,92 @@ function Telemetry({ state }: { state: GameState | null }) {
     player?.grapple === 'attached' || player?.grapple === 'reeling';
 
   return (
-    <aside className="w-full border border-line bg-panel/95 p-3 shadow-[0_0_0_1px_rgba(8,10,9,0.6)]">
-      <div className="flex items-center justify-between border-b border-line pb-2 text-[10px] tracking-[0.24em]">
-        <span className="text-muted">TELEMETRIA</span>
-        <span className="text-cyan">10 HZ</span>
-      </div>
+    <aside className="w-full border border-line bg-panel/95 shadow-[0_0_0_1px_rgba(8,10,9,0.6)]">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        aria-controls={bodyId}
+        aria-label={open ? 'Recolher telemetria' : 'Expandir telemetria'}
+        className="pointer-events-auto flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-[10px] tracking-[0.24em] transition-colors hover:bg-panel-2/60"
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-muted">TELEMETRIA</span>
+          <span className="shrink-0 border border-line px-1 py-0.5 text-[9px] tracking-[0.14em] text-cyan">
+            10 HZ
+          </span>
+        </span>
+        <span className="flex shrink-0 items-center gap-2">
+          {!open && (
+            <span className="text-[10px] tracking-[0.12em] text-muted">
+              FPS <span className="text-ink">{state ? formatNumber(state.fps) : '—'}</span>
+            </span>
+          )}
+          <CollapseGlyph open={open} />
+        </span>
+      </button>
 
-      <dl className="mt-2 space-y-1 text-[11px] tracking-[0.04em]">
-        <Row label="FPS" value={state ? formatNumber(state.fps) : '—'} />
-        <Row
-          label="POS"
-          value={player ? formatVector(player.position.x, player.position.y) : '—'}
-        />
-        <Row
-          label="VEL"
-          value={player ? formatVector(player.velocity.x, player.velocity.y) : '—'}
-        />
-        <Row
-          label="GROUNDED"
-          value={player ? glyph(player.grounded, 'SIM', 'NÃO') : '—'}
-          tone={player?.grounded ? 'text-olive' : 'text-muted'}
-        />
-        <Row
-          label="CROUCH"
-          value={player ? glyph(player.crouching, 'SIM', 'NÃO') : '—'}
-          tone={player?.crouching ? 'text-amber' : 'text-muted'}
-        />
-        <Row
-          label="MIRA"
-          value={player ? `${formatNumber(player.aimAngle, 1)}°` : '—'}
-          tone="text-cyan"
-        />
-        <Row
-          label="GRAPPLE"
-          value={player ? player.grapple.toUpperCase() : '—'}
-          tone={grappleTone(player?.grapple)}
-        />
-        <Row
-          label="JUMP"
-          value={player ? (anchored ? 'DETACH' : '—') : '—'}
-          tone={anchored ? 'text-cyan' : 'text-muted'}
-        />
-        <Row label="ALCANCE" value="768 px" tone="text-cyan" />
-        <Row
-          label="INIMIGOS"
-          value={run ? formatNumber(run.enemiesAlive) : '—'}
-          tone={run && run.enemiesAlive > 0 ? 'text-amber' : 'text-olive'}
-        />
-        <Row
-          label="STATUS"
-          value={run ? run.status.toUpperCase() : '—'}
-          tone={run?.status === 'dead' ? 'text-rust' : 'text-cyan'}
-        />
-        <Row
-          label="CATÁLOGO"
-          value={catalogLabel(status)}
-          tone={status?.state === 'error' ? 'text-rust' : 'text-cyan'}
-        />
-      </dl>
+      <div id={bodyId} hidden={!open} className="px-3 pb-3">
+        <dl className="space-y-1 border-t border-line pt-2 text-[11px] tracking-[0.04em]">
+          <Row label="FPS" value={state ? formatNumber(state.fps) : '—'} />
+          <Row
+            label="POS"
+            value={player ? formatVector(player.position.x, player.position.y) : '—'}
+          />
+          <Row
+            label="VEL"
+            value={player ? formatVector(player.velocity.x, player.velocity.y) : '—'}
+          />
+          <Row
+            label="GROUNDED"
+            value={player ? glyph(player.grounded, 'SIM', 'NÃO') : '—'}
+            tone={player?.grounded ? 'text-olive' : 'text-muted'}
+          />
+          <Row
+            label="CROUCH"
+            value={player ? glyph(player.crouching, 'SIM', 'NÃO') : '—'}
+            tone={player?.crouching ? 'text-amber' : 'text-muted'}
+          />
+          <Row
+            label="MIRA"
+            value={player ? `${formatNumber(player.aimAngle, 1)}°` : '—'}
+            tone="text-cyan"
+          />
+          <Row
+            label="GRAPPLE"
+            value={player ? player.grapple.toUpperCase() : '—'}
+            tone={grappleTone(player?.grapple)}
+          />
+          <Row
+            label="JUMP"
+            value={player ? (anchored ? 'DETACH' : '—') : '—'}
+            tone={anchored ? 'text-cyan' : 'text-muted'}
+          />
+          <Row label="ALCANCE" value="768 px" tone="text-cyan" />
+          <Row
+            label="INIMIGOS"
+            value={run ? formatNumber(run.enemiesAlive) : '—'}
+            tone={run && run.enemiesAlive > 0 ? 'text-amber' : 'text-olive'}
+          />
+          <Row
+            label="STATUS"
+            value={run ? run.status.toUpperCase() : '—'}
+            tone={run?.status === 'dead' ? 'text-rust' : 'text-cyan'}
+          />
+          <Row
+            label="CATÁLOGO"
+            value={catalogLabel(status)}
+            tone={status?.state === 'error' ? 'text-rust' : 'text-cyan'}
+          />
+        </dl>
+      </div>
     </aside>
   );
 }
 
 function Vitals({ state }: { state: GameState | null }) {
+  const [open, setOpen] = useState(true);
+  const bodyId = useId();
   const run = state?.run;
   const player = state?.player;
 
@@ -176,140 +213,105 @@ function Vitals({ state }: { state: GameState | null }) {
   const totalSlots = inventory?.totalSlots ?? 0;
   const itemCount = inventory?.itemCount ?? 0;
   const enemiesAlive = run?.enemiesAlive ?? 0;
-  const weapon = run?.weapon ?? null;
   const hpLow = maxHp > 0 && hp / maxHp <= 0.25;
 
   return (
-    <section className="absolute bottom-6 left-6 w-[23rem] border border-line bg-panel/95 p-4">
-      <div className="flex items-center justify-between border-b border-line pb-2">
-        <p className="text-[10px] tracking-[0.24em] text-muted">OPERATOR STATUS</p>
-        <span className="border border-cyan/40 px-1.5 py-0.5 text-[9px] tracking-[0.18em] text-cyan">
-          LIVE
+    <section className="absolute bottom-6 left-6 w-[21rem] border border-line bg-panel/95">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        aria-controls={bodyId}
+        aria-label={open ? 'Recolher painel operator status' : 'Expandir painel operator status'}
+        className="pointer-events-auto flex w-full items-center justify-between gap-3 px-3 py-2 text-left transition-colors hover:bg-panel-2/60"
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-[10px] tracking-[0.22em] text-muted">
+            OPERATOR STATUS
+          </span>
+          <span className="shrink-0 border border-cyan/40 px-1 py-0.5 text-[8px] tracking-[0.16em] text-cyan">
+            LIVE
+          </span>
         </span>
-      </div>
+        <span className="flex shrink-0 items-center gap-2">
+          {!open && (
+            <span className={`text-[10px] tracking-[0.08em] ${hpLow ? 'text-rust' : 'text-olive'}`}>
+              HP {formatNumber(hp)}/{formatNumber(maxHp)}
+            </span>
+          )}
+          <CollapseGlyph open={open} />
+        </span>
+      </button>
 
-      <div className="mt-3 space-y-3">
+      <div id={bodyId} hidden={!open} className="border-t border-line px-3 pb-3 pt-2">
+        <div className="grid grid-cols-2 gap-2">
+          <Meter
+            label="HP"
+            value={hp}
+            max={maxHp}
+            tone={hpLow ? 'rust' : 'olive'}
+            valueText={`${formatNumber(hp)} / ${formatNumber(maxHp)}`}
+          />
+          <Meter
+            label="STAMINA"
+            value={stamina}
+            max={maxStamina}
+            tone="cyan"
+            valueText={`${formatNumber(stamina)} / ${formatNumber(maxStamina)}`}
+          />
+        </div>
         <Meter
-          label="HP"
-          value={hp}
-          max={maxHp}
-          tone={hpLow ? 'rust' : 'olive'}
-          valueText={`${formatNumber(hp)} / ${formatNumber(maxHp)}`}
-        />
-        <Meter
-          label="STAMINA"
-          value={stamina}
-          max={maxStamina}
-          tone="cyan"
-          valueText={`${formatNumber(stamina)} / ${formatNumber(maxStamina)}`}
-        />
-        <Meter
+          className="mt-2"
           label="PESO // BACKPACK"
           value={weightKg}
           max={maxWeightKg}
           tone={band.tone}
           valueText={`${weightKg.toFixed(1)} / ${maxWeightKg.toFixed(0)} KG · ${band.label}`}
-          hint={`${usedSlots}/${totalSlots} SLOTS · ${itemCount} ITENS · 100% = ${maxWeightKg.toFixed(0)} KG`}
+          hint={`${usedSlots}/${totalSlots} SLOTS · ${itemCount} ITENS · ${enemiesAlive} INIMIGOS`}
         />
-      </div>
 
-      <div className="mt-3 grid grid-cols-3 gap-2 border-t border-line pt-3 text-[9px] tracking-[0.1em]">
-        <div>
-          <p className="text-muted">INIMIGOS</p>
-          <p className={`mt-0.5 text-lg leading-none ${enemiesAlive > 0 ? 'text-amber' : 'text-olive'}`}>
-            {enemiesAlive}
+        <div className="mt-2 border-t border-line pt-2">
+          <p className="text-[9px] leading-none tracking-[0.2em] text-muted">CONTROLES</p>
+          <p className="mt-1 text-[9px] leading-snug tracking-[0.04em] text-muted">
+            <span className="block">
+              <span className="text-ink">A/D</span> mover ·{' '}
+              <span className="text-ink">S</span> agachar ·{' '}
+              <span className="text-ink">ESPAÇO</span> pular/soltar
+            </span>
+            <span className="block">
+              <span className="text-ink">RMB/E</span> grapple (segure recolhe) ·{' '}
+              <span className="text-ink">SCROLL</span> corda
+            </span>
+            <span className="block">
+              <span className="text-ink">MOUSE</span> mirar ·{' '}
+              <span className="text-ink">LMB</span> atirar ·{' '}
+              <span className="text-ink">R</span> recarregar
+            </span>
+            <span className="block">
+              <span className="text-ink">1/2</span> armas ·{' '}
+              <span className="text-ink">E</span> interagir ·{' '}
+              <span className="text-ink">TAB inv.</span> ·{' '}
+              <span className="text-ink">BACKSPACE</span> reset
+            </span>
           </p>
         </div>
-        <div>
-          <p className="text-muted">MOCHILA</p>
-          <p className="mt-0.5 text-lg leading-none text-ink">{itemCount}</p>
-        </div>
-        <div>
-          <p className="text-muted">SLOTS</p>
-          <p className="mt-0.5 text-lg leading-none text-ink">
-            {usedSlots}
-            <span className="text-[10px] text-muted">/{totalSlots}</span>
-          </p>
-        </div>
-      </div>
 
-      <div className="mt-3 flex items-end justify-between border-t border-line pt-3">
-        <div className="min-w-0">
-          <p className="text-[10px] tracking-[0.2em] text-muted">ARMA</p>
-          <p className="mt-1 truncate text-sm leading-none tracking-[0.06em] text-ink">
-            {weapon ? weapon.name : 'SEM ARMA'}
-          </p>
+        <div className="mt-2 grid grid-cols-2 gap-2 border-t border-line pt-2">
+          <button
+            type="button"
+            onClick={() => gameBus.emit('debug:resetRoom', undefined)}
+            className="pointer-events-auto border border-amber/50 px-2 py-1.5 text-[9px] tracking-[0.16em] text-amber transition-colors hover:border-amber hover:bg-amber/10"
+          >
+            RESET ROOM
+          </button>
+          <button
+            type="button"
+            onClick={() => gameBus.emit('cmd:simulateDeath', undefined)}
+            className="pointer-events-auto border border-rust/50 px-2 py-1.5 text-[9px] tracking-[0.16em] text-rust transition-colors hover:border-rust hover:bg-rust/10"
+          >
+            SIMULAR MORTE
+          </button>
         </div>
-        <p className="text-right text-[10px] leading-relaxed text-muted">
-          {weapon ? (
-            <>
-              <span className="text-ink">{weapon.ammoInMagazine}</span> / {weapon.magazineSize}
-              <br />
-              RESERVA <span className="text-cyan">{weapon.reserveAmmo}</span>
-            </>
-          ) : (
-            'TAB → EQUIPAR'
-          )}
-        </p>
-      </div>
-
-      <div className="mt-3 border-t border-line pt-3">
-        <p className="text-[10px] tracking-[0.2em] text-muted">CONTROLES</p>
-        <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 text-[10px] leading-relaxed text-muted">
-          <span>
-            <span className="text-ink">A/D</span> correr / balanço
-          </span>
-          <span>
-            <span className="text-ink">S</span> agachar
-          </span>
-          <span>
-            <span className="text-ink">ESPAÇO</span> pular / soltar
-          </span>
-          <span>
-            <span className="text-ink">RMB/E</span> grapple · segure recolhe
-          </span>
-          <span>
-            <span className="text-ink">1/2</span> trocar arma
-          </span>
-          <span>
-            <span className="text-ink">LMB</span> atirar
-          </span>
-          <span>
-            <span className="text-ink">R</span> recarregar
-          </span>
-          <span>
-            <span className="text-ink">E</span> interagir
-          </span>
-          <span>
-            <span className="text-ink">TAB</span> inventário
-          </span>
-          <span>
-            <span className="text-ink">MOUSE</span> mirar
-          </span>
-          <span>
-            <span className="text-ink">SCROLL</span> corda
-          </span>
-          <span className="col-span-2">
-            <span className="text-ink">BACKSPACE</span> reset rápido
-          </span>
-        </div>
-      </div>
-
-      <div className="mt-4 grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          onClick={() => gameBus.emit('debug:resetRoom', undefined)}
-          className="pointer-events-auto border border-amber/50 px-3 py-2 text-[10px] tracking-[0.18em] text-amber transition-colors hover:border-amber hover:bg-amber/10"
-        >
-          RESET ROOM
-        </button>
-        <button
-          type="button"
-          onClick={() => gameBus.emit('cmd:simulateDeath', undefined)}
-          className="pointer-events-auto border border-rust/50 px-3 py-2 text-[10px] tracking-[0.18em] text-rust transition-colors hover:border-rust hover:bg-rust/10"
-        >
-          SIMULAR MORTE
-        </button>
       </div>
     </section>
   );
@@ -318,6 +320,7 @@ function Vitals({ state }: { state: GameState | null }) {
 /**
  * HUD de debug da sala de teste. Sem imports do Phaser: todo o estado chega
  * pelo snapshot de 10 Hz do GameBus. O painel de arma usa `run.weapon`.
+ * Telemetria e Vitals são colapsáveis via estado local.
  */
 export function DebugHud() {
   const state = useGameState();
@@ -325,19 +328,25 @@ export function DebugHud() {
 
   return (
     <div className="absolute inset-0">
-      <header className="absolute left-6 top-6 flex items-center gap-4 border border-line bg-panel/95 px-4 py-3">
-        <div>
-          <p className="text-[10px] tracking-[0.28em] text-muted">SIDE EXTRACTION // TEST ROOM</p>
-          <p className="mt-1 text-sm tracking-[0.14em] text-ink">OPERATOR // TEST RIG</p>
-        </div>
-        <span className="border border-cyan/40 px-2 py-0.5 text-[10px] tracking-[0.2em] text-cyan">
-          LIVE
-        </span>
-      </header>
-
-      <div className="absolute right-6 top-6 flex w-[19rem] flex-col gap-3">
-        <Telemetry state={state} />
+      <div className="absolute left-6 top-6 flex w-[19rem] flex-col gap-2">
         <WeaponPanel />
+        <header className="border border-line bg-panel/95 px-3 py-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[9px] leading-none tracking-[0.22em] text-muted">
+              SIDE EXTRACTION // TEST ROOM
+            </p>
+            <span className="shrink-0 border border-cyan/40 px-1.5 py-0.5 text-[9px] leading-none tracking-[0.16em] text-cyan">
+              LIVE
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] leading-none tracking-[0.12em] text-ink">
+            OPERATOR // TEST RIG
+          </p>
+        </header>
+      </div>
+
+      <div className="absolute right-6 top-6 w-[19rem]">
+        <Telemetry state={state} />
       </div>
 
       <Vitals state={state} />

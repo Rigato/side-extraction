@@ -371,7 +371,7 @@ export class TestRoomScene extends Phaser.Scene {
     }
 
     // Roda em todos os modos: desenha a retícula após a mira quando jogando e
-    // esconde/restaura o cursor quando uma UI está aberta.
+    // a oculta quando uma UI está aberta. O cursor do sistema fica visível.
     this.reticle.update(delta);
 
     this.loot.update();

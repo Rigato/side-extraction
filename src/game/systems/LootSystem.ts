@@ -24,8 +24,8 @@ import type { InteractionSystem } from './InteractionSystem';
 
 /**
  * `enemy:died` publica o centro do corpo (CombatSystem usa `target.center`);
- * o corpo do inimigo tem ~92 px, então descer 36 px deixa o pickup perto do
- * chão sem exigir que o LootSystem importe constantes do Enemy (WP7).
+ * o corpo do inimigo tem 78 px, então descer 36 px deixa o pickup ~3 px acima
+ * dos pés sem exigir que o LootSystem importe constantes do Enemy.
  */
 export const LOOT_PICKUP_SPAWN_OFFSET_Y = 36;
 

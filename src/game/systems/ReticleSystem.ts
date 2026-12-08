@@ -21,12 +21,12 @@ const CENTER_DOT_RADIUS = 1.7;
  * A origem é o ombro world do rig e a direção é `player.aimAngle`, que já
  * inclui o offset de recuo aplicado pelo AimSystem. A distância até o cursor
  * é clampada (120..420 px) para a retícula não encostar no operador nem sair
- * da área útil. A abertura dos quatro traços acompanha a dispersão atual, e o
- * cursor do sistema fica escondido no canvas enquanto o modo é `game`.
+ * da área útil. A abertura dos quatro traços acompanha a dispersão atual. O
+ * cursor do sistema permanece visível o tempo todo.
  *
  * O sistema não altera o rig nem o ângulo de mira: é somente feedback visual.
  * `update` deve ser chamado em todo frame (inclusive fora do modo jogo) para
- * esconder/exibir a retícula e restaurar o cursor ao abrir uma UI.
+ * exibir/esconder a retícula conforme o modo de UI.
  */
 export class ReticleSystem {
   private readonly scene: Phaser.Scene;
@@ -34,8 +34,6 @@ export class ReticleSystem {
   private readonly uiMode: () => UiMode;
   private readonly getSpreadDeg: () => number;
   private readonly graphics: Phaser.GameObjects.Graphics;
-  private readonly previousCursor: string;
-  private cursorHidden = false;
   private destroyed = false;
 
   constructor(
@@ -48,14 +46,13 @@ export class ReticleSystem {
     this.player = player;
     this.uiMode = uiMode;
     this.getSpreadDeg = getSpreadDeg;
-    this.previousCursor = scene.game.canvas.style.cursor;
     this.graphics = scene.add
       .graphics()
       .setDepth(RETICLE_DEPTH)
       .setVisible(false);
 
-    // Segurança: mesmo que a cena seja encerrada sem chamar `destroy`, o
-    // cursor não pode ficar preso em 'none' no canvas do jogo.
+    // Segurança: garante a limpeza do graphics mesmo que a cena seja encerrada
+    // sem chamar `destroy` explicitamente.
     scene.events.once(Phaser.Scenes.Events.SHUTDOWN, this.destroy, this);
     scene.events.once(Phaser.Scenes.Events.DESTROY, this.destroy, this);
   }
@@ -66,7 +63,6 @@ export class ReticleSystem {
     }
 
     const gameplay = this.uiMode() === 'game';
-    this.setCursorHidden(gameplay);
 
     if (!gameplay) {
       this.graphics.setVisible(false);
@@ -98,7 +94,6 @@ export class ReticleSystem {
     this.destroyed = true;
     this.scene.events.off(Phaser.Scenes.Events.SHUTDOWN, this.destroy, this);
     this.scene.events.off(Phaser.Scenes.Events.DESTROY, this.destroy, this);
-    this.setCursorHidden(false);
     this.graphics.destroy();
   }
 
@@ -123,20 +118,5 @@ export class ReticleSystem {
     graphics.strokePath();
     graphics.fillStyle(RETICLE_COLOR, 1);
     graphics.fillCircle(x, y, CENTER_DOT_RADIUS);
-  }
-
-  /**
-   * Esconde o cursor do sistema apenas em gameplay; fora dele devolve o
-   * cursor que o canvas tinha antes do sistema existir.
-   */
-  private setCursorHidden(hidden: boolean): void {
-    if (this.cursorHidden === hidden) {
-      return;
-    }
-
-    this.cursorHidden = hidden;
-    this.scene.input.setDefaultCursor(
-      hidden ? 'none' : this.previousCursor,
-    );
   }
 }

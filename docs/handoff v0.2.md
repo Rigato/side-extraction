@@ -66,6 +66,8 @@ Este handoff descreve **o que existe**, **o que não existe** e **o que não pod
 - **UI:** mods mostram o slot aceito, o compatível fica destacado, duplo clique acopla, incompatíveis desabilitados com motivo; contraste dos tokens elevado e foco visível.
 - **Ressalva minor:** com a corda taut e o jogador ainda apoiado numa plataforma, o engate não o arranca do chão; o pêndulo atua quando ele fica sem apoio. Nits: nomes de cards 1×1 e motivos de socket truncados (texto completo em detalhes/tooltip) e marcadores do lab densos.
 
+**Diretriz de personagens humanoides (2026-12-08):** todo personagem humanoide — jogador, inimigos e NPCs futuros — usa o mesmo esquema, proporção e tamanho: **80 px de altura**, ~**3,08 cabeças**, cabeça 26, tronco 28, pernas 26, pés em `y=0` e collider **20×78** (52 agachado). A variação permitida é paleta, equipamento e acessórios; **nunca** proporção, altura ou esquema de montagem. Vale para visuais procedurais e para os PNGs futuros. A diretriz está registrada também no **GDD §5**, atualizado com autorização explícita do usuário.
+
 ---
 
 ## 1. Leia primeiro

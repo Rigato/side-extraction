@@ -1367,7 +1367,7 @@ Substitui parte da §17.1 (grapple) e conclui a investigação de proporção da
 
 - **Grapple:** o modo preso virou pêndulo explícito. Taut: gravidade do corpo desligada, `theta/omega` integrados com `alpha = −(g/L)·sin θ + input·swing/L − angularDamping·omega`, `angularDamping = 0,35`, `maxOmega = 8`, subpassos ≤1/120 s. Folga: gravidade Arcade normal. Ao soltar, velocidade tangencial preservada. **RMB/E nunca desancora**: ancora no idle e recolhe enquanto mantido; **Espaço desancora**. Agachar bloqueado enquanto ancorado. A §17.1 (“novo toque solta”, damping 0,999, remoção só da radial) fica superada.
 - **Recuo/retícula/shake:** kicks reforçados (pistola 4,2°, SMG 1,1°, shotgun 10,5°), `ReticleSystem` no ponto de mira com gap por dispersão, cursor oculto em gameplay e screen shake modulado pelo recuo.
-- **Proporção:** rig de **80 px / 3,08 cabeças** (cabeça 26, tronco 28, pernas 26), collider 20×78 (52 agachado), `HIP_Y=-26`. Catálogo placeholder redimensionado, sem PNGs. Diverge do GDD (4–4,5 cabeças), que não foi editado.
+- **Proporção:** rig de **80 px / 3,08 cabeças** (cabeça 26, tronco 28, pernas 26), collider 20×78 (52 agachado), `HIP_Y=-26`. Catálogo placeholder redimensionado, sem PNGs. O **GDD §5** foi atualizado para este esquema com autorização explícita do usuário.
 - **Poses:** IK `solveElbowDown`; armas longas com coronha no socket `stock` do torso; pistola com braço dobrado.
 - **UI:** acoplar mods explícito (slot aceito, destaque do compatível, duplo clique), contraste elevado e foco visível.
 - **Validação:** 467 testes / 23 arquivos; typecheck e build; QA de navegador 83/83 checks, 0 blockers/majors.
