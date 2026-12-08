@@ -137,3 +137,22 @@ Também foi implementado o **swap atômico** no `moveItem` (mesma grade, destino
 **Validação da rodada:** `npm run typecheck`, `npm run test:run` (**431 testes / 23 arquivos**) e `npm run build` verdes; QA focado em navegador **60/60 subchecks**, cobrindo hold-to-reel por RMB/E, roda, gravidade com folga, swing A/D com botão solto, alcance 768 (727 px ancora, 851 px não), duas armas com munição preservada e persistência do slot ativo, recuo por arma, drag/swap/clique na UI, container e regressões do lab.
 
 **Limitações da rodada:** recuo é angular (em ±90° exatos o vertical não altera o ângulo, geometricamente correto); o recuo da arma guardada não decai enquanto inativa; o HUD do slot inativo mostra carregador 0 e capacidade base; valores de feel do grapple e do recuo são primeira passada para playtest. A proporção do personagem continua ~4,38 cabeças até uma nova passada de direção de arte.
+
+---
+
+## 8. Rodada de correção pós-playtest 2 (2026-12-08)
+
+Rodada seguinte à §7, com 6 novos pedidos do usuário. A proporção, que na §7 tinha sido adiada, foi implementada.
+
+| Pedido | Resultado |
+|---|---|
+| Pêndulo do grapple funcionando de fato | Pêndulo explícito em taut (`theta/omega`, gravidade do corpo desligada, `angularDamping 0,35`, `maxOmega 8`); gravidade normal em folga; velocidade tangencial preservada ao soltar |
+| RMB/E continua recolhendo; só o pulo desancora | RMB/E apenas ancora/recolhe; segundo pressionar não solta; Espaço desancora e pula; agachar bloqueado enquanto preso |
+| Recuo mais pronunciado, retícula e screen shake | Pistola 4,2°, SMG 1,1°, shotgun 10,5°; retícula dinâmica com abertura pela dispersão; cursor oculto em gameplay; shake shotgun > pistola > SMG |
+| Equipar mods compreensível | Slot mostra tipo aceito e mod atual; compatível destacado; duplo clique acopla; incompatível desabilitado com motivo |
+| Mais contraste na UI | Tokens `muted/line/panel/ink` elevados, labels maiores, foco visível |
+| Proporção 3 cabeças + poses | Rig de **80 px / 3,08 cabeças**, collider 20×78, `HIP_Y=-26`; IK de 2 ossos com cotovelo para baixo; coronha no ombro para armas longas e braço dobrado para pistola |
+
+**Validação:** `typecheck`, `test:run` (**467 testes / 23 arquivos**) e `build` verdes; QA focado em navegador **83/83 checks**, 0 blockers/majors. Cobertura: pêndulo em ângulo oscilando, recolhimento RMB/E sem desancorar, Espaço desancorando/pulando, agachar bloqueado, folga caindo até taut, retícula deslocando 22,6 px com recuo e gap crescendo, shake hierarquizado, mods compatíveis/duplo clique, contraste, 80 px/3,08 cabeças com cotovelo abaixo e coronha a 0,000 px do apoio, túnel, plataformas, câmera, alcance 768 e regressões de 2 armas/inventário/container/morte/save/lab.
+
+**Ressalvas:** engate em viga acima com o jogador ainda apoiado na plataforma não o arranca do chão (o pêndulo atua sem apoio); nomes de cards 1×1 e motivos de socket são truncados na grade (completos em detalhes/tooltip); marcadores do lab densos. A proporção de 3 cabeças diverge do GDD (4–4,5), que permanece protegido e não foi alterado.
