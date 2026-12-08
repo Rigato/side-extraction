@@ -11,6 +11,7 @@ import {
   worldAimToLocal,
 } from './rig/rigMath';
 import type { IRigPreview } from './rig/rigTypes';
+import { WeaponMount } from './weapons/WeaponMount';
 
 const RIG_KEYS = {
   head: 'char_operator_head',
@@ -134,6 +135,7 @@ export class PlayerRig implements IRigPreview {
   private readonly armPivot: Phaser.GameObjects.Container;
   private readonly elbowPivot: Phaser.GameObjects.Container;
   private readonly handPivot: Phaser.GameObjects.Container;
+  private readonly weaponMount: WeaponMount;
   private readonly legs: LegRig[];
   private readonly parts: RigPart[];
   private readonly markerLayer: Phaser.GameObjects.Container;
@@ -166,7 +168,6 @@ export class PlayerRig implements IRigPreview {
       armLower: entryFor(catalog, RIG_KEYS.armLower),
       legUpper: entryFor(catalog, RIG_KEYS.legUpper),
       legLower: entryFor(catalog, RIG_KEYS.legLower),
-      weapon: entryFor(catalog, RIG_KEYS.weapon),
     };
 
     this.root = scene.add.container(0, 0);
@@ -222,13 +223,19 @@ export class PlayerRig implements IRigPreview {
       socketRelative(entries.armLower, 'hand').x,
       socketRelative(entries.armLower, 'hand').y,
     );
-    const weapon = this.createPart(entries.weapon, '');
-    weapon.setPosition(
-      socketOffset(entries.weapon, 'grip', ZERO).x,
-      socketOffset(entries.weapon, 'grip', ZERO).y,
-    );
 
-    this.handPivot.add(weapon);
+    // O encaixe da arma é encapsulado no WeaponMount: a SMG vem do catálogo e
+    // pistola/shotgun usam placeholder procedural. A empunhadura fica na mão.
+    this.weaponMount = new WeaponMount(scene, catalog, RIG_KEYS.weapon);
+    this.handPivot.add(this.weaponMount.container);
+    const weaponPart = this.weaponMount.getCatalogPart();
+    this.parts.push({
+      key: weaponPart.entry.key,
+      entry: weaponPart.entry,
+      image: weaponPart.image,
+      suffix: '',
+    });
+
     this.elbowPivot.add([armLower, this.handPivot]);
     this.armPivot.add([armUpper, this.elbowPivot]);
     this.torsoPivot.add([backpack, torso, this.headImage, this.armPivot]);
@@ -295,6 +302,21 @@ export class PlayerRig implements IRigPreview {
     return { x: point.x, y: point.y };
   }
 
+  /** Posição world do muzzle da arma equipada (origem dos projéteis). */
+  getMuzzleWorldPoint(): Point {
+    return this.weaponMount.getMuzzleWorldPoint();
+  }
+
+  /** Troca o visual da arma; `null` esconde quando não há arma equipada. */
+  setWeaponVisual(defId: string | null): void {
+    this.weaponMount.setWeapon(defId);
+  }
+
+  /** Flash curto no socket muzzle da arma equipada. */
+  flashMuzzle(): void {
+    this.weaponMount.flash();
+  }
+
   update(time: number, delta: number): void {
     const deltaSeconds = Math.min(delta, 50) / 1000;
     const locomotion = this.locomotion;
@@ -337,6 +359,7 @@ export class PlayerRig implements IRigPreview {
     const pose = this.resolveLegPose(speed, grounded, crouching);
     this.applyLegPose(pose);
     this.applyArmPose();
+    this.weaponMount.update(delta);
 
     if (this.markersVisible) {
       this.updateMarkers();

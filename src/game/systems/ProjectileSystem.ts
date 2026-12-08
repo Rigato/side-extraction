@@ -1,0 +1,231 @@
+import type Phaser from 'phaser';
+import { canDamage, type FactionId, type RectLike } from '../../shared/combat';
+import { gameBus } from '../../shared/gameBus';
+import type {
+  ProjectileSpawnOptions,
+  ProjectileSpawner,
+} from '../../shared/ports';
+import type { SweepTarget } from '../../shared/weapons';
+import { sweepProjectile } from '../../shared/weaponMath';
+import {
+  PROJECTILE_POOL_SIZE,
+  ProjectilePool,
+  type Projectile,
+} from '../entities/Projectile';
+
+/** Alvo de projétil: retângulo de varredura + facção para friendly fire. */
+export interface ProjectileTarget extends SweepTarget {
+  readonly faction: FactionId;
+}
+
+/** Adapta um corpo/retângulo (Phaser Body, Enemy, Player) para alvo de sweep. */
+export function makeProjectileTarget(
+  id: string,
+  faction: FactionId,
+  rect: RectLike,
+): ProjectileTarget {
+  return {
+    id,
+    faction,
+    x: rect.x,
+    y: rect.y,
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
+/** Hit resolvido por um projétil, com contexto para o CombatSystem (WP7). */
+export interface ProjectileHit {
+  readonly targetId: string;
+  readonly damage: number;
+  readonly x: number;
+  readonly y: number;
+  readonly faction: FactionId;
+  readonly ownerId: string;
+}
+
+/** Callbacks de mundo; a cena/CombatSystem fornece os dados correntes. */
+export interface ProjectileSystemOptions {
+  readonly getSolids: () => readonly RectLike[];
+  readonly getTargets: () => readonly ProjectileTarget[];
+  /**
+   * Quando presente, o consumidor resolve o dano (tipicamente
+   * `CombatSystem.applyDamageById`) e é o dono do `combat:hit` canônico.
+   * Sem o callback, o ProjectileSystem publica `combat:hit` diretamente.
+   */
+  readonly onTargetHit?: (hit: ProjectileHit) => void;
+}
+
+const PROJECTILE_WIDTH = 7;
+const PROJECTILE_HEIGHT = 2;
+const PROJECTILE_DEPTH = 12;
+
+const FACTION_COLORS: Readonly<Record<FactionId, number>> = {
+  player: 0xffd27a,
+  scavenger: 0xff8a5c,
+  corporate: 0x6ec8ff,
+};
+
+/**
+ * Pool de projéteis com varredura contínua.
+ *
+ * Cada passo usa `sweepProjectile` (WP2) entre a posição anterior e a nova, com
+ * os sólidos e alvos devolvidos pelos callbacks. Um projétil atinge no máximo
+ * um alvo: em hit de alvo entrega o `ProjectileHit` ao callback (quando
+ * fornecido) ou publica `combat:hit`; em sólido, apenas despawna. Visual é
+ * procedural (retângulo) até existir arte.
+ */
+export class ProjectileSystem implements ProjectileSpawner {
+  private readonly options: ProjectileSystemOptions;
+  private readonly pool = new ProjectilePool(PROJECTILE_POOL_SIZE);
+  private readonly visuals = new Map<
+    Projectile,
+    Phaser.GameObjects.Rectangle
+  >();
+  private destroyed = false;
+
+  constructor(scene: Phaser.Scene, options: ProjectileSystemOptions) {
+    this.options = options;
+
+    for (const projectile of this.pool.all) {
+      const visual = scene.add
+        .rectangle(0, 0, PROJECTILE_WIDTH, PROJECTILE_HEIGHT, 0xffd27a)
+        .setOrigin(0.5, 0.5)
+        .setDepth(PROJECTILE_DEPTH)
+        .setActive(false)
+        .setVisible(false);
+
+      projectile.attachVisual(visual);
+      this.visuals.set(projectile, visual);
+    }
+  }
+
+  /** Implementação de `ProjectileSpawner` (WeaponSystem e EnemyAiSystem). */
+  spawn(options: ProjectileSpawnOptions): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    let projectile = this.pool.acquire();
+
+    // Pool cheio: recicla o projétil mais próximo de expirar em vez de
+    // silenciosamente descartar o disparo.
+    if (!projectile) {
+      projectile = this.pool.nextToExpire();
+      if (!projectile) {
+        return;
+      }
+      this.pool.release(projectile);
+    }
+
+    projectile.activate(options);
+
+    const visual = this.visuals.get(projectile);
+    if (visual) {
+      visual.setFillStyle(FACTION_COLORS[options.faction]);
+      visual.setScale(1, 1);
+    }
+
+    projectile.syncVisual();
+  }
+
+  /** Avança todos os projéteis ativos com varredura contínua e TTL. */
+  update(delta: number): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    const dt = Number.isFinite(delta) ? Math.max(0, delta) : 0;
+    const active = this.pool.active();
+
+    if (active.length === 0) {
+      return;
+    }
+
+    const solids = this.options.getSolids();
+    const rawTargets = this.options.getTargets();
+    const targetsByFaction = new Map<FactionId, readonly ProjectileTarget[]>();
+
+    const targetsFor = (faction: FactionId): readonly ProjectileTarget[] => {
+      const cached = targetsByFaction.get(faction);
+      if (cached) {
+        return cached;
+      }
+
+      const filtered = rawTargets.filter((target) =>
+        canDamage(faction, target.faction),
+      );
+      targetsByFaction.set(faction, filtered);
+      return filtered;
+    };
+
+    for (const projectile of active) {
+      const step = projectile.advance(dt);
+      const result = sweepProjectile(
+        step.from,
+        step.to,
+        solids,
+        targetsFor(projectile.faction),
+      );
+
+      if (result.hit === 'target' && result.targetId !== null) {
+        const hit: ProjectileHit = {
+          targetId: result.targetId,
+          damage: projectile.damage,
+          x: result.x,
+          y: result.y,
+          faction: projectile.faction,
+          ownerId: projectile.ownerId,
+        };
+
+        if (this.options.onTargetHit) {
+          this.options.onTargetHit(hit);
+        } else {
+          gameBus.emit('combat:hit', {
+            targetId: hit.targetId,
+            damage: hit.damage,
+            x: hit.x,
+            y: hit.y,
+          });
+        }
+
+        this.pool.release(projectile);
+        continue;
+      }
+
+      if (result.hit === 'solid') {
+        this.pool.release(projectile);
+        continue;
+      }
+
+      projectile.syncVisual();
+
+      if (step.expired) {
+        this.pool.release(projectile);
+      }
+    }
+  }
+
+  getActiveCount(): number {
+    return this.pool.active().length;
+  }
+
+  /** Desativa todos (reset de sala), sem destruir os visuais do pool. */
+  reset(): void {
+    this.pool.releaseAll();
+  }
+
+  destroy(): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    this.destroyed = true;
+    this.pool.releaseAll();
+
+    for (const visual of this.visuals.values()) {
+      visual.destroy();
+    }
+    this.visuals.clear();
+  }
+}

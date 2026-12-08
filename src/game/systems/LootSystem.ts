@@ -1,0 +1,221 @@
+/**
+ * Loot de inimigos e pickups no chão.
+ *
+ * Ouve `enemy:died` no GameBus, rola a tabela do arquétipo com a seed do evento
+ * (determinística) e cria pickups interativos registrados no InteractionSystem.
+ * A coleta usa `InventoryPort.addLoot`; se a mochila não couber, o pickup fica
+ * no chão e um toast warning é publicado.
+ */
+import type Phaser from 'phaser';
+import { getEnemyArchetype } from '../../shared/combat';
+import type { GameEventMap, ToastPayload } from '../../shared/events';
+import { gameBus } from '../../shared/gameBus';
+import { getItemDef } from '../../shared/items';
+import {
+  getLootTable,
+  rollLootTable,
+  type LootRoll,
+  type LootTableId,
+} from '../../shared/loot';
+import type { InventoryPort } from '../../shared/ports';
+import { mulberry32 } from '../../shared/rng';
+import { LootPickup } from '../entities/LootPickup';
+import type { InteractionSystem } from './InteractionSystem';
+
+/**
+ * `enemy:died` publica o centro do corpo (CombatSystem usa `target.center`);
+ * o corpo do inimigo tem ~92 px, então descer 36 px deixa o pickup perto do
+ * chão sem exigir que o LootSystem importe constantes do Enemy (WP7).
+ */
+export const LOOT_PICKUP_SPAWN_OFFSET_Y = 36;
+
+const LOOT_PICKUP_SPREAD_X = 16;
+
+export interface LootSystemOptions {
+  readonly scene: Phaser.Scene;
+  readonly inventory: InventoryPort;
+  readonly interaction: InteractionSystem;
+  /** Override de toast (testes); padrão publica `ui:toast` no GameBus. */
+  readonly onToast?: (payload: ToastPayload) => void;
+}
+
+function isLootTableId(id: string): id is LootTableId {
+  return getLootTable(id) !== null;
+}
+
+/** Tabela de loot do arquétipo, ou `null` para arquétipo/tabela desconhecidos. */
+export function resolveEnemyLootTable(archetypeId: string): LootTableId | null {
+  const archetype = getEnemyArchetype(archetypeId);
+  if (!archetype || !isLootTableId(archetype.lootTableId)) {
+    return null;
+  }
+
+  return archetype.lootTableId;
+}
+
+/**
+ * Rolagem pura do drop de um inimigo; mesma seed ⇒ mesmo resultado.
+ * Devolve lista vazia para arquétipo desconhecido.
+ */
+export function rollEnemyLoot(archetypeId: string, seed: number): readonly LootRoll[] {
+  const tableId = resolveEnemyLootTable(archetypeId);
+  if (!tableId) {
+    return [];
+  }
+
+  const table = getLootTable(tableId);
+  if (!table) {
+    return [];
+  }
+
+  return rollLootTable(table, mulberry32(seed));
+}
+
+export class LootSystem {
+  private readonly scene: Phaser.Scene;
+  private readonly inventory: InventoryPort;
+  private readonly interaction: InteractionSystem;
+  private readonly onToast: (payload: ToastPayload) => void;
+  private readonly pickups = new Map<string, LootPickup>();
+  private readonly unsubscribe: () => void;
+
+  private sequence = 0;
+  private destroyed = false;
+
+  constructor(options: LootSystemOptions) {
+    this.scene = options.scene;
+    this.inventory = options.inventory;
+    this.interaction = options.interaction;
+    this.onToast =
+      options.onToast ??
+      ((payload: ToastPayload): void => {
+        gameBus.emit('ui:toast', payload);
+      });
+
+    this.unsubscribe = gameBus.on('enemy:died', (payload) => {
+      this.onEnemyDied(payload);
+    });
+  }
+
+  /**
+   * Hook da ordem de update 4.4. Pickups são estáticos e a coleta é dirigida
+   * pelo InteractionSystem, então não há simulação por frame.
+   */
+  update(): void {
+    // Intencionalmente vazio; mantém a fiação da cena estável.
+  }
+
+  /** Pickups ativos, na ordem de criação. */
+  getPickups(): readonly LootPickup[] {
+    return [...this.pickups.values()];
+  }
+
+  getPickupCount(): number {
+    return this.pickups.size;
+  }
+
+  /**
+   * Tenta coletar um pickup. Em sucesso, remove o pickup do mundo; em falha
+   * (mochila cheia), mantém o pickup e publica um aviso.
+   */
+  collect(pickup: LootPickup): boolean {
+    if (this.destroyed) {
+      return false;
+    }
+
+    const tracked = this.pickups.get(pickup.interactionId);
+    if (!tracked) {
+      return false;
+    }
+
+    if (!this.inventory.addLoot(tracked.defId, tracked.quantity)) {
+      const name = getItemDef(tracked.defId)?.name ?? tracked.defId;
+      this.onToast({
+        tone: 'warning',
+        message: `Sem espaço na mochila para ${name} ×${tracked.quantity}.`,
+      });
+      return false;
+    }
+
+    this.removePickup(tracked);
+    return true;
+  }
+
+  /** Remove todos os pickups do mundo; mantém a assinatura de `enemy:died`. */
+  clear(): void {
+    for (const pickup of [...this.pickups.values()]) {
+      this.removePickup(pickup);
+    }
+  }
+
+  reset(): void {
+    this.clear();
+  }
+
+  destroy(): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    this.destroyed = true;
+    this.clear();
+    this.unsubscribe();
+  }
+
+  private onEnemyDied(payload: GameEventMap['enemy:died']): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    const rolls = rollEnemyLoot(payload.archetypeId, payload.seed);
+    if (rolls.length === 0) {
+      this.onToast({
+        tone: 'warning',
+        message: `Loot desconhecido para "${payload.archetypeId}".`,
+      });
+      return;
+    }
+
+    const middle = (rolls.length - 1) / 2;
+    rolls.forEach((roll, index) => {
+      const offsetX = (index - middle) * LOOT_PICKUP_SPREAD_X;
+      const offsetY = LOOT_PICKUP_SPAWN_OFFSET_Y + (index % 2) * 4;
+      this.spawnPickup(
+        roll,
+        payload.x + offsetX,
+        payload.y + offsetY,
+        payload.seed,
+      );
+    });
+  }
+
+  private spawnPickup(
+    roll: LootRoll,
+    x: number,
+    y: number,
+    seed: number,
+  ): LootPickup {
+    this.sequence += 1;
+    const id = `loot-${(seed >>> 0).toString(16)}-${this.sequence.toString(36)}`;
+
+    const pickup = new LootPickup(this.scene, {
+      id,
+      x,
+      y,
+      roll,
+      onCollect: (collected) => {
+        this.collect(collected);
+      },
+    });
+
+    this.pickups.set(id, pickup);
+    this.interaction.register(pickup);
+    return pickup;
+  }
+
+  private removePickup(pickup: LootPickup): void {
+    this.pickups.delete(pickup.interactionId);
+    this.interaction.unregister(pickup.interactionId);
+    pickup.destroy();
+  }
+}

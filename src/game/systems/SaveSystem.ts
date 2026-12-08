@@ -1,0 +1,229 @@
+/**
+ * Persistência de stash/loadout (WP5).
+ *
+ * O armazenamento é injetável (`StorageLike`) para testes em Node e para o
+ * boot do jogo. O módulo não importa Phaser: o `GameBus` só é usado para os
+ * toasts de corrupção/falha de escrita.
+ */
+import type { ToastPayload } from '../../shared/events';
+import { GameBus, gameBus } from '../../shared/gameBus';
+import {
+  SAVE_BACKUP_KEY,
+  SAVE_CORRUPT_KEY,
+  SAVE_STORAGE_KEY,
+  SAVE_VERSION,
+  createDefaultSave,
+  parseSave,
+  serializeSave,
+} from '../../shared/persistence';
+import type { SaveData } from '../../shared/persistence';
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+/**
+ * Contrato mínimo consumido pelo `InventorySystem` para agendar saves.
+ * `SaveSystem` implementa; testes podem usar um dublê.
+ */
+export interface SaveSink {
+  schedule(save: SaveData): void;
+  reset(): void;
+  flush?(): void;
+}
+
+export interface SaveSystemOptions {
+  /** `null` desliga a persistência (ex.: ambiente sem storage). */
+  readonly storage?: StorageLike | null;
+  readonly bus?: GameBus;
+  /** Debounce do autosave em ms; padrão 250. */
+  readonly debounceMs?: number;
+  /** Relógio injetável para o `savedAt`. */
+  readonly now?: () => Date;
+}
+
+const DEFAULT_DEBOUNCE_MS = 250;
+
+function resolveDefaultStorage(): StorageLike | null {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return null;
+    }
+
+    const probeKey = '__side_extraction_storage_probe__';
+    localStorage.setItem(probeKey, '1');
+    localStorage.removeItem(probeKey);
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Carrega, agenda e grava o save versionado.
+ *
+ * Regras:
+ * - `load()` nunca lança; save corrompido/de versão desconhecida é movido
+ *   para `SAVE_CORRUPT_KEY` e os defaults são devolvidos com toast.
+ * - Toda gravação bem-sucedida copia o save anterior válido para o backup.
+ * - `REMOVE SAVE` (`reset`) limpa as três chaves.
+ */
+export class SaveSystem implements SaveSink {
+  private readonly storage: StorageLike | null;
+  private readonly bus: GameBus;
+  private readonly debounceMs: number;
+  private readonly now: () => Date;
+
+  private pending: SaveData | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(options: SaveSystemOptions = {}) {
+    this.storage = options.storage === undefined ? resolveDefaultStorage() : options.storage;
+    this.bus = options.bus ?? gameBus;
+    this.debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
+    this.now = options.now ?? ((): Date => new Date());
+  }
+
+  /** Lê o save principal; cai para defaults em ausência/corrupção. */
+  load(): SaveData {
+    if (!this.storage) {
+      return this.createDefaults();
+    }
+
+    let raw: string | null;
+    try {
+      raw = this.storage.getItem(SAVE_STORAGE_KEY);
+    } catch {
+      this.toast('error', 'Falha ao ler o save. Usando padrões.');
+      return this.createDefaults();
+    }
+
+    if (raw === null) {
+      return this.createDefaults();
+    }
+
+    const parsed = parseSave(raw);
+    if (parsed.ok) {
+      return parsed.save;
+    }
+
+    this.moveToCorrupt(raw);
+    this.toast('warning', `Save corrompido (${parsed.reason}). Usando padrões.`);
+    return this.createDefaults();
+  }
+
+  /** Agenda a gravação com debounce; chamadas novas substituem a pendente. */
+  schedule(save: SaveData): void {
+    this.pending = save;
+    if (!this.storage) {
+      return;
+    }
+
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+    }
+
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.writePending();
+    }, this.debounceMs);
+  }
+
+  /** Grava imediatamente o save pendente (ou o informado). */
+  saveNow(save?: SaveData): boolean {
+    if (save !== undefined) {
+      this.pending = save;
+    }
+    return this.writePending();
+  }
+
+  /** Grava agora e cancela o debounce (usar em `pagehide`/reset de cena). */
+  flush(): void {
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.writePending();
+  }
+
+  /** RESET SAVE: limpa principal, backup e corrompido. */
+  reset(): void {
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.pending = null;
+
+    if (!this.storage) {
+      return;
+    }
+
+    try {
+      this.storage.removeItem(SAVE_STORAGE_KEY);
+      this.storage.removeItem(SAVE_BACKUP_KEY);
+      this.storage.removeItem(SAVE_CORRUPT_KEY);
+    } catch {
+      this.toast('error', 'Falha ao limpar o save.');
+    }
+  }
+
+  /** Cancela timers pendentes sem gravar. */
+  dispose(): void {
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.pending = null;
+  }
+
+  private createDefaults(): SaveData {
+    return createDefaultSave({ now: this.now });
+  }
+
+  private writePending(): boolean {
+    const save = this.pending;
+    this.pending = null;
+
+    if (!save || !this.storage) {
+      return false;
+    }
+
+    const payload: SaveData = {
+      ...save,
+      version: SAVE_VERSION,
+      savedAt: this.now().toISOString(),
+    };
+    const serialized = serializeSave(payload);
+
+    try {
+      const current = this.storage.getItem(SAVE_STORAGE_KEY);
+      if (current !== null && parseSave(current).ok) {
+        this.storage.setItem(SAVE_BACKUP_KEY, current);
+      }
+      this.storage.setItem(SAVE_STORAGE_KEY, serialized);
+      return true;
+    } catch {
+      this.toast('error', 'Falha ao gravar o save.');
+      return false;
+    }
+  }
+
+  private moveToCorrupt(raw: string): void {
+    if (!this.storage) {
+      return;
+    }
+
+    try {
+      this.storage.setItem(SAVE_CORRUPT_KEY, raw);
+      this.storage.removeItem(SAVE_STORAGE_KEY);
+    } catch {
+      // Sem storage gravável não há recuperação possível; defaults seguem.
+    }
+  }
+
+  private toast(tone: ToastPayload['tone'], message: string): void {
+    this.bus.emit('ui:toast', { tone, message });
+  }
+}
