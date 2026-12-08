@@ -1,5 +1,6 @@
 import type Phaser from 'phaser';
 import { gameBus } from '../../shared/gameBus';
+import { BACKPACK_GRID } from '../../shared/items';
 import type { GameState, PlayerState, RunState, RunStatus } from '../../shared/state';
 import type { Player } from '../entities/Player';
 import { weightRatioToKg } from './WeightSystem';
@@ -107,6 +108,16 @@ export class StatePublisher {
       maxBackpackWeightKg: this.config.maxBackpackWeightKg,
       extractionProximity: null,
       status: this.config.status,
+      inventory: {
+        weightKg: weightRatioToKg(weightRatio),
+        maxWeightKg: this.config.maxBackpackWeightKg,
+        usedSlots: 0,
+        totalSlots: BACKPACK_GRID.w * BACKPACK_GRID.h,
+        itemCount: 0,
+      },
+      weapon: null,
+      interactPrompt: null,
+      enemiesAlive: 0,
     };
 
     return {

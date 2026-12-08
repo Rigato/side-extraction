@@ -34,6 +34,16 @@ function makeState(tick: number): GameState {
       maxBackpackWeightKg: 40,
       extractionProximity: null,
       status: 'active',
+      inventory: {
+        weightKg: 20,
+        maxWeightKg: 40,
+        usedSlots: 0,
+        totalSlots: 48,
+        itemCount: 0,
+      },
+      weapon: null,
+      interactPrompt: null,
+      enemiesAlive: 0,
     },
   };
 }

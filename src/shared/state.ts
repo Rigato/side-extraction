@@ -1,3 +1,5 @@
+import type { EquipSlot, InventoryGrid, ItemInstance } from './items';
+
 export interface Vec2 {
   x: number;
   y: number;
@@ -8,6 +10,50 @@ export type Facing = -1 | 1;
 export type GrapplePhase = 'idle' | 'attached' | 'reeling' | 'cooldown';
 
 export type RunStatus = 'idle' | 'active' | 'extracted' | 'dead';
+
+/** Faixa de peso do GDD (WeightSystem). */
+export type WeightBand = 'light' | 'nominal' | 'heavy' | 'overloaded';
+
+/** Modo de UI ativo; gameplay só é processado em `game`. */
+export type UiMode = 'game' | 'inventory' | 'container' | 'dead';
+
+export interface InventorySummary {
+  weightKg: number;
+  maxWeightKg: number;
+  usedSlots: number;
+  totalSlots: number;
+  itemCount: number;
+}
+
+export interface WeaponHudState {
+  name: string;
+  ammoInMagazine: number;
+  magazineSize: number;
+  reserveAmmo: number;
+  reloading: boolean;
+  spreadDeg: number;
+  attachedMods: Record<EquipSlot, string | null>;
+}
+
+/** Estado completo da UI de inventário, publicado sob demanda. */
+export interface InventoryUiState {
+  revision: number;
+  stash: InventoryGrid;
+  backpack: InventoryGrid;
+  loadout: { weapon: ItemInstance | null };
+  weight: {
+    kg: number;
+    maxKg: number;
+    ratio: number;
+    band: WeightBand;
+  };
+}
+
+export interface ContainerUiState {
+  id: string;
+  title: string;
+  grid: InventoryGrid;
+}
 
 export interface PlayerState {
   position: Vec2;
@@ -33,6 +79,10 @@ export interface RunState {
   maxBackpackWeightKg: number;
   extractionProximity: number | null;
   status: RunStatus;
+  inventory: InventorySummary;
+  weapon: WeaponHudState | null;
+  interactPrompt: string | null;
+  enemiesAlive: number;
 }
 
 export interface GameState {

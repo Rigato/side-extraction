@@ -1,0 +1,49 @@
+/**
+ * Portas entre sistemas da Etapa 2.
+ *
+ * Interfaces mínimas para que os WPs paralelos não importem a implementação
+ * uns dos outros. WP0 congela; nenhum WP pode editar este arquivo.
+ */
+import type { FactionId } from './combat';
+import type { AmmoType, EquipSlot, ItemId, ItemInstance } from './items';
+import type { Vec2 } from './state';
+
+/** Consumida por WeaponSystem, LootSystem e InteractionSystem. */
+export interface InventoryPort {
+  countAmmo(type: AmmoType): number;
+  consumeAmmo(type: AmmoType, amount: number): boolean;
+  /** true se o item coube na mochila. */
+  addLoot(defId: ItemId, quantity: number): boolean;
+  getEquippedWeapon(): ItemInstance | null;
+  getAttachedMods(): Readonly<Record<EquipSlot, ItemInstance | null>>;
+}
+
+export interface ProjectileSpawnOptions {
+  readonly x: number;
+  readonly y: number;
+  readonly angleDeg: number;
+  readonly speed: number;
+  readonly damage: number;
+  readonly faction: FactionId;
+  readonly ownerId: string;
+  readonly ttlMs: number;
+}
+
+/** Implementada por ProjectileSystem (WP6); usada por WeaponSystem e EnemyAiSystem. */
+export interface ProjectileSpawner {
+  spawn(options: ProjectileSpawnOptions): void;
+}
+
+/** Alvo de dano registrado no CombatSystem. */
+export interface Damageable {
+  readonly id: string;
+  readonly faction: FactionId;
+  readonly center: Vec2;
+  takeDamage(amount: number, sourceFaction: FactionId): void;
+  isAlive(): boolean;
+}
+
+/** Lida pelos sistemas que devem ignorar input enquanto uma UI está aberta. */
+export interface UiModePort {
+  isGameplayActive(): boolean;
+}

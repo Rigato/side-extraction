@@ -1,9 +1,20 @@
 import type { CatalogReport, CatalogStatus } from './assets';
-import type { GameState } from './state';
+import type { FactionId } from './combat';
+import type { ContainerId, EquipSlot } from './items';
+import type {
+  ContainerUiState,
+  GameState,
+  InventoryUiState,
+  UiMode,
+} from './state';
 
-export type EquipSlot = 'muzzle' | 'optic' | 'underbarrel' | 'magazine';
+// Reexportado para manter compatibilidade com imports antigos.
+export type { ContainerId, EquipSlot } from './items';
 
-export type ContainerId = 'stash' | 'backpack';
+export interface ToastPayload {
+  tone: 'info' | 'success' | 'warning' | 'error';
+  message: string;
+}
 
 export interface GameEventMap {
   'state:snapshot': GameState;
@@ -16,11 +27,41 @@ export interface GameEventMap {
   'debug:selectAsset': { key: string | null };
   'debug:resetRoom': undefined;
 
-  // Reservados para etapas futuras; declarados agora para fixar o contrato.
+  // Comandos da UI para o Phaser (Etapa 2).
+  'cmd:toggleInventory': undefined;
+  'cmd:closeUi': undefined;
+  'cmd:moveItem': {
+    from: ContainerId;
+    to: ContainerId;
+    instanceId: string;
+    x?: number;
+    y?: number;
+  };
+  'cmd:equipWeapon': { instanceId: string };
+  'cmd:unequipWeapon': undefined;
+  'cmd:attachMod': { instanceId: string; slot: EquipSlot };
+  'cmd:detachMod': { slot: EquipSlot };
+  'cmd:useItem': { instanceId: string };
+  'cmd:takeLoot': { containerId: string; instanceId: string };
+  'cmd:takeAllLoot': { containerId: string };
+  'cmd:closeContainer': undefined;
+  'cmd:resetSave': undefined;
+  'cmd:simulateDeath': undefined;
+
+  // Estado publicado pelo Phaser para a UI.
+  'inventory:state': InventoryUiState;
+  'container:state': ContainerUiState | null;
+  'ui:mode': { mode: UiMode };
+  'ui:toast': ToastPayload;
+
+  // Eventos internos de gameplay.
+  'noise:emitted': { x: number; y: number; radius: number; faction: FactionId };
+  'combat:shot': { x: number; y: number; faction: FactionId };
+  'combat:hit': { targetId: string; damage: number; x: number; y: number };
+  'enemy:died': { archetypeId: string; x: number; y: number; seed: number };
+
+  // Reservado para etapa futura (raid/extracão).
   'cmd:startRun': undefined;
-  'cmd:equip': { slot: EquipSlot; assetKey: string };
-  'cmd:useConsumable': { itemKey: string };
-  'cmd:moveItem': { from: ContainerId; to: ContainerId; index: number };
 }
 
 export type GameEventName = keyof GameEventMap & string;

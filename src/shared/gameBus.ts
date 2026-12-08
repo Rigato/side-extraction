@@ -1,7 +1,7 @@
 import type { CatalogReport, CatalogStatus } from './assets';
 import { TypedEventBus, type EventHandler, type Unsubscribe } from './eventBus';
 import type { GameEventMap } from './events';
-import type { GameState } from './state';
+import type { ContainerUiState, GameState, InventoryUiState, UiMode } from './state';
 
 /**
  * Fachada do Event Bus com retenção dos últimos valores publicados.
@@ -14,6 +14,9 @@ export class GameBus {
   private lastSnapshot: GameState | null = null;
   private lastCatalog: CatalogReport | null = null;
   private lastCatalogStatus: CatalogStatus | null = null;
+  private lastInventory: InventoryUiState | null = null;
+  private lastContainer: ContainerUiState | null = null;
+  private lastUiMode: UiMode = 'game';
 
   on<K extends keyof GameEventMap & string>(
     event: K,
@@ -49,6 +52,9 @@ export class GameBus {
     this.lastSnapshot = null;
     this.lastCatalog = null;
     this.lastCatalogStatus = null;
+    this.lastInventory = null;
+    this.lastContainer = null;
+    this.lastUiMode = 'game';
   }
 
   publishState(state: GameState): void {
@@ -76,6 +82,33 @@ export class GameBus {
 
   getCatalogStatus(): CatalogStatus | null {
     return this.lastCatalogStatus;
+  }
+
+  publishInventory(state: InventoryUiState): void {
+    this.lastInventory = state;
+    this.bus.emit('inventory:state', state);
+  }
+
+  publishContainer(state: ContainerUiState | null): void {
+    this.lastContainer = state;
+    this.bus.emit('container:state', state);
+  }
+
+  publishUiMode(mode: UiMode): void {
+    this.lastUiMode = mode;
+    this.bus.emit('ui:mode', { mode });
+  }
+
+  getInventory(): InventoryUiState | null {
+    return this.lastInventory;
+  }
+
+  getContainer(): ContainerUiState | null {
+    return this.lastContainer;
+  }
+
+  getUiMode(): UiMode {
+    return this.lastUiMode;
   }
 }
 
