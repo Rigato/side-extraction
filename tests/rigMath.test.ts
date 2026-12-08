@@ -1,12 +1,51 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { validateCatalog } from '../src/game/assets/catalogValidator';
+import type { AssetEntry, Point } from '../src/shared/assets';
 import {
+  RIG_PROPORTIONS,
   clampTorsoLean,
   headAimInfluence,
   isAimFlipped,
   resolveArmPose,
+  rotatePoint,
+  solveElbowDown,
   torsoLeanDegrees,
+  weaponHandTarget,
   worldAimToLocal,
 } from '../src/game/entities/rig/rigMath';
+
+const catalogJson: unknown = JSON.parse(
+  readFileSync(
+    new URL('../public/assets/asset_catalog.json', import.meta.url),
+    'utf8',
+  ),
+);
+const catalog = validateCatalog(catalogJson);
+
+function requireEntry(key: string): AssetEntry {
+  const entry = catalog.assets[key];
+  if (!entry) {
+    throw new Error(`Entrada "${key}" ausente no catálogo de teste.`);
+  }
+  return entry;
+}
+
+function requireSocket(entry: AssetEntry, name: string): Point {
+  const socket = entry.sockets[name];
+  if (!socket) {
+    throw new Error(`Socket "${name}" ausente em "${entry.key}".`);
+  }
+  return socket;
+}
+
+function boneLengthY(entry: AssetEntry, from: string, to: string): number {
+  return requireSocket(entry, to).y - requireSocket(entry, from).y;
+}
+
+function boneLengthX(entry: AssetEntry, from: string, to: string): number {
+  return requireSocket(entry, to).x - requireSocket(entry, from).x;
+}
 
 describe('worldAimToLocal', () => {
   it('normaliza o ângulo para o intervalo (-180, 180]', () => {
@@ -95,5 +134,170 @@ describe('headAimInfluence', () => {
     expect(headAimInfluence(20)).toBe(1);
     expect(headAimInfluence(180)).toBe(6);
     expect(headAimInfluence(-180)).toBe(-6);
+  });
+});
+
+describe('proporções do rig (catálogo)', () => {
+  const head = requireEntry('char_operator_head');
+  const torso = requireEntry('char_operator_torso');
+  const backpack = requireEntry('char_operator_backpack');
+  const armUpper = requireEntry('char_operator_arm_upper');
+  const armLower = requireEntry('char_operator_arm_lower');
+  const legUpper = requireEntry('char_operator_leg_upper');
+  const legLower = requireEntry('char_operator_leg_lower');
+
+  const headBone = requireSocket(head, 'neck').y;
+  const torsoBone = boneLengthY(torso, 'neck', 'hip');
+  const legUpperBone = boneLengthY(legUpper, 'hip', 'knee');
+  const legLowerBone = boneLengthY(legLower, 'knee', 'foot');
+
+  it('soma 80 px em 3 cabeças', () => {
+    const total = headBone + torsoBone + legUpperBone + legLowerBone;
+
+    expect(head.width).toBe(26);
+    expect(head.height).toBe(26);
+    expect(torsoBone).toBe(28);
+    expect(legUpperBone).toBe(13);
+    expect(legLowerBone).toBe(13);
+    expect(total).toBe(80);
+    expect(catalog.grid.characterHeight).toBe(80);
+    expect(total / head.height).toBeGreaterThan(2.9);
+    expect(total / head.height).toBeLessThan(3.1);
+  });
+
+  it('fecha a corrente do quadril aos pés e do pescoço ao topo', () => {
+    const footY = RIG_PROPORTIONS.hipY + legUpperBone + legLowerBone;
+    const neckY = RIG_PROPORTIONS.hipY - torsoBone;
+    const headTopY = neckY - headBone;
+
+    expect(RIG_PROPORTIONS.hipY).toBe(-26);
+    expect(RIG_PROPORTIONS.legStanceX).toBe(4);
+    expect(footY).toBe(0);
+    expect(headTopY).toBe(-80);
+    expect(0 - headTopY).toBe(80);
+  });
+
+  it('mantém braços e mochila compactos', () => {
+    expect(armUpper.width).toBe(12);
+    expect(armUpper.height).toBe(8);
+    expect(armLower.width).toBe(10);
+    expect(armLower.height).toBe(8);
+    expect(boneLengthX(armUpper, 'shoulder', 'elbow')).toBe(12);
+    expect(boneLengthX(armLower, 'elbow', 'hand')).toBe(10);
+    expect(backpack.width).toBe(20);
+    expect(backpack.height).toBe(24);
+  });
+
+  it('mantém tileSize e todas as entradas como placeholder', () => {
+    expect(catalog.grid.tileSize).toBe(48);
+    expect(
+      Object.values(catalog.assets).every((entry) => entry.available === false),
+    ).toBe(true);
+  });
+});
+
+describe('weaponHandTarget', () => {
+  const support: Point = { x: 6, y: -22 };
+  const stock: Point = { x: -12.5, y: -6 };
+
+  it('posiciona o grip à frente e abaixo do apoio da coronha', () => {
+    const forward = weaponHandTarget(support, stock, 0, false);
+    expect(forward.x).toBeCloseTo(18.5, 6);
+    expect(forward.y).toBeCloseTo(-16, 6);
+
+    const backward = weaponHandTarget(support, stock, 180, true);
+    expect(backward.x).toBeCloseTo(-6.5, 6);
+    expect(backward.y).toBeCloseTo(-16, 6);
+
+    const down = weaponHandTarget(support, stock, 90, false);
+    expect(down.x).toBeCloseTo(0, 6);
+    expect(down.y).toBeCloseTo(-9.5, 6);
+
+    const up = weaponHandTarget(support, stock, -90, false);
+    expect(up.x).toBeCloseTo(12, 6);
+    expect(up.y).toBeCloseTo(-34.5, 6);
+  });
+
+  it('fecha o socket stock no apoio em qualquer ângulo', () => {
+    for (const aim of [-180, -135, -100, -90, -45, 0, 45, 90, 100, 135, 180]) {
+      const flipped = Math.abs(aim) > 90;
+      const hand = weaponHandTarget(support, stock, aim, flipped);
+      const effectiveStock = flipped
+        ? { x: stock.x, y: -stock.y }
+        : stock;
+      const rotated = rotatePoint(effectiveStock, aim);
+      const visualStock = {
+        x: hand.x + rotated.x,
+        y: hand.y + rotated.y,
+      };
+
+      expect(visualStock.x).toBeCloseTo(support.x, 6);
+      expect(visualStock.y).toBeCloseTo(support.y, 6);
+    }
+  });
+});
+
+describe('solveElbowDown', () => {
+  const shoulder: Point = { x: 0, y: 0 };
+  const upper = 12;
+  const lower = 10;
+
+  it('resolve alvo alcançável com o cotovelo abaixo da linha ombro-mão', () => {
+    const target: Point = { x: 16, y: 0 };
+    const solution = solveElbowDown(shoulder, target, upper, lower);
+
+    expect(solution.reachable).toBe(true);
+    expect(solution.hand.x).toBeCloseTo(target.x, 6);
+    expect(solution.hand.y).toBeCloseTo(target.y, 6);
+    expect(solution.elbow.y).toBeGreaterThan(0);
+
+    const lineY =
+      shoulder.y +
+      ((target.y - shoulder.y) * (solution.elbow.x - shoulder.x)) /
+        (target.x - shoulder.x);
+    expect(solution.elbow.y).toBeGreaterThan(lineY);
+
+    const upperSegment = Math.hypot(
+      solution.elbow.x - shoulder.x,
+      solution.elbow.y - shoulder.y,
+    );
+    const lowerSegment = Math.hypot(
+      solution.hand.x - solution.elbow.x,
+      solution.hand.y - solution.elbow.y,
+    );
+    expect(upperSegment).toBeCloseTo(upper, 6);
+    expect(lowerSegment).toBeCloseTo(lower, 6);
+  });
+
+  it('limita alvo inalcançável ao braço esticado na direção', () => {
+    const solution = solveElbowDown(shoulder, { x: 100, y: 0 }, upper, lower);
+
+    expect(solution.reachable).toBe(false);
+    expect(solution.hand.x).toBeCloseTo(upper + lower, 6);
+    expect(solution.hand.y).toBeCloseTo(0, 6);
+    expect(solution.elbow.x).toBeCloseTo(upper, 6);
+    expect(solution.elbow.y).toBeCloseTo(0, 6);
+    expect(solution.elbowBendDegrees).toBeCloseTo(0, 6);
+  });
+
+  it('dobra o braço quando o alvo está no ombro', () => {
+    const solution = solveElbowDown(shoulder, shoulder, upper, lower);
+
+    expect(solution.reachable).toBe(false);
+    expect(solution.hand.x).toBeCloseTo(0, 6);
+    expect(solution.hand.y).toBeCloseTo(upper - lower, 6);
+    expect(solution.elbow.y).toBeGreaterThan(0);
+    expect(Math.abs(solution.elbowBendDegrees)).toBeCloseTo(180, 6);
+  });
+
+  it('espelha cotovelo e mão ao espelhar o alvo', () => {
+    const right = solveElbowDown(shoulder, { x: 16, y: 0 }, upper, lower);
+    const left = solveElbowDown(shoulder, { x: -16, y: 0 }, upper, lower);
+
+    expect(left.reachable).toBe(true);
+    expect(left.elbow.x).toBeCloseTo(-right.elbow.x, 6);
+    expect(left.elbow.y).toBeCloseTo(right.elbow.y, 6);
+    expect(left.hand.x).toBeCloseTo(-right.hand.x, 6);
+    expect(left.hand.y).toBeCloseTo(right.hand.y, 6);
   });
 });

@@ -71,6 +71,8 @@ export interface ItemCardProps {
   /** Peso já resolvido pelo pai (inclui mods). */
   weightKg?: number;
   onSelect?: (item: GridItem) => void;
+  /** Duplo clique; o overlay usa para acoplar mods na arma ativa. */
+  onDoubleClick?: (item: GridItem) => void;
   onPointerDown?: (
     item: GridItem,
     event: ReactPointerEvent<HTMLButtonElement>,
@@ -90,6 +92,7 @@ export function ItemCard({
   dragging = false,
   weightKg,
   onSelect,
+  onDoubleClick,
   onPointerDown,
   className,
 }: ItemCardProps) {
@@ -131,13 +134,17 @@ export function ItemCard({
         event.stopPropagation();
         onSelect?.(item);
       }}
+      onDoubleClick={(event) => {
+        event.stopPropagation();
+        onDoubleClick?.(item);
+      }}
       className={`absolute touch-none select-none overflow-hidden border p-1 text-left transition-colors ${
         selected
           ? 'z-10 border-cyan bg-cyan/10 ring-1 ring-cyan'
           : `${tone.border} ${tone.background} hover:border-ink/60 hover:bg-panel-2`
       } ${
-        dragging ? 'cursor-grabbing opacity-30' : 'cursor-grab'
-      } focus-visible:z-10 focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-[-2px] focus-visible:outline-cyan ${
+        dragging ? 'cursor-grabbing opacity-40' : 'cursor-grab'
+      } focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus ${
         className ?? ''
       }`}
       style={{
@@ -147,14 +154,14 @@ export function ItemCard({
         height: Math.max(0, bounds.height - 2),
       }}
     >
-      <span className="block truncate pr-5 text-[8px] leading-tight tracking-[0.04em] text-ink">
+      <span className="block truncate pr-5 text-[9px] leading-tight tracking-[0.04em] text-ink">
         {name}
       </span>
 
-      <span className="mt-0.5 flex items-center justify-between gap-1 text-[7px] leading-none tracking-[0.12em]">
+      <span className="mt-0.5 flex items-center justify-between gap-1 text-[8px] leading-none tracking-[0.12em]">
         <span className={`truncate ${tone.text}`}>{category}</span>
         {weightLabel && footprint.w >= 3 && (
-          <span className="shrink-0 text-muted/80">{weightLabel}</span>
+          <span className="shrink-0 text-muted">{weightLabel}</span>
         )}
       </span>
 
@@ -166,7 +173,7 @@ export function ItemCard({
 
       {modCount > 0 && (
         <span
-          className="absolute bottom-0.5 left-1 text-[7px] leading-none text-cyan/80"
+          className="absolute bottom-0.5 left-1 text-[8px] leading-none text-cyan/90"
           title={`${modCount} mods acoplados`}
         >
           M{modCount}
@@ -174,7 +181,7 @@ export function ItemCard({
       )}
 
       {footprint.h > 1 && footprint.w > 1 && (
-        <span className="pointer-events-none absolute bottom-1 right-1 text-[8px] leading-none text-muted/60">
+        <span className="pointer-events-none absolute bottom-1 right-1 text-[9px] leading-none text-muted/85">
           {footprint.w}×{footprint.h}
         </span>
       )}

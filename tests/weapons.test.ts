@@ -98,6 +98,34 @@ describe('WEAPON_DEFS', () => {
     expect(pistol.recoilKickDeg).toBeGreaterThan(smg.recoilKickDeg);
     expect(shotgun.recoilKickDeg).toBeGreaterThan(pistol.recoilKickDeg);
 
+    // Rodada de polish: coice e jitter laterais mais pronunciados que os
+    // valores originais (3/0,8/8 e 0,7/0,55/2,2), mantendo a recuperação.
+    expect(pistol.recoilKickDeg).toBeGreaterThan(3);
+    expect(smg.recoilKickDeg).toBeGreaterThan(0.8);
+    expect(shotgun.recoilKickDeg).toBeGreaterThan(8);
+    expect(pistol.recoilLateralDeg).toBeGreaterThan(0.7);
+    expect(smg.recoilLateralDeg).toBeGreaterThan(0.55);
+    expect(shotgun.recoilLateralDeg).toBeGreaterThan(2.2);
+
+    expect(pistol).toMatchObject({
+      recoilKickDeg: 4.2,
+      recoilLateralDeg: 1.15,
+      recoilRecoveryDegPerSec: 18,
+      recoilLateralRecoveryDegPerSec: 14,
+    });
+    expect(smg).toMatchObject({
+      recoilKickDeg: 1.1,
+      recoilLateralDeg: 0.85,
+      recoilRecoveryDegPerSec: 5.2,
+      recoilLateralRecoveryDegPerSec: 8,
+    });
+    expect(shotgun).toMatchObject({
+      recoilKickDeg: 10.5,
+      recoilLateralDeg: 4,
+      recoilRecoveryDegPerSec: 14,
+      recoilLateralRecoveryDegPerSec: 12,
+    });
+
     // SMG recupera devagar para a rajada subir; pistola/shotgun recuperam
     // quase todo o coice dentro do intervalo entre tiros.
     expect(smg.recoilRecoveryDegPerSec).toBeLessThan(pistol.recoilRecoveryDegPerSec);
@@ -107,6 +135,21 @@ describe('WEAPON_DEFS', () => {
     expect((smg.recoilRecoveryDegPerSec * (60_000 / smg.rpm)) / 1000).toBeLessThan(
       smg.recoilKickDeg,
     );
+    expect(
+      (shotgun.recoilRecoveryDegPerSec * (60_000 / shotgun.rpm)) / 1000,
+    ).toBeGreaterThan(shotgun.recoilKickDeg);
+
+    // O lateral também volta ao centro no intervalo da pistola/shotgun, mas
+    // não no intervalo de 83 ms da SMG.
+    expect(
+      (pistol.recoilLateralRecoveryDegPerSec * (60_000 / pistol.rpm)) / 1000,
+    ).toBeGreaterThan(pistol.recoilLateralDeg);
+    expect(
+      (smg.recoilLateralRecoveryDegPerSec * (60_000 / smg.rpm)) / 1000,
+    ).toBeLessThan(smg.recoilLateralDeg);
+    expect(
+      (shotgun.recoilLateralRecoveryDegPerSec * (60_000 / shotgun.rpm)) / 1000,
+    ).toBeGreaterThan(shotgun.recoilLateralDeg);
 
     expect(shotgun.recoilLateralDeg).toBeGreaterThan(smg.recoilLateralDeg);
   });

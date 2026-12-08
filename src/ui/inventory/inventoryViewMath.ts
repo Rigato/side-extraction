@@ -6,6 +6,7 @@
  * tudo aqui é testável em Node.
  */
 import type {
+  EquipSlot,
   GridItem,
   GridSize,
   InventoryGrid,
@@ -13,9 +14,13 @@ import type {
   ItemInstance,
 } from '../../shared/items';
 import type { WeaponSlotIndex } from '../../shared/state';
+import { MOD_DEFS, type ModDef } from '../../shared/weapons';
 
 /** Lookup de definições; `ITEM_DEFS` (WP1) é a fonte em produção. */
 export type ItemDefLookup = Readonly<Record<string, ItemDef>>;
+
+/** Lookup mínimo de mods; `MOD_DEFS` (WP2) é a fonte em produção. */
+export type ModDefLookup = Readonly<Record<string, Pick<ModDef, 'slot'>>>;
 
 export interface Cell {
   readonly x: number;
@@ -757,6 +762,52 @@ export function findEquippedSlotIndex(
   }
 
   return null;
+}
+
+/**
+ * Slot declarado por um mod em `MOD_DEFS`. Devolve `null` quando o id não é
+ * um mod conhecido (arma, loot, id ausente ou lookup vazio).
+ */
+export function modSlotForDef(
+  defId: string | null | undefined,
+  mods: ModDefLookup | null | undefined = MOD_DEFS,
+): EquipSlot | null {
+  if (!defId) {
+    return null;
+  }
+
+  return mods?.[defId]?.slot ?? null;
+}
+
+/** O slot aceita este mod? Usado para habilitar/desabilitar cada socket. */
+export function slotAcceptsMod(
+  slot: EquipSlot,
+  defId: string | null | undefined,
+  mods: ModDefLookup | null | undefined = MOD_DEFS,
+): boolean {
+  return modSlotForDef(defId, mods) === slot;
+}
+
+/**
+ * Slots que podem receber o mod na arma ativa. Sem arma equipada, ou com mod
+ * desconhecido, a lista fica vazia e a UI desabilita os quatro sockets.
+ */
+export function compatibleSlots(
+  weapon: ItemInstance | null,
+  defId: string | null | undefined,
+  mods: ModDefLookup | null | undefined = MOD_DEFS,
+): readonly EquipSlot[] {
+  const slot = modSlotForDef(defId, mods);
+  return weapon && slot ? [slot] : [];
+}
+
+/** Atalho booleano de `compatibleSlots`, para callbacks e testes. */
+export function isModCompatible(
+  weapon: ItemInstance | null,
+  defId: string | null | undefined,
+  mods: ModDefLookup | null | undefined = MOD_DEFS,
+): boolean {
+  return compatibleSlots(weapon, defId, mods).length > 0;
 }
 
 /** Quantidade de mods acoplados (0..4) para o resumo do card de arma. */

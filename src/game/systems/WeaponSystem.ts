@@ -23,6 +23,8 @@ import {
   pelletAngles,
   recoilAimOffsetDeg,
   registerShot,
+  shakeDurationMs,
+  shakeIntensity,
   startReload,
   updateRecoil,
   updateSpread,
@@ -502,6 +504,27 @@ export class WeaponSystem {
         ownerId: 'player',
         ttlMs: stats.ttlMs,
       });
+    }
+
+    // Shake da câmera só em gameplay (fire só roda com a UI em `game`).
+    // A intensidade nasce do coice do calibre e cresce com o recuo acumulado
+    // da rajada, sempre abaixo do cap de `shakeIntensity`.
+    const recoil = active.state.recoil;
+    const accumulatedRecoil = Math.hypot(
+      recoil.verticalDeg,
+      recoil.lateralDeg,
+    );
+    const intensity = shakeIntensity(
+      stats.recoilKickDeg,
+      accumulatedRecoil,
+    );
+
+    if (intensity > 0) {
+      this.scene.cameras.main.shake(
+        shakeDurationMs(stats.recoilKickDeg),
+        intensity,
+        true,
+      );
     }
 
     gameBus.emit('combat:shot', {

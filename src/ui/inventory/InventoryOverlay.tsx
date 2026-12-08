@@ -26,6 +26,7 @@ import {
   instanceWeightKg,
   isSameCell,
   itemFootprint,
+  modSlotForDef,
   pixelOffsetToCell,
   planSwapMoves,
   pointerToCell,
@@ -82,6 +83,9 @@ function gridFor(state: InventoryUiState, container: ContainerId): InventoryGrid
 function containerLabel(container: ContainerId): string {
   return container === 'stash' ? 'STASH' : 'MOCHILA';
 }
+
+const FOCUS_RING =
+  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus';
 
 /** Grade sob o ponteiro (via `elementFromPoint`, imune ao pointer capture). */
 function findGridAtPoint(
@@ -307,6 +311,10 @@ export function InventoryOverlay({
     ? findEquippedSlotIndex(state.loadout, selection.item.instance.instanceId)
     : null;
   const selectedEquipped = selectedSlot !== null;
+  const selectedMod =
+    selectedDef?.category === 'mod'
+      ? (selection?.item.instance ?? null)
+      : null;
 
   const handleClose = () => {
     if (onClose) {
@@ -321,6 +329,28 @@ export function InventoryOverlay({
       return;
     }
     setSelectedId(item.instance.instanceId);
+  };
+
+  /** Duplo clique em mod: acopla direto no socket declarado em MOD_DEFS. */
+  const handleItemDoubleClick = (item: GridItem) => {
+    const def = resolveItemDef(defs, item.instance.defId);
+    if (def?.category !== 'mod') {
+      return;
+    }
+
+    const slot = modSlotForDef(item.instance.defId);
+    if (!slot) {
+      reject(`Mod sem slot conhecido: ${def.name}.`);
+      return;
+    }
+
+    if (!activeWeapon) {
+      reject('Equipe uma arma antes de acoplar mods.');
+      return;
+    }
+
+    setSelectedId(item.instance.instanceId);
+    inventoryCommands.attachMod(item.instance.instanceId, slot);
   };
 
   const handleItemPointerDown = (
@@ -482,7 +512,7 @@ export function InventoryOverlay({
             <button
               type="button"
               onClick={handleClose}
-              className="border border-line px-2 py-1 text-[9px] tracking-[0.18em] text-muted transition-colors hover:border-amber/60 hover:text-amber"
+              className={`border border-line px-2 py-1 text-[9px] tracking-[0.18em] text-muted transition-colors hover:border-amber/60 hover:text-amber ${FOCUS_RING}`}
             >
               FECHAR
             </button>
@@ -507,6 +537,7 @@ export function InventoryOverlay({
                 dropGridId="stash"
                 preview={previewFor('stash')}
                 onSelectItem={handleSelectItem}
+                onItemDoubleClick={handleItemDoubleClick}
                 onItemPointerDown={(item, event) =>
                   handleItemPointerDown(item, 'stash', event)
                 }
@@ -531,6 +562,7 @@ export function InventoryOverlay({
                 dropGridId="backpack"
                 preview={previewFor('backpack')}
                 onSelectItem={handleSelectItem}
+                onItemDoubleClick={handleItemDoubleClick}
                 onItemPointerDown={(item, event) =>
                   handleItemPointerDown(item, 'backpack', event)
                 }
@@ -545,8 +577,17 @@ export function InventoryOverlay({
               <LoadoutPanel
                 loadout={state.loadout}
                 defs={defs}
+                selectedMod={selectedMod}
                 onActivateSlot={(index) => inventoryCommands.switchWeapon(index)}
                 onUnequip={(index) => inventoryCommands.unequipWeapon(index)}
+                onAttachMod={(slot) => {
+                  if (selectedMod) {
+                    inventoryCommands.attachMod(
+                      selectedMod.instanceId,
+                      slot,
+                    );
+                  }
+                }}
                 onDetachMod={(slot) => inventoryCommands.detachMod(slot)}
               />
 
@@ -598,14 +639,17 @@ export function InventoryOverlay({
 
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-2.5">
           <div className="min-w-0">
-            <p className="text-[8px] leading-relaxed tracking-[0.12em] text-muted">
+            <p className="text-[9px] leading-relaxed tracking-[0.12em] text-muted">
               ARRASTE PARA MOVER · SOLTE EM CÉLULA OCUPADA PARA TROCAR · CLIQUE
               NO ITEM E NA CÉLULA COMO ALTERNATIVA
+            </p>
+            <p className="mt-0.5 text-[9px] leading-relaxed tracking-[0.12em] text-muted/85">
+              DUPLO CLIQUE EM MOD ACOPLA NA ARMA ATIVA
             </p>
             {rejection && (
               <p
                 role="alert"
-                className="mt-1 text-[9px] tracking-[0.12em] text-rust"
+                className="mt-1 text-[10px] tracking-[0.12em] text-rust"
               >
                 ✕ {rejection.message}
               </p>
@@ -621,14 +665,14 @@ export function InventoryOverlay({
                 <button
                   type="button"
                   onClick={handleReset}
-                  className="border border-rust/60 px-2 py-1.5 text-[9px] tracking-[0.16em] text-rust transition-colors hover:bg-rust/10"
+                  className={`border border-rust/60 px-2 py-1.5 text-[9px] tracking-[0.16em] text-rust transition-colors hover:bg-rust/10 ${FOCUS_RING}`}
                 >
                   CONFIRMAR
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmReset(false)}
-                  className="border border-line px-2 py-1.5 text-[9px] tracking-[0.16em] text-muted transition-colors hover:border-ink/50 hover:text-ink"
+                  className={`border border-line px-2 py-1.5 text-[9px] tracking-[0.16em] text-muted transition-colors hover:border-ink/50 hover:text-ink ${FOCUS_RING}`}
                 >
                   CANCELAR
                 </button>
@@ -637,7 +681,7 @@ export function InventoryOverlay({
               <button
                 type="button"
                 onClick={() => setConfirmReset(true)}
-                className="border border-line px-2 py-1.5 text-[9px] tracking-[0.16em] text-muted transition-colors hover:border-rust/60 hover:text-rust"
+                className={`border border-line px-2 py-1.5 text-[9px] tracking-[0.16em] text-muted transition-colors hover:border-rust/60 hover:text-rust ${FOCUS_RING}`}
               >
                 RESET SAVE
               </button>
@@ -646,7 +690,7 @@ export function InventoryOverlay({
             <button
               type="button"
               onClick={handleClose}
-              className="border border-amber/50 px-3 py-1.5 text-[9px] tracking-[0.18em] text-amber transition-colors hover:border-amber hover:bg-amber/10"
+              className={`border border-amber/50 px-3 py-1.5 text-[9px] tracking-[0.18em] text-amber transition-colors hover:border-amber hover:bg-amber/10 ${FOCUS_RING}`}
             >
               FECHAR [TAB]
             </button>

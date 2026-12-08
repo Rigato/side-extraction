@@ -11,6 +11,11 @@ import { MOD_DEFS, WEAPON_DEFS } from '../src/shared/weapons';
 import {
   RECOIL_LATERAL_SAFE_MAX_DEG,
   RECOIL_SAFE_MAX_DEG,
+  RETICLE_DISTANCE_MAX_PX,
+  RETICLE_DISTANCE_MIN_PX,
+  RETICLE_GAP_MAX_DEG,
+  RETICLE_GAP_MIN_DEG,
+  SHAKE_MAX_INTENSITY,
   applyShotRecoil,
   applyShotSpread,
   canFire,
@@ -19,6 +24,11 @@ import {
   pelletAngles,
   recoilAimOffsetDeg,
   registerShot,
+  reticleDistancePx,
+  reticleGapDeg,
+  reticleGapPx,
+  shakeDurationMs,
+  shakeIntensity,
   startReload,
   sweepProjectile,
   updateRecoil,
@@ -823,5 +833,140 @@ describe('sweepProjectile — normal de contato', () => {
 
     expect(result.hit).toBeNull();
     expect(result.normal).toBeNull();
+  });
+});
+
+describe('recuo reforçado por calibre', () => {
+  it('aplica o coice novo da pistola e da shotgun no ângulo de mira', () => {
+    const pistol = effectiveWeaponStats(WEAPON_DEFS.weapon_pistol, {});
+    const shotgun = effectiveWeaponStats(WEAPON_DEFS.weapon_shotgun, {});
+    const pistolShot = applyShotRecoil(ZERO_RECOIL, pistol, HALF_ROLL);
+    const shotgunShot = applyShotRecoil(ZERO_RECOIL, shotgun, HALF_ROLL);
+
+    expect(pistolShot.verticalDeg).toBe(pistol.recoilKickDeg);
+    expect(shotgunShot.verticalDeg).toBe(shotgun.recoilKickDeg);
+
+    // Coice vertical vira desvio angular de mira (0° = apontando à direita).
+    expect(recoilAimOffsetDeg(pistolShot, 0)).toBeCloseTo(-4.2, 10);
+    expect(recoilAimOffsetDeg(shotgunShot, 0)).toBeCloseTo(-10.5, 10);
+    expect(
+      Math.abs(recoilAimOffsetDeg(shotgunShot, 0)),
+    ).toBeGreaterThan(Math.abs(recoilAimOffsetDeg(pistolShot, 0)));
+  });
+
+  it('rajada de SMG acumula desvio perceptível e zera ao parar', () => {
+    const smg = effectiveWeaponStats(WEAPON_DEFS.weapon_smg, {});
+    const intervalSec = 60_000 / smg.rpm / 1000;
+    let recoil = { ...ZERO_RECOIL };
+
+    for (let shot = 0; shot < 12; shot += 1) {
+      recoil = applyShotRecoil(recoil, smg, HALF_ROLL);
+      recoil = updateRecoil(recoil, intervalSec, smg);
+    }
+
+    expect(recoil.verticalDeg).toBeCloseTo(8, 4);
+    expect(recoil.verticalDeg).toBeGreaterThan(6);
+
+    const recovered = updateRecoil(recoil, 3, smg);
+    expect(recovered).toEqual({ verticalDeg: 0, lateralDeg: 0 });
+  });
+
+  it('pistola e shotgun recuperam o coice dentro do próprio ciclo', () => {
+    for (const def of [
+      WEAPON_DEFS.weapon_pistol,
+      WEAPON_DEFS.weapon_shotgun,
+    ]) {
+      const stats = effectiveWeaponStats(def, {});
+      const intervalSec = 60_000 / stats.rpm / 1000;
+      const shot = applyShotRecoil(ZERO_RECOIL, stats, () => 1);
+
+      expect(shot.verticalDeg).toBeGreaterThan(0);
+      expect(shot.lateralDeg).toBeGreaterThan(0);
+
+      const recovered = updateRecoil(shot, intervalSec, stats);
+      expect(recovered).toEqual({ verticalDeg: 0, lateralDeg: 0 });
+    }
+  });
+});
+
+describe('retícula', () => {
+  it('abre com a dispersão e satura nos limites', () => {
+    expect(reticleGapDeg(0)).toBe(RETICLE_GAP_MIN_DEG);
+    expect(reticleGapDeg(2)).toBe(RETICLE_GAP_MIN_DEG);
+    expect(reticleGapDeg(4)).toBe(2);
+    expect(reticleGapDeg(8)).toBe(4);
+    expect(reticleGapDeg(10)).toBe(5);
+    expect(reticleGapDeg(100)).toBe(RETICLE_GAP_MAX_DEG);
+    expect(reticleGapDeg(-5)).toBe(RETICLE_GAP_MIN_DEG);
+    expect(reticleGapDeg(Number.NaN)).toBe(RETICLE_GAP_MIN_DEG);
+  });
+
+  it('cresce de forma monotônica com o spread', () => {
+    const gaps = [0, 2, 4, 6, 8, 10, 100].map(reticleGapDeg);
+
+    for (let index = 1; index < gaps.length; index += 1) {
+      expect(gaps[index]).toBeGreaterThanOrEqual(gaps[index - 1] ?? 0);
+    }
+  });
+
+  it('projeta o gap em pixels e cresce com spread e distância', () => {
+    const expected = 300 * Math.tan((3 * Math.PI) / 180);
+
+    expect(reticleGapPx(6, 300)).toBeCloseTo(expected, 10);
+    expect(reticleGapPx(12, 300)).toBeGreaterThan(reticleGapPx(6, 300));
+    expect(reticleGapPx(6, 420)).toBeGreaterThan(reticleGapPx(6, 120));
+    expect(reticleGapPx(6, Number.NaN)).toBe(0);
+  });
+
+  it('clampa a distância do ombro até a retícula em 120..420 px', () => {
+    expect(RETICLE_DISTANCE_MIN_PX).toBe(120);
+    expect(RETICLE_DISTANCE_MAX_PX).toBe(420);
+
+    expect(reticleDistancePx(0)).toBe(120);
+    expect(reticleDistancePx(-50)).toBe(120);
+    expect(reticleDistancePx(200)).toBe(200);
+    expect(reticleDistancePx(9999)).toBe(420);
+    expect(reticleDistancePx(Number.NaN)).toBe(120);
+  });
+});
+
+describe('screen shake', () => {
+  it('mantém a hierarquia shotgun > pistola > SMG no primeiro tiro', () => {
+    const pistol = effectiveWeaponStats(WEAPON_DEFS.weapon_pistol, {});
+    const smg = effectiveWeaponStats(WEAPON_DEFS.weapon_smg, {});
+    const shotgun = effectiveWeaponStats(WEAPON_DEFS.weapon_shotgun, {});
+
+    const pistolShake = shakeIntensity(pistol.recoilKickDeg, 0);
+    const smgShake = shakeIntensity(smg.recoilKickDeg, 0);
+    const shotgunShake = shakeIntensity(shotgun.recoilKickDeg, 0);
+
+    expect(shotgunShake).toBeGreaterThan(pistolShake);
+    expect(pistolShake).toBeGreaterThan(smgShake);
+    expect(pistolShake).toBeCloseTo(4.2 * 0.0016, 10);
+    expect(shotgunShake).toBeLessThanOrEqual(SHAKE_MAX_INTENSITY);
+  });
+
+  it('cresce com o recuo acumulado da rajada e satura no cap', () => {
+    expect(shakeIntensity(1.1, 8)).toBeGreaterThan(shakeIntensity(1.1, 0));
+    expect(shakeIntensity(10.5, 11.2)).toBeLessThanOrEqual(
+      SHAKE_MAX_INTENSITY,
+    );
+    expect(shakeIntensity(100, 1000)).toBe(SHAKE_MAX_INTENSITY);
+    expect(shakeIntensity(0, 0)).toBe(0);
+    expect(shakeIntensity(-4, -8)).toBe(0);
+    expect(shakeIntensity(Number.NaN, Number.NaN)).toBe(0);
+  });
+
+  it('usa duração curta, crescente com o coice e limitada', () => {
+    const smg = shakeDurationMs(1.1);
+    const pistol = shakeDurationMs(4.2);
+    const shotgun = shakeDurationMs(10.5);
+
+    expect(smg).toBeGreaterThanOrEqual(50);
+    expect(shotgun).toBeGreaterThan(pistol);
+    expect(pistol).toBeGreaterThan(smg);
+    expect(shotgun).toBeLessThanOrEqual(140);
+    expect(shakeDurationMs(1000)).toBe(140);
+    expect(shakeDurationMs(Number.NaN)).toBe(50);
   });
 });

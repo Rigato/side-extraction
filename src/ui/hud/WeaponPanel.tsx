@@ -43,17 +43,17 @@ export function WeaponPanel({ weapon, className }: WeaponPanelProps) {
         <p className="text-[10px] tracking-[0.24em] text-muted">
           ARMA // LOADOUT
         </p>
-        <span className="border border-line px-1.5 py-0.5 text-[8px] tracking-[0.18em] text-muted">
+        <span className="border border-line px-1.5 py-0.5 text-[9px] tracking-[0.18em] text-muted">
           R = RECARGA
         </span>
       </div>
 
       {!resolved ? (
-        <div className="mt-3 border border-dashed border-line/80 px-3 py-5 text-center">
-          <p className="text-[9px] tracking-[0.18em] text-muted">
+        <div className="mt-3 border border-dashed border-line px-3 py-5 text-center">
+          <p className="text-[10px] tracking-[0.18em] text-muted">
             SEM ARMA EQUIPADA
           </p>
-          <p className="mt-1.5 text-[8px] leading-relaxed tracking-[0.08em] text-muted/70">
+          <p className="mt-1.5 text-[9px] leading-relaxed tracking-[0.08em] text-muted/85">
             Equipe uma arma pelo inventário (TAB).
           </p>
         </div>
@@ -100,13 +100,13 @@ function WeaponBody({ weapon }: { weapon: WeaponHudState }) {
           >
             {weapon.name}
           </p>
-          <p className="mt-0.5 text-[8px] tracking-[0.16em] text-muted">
+          <p className="mt-0.5 text-[9px] tracking-[0.16em] text-muted">
             SLOT {weapon.activeIndex + 1} ·{' '}
             {weapon.reloading ? 'RECARREGANDO' : 'PRONTA'} · {weapon.magazineSize}{' '}
             TIROS
           </p>
         </div>
-        <span className="shrink-0 border border-amber/45 px-1.5 py-0.5 text-[8px] tracking-[0.14em] text-amber">
+        <span className="shrink-0 border border-amber/45 px-1.5 py-0.5 text-[9px] tracking-[0.14em] text-amber">
           ATIVO
         </span>
       </div>
@@ -178,7 +178,7 @@ function WeaponBody({ weapon }: { weapon: WeaponHudState }) {
           <p className="text-[9px] tracking-[0.18em] text-muted">
             MODS DO ATIVO
           </p>
-          <span className="text-[8px] tracking-[0.12em] text-muted/70">
+          <span className="text-[9px] tracking-[0.12em] text-muted/85">
             {modCount}/4
           </span>
         </div>
@@ -190,15 +190,15 @@ function WeaponBody({ weapon }: { weapon: WeaponHudState }) {
               <div
                 key={slot}
                 className={`min-w-0 border px-1.5 py-1 ${
-                  mod ? 'border-cyan/35 bg-cyan/5' : 'border-line'
+                  mod ? 'border-cyan/45 bg-cyan/5' : 'border-line'
                 }`}
               >
-                <p className="text-[7px] tracking-[0.14em] text-muted">
+                <p className="text-[8px] tracking-[0.14em] text-muted">
                   {SLOT_LABEL[slot]}
                 </p>
                 <p
-                  className={`mt-0.5 truncate text-[8px] tracking-[0.04em] ${
-                    mod ? 'text-cyan' : 'text-muted/60'
+                  className={`mt-0.5 truncate text-[9px] tracking-[0.04em] ${
+                    mod ? 'text-cyan' : 'text-muted/85'
                   }`}
                   title={mod ?? undefined}
                 >
@@ -238,29 +238,29 @@ function WeaponSlotCard({
     >
       <div className="flex items-center justify-between gap-1">
         <span
-          className={`text-[7px] tracking-[0.16em] ${
+          className={`text-[8px] tracking-[0.16em] ${
             active ? 'text-amber' : 'text-muted'
           }`}
         >
           SLOT {index + 1}
         </span>
         <span
-          className={`text-[7px] tracking-[0.12em] ${
-            active ? 'text-amber' : 'text-muted/60'
+          className={`text-[8px] tracking-[0.12em] ${
+            active ? 'text-amber' : 'text-muted/85'
           }`}
         >
           {active ? 'ATIVO' : empty ? 'VAZIO' : `${modCount}M`}
         </span>
       </div>
       <p
-        className={`mt-0.5 truncate text-[9px] tracking-[0.04em] ${
-          empty ? 'text-muted/60' : active ? 'text-ink' : 'text-muted'
+        className={`mt-0.5 truncate text-[10px] tracking-[0.04em] ${
+          empty ? 'text-muted/85' : active ? 'text-ink' : 'text-muted'
         }`}
         title={name}
       >
         {name}
       </p>
-      <p className="mt-0.5 text-[8px] tracking-[0.08em] text-muted/80">
+      <p className="mt-0.5 text-[9px] tracking-[0.08em] text-muted/85">
         {empty ? '—' : `${slot.ammoInMagazine}/${slot.magazineSize}`}
       </p>
     </div>

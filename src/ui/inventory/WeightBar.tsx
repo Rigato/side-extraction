@@ -66,7 +66,7 @@ export function WeightBar({ weight, className }: WeightBarProps) {
     <section className={`border border-line bg-panel-2/50 p-3 ${className ?? ''}`}>
       <div className="flex items-center justify-between gap-2">
         <p className="text-[10px] tracking-[0.22em] text-muted">PESO // MOCHILA</p>
-        <span className={`border px-1.5 py-0.5 text-[8px] tracking-[0.14em] ${band.border} ${band.text}`}>
+        <span className={`border px-1.5 py-0.5 text-[9px] tracking-[0.14em] ${band.border} ${band.text}`}>
           {band.label}
         </span>
       </div>
@@ -100,7 +100,7 @@ export function WeightBar({ weight, className }: WeightBarProps) {
         />
       </div>
 
-      <p className="mt-1 text-[8px] leading-relaxed tracking-[0.08em] text-muted/75">
+      <p className="mt-1 text-[9px] leading-relaxed tracking-[0.08em] text-muted/85">
         100% = {resolved.maxKg.toFixed(0)} KG · 120% = limite absoluto
       </p>
     </section>

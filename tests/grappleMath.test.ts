@@ -2,24 +2,53 @@ import { describe, expect, it } from 'vitest';
 import {
   GRAPPLE,
   attemptRopeChange,
-  constrainRopeVelocity,
   grapplePressAction,
   initialRopeLength,
   isRopeTaut,
   pathClearsSolids,
+  pendulumAcceleration,
+  pendulumEnergy,
+  pendulumPosition,
+  pendulumReleaseVelocity,
+  pendulumStateFromPosition,
+  pendulumTangent,
   raycastInDirection,
   raycastSolids,
+  reelAngularVelocity,
   reelRopeLength,
-  swingTangent,
+  smallAmplitudePeriod,
+  stepPendulum,
+  swingInput,
+  tautTarget,
   wheelRopeLength,
+  type PendulumState,
+  type PendulumStepOptions,
   type SolidBounds,
 } from '../src/game/systems/grappleMath';
 
 const WALL_FAR: SolidBounds = { left: 80, right: 90, top: -10, bottom: 10 };
 const WALL_NEAR: SolidBounds = { left: 40, right: 60, top: -10, bottom: 10 };
 
+function integratePendulum(
+  initial: PendulumState,
+  length: number,
+  seconds: number,
+  deltaSeconds: number,
+  input: -1 | 0 | 1 = 0,
+  options: PendulumStepOptions = {},
+): PendulumState {
+  let state = initial;
+  const steps = Math.round(seconds / deltaSeconds);
+
+  for (let index = 0; index < steps; index += 1) {
+    state = stepPendulum(state, length, input, deltaSeconds, options);
+  }
+
+  return state;
+}
+
 describe('GRAPPLE', () => {
-  it('usa alcance 768, recolhimento 900 e swing tangencial de 1200', () => {
+  it('mantém alcance 768, recolhimento 900 e swing tangencial de 1200', () => {
     expect(GRAPPLE.maxRange).toBe(768);
     expect(GRAPPLE.minRopeLength).toBe(160);
     expect(GRAPPLE.cooldownMs).toBe(150);
@@ -27,7 +56,9 @@ describe('GRAPPLE', () => {
     expect(GRAPPLE.reelSpeed).toBe(900);
     expect(GRAPPLE.wheelReelFactor).toBe(0.55);
     expect(GRAPPLE.reelVisualMs).toBe(120);
-    expect(GRAPPLE.damping).toBe(0.999);
+    expect(GRAPPLE.gravity).toBe(2200);
+    expect(GRAPPLE.angularDamping).toBe(0.35);
+    expect(GRAPPLE.maxOmega).toBe(8);
   });
 });
 
@@ -70,86 +101,311 @@ describe('reelRopeLength', () => {
   });
 });
 
-describe('isRopeTaut / constrainRopeVelocity', () => {
-  const ANCHOR = { x: 0, y: 0 };
-
-  it('em folga não restringe a velocidade (gravidade livre)', () => {
-    const velocity = { x: 40, y: 300 };
-
-    expect(isRopeTaut(399, 400)).toBe(false);
-    expect(
-      constrainRopeVelocity(velocity, ANCHOR, { x: 0, y: 399 }, 400),
-    ).toEqual(velocity);
-  });
-
-  it('taut remove só a radial e preserva a tangencial', () => {
+describe('folga x taut', () => {
+  it('em folga não engaja o pêndulo e o alvo é a posição atual', () => {
+    expect(isRopeTaut(399.99, 400)).toBe(false);
     expect(isRopeTaut(400, 400)).toBe(true);
+    expect(isRopeTaut(401, 400)).toBe(true);
 
-    const constrained = constrainRopeVelocity(
-      { x: 100, y: 200 },
-      ANCHOR,
-      { x: 0, y: 400 },
-      400,
-    );
-
-    expect(constrained.x).toBeCloseTo(100);
-    expect(constrained.y).toBeCloseTo(0);
-  });
-
-  it('na diagonal preserva exatamente a componente tangente', () => {
-    const position = { x: 300, y: 400 };
-    const velocity = { x: 100, y: 0 };
-    const tangent = { x: -0.8, y: 0.6 };
-    const tangentialSpeed = velocity.x * tangent.x + velocity.y * tangent.y;
-    const constrained = constrainRopeVelocity(velocity, ANCHOR, position, 500);
-
-    expect(constrained.x).toBeCloseTo(tangent.x * tangentialSpeed);
-    expect(constrained.y).toBeCloseTo(tangent.y * tangentialSpeed);
+    const position = { x: 0, y: 399 };
+    expect(tautTarget({ x: 0, y: 0 }, position, 400)).toEqual(position);
   });
 });
 
-describe('swingTangent', () => {
-  const ANCHOR = { x: 0, y: 0 };
+describe('pêndulo: geometria', () => {
+  const ANCHOR = { x: 10, y: 20 };
 
-  it('no ponto mais baixo empurra para o lado pressionado', () => {
-    const right = swingTangent(ANCHOR, { x: 0, y: 100 }, 1);
-    expect(right.x).toBe(1);
-    expect(right.y).toBeCloseTo(0);
+  it('theta=0 fica abaixo da âncora e +pi/2 à direita', () => {
+    expect(pendulumPosition(ANCHOR, 0, 100)).toEqual({ x: 10, y: 120 });
 
-    const left = swingTangent(ANCHOR, { x: 0, y: 100 }, -1);
-    expect(left.x).toBe(-1);
-    expect(left.y).toBeCloseTo(0);
+    const right = pendulumPosition(ANCHOR, Math.PI / 2, 100);
+    expect(right.x).toBeCloseTo(110);
+    expect(right.y).toBeCloseTo(20);
+
+    const left = pendulumPosition(ANCHOR, -Math.PI / 2, 100);
+    expect(left.x).toBeCloseTo(-90);
+    expect(left.y).toBeCloseTo(20);
   });
 
-  it('na diagonal inferior direita acompanha D e A', () => {
-    const right = swingTangent(ANCHOR, { x: 100, y: 100 }, 1);
-    expect(right.x).toBeCloseTo(Math.SQRT1_2);
-    expect(right.y).toBeCloseTo(-Math.SQRT1_2);
+  it('a tangente é unitária e aponta no sentido de theta crescente', () => {
+    const bottom = pendulumTangent(0);
+    expect(bottom.x).toBeCloseTo(1);
+    expect(bottom.y).toBeCloseTo(0);
 
-    const left = swingTangent(ANCHOR, { x: 100, y: 100 }, -1);
-    expect(left.x).toBeCloseTo(-Math.SQRT1_2);
-    expect(left.y).toBeCloseTo(Math.SQRT1_2);
+    const right = pendulumTangent(Math.PI / 2);
+    expect(right.x).toBeCloseTo(0);
+    expect(right.y).toBeCloseTo(-1);
+
+    const top = pendulumTangent(Math.PI);
+    expect(top.x).toBeCloseTo(-1);
+    expect(top.y).toBeCloseTo(0);
+    expect(Math.hypot(top.x, top.y)).toBeCloseTo(1);
+  });
+});
+
+describe('pêndulo: inicialização taut', () => {
+  it('preserva a velocidade tangencial e descarta a radial', () => {
+    const below = pendulumStateFromPosition(
+      { x: 100, y: 50 },
+      { x: 100, y: 450 },
+      { x: 100, y: -80 },
+      400,
+    );
+
+    expect(below.theta).toBeCloseTo(0);
+    expect(below.omega).toBeCloseTo(0.25);
   });
 
-  it('é unitária e perpendicular à corda em qualquer ângulo', () => {
-    const angles = [-150, -90, -30, -0.1, 0.1, 45, 90, 135, 179];
+  it('calcula theta e omega na diagonal', () => {
+    const diagonal = pendulumStateFromPosition(
+      { x: 0, y: 0 },
+      { x: 300, y: 400 },
+      { x: 100, y: 0 },
+      500,
+    );
 
-    for (const degrees of angles) {
-      const radians = (degrees * Math.PI) / 180;
-      const position = {
-        x: Math.cos(radians) * 300,
-        y: Math.sin(radians) * 300,
-      };
-      const nx = position.x / 300;
-      const ny = position.y / 300;
+    expect(diagonal.theta).toBeCloseTo(Math.atan2(300, 400));
+    expect(diagonal.omega).toBeCloseTo(0.16);
+  });
 
-      for (const axis of [-1, 1] as const) {
-        const tangent = swingTangent(ANCHOR, position, axis);
+  it('velocidade puramente radial vira omega zero', () => {
+    const radial = pendulumStateFromPosition(
+      { x: 0, y: 0 },
+      { x: 0, y: 400 },
+      { x: 0, y: 200 },
+      400,
+    );
 
-        expect(tangent.x * nx + tangent.y * ny).toBeCloseTo(0);
-        expect(Math.hypot(tangent.x, tangent.y)).toBeCloseTo(1);
+    expect(radial.omega).toBeCloseTo(0);
+  });
+
+  it('acima da âncora a tangente aponta para a esquerda', () => {
+    const above = pendulumStateFromPosition(
+      { x: 0, y: 0 },
+      { x: 0, y: -400 },
+      { x: 100, y: 0 },
+      400,
+    );
+
+    expect(above.theta).toBeCloseTo(Math.PI);
+    expect(above.omega).toBeCloseTo(-0.25);
+  });
+
+  it('limita omega na inicialização', () => {
+    const fast = pendulumStateFromPosition(
+      { x: 0, y: 0 },
+      { x: 0, y: 160 },
+      { x: 10000, y: 0 },
+      160,
+    );
+
+    expect(fast.omega).toBe(GRAPPLE.maxOmega);
+  });
+});
+
+describe('pêndulo: integração', () => {
+  it('tem período de pequena amplitude próximo de 2*pi*sqrt(L/g)', () => {
+    const length = 400;
+    const deltaSeconds = 1 / 240;
+    const steps = Math.round(8 / deltaSeconds);
+    const crossings: number[] = [];
+    let state: PendulumState = { theta: 0.02, omega: 0 };
+    let previousTheta = state.theta;
+    let previousTime = 0;
+
+    for (let index = 1; index <= steps; index += 1) {
+      state = stepPendulum(state, length, 0, deltaSeconds, {
+        angularDamping: 0,
+      });
+      const time = index * deltaSeconds;
+
+      if (previousTheta > 0 && state.theta <= 0) {
+        const fraction = previousTheta / (previousTheta - state.theta);
+        crossings.push(previousTime + fraction * deltaSeconds);
+      }
+
+      previousTheta = state.theta;
+      previousTime = time;
+    }
+
+    expect(crossings.length).toBeGreaterThanOrEqual(3);
+
+    const periods: number[] = [];
+    for (let index = 1; index < crossings.length; index += 1) {
+      periods.push(crossings[index]! - crossings[index - 1]!);
+    }
+
+    const average =
+      periods.reduce((total, period) => total + period, 0) / periods.length;
+
+    expect(average).toBeCloseTo(smallAmplitudePeriod(length), 2);
+  });
+
+  it('conserva energia aproximadamente sem damping', () => {
+    const length = 300;
+    const initial: PendulumState = { theta: 1, omega: 0 };
+    const initialEnergy = pendulumEnergy(initial, length);
+    const final = integratePendulum(initial, length, 4, 1 / 240, 0, {
+      angularDamping: 0,
+    });
+    const finalEnergy = pendulumEnergy(final, length);
+
+    expect(initialEnergy).toBeGreaterThan(0);
+    expect(Math.abs(finalEnergy - initialEnergy) / initialEnergy).toBeLessThan(
+      0.01,
+    );
+  });
+
+  it('damping reduz a amplitude e a energia', () => {
+    const length = 300;
+    const initial: PendulumState = { theta: 1, omega: 0 };
+    const initialEnergy = pendulumEnergy(initial, length);
+    const deltaSeconds = 1 / 240;
+    const steps = Math.round(4 / deltaSeconds);
+    let state = initial;
+    let firstSecondMax = 0;
+    let lastSecondMax = 0;
+
+    for (let index = 0; index < steps; index += 1) {
+      state = stepPendulum(state, length, 0, deltaSeconds, {
+        angularDamping: 0.5,
+      });
+      const time = (index + 1) * deltaSeconds;
+
+      if (time <= 1) {
+        firstSecondMax = Math.max(firstSecondMax, Math.abs(state.theta));
+      }
+      if (time >= 3) {
+        lastSecondMax = Math.max(lastSecondMax, Math.abs(state.theta));
       }
     }
+
+    const finalEnergy = pendulumEnergy(state, length);
+    expect(finalEnergy).toBeGreaterThan(0);
+    expect(finalEnergy).toBeLessThan(initialEnergy * 0.6);
+    expect(lastSecondMax).toBeLessThan(firstSecondMax);
+  });
+
+  it('A/D aplicam aceleração tangente com sinal correto', () => {
+    const bottom: PendulumState = { theta: 0, omega: 0 };
+
+    expect(
+      pendulumAcceleration(bottom, 400, 1, {
+        gravity: GRAPPLE.gravity,
+        angularDamping: 0,
+      }),
+    ).toBeCloseTo(3);
+    expect(
+      pendulumAcceleration(bottom, 400, -1, {
+        gravity: GRAPPLE.gravity,
+        angularDamping: 0,
+      }),
+    ).toBeCloseTo(-3);
+    expect(
+      pendulumAcceleration({ theta: 0.5, omega: 0 }, 400, 0, {
+        gravity: GRAPPLE.gravity,
+        angularDamping: 0,
+      }),
+    ).toBeLessThan(0);
+
+    const right = stepPendulum(bottom, 400, 1, 1 / 60, {
+      angularDamping: 0,
+    });
+    expect(right.omega).toBeGreaterThan(0);
+    expect(right.theta).toBeGreaterThan(0);
+
+    const left = stepPendulum(bottom, 400, -1, 1 / 60, {
+      angularDamping: 0,
+    });
+    expect(left.omega).toBeLessThan(0);
+    expect(left.theta).toBeLessThan(0);
+
+    expect(swingInput(false, true)).toBe(1);
+    expect(swingInput(true, false)).toBe(-1);
+    expect(swingInput(true, true)).toBe(0);
+    expect(swingInput(false, false)).toBe(0);
+  });
+
+  it('limita omega por segurança nos dois sentidos', () => {
+    const positive = stepPendulum({ theta: 0, omega: 100 }, 400, 0, 1 / 60, {
+      gravity: 0,
+      angularDamping: 0,
+    });
+    const negative = stepPendulum({ theta: 0, omega: -100 }, 400, 0, 1 / 60, {
+      gravity: 0,
+      angularDamping: 0,
+    });
+
+    expect(positive.omega).toBe(GRAPPLE.maxOmega);
+    expect(negative.omega).toBe(-GRAPPLE.maxOmega);
+  });
+
+  it('calcula energia com potencial zero no ponto mais baixo', () => {
+    expect(pendulumEnergy({ theta: 0, omega: 0 }, 300)).toBe(0);
+    expect(pendulumEnergy({ theta: Math.PI / 2, omega: 0 }, 300)).toBeCloseTo(
+      660000,
+    );
+
+    const releasedFromHorizontal = {
+      theta: 0,
+      omega: Math.sqrt((2 * GRAPPLE.gravity) / 300),
+    };
+    expect(pendulumEnergy(releasedFromHorizontal, 300)).toBeCloseTo(660000);
+  });
+});
+
+describe('recolhimento do pêndulo', () => {
+  it('conserva a velocidade tangencial ao encurtar (omega * L_old/L_new)', () => {
+    expect(reelAngularVelocity(2, 400, 200)).toBeCloseTo(4);
+    expect(reelAngularVelocity(2, 200, 400)).toBeCloseTo(1);
+    expect(reelAngularVelocity(100, 400, 200)).toBe(GRAPPLE.maxOmega);
+    expect(reelAngularVelocity(2, 400, 0)).toBeCloseTo(2);
+  });
+
+  it('converte o estado angular em velocidade tangencial ao soltar', () => {
+    const velocity = pendulumReleaseVelocity(
+      { theta: Math.PI / 4, omega: 2 },
+      300,
+    );
+
+    expect(velocity.x).toBeCloseTo(600 * Math.SQRT1_2);
+    expect(velocity.y).toBeCloseTo(-600 * Math.SQRT1_2);
+  });
+});
+
+describe('grapplePressAction', () => {
+  it('ancora em idle e nunca solta a corda com RMB/E', () => {
+    expect(grapplePressAction('idle', true, false)).toBe('attach');
+    expect(grapplePressAction('idle', false, false)).toBe('none');
+
+    // Mantido depois do engate: sem nova borda.
+    expect(grapplePressAction('attached', true, true)).toBe('none');
+    // Soltou o botão: a corda continua presa.
+    expect(grapplePressAction('attached', false, true)).toBe('none');
+    // Nova borda presa: recolhe de novo, jamais solta.
+    expect(grapplePressAction('attached', true, false)).toBe('none');
+    expect(grapplePressAction('reeling', true, false)).toBe('none');
+  });
+
+  it('ignora a pressão durante o cooldown', () => {
+    expect(grapplePressAction('cooldown', true, false)).toBe('busy');
+    expect(grapplePressAction('cooldown', true, true)).toBe('none');
+  });
+
+  it('sequência completa: anexa, mantém, solta, pressiona de novo e recolhe', () => {
+    let phase: 'idle' | 'attached' = 'idle';
+    let wasHeld = false;
+
+    expect(grapplePressAction(phase, true, wasHeld)).toBe('attach');
+    phase = 'attached';
+    wasHeld = true;
+
+    expect(grapplePressAction(phase, true, wasHeld)).toBe('none');
+    wasHeld = false;
+
+    expect(grapplePressAction(phase, false, wasHeld)).toBe('none');
+    // A borda não solta: o sistema usa `held` para reiniciar o recolhimento.
+    expect(grapplePressAction(phase, true, wasHeld)).toBe('none');
   });
 });
 
@@ -206,25 +462,6 @@ describe('attemptRopeChange', () => {
     expect(
       attemptRopeChange(ANCHOR, { x: 400, y: 0 }, 400, 10, [], BODY),
     ).toEqual({ length: GRAPPLE.minRopeLength, blocked: false });
-  });
-});
-
-describe('grapplePressAction', () => {
-  it('ancora na primeira borda e solta em uma nova borda (toggle)', () => {
-    expect(grapplePressAction('idle', true, false)).toBe('attach');
-    expect(grapplePressAction('attached', true, true)).toBe('none');
-    expect(grapplePressAction('attached', false, true)).toBe('none');
-    expect(grapplePressAction('attached', true, false)).toBe('release');
-
-    // Segurar depois de soltar mantém a corda; a próxima borda solta.
-    expect(grapplePressAction('reeling', true, true)).toBe('none');
-    expect(grapplePressAction('reeling', true, false)).toBe('release');
-  });
-
-  it('ignora a pressão durante o cooldown', () => {
-    expect(grapplePressAction('cooldown', true, false)).toBe('busy');
-    expect(grapplePressAction('cooldown', true, true)).toBe('none');
-    expect(grapplePressAction('idle', false, false)).toBe('none');
   });
 });
 

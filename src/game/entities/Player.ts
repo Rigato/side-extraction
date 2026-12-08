@@ -8,9 +8,9 @@ import { clampWeightRatio } from '../systems/WeightSystem';
 import { PlayerRig } from './PlayerRig';
 
 export const PLAYER_PHYSICS = {
-  width: 22,
-  height: 112,
-  crouchHeight: 77,
+  width: 20,
+  height: 78,
+  crouchHeight: 52,
 } as const;
 
 /** HP e janela de invulnerabilidade do operador (plano, seção 5.4). */
@@ -48,8 +48,9 @@ function ensureBodyTexture(scene: Phaser.Scene): string {
 }
 
 /**
- * Player da sala de teste: corpo Arcade 22×112 (77 agachado) com origem nos
- * pés, rig modular pendurado na mesma posição e estado de locomoção/mira.
+ * Player da sala de teste: corpo Arcade 20×78 (52 agachado) com origem nos
+ * pés, rig modular de 80 px pendurado na mesma posição e estado de
+ * locomoção/mira.
  *
  * Implementa `Damageable` para o `CombatSystem`: HP real, i-frames de 400 ms,
  * flash visual, cura, revive e morte por debug.

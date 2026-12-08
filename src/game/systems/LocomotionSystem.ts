@@ -123,8 +123,14 @@ export class LocomotionSystem {
       this.coyoteMs = Math.max(0, this.coyoteMs - deltaMs);
     }
 
-    const crouchHeld = this.keys.crouch.isDown;
-    if (crouchHeld && !this.player.crouching) {
+    const anchored = this.isAnchored?.() ?? false;
+    const crouchHeld = !anchored && this.keys.crouch.isDown;
+
+    // Ancorado não pode agachar: o pêndulo usa o collider em pé. Se já estava
+    // agachado, levanta forçado antes de integrar o movimento.
+    if (anchored && this.player.crouching) {
+      this.player.setCrouching(false);
+    } else if (crouchHeld && !this.player.crouching) {
       this.player.setCrouching(true);
     } else if (
       !crouchHeld &&
@@ -138,7 +144,6 @@ export class LocomotionSystem {
       Phaser.Input.Keyboard.JustDown(this.keys.jumpW) ||
       Phaser.Input.Keyboard.JustDown(this.keys.jumpSpace);
     const jumpHeld = this.keys.jumpW.isDown || this.keys.jumpSpace.isDown;
-    const anchored = this.isAnchored?.() ?? false;
 
     if (jumpPressed) {
       this.jumpBufferMs = LOCOMOTION.jumpBufferMs;

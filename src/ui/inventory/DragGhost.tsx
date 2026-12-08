@@ -66,7 +66,7 @@ export function DragGhost({
     >
       <div className={`flex h-full flex-col overflow-hidden border p-1 ${tone.border}`}>
         <div className="flex items-start justify-between gap-1">
-          <span className="min-w-0 truncate text-[8px] leading-tight tracking-[0.04em] text-ink">
+          <span className="min-w-0 truncate text-[9px] leading-tight tracking-[0.04em] text-ink">
             {name}
           </span>
           {quantity > 1 && (
@@ -76,14 +76,14 @@ export function DragGhost({
           )}
         </div>
 
-        <div className="mt-auto flex items-end justify-between gap-1 text-[7px] leading-none tracking-[0.08em]">
+        <div className="mt-auto flex items-end justify-between gap-1 text-[8px] leading-none tracking-[0.08em]">
           <span className={`truncate ${tone.text}`}>
             {category ? ITEM_CATEGORY_LABEL[category] : '?'} · {weightLabel}
           </span>
-          <span className="shrink-0 text-muted/80">{footprintLabel}</span>
+          <span className="shrink-0 text-muted">{footprintLabel}</span>
         </div>
 
-        <p className={`mt-1 border-t border-line/60 pt-0.5 text-[7px] tracking-[0.18em] ${style.text}`}>
+        <p className={`mt-1 border-t border-line/70 pt-0.5 text-[8px] tracking-[0.18em] ${style.text}`}>
           {style.tag}
         </p>
       </div>

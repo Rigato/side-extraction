@@ -47,6 +47,8 @@ export interface InventoryGridProps {
   /** Prévia da queda: footprint válido, troca ou rejeição. */
   preview?: CellPreview | null;
   onSelectItem?: (item: GridItem) => void;
+  /** Duplo clique no item; o overlay usa para acoplar mods direto. */
+  onItemDoubleClick?: (item: GridItem) => void;
   /** Clique (ou Enter) em uma célula vazia — fallback de movimentação. */
   onCellClick?: (cell: Cell) => void;
   /** Células vazias aceitam destino? Em grades somente leitura, desligue. */
@@ -97,6 +99,7 @@ export function InventoryGrid({
   dropGridId,
   preview,
   onSelectItem,
+  onItemDoubleClick,
   onCellClick,
   emptyCellsInteractive = true,
   onItemPointerDown,
@@ -201,16 +204,16 @@ export function InventoryGrid({
             <p className="truncate text-[10px] tracking-[0.22em] text-muted">{label}</p>
           )}
           {hint && (
-            <p className="mt-0.5 truncate text-[8px] tracking-[0.12em] text-muted/70">
+            <p className="mt-0.5 truncate text-[9px] tracking-[0.12em] text-muted/85">
               {hint}
             </p>
           )}
         </div>
-        <div className="shrink-0 text-right text-[8px] leading-relaxed tracking-[0.12em] text-muted">
+        <div className="shrink-0 text-right text-[9px] leading-relaxed tracking-[0.12em] text-muted">
           <p>
             {grid.width}×{grid.height} · {usedCells}/{totalCells} CÉL
           </p>
-          <p className="text-muted/70">
+          <p className="text-muted/85">
             {grid.items.length} ITENS · {formatWeightKg(totalWeight)}
           </p>
         </div>
@@ -250,16 +253,16 @@ export function InventoryGrid({
                   onFocus={() => setFocusIndex(index)}
                   onKeyDown={(event) => handleCellKeyDown(index, event)}
                   onClick={() => activateCell(cell)}
-                  className={`group/cell relative border-b border-r border-line/25 transition-colors focus-visible:z-10 focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-[-2px] focus-visible:outline-cyan ${
+                  className={`group/cell relative border-b border-r border-line/50 transition-colors focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus ${
                     emptyCellsInteractive
-                      ? 'cursor-pointer hover:bg-ink/[0.05]'
+                      ? 'cursor-pointer hover:bg-ink/[0.07]'
                       : 'cursor-default'
                   }`}
                 >
                   {!hit && emptyCellsInteractive && (
                     <span
                       aria-hidden
-                      className="pointer-events-none absolute left-1/2 top-1/2 h-0.5 w-0.5 -translate-x-1/2 -translate-y-1/2 bg-ink/20 transition-colors group-hover/cell:bg-cyan/60"
+                      className="pointer-events-none absolute left-1/2 top-1/2 h-0.5 w-0.5 -translate-x-1/2 -translate-y-1/2 bg-ink/35 transition-colors group-hover/cell:bg-cyan/70"
                     />
                   )}
                 </button>
@@ -277,6 +280,7 @@ export function InventoryGrid({
               dragging={draggingInstanceId === item.instance.instanceId}
               weightKg={instanceWeightKg(item.instance, defs)}
               onSelect={onSelectItem}
+              onDoubleClick={onItemDoubleClick}
               onPointerDown={onItemPointerDown}
             />
           ))}
@@ -293,7 +297,7 @@ export function InventoryGrid({
               }}
             >
               <span
-                className={`px-1 py-0.5 text-[7px] tracking-[0.18em] ${
+                className={`px-1 py-0.5 text-[8px] tracking-[0.18em] ${
                   PREVIEW_STYLE[preview.kind].tag
                 }`}
               >
@@ -303,7 +307,7 @@ export function InventoryGrid({
           )}
 
           {grid.items.length === 0 && emptyMessage && (
-            <p className="pointer-events-none absolute inset-0 z-[1] flex items-center justify-center px-4 text-center text-[9px] tracking-[0.16em] text-muted/70">
+            <p className="pointer-events-none absolute inset-0 z-[1] flex items-center justify-center px-4 text-center text-[10px] tracking-[0.16em] text-muted/85">
               {emptyMessage}
             </p>
           )}

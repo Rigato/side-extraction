@@ -1,16 +1,18 @@
 @import "tailwindcss";
 
 @theme {
-  --color-void: #080a09;
-  --color-panel: #101513;
-  --color-panel-2: #161d1a;
-  --color-line: #2a3531;
-  --color-ink: #c8d0c4;
-  --color-muted: #7d8a80;
+  --color-void: #070908;
+  --color-panel: #121816;
+  --color-panel-2: #1a221e;
+  --color-line: #43534c;
+  --color-ink: #d6ded2;
+  --color-muted: #95a39a;
   --color-amber: #d9a441;
   --color-cyan: #4fd1c5;
-  --color-rust: #b84a3a;
-  --color-olive: #7f9f6a;
+  --color-rust: #d26a58;
+  --color-olive: #8faa78;
+  /* Foco único da UI: claro o bastante sobre painel e void. */
+  --color-focus: #6fd3c7;
 
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
   --font-sans: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
@@ -36,6 +38,12 @@ body {
 
 canvas {
   display: block;
+}
+
+/* Foco comum a todos os controles; componentes podem refinar o offset. */
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }
 
 ::selection {

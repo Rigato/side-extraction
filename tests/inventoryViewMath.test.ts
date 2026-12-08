@@ -9,6 +9,7 @@ import {
   canSwapItems,
   cellToPx,
   clampItemCell,
+  compatibleSlots,
   findEquippedSlotIndex,
   findFreePlacement,
   findGridItem,
@@ -19,17 +20,21 @@ import {
   hitTestGrid,
   instanceWeightKg,
   isCellInside,
+  isModCompatible,
   isSameCell,
   itemBounds,
   itemFootprint,
+  modSlotForDef,
   pixelOffsetToCell,
   planSwapMoves,
   pointerToCell,
   probeDrop,
   resolveItemDef,
+  slotAcceptsMod,
   dragDistancePx,
   exceedsDragThreshold,
 } from '../src/ui/inventory/inventoryViewMath';
+import { MOD_DEFS } from '../src/shared/weapons';
 import { FIXTURE_DEFS, makeGrid, makeInstance } from './fixtures/etapa2';
 
 function gridItem(
@@ -664,5 +669,53 @@ describe('inventoryViewMath — loadout de duas armas', () => {
     });
 
     expect(attachedModCount(weapon)).toBe(2);
+  });
+});
+
+describe('inventoryViewMath — mods e slots compatíveis', () => {
+  it('descobre o slot declarado em MOD_DEFS', () => {
+    expect(MOD_DEFS.mod_suppressor.slot).toBe('muzzle');
+    expect(modSlotForDef('mod_suppressor')).toBe('muzzle');
+    expect(modSlotForDef('mod_compensator')).toBe('muzzle');
+    expect(modSlotForDef('mod_optic')).toBe('optic');
+    expect(modSlotForDef('mod_foregrip')).toBe('underbarrel');
+    expect(modSlotForDef('mod_extended_mag')).toBe('magazine');
+  });
+
+  it('devolve null para id ausente, não-mod ou lookup vazio', () => {
+    expect(modSlotForDef('fixture_rifle')).toBeNull();
+    expect(modSlotForDef('')).toBeNull();
+    expect(modSlotForDef(null)).toBeNull();
+    expect(modSlotForDef(undefined, {})).toBeNull();
+    expect(modSlotForDef('mod_optic', {})).toBeNull();
+  });
+
+  it('aceita lookup customizado de mods', () => {
+    const custom = { mod_custom: { slot: 'magazine' as const } };
+
+    expect(modSlotForDef('mod_custom', custom)).toBe('magazine');
+    expect(slotAcceptsMod('magazine', 'mod_custom', custom)).toBe(true);
+    expect(slotAcceptsMod('optic', 'mod_custom', custom)).toBe(false);
+  });
+
+  it('lista o slot compatível apenas quando há arma ativa', () => {
+    const weapon = makeInstance('fixture_rifle');
+
+    expect(compatibleSlots(weapon, 'mod_optic')).toEqual(['optic']);
+    expect(compatibleSlots(null, 'mod_optic')).toEqual([]);
+    expect(compatibleSlots(weapon, 'fixture_rifle')).toEqual([]);
+    expect(compatibleSlots(weapon, 'mod_desconhecido')).toEqual([]);
+  });
+
+  it('responde isModCompatible e slotAcceptsMod de forma coerente', () => {
+    const weapon = makeInstance('fixture_rifle');
+
+    expect(isModCompatible(weapon, 'mod_foregrip')).toBe(true);
+    expect(isModCompatible(null, 'mod_foregrip')).toBe(false);
+    expect(isModCompatible(weapon, 'mod_desconhecido')).toBe(false);
+
+    expect(slotAcceptsMod('underbarrel', 'mod_foregrip')).toBe(true);
+    expect(slotAcceptsMod('muzzle', 'mod_foregrip')).toBe(false);
+    expect(slotAcceptsMod('muzzle', null)).toBe(false);
   });
 });

@@ -28,6 +28,33 @@ export const RECOIL_SAFE_MAX_DEG = 24;
 /** Teto do desvio lateral acumulado (graus, em cada lado). */
 export const RECOIL_LATERAL_SAFE_MAX_DEG = 12;
 
+/** Abertura mínima da retícula (meio-ângulo, em graus). */
+export const RETICLE_GAP_MIN_DEG = 1;
+
+/** Abertura máxima da retícula (meio-ângulo, em graus). */
+export const RETICLE_GAP_MAX_DEG = 7.5;
+
+/** Distância mínima entre o ombro e a retícula, em px. */
+export const RETICLE_DISTANCE_MIN_PX = 120;
+
+/** Distância máxima entre o ombro e a retícula, em px. */
+export const RETICLE_DISTANCE_MAX_PX = 420;
+
+/** Intensidade máxima do screen shake (0..1 na escala da câmera Phaser). */
+export const SHAKE_MAX_INTENSITY = 0.024;
+
+/** Contribuição do coice do tiro para a intensidade do shake, por grau. */
+export const SHAKE_KICK_PER_DEG = 0.0016;
+
+/** Contribuição do recuo acumulado para a intensidade do shake, por grau. */
+export const SHAKE_ACCUMULATED_PER_DEG = 0.0006;
+
+/** Duração mínima do shake de um tiro, em ms. */
+export const SHAKE_DURATION_MIN_MS = 50;
+
+/** Duração máxima do shake de um tiro, em ms. */
+export const SHAKE_DURATION_MAX_MS = 140;
+
 /** Multiplicador opcional; ausência/valor inválido equivale a 1. */
 function modifier(value: number | undefined): number {
   return value !== undefined && Number.isFinite(value) ? value : 1;
@@ -245,6 +272,81 @@ export function recoilAimOffsetDeg(
   const aim = Number.isFinite(aimAngleDeg) ? aimAngleDeg : 0;
 
   return safe.lateralDeg - safe.verticalDeg * Math.cos(degToRad(aim));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Feedback visual: retícula e screen shake                                    */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Abertura da retícula em graus (meio-ângulo), derivada da dispersão atual.
+ *
+ * A retícula representa o cone de tiro: metade da dispersão para cada lado.
+ * O clamp garante que ela continue legível com spreads minúsculos (pistola
+ * parada) e não exploda com modificadores extremos.
+ */
+export function reticleGapDeg(spreadDeg: number): number {
+  const spread = Number.isFinite(spreadDeg) ? Math.max(0, spreadDeg) : 0;
+
+  return clamp(spread * 0.5, RETICLE_GAP_MIN_DEG, RETICLE_GAP_MAX_DEG);
+}
+
+/**
+ * Distância cursor↔ombro clampada para o raio de desenho da retícula.
+ *
+ * Valores inválidos caem no mínimo; o retículo nunca encosta no ombro nem
+ * foge para fora da tela quando o cursor está no limite do canvas.
+ */
+export function reticleDistancePx(rawDistancePx: number): number {
+  const distance = Number.isFinite(rawDistancePx)
+    ? rawDistancePx
+    : RETICLE_DISTANCE_MIN_PX;
+
+  return clamp(distance, RETICLE_DISTANCE_MIN_PX, RETICLE_DISTANCE_MAX_PX);
+}
+
+/**
+ * Abertura da retícula em pixels na distância informada.
+ *
+ * Projeção plana (`tan`) do meio-ângulo; a distância deve vir de
+ * {@link reticleDistancePx} para manter o desenho no intervalo previsto.
+ */
+export function reticleGapPx(spreadDeg: number, distancePx: number): number {
+  const distance = Number.isFinite(distancePx) ? Math.max(0, distancePx) : 0;
+
+  return distance * Math.tan(degToRad(reticleGapDeg(spreadDeg)));
+}
+
+/**
+ * Intensidade do screen shake de um tiro (0..`SHAKE_MAX_INTENSITY`).
+ *
+ * Combina o coice da arma (personalidade por calibre) com o recuo já
+ * acumulado (rajadas). O cap mantém o efeito pequeno mesmo com a SMG em
+ * carga cheia; o chamador só aplica em gameplay.
+ */
+export function shakeIntensity(
+  kickDeg: number,
+  accumulatedRecoilDeg: number,
+): number {
+  const kick = Number.isFinite(kickDeg) ? Math.max(0, kickDeg) : 0;
+  const accumulated = Number.isFinite(accumulatedRecoilDeg)
+    ? Math.max(0, accumulatedRecoilDeg)
+    : 0;
+  const raw =
+    kick * SHAKE_KICK_PER_DEG + accumulated * SHAKE_ACCUMULATED_PER_DEG;
+
+  return clamp(raw, 0, SHAKE_MAX_INTENSITY);
+}
+
+/** Duração do shake de um tiro, curta e crescente com o coice da arma. */
+export function shakeDurationMs(kickDeg: number): number {
+  const kick = Number.isFinite(kickDeg) ? Math.max(0, kickDeg) : 0;
+
+  return clamp(
+    SHAKE_DURATION_MIN_MS + kick * 7,
+    SHAKE_DURATION_MIN_MS,
+    SHAKE_DURATION_MAX_MS,
+  );
 }
 
 /**

@@ -145,10 +145,12 @@ export const WEAPON_TUNING = {
     spreadMaxDeg: 6.0,
     spreadRecoveryDegPerSec: 6.0,
     // Pistola: coice único e seco, recuperação rápida entre os 250 ms do ciclo.
-    recoilKickDeg: 3.0,
-    recoilLateralDeg: 0.7,
-    recoilRecoveryDegPerSec: 16,
-    recoilLateralRecoveryDegPerSec: 12,
+    // O coice subiu para 4,2°; 18°/s devolvem 4,5° no intervalo, então a mira
+    // ainda volta ao cursor antes do próximo tiro — só que o tranco é visível.
+    recoilKickDeg: 4.2,
+    recoilLateralDeg: 1.15,
+    recoilRecoveryDegPerSec: 18,
+    recoilLateralRecoveryDegPerSec: 14,
     noiseRadius: 550,
     ttlMs: 1500,
   },
@@ -164,10 +166,12 @@ export const WEAPON_TUNING = {
     spreadMaxDeg: 8.0,
     spreadRecoveryDegPerSec: 7.0,
     // SMG: subida rápida acumulada; recuperação baixa no intervalo de 83 ms.
-    recoilKickDeg: 0.8,
-    recoilLateralDeg: 0.55,
-    recoilRecoveryDegPerSec: 5.0,
-    recoilLateralRecoveryDegPerSec: 7.0,
+    // Cada tiro sobe 1,1° e devolve só ~0,43° até o próximo, então uma rajada
+    // de 10 tiros desloca a mira ~6,7° (teto de 24° em carga cheia).
+    recoilKickDeg: 1.1,
+    recoilLateralDeg: 0.85,
+    recoilRecoveryDegPerSec: 5.2,
+    recoilLateralRecoveryDegPerSec: 8.0,
     noiseRadius: 700,
     ttlMs: 1250,
   },
@@ -184,10 +188,12 @@ export const WEAPON_TUNING = {
     spreadMaxDeg: 12.0,
     spreadRecoveryDegPerSec: 9.0,
     // Shotgun: coice pesado, quase recuperado no intervalo de 800 ms.
-    recoilKickDeg: 8.0,
-    recoilLateralDeg: 2.2,
-    recoilRecoveryDegPerSec: 11,
-    recoilLateralRecoveryDegPerSec: 9,
+    // 10,5° de coice com 14°/s (11,2° no ciclo) mantém o tranco de escopeta
+    // sem deixar a mira presa acima do cursor.
+    recoilKickDeg: 10.5,
+    recoilLateralDeg: 4.0,
+    recoilRecoveryDegPerSec: 14,
+    recoilLateralRecoveryDegPerSec: 12,
     noiseRadius: 950,
     ttlMs: 900,
   },

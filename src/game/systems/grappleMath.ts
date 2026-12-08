@@ -4,17 +4,23 @@ import type { GrapplePhase } from '../../shared/state';
 
 /**
  * Parâmetros do grappling hook (plano, seção 10.1; revisados no polish da
- * etapa 2).
+ * etapa 2 e na correção do pêndulo).
  *
  * O alcance é o comprimento máximo do raio disparado da mão na direção do
  * cursor. O comprimento da corda sempre fica dentro de
  * `[minRopeLength, maxRange]`.
+ *
+ * Com a corda taut o movimento é um pêndulo explícito integrado em
+ * coordenadas angulares: `theta` é medido a partir da vertical para baixo
+ * (0 = abaixo da âncora) e cresce para +x. Nesse modo a gravidade do corpo
+ * Arcade fica desligada e a gravidade real entra na equação angular, evitando
+ * o equilíbrio parado no ar causado pela remoção da componente radial.
  */
 export const GRAPPLE = {
   maxRange: 768,
   minRopeLength: 160,
   cooldownMs: 150,
-  /** Aceleração tangencial aplicada por A/D enquanto ancorado (px/s²). */
+  /** Aceleração de A/D: tangencial no pêndulo taut e horizontal no ar em folga (px/s²). */
   swingAcceleration: 1200,
   /** Recolhimento contínuo enquanto RMB/E fica pressionado (px/s). */
   reelSpeed: 900,
@@ -22,11 +28,12 @@ export const GRAPPLE = {
   wheelReelFactor: 0.55,
   /** Tempo em fase `reeling` após um ajuste/passo de recolhimento (feedback). */
   reelVisualMs: 120,
-  /**
-   * Damping por frame aplicado somente à velocidade tangencial com a corda
-   * taut; em folga o corpo cai livremente.
-   */
-  damping: 0.999,
+  /** Gravidade de referência do jogo (px/s²); espelha `config.ts`. */
+  gravity: 2200,
+  /** Amortecimento angular do pêndulo taut (1/s). */
+  angularDamping: 0.35,
+  /** Limite de segurança para |omega| (rad/s). */
+  maxOmega: 8,
   color: 0x4fd1c5,
 } as const;
 
@@ -63,12 +70,29 @@ export interface RopeChange {
 }
 
 /** Ação resolvida pela borda de pressionar do botão/tecla do grapple. */
-export type GrapplePressAction = 'attach' | 'release' | 'busy' | 'none';
+export type GrapplePressAction = 'attach' | 'busy' | 'none';
+
+/** Estado angular do pêndulo taut. */
+export interface PendulumState {
+  /** Ângulo a partir da vertical para baixo; positivo para +x. */
+  readonly theta: number;
+  /** Velocidade angular (rad/s); positivo aumenta `theta`. */
+  readonly omega: number;
+}
+
+/** Overrides numéricos do passo do pêndulo (testes e ajuste de feel). */
+export interface PendulumStepOptions {
+  readonly gravity?: number;
+  readonly angularDamping?: number;
+  readonly maxOmega?: number;
+}
 
 const RAY_EPSILON = 0.0001;
 const AIM_EPSILON = 1e-6;
 const ROPE_EPSILON = 0.0001;
 const SWEEP_EPSILON = 0.02;
+const MIN_PENDULUM_LENGTH = 1;
+const MIN_GRAVITY = 1e-6;
 
 /** Interseção de um segmento com um AABB. Devolve `t` (0..1) ou `null`. */
 function segmentRectangleT(
@@ -241,72 +265,206 @@ export function reelRopeLength(
 }
 
 /**
- * Remove a componente radial da velocidade quando a corda está taut e
- * preserva a tangencial. Em folga devolve a velocidade original, deixando a
- * gravidade agir livremente.
+ * Ajusta a corda pela roda do mouse: `deltaY < 0` (scroll up) recolhe e
+ * `deltaY > 0` (scroll down) solta, sempre dentro dos limites.
  */
-export function constrainRopeVelocity(
-  velocity: Point,
+export function wheelRopeLength(currentLength: number, deltaY: number): number {
+  return clamp(
+    currentLength + deltaY * GRAPPLE.wheelReelFactor,
+    GRAPPLE.minRopeLength,
+    GRAPPLE.maxRange,
+  );
+}
+
+/**
+ * Posição dos pés no círculo do pêndulo.
+ * `theta = 0` fica abaixo da âncora; `theta = +pi/2` fica à direita.
+ */
+export function pendulumPosition(
   anchor: Point,
-  position: Point,
-  ropeLength: number,
+  theta: number,
+  length: number,
 ): Point {
-  const dx = position.x - anchor.x;
-  const dy = position.y - anchor.y;
-  const distance = Math.hypot(dx, dy);
-
-  if (distance < ROPE_EPSILON || !isRopeTaut(distance, ropeLength)) {
-    return { x: velocity.x, y: velocity.y };
-  }
-
-  const nx = dx / distance;
-  const ny = dy / distance;
-  const radial = velocity.x * nx + velocity.y * ny;
-
   return {
-    x: velocity.x - radial * nx,
-    y: velocity.y - radial * ny,
+    x: anchor.x + Math.sin(theta) * length,
+    y: anchor.y + Math.cos(theta) * length,
   };
 }
 
 /**
- * Direção tangente unitária para A/D bombear o balanço em qualquer ângulo.
- * O sentido é escolhido para acompanhar o eixo pressionado; o resultado é
- * sempre perpendicular à corda.
+ * Tangente unitária no sentido de `theta` crescente: `(cos theta, -sin theta)`.
+ * No ponto mais baixo aponta para +x.
  */
-export function swingTangent(
+export function pendulumTangent(theta: number): Point {
+  return { x: Math.cos(theta), y: -Math.sin(theta) };
+}
+
+/**
+ * Deriva o estado angular a partir da posição e da velocidade atuais quando a
+ * corda fica taut. A componente radial da velocidade é absorvida pela corda;
+ * só a tangencial vira `omega`, preservando o balanço que o jogador já tinha.
+ */
+export function pendulumStateFromPosition(
   anchor: Point,
   position: Point,
-  axis: -1 | 1,
-): Point {
+  velocity: Point,
+  ropeLength: number,
+): PendulumState {
   const dx = position.x - anchor.x;
   const dy = position.y - anchor.y;
   const distance = Math.hypot(dx, dy);
+  const theta = distance < AIM_EPSILON ? 0 : Math.atan2(dx, dy);
+  const length = Math.max(ropeLength, MIN_PENDULUM_LENGTH);
+  const tangent = pendulumTangent(theta);
+  const tangentialSpeed = velocity.x * tangent.x + velocity.y * tangent.y;
 
-  if (distance < AIM_EPSILON) {
-    return { x: axis, y: 0 };
+  return {
+    theta,
+    omega: clamp(tangentialSpeed / length, -GRAPPLE.maxOmega, GRAPPLE.maxOmega),
+  };
+}
+
+/** `-1` para A, `+1` para D e `0` quando nenhuma ou ambas estão pressionadas. */
+export function swingInput(left: boolean, right: boolean): -1 | 0 | 1 {
+  if (left === right) {
+    return 0;
   }
 
-  const nx = dx / distance;
-  const ny = dy / distance;
-  let tx = -ny;
-  let ty = nx;
+  return right ? 1 : -1;
+}
 
-  if (tx * axis < 0 || (Math.abs(tx) < AIM_EPSILON && axis < 0)) {
-    tx = -tx;
-    ty = -ty;
+/**
+ * Aceleração angular do pêndulo:
+ * `-(g/L)·sin(theta) + input·(swingAcceleration/L) - angularDamping·omega`.
+ */
+export function pendulumAcceleration(
+  state: PendulumState,
+  length: number,
+  input: -1 | 0 | 1,
+  options: PendulumStepOptions = {},
+): number {
+  const safeLength = Math.max(length, MIN_PENDULUM_LENGTH);
+  const gravity = options.gravity ?? GRAPPLE.gravity;
+  const angularDamping = options.angularDamping ?? GRAPPLE.angularDamping;
+
+  return (
+    -(gravity / safeLength) * Math.sin(state.theta) +
+    (input * GRAPPLE.swingAcceleration) / safeLength -
+    angularDamping * state.omega
+  );
+}
+
+/** Normaliza o ângulo para [-pi, pi] mantendo seno/cosseno contínuos. */
+function wrapAngle(radians: number): number {
+  return Math.atan2(Math.sin(radians), Math.cos(radians));
+}
+
+/**
+ * Um passo semi-implícito do pêndulo:
+ * `omega += alpha·dt; theta += omega·dt`.
+ *
+ * `omega` é limitado por `maxOmega` como proteção numérica. `theta` é
+ * normalizado para não crescer sem limite em balanços longos.
+ */
+export function stepPendulum(
+  state: PendulumState,
+  length: number,
+  input: -1 | 0 | 1,
+  deltaSeconds: number,
+  options: PendulumStepOptions = {},
+): PendulumState {
+  const maxOmega = options.maxOmega ?? GRAPPLE.maxOmega;
+  const omega = clamp(state.omega, -maxOmega, maxOmega);
+
+  if (!Number.isFinite(deltaSeconds) || deltaSeconds <= 0) {
+    return { theta: wrapAngle(state.theta), omega };
   }
 
-  return { x: tx, y: ty };
+  const alpha = pendulumAcceleration(
+    { theta: state.theta, omega },
+    length,
+    input,
+    options,
+  );
+  const nextOmega = clamp(omega + alpha * deltaSeconds, -maxOmega, maxOmega);
+  const nextTheta = wrapAngle(state.theta + nextOmega * deltaSeconds);
+
+  return { theta: nextTheta, omega: nextOmega };
+}
+
+/**
+ * Energia mecânica específica do pêndulo (px²/s²), com potencial zero no
+ * ponto mais baixo: `0,5·(L·omega)² + g·L·(1 - cos theta)`.
+ */
+export function pendulumEnergy(
+  state: PendulumState,
+  length: number,
+  gravity = GRAPPLE.gravity,
+): number {
+  const speed = state.omega * length;
+  return 0.5 * speed * speed + gravity * length * (1 - Math.cos(state.theta));
+}
+
+/** Período de pequena amplitude: `2·pi·sqrt(L/g)`. */
+export function smallAmplitudePeriod(
+  length: number,
+  gravity = GRAPPLE.gravity,
+): number {
+  return (
+    2 *
+    Math.PI *
+    Math.sqrt(
+      Math.max(length, MIN_PENDULUM_LENGTH) / Math.max(gravity, MIN_GRAVITY),
+    )
+  );
+}
+
+/**
+ * `omega` após encurtar a corda de `oldLength` para `newLength` conservando a
+ * velocidade tangencial (`omega·L`): `omega·oldLength/newLength`.
+ *
+ * É a conservação usada pelo recolhimento para o balanço ganhar energia ao
+ * puxar o jogador para perto da âncora.
+ */
+export function reelAngularVelocity(
+  omega: number,
+  oldLength: number,
+  newLength: number,
+  maxOmega = GRAPPLE.maxOmega,
+): number {
+  if (
+    !Number.isFinite(omega) ||
+    !Number.isFinite(oldLength) ||
+    !Number.isFinite(newLength) ||
+    oldLength <= 0 ||
+    newLength <= 0
+  ) {
+    return clamp(omega, -maxOmega, maxOmega);
+  }
+
+  return clamp((omega * oldLength) / newLength, -maxOmega, maxOmega);
+}
+
+/**
+ * Velocidade linear ao soltar a corda: `omega·L·tangente`, sem somar
+ * gravidade de novo (o pêndulo já a contabilizou na aceleração angular).
+ */
+export function pendulumReleaseVelocity(
+  state: PendulumState,
+  length: number,
+): Point {
+  const speed = state.omega * length;
+  const tangent = pendulumTangent(state.theta);
+
+  return { x: tangent.x * speed, y: tangent.y * speed };
 }
 
 /**
  * Resolve a borda de pressionar do grapple a partir da fase e do histórico.
  *
- * Manter o botão pressionado depois do engate não gera nova borda (o
- * recolhimento contínuo assume); soltar também não solta a corda. Uma nova
- * borda solta a corda, preservando o toggle. Durante o cooldown a pressão é
- * ignorada com feedback.
+ * RMB/E nunca solta a corda: `idle` ancora; preso (attached/reeling) uma nova
+ * borda apenas reinicia o recolhimento contínuo; durante o cooldown a pressão
+ * é ignorada com feedback. Soltar é responsabilidade do pulo (Espaço).
  */
 export function grapplePressAction(
   phase: GrapplePhase,
@@ -320,11 +478,11 @@ export function grapplePressAction(
   switch (phase) {
     case 'idle':
       return 'attach';
-    case 'attached':
-    case 'reeling':
-      return 'release';
     case 'cooldown':
       return 'busy';
+    case 'attached':
+    case 'reeling':
+      return 'none';
   }
 }
 
@@ -412,16 +570,4 @@ export function attemptRopeChange(
   }
 
   return { length: targetLength, blocked: false };
-}
-
-/**
- * Ajusta a corda pela roda do mouse: `deltaY < 0` (scroll up) recolhe e
- * `deltaY > 0` (scroll down) solta, sempre dentro dos limites.
- */
-export function wheelRopeLength(currentLength: number, deltaY: number): number {
-  return clamp(
-    currentLength + deltaY * GRAPPLE.wheelReelFactor,
-    GRAPPLE.minRopeLength,
-    GRAPPLE.maxRange,
-  );
 }

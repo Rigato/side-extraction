@@ -1,13 +1,17 @@
 import Phaser from 'phaser';
 import type { AssetCatalog, AssetEntry, Point } from '../../shared/assets';
-import { degToRad, radToDeg, clamp } from '../../shared/math';
+import { degToRad, radToDeg, clamp, normalizeAngle } from '../../shared/math';
 import type { Facing } from '../../shared/state';
 import { createFallbackTexture } from '../assets/fallbackFactory';
 import { getWeightProfile } from '../systems/WeightSystem';
 import {
+  RIG_POSE,
+  RIG_PROPORTIONS,
   headAimInfluence,
-  resolveArmPose,
+  isAimFlipped,
+  solveElbowDown,
   torsoLeanDegrees,
+  weaponHandTarget,
   worldAimToLocal,
 } from './rig/rigMath';
 import type { IRigPreview } from './rig/rigTypes';
@@ -24,10 +28,10 @@ const RIG_KEYS = {
   weapon: 'weapon_smg',
 } as const;
 
-const HIP_Y = -50;
-const LEG_STANCE_X = 6;
-const CROUCH_SCALE = 0.68;
-const CROUCH_TORSO_LEAN = 26;
+const HIP_Y = RIG_PROPORTIONS.hipY;
+const LEG_STANCE_X = RIG_PROPORTIONS.legStanceX;
+const CROUCH_SCALE = RIG_POSE.crouchScale;
+const CROUCH_TORSO_LEAN = RIG_POSE.crouchTorsoLeanDegrees;
 const MARKER_PIVOT_COLOR = 0xf2c14e;
 const MARKER_SOCKET_COLOR = 0x4fd1c5;
 const MARKER_BG = 'rgba(8, 10, 9, 0.78)';
@@ -133,9 +137,15 @@ export class PlayerRig implements IRigPreview {
   private readonly torsoPivot: Phaser.GameObjects.Container;
   private readonly headImage: Phaser.GameObjects.Image;
   private readonly armPivot: Phaser.GameObjects.Container;
+  private readonly armUpperPivot: Phaser.GameObjects.Container;
+  private readonly armUpperImage: Phaser.GameObjects.Image;
   private readonly elbowPivot: Phaser.GameObjects.Container;
   private readonly handPivot: Phaser.GameObjects.Container;
   private readonly weaponMount: WeaponMount;
+  private readonly shoulderLocal: Point;
+  private readonly stockSupportLocal: Point;
+  private readonly armUpperLength: number;
+  private readonly armLowerLength: number;
   private readonly legs: LegRig[];
   private readonly parts: RigPart[];
   private readonly markerLayer: Phaser.GameObjects.Container;
@@ -199,12 +209,17 @@ export class PlayerRig implements IRigPreview {
       socketOffset(entries.head, 'neck', socketRelative(entries.torso, 'neck')).y,
     );
 
-    this.armPivot = scene.add.container(
-      socketRelative(entries.torso, 'shoulder').x,
-      socketRelative(entries.torso, 'shoulder').y,
-    );
-    const armUpper = this.createPart(entries.armUpper, '');
-    armUpper.setPosition(
+    this.shoulderLocal = socketRelative(entries.torso, 'shoulder');
+    this.stockSupportLocal = socketRelative(entries.torso, 'stock');
+    const armUpperBone = socketRelative(entries.armUpper, 'elbow');
+    const armLowerBone = socketRelative(entries.armLower, 'hand');
+    this.armUpperLength = Math.hypot(armUpperBone.x, armUpperBone.y);
+    this.armLowerLength = Math.hypot(armLowerBone.x, armLowerBone.y);
+
+    this.armPivot = scene.add.container(this.shoulderLocal.x, this.shoulderLocal.y);
+    this.armUpperPivot = scene.add.container(0, 0);
+    this.armUpperImage = this.createPart(entries.armUpper, '');
+    this.armUpperImage.setPosition(
       socketOffset(entries.armUpper, 'shoulder', ZERO).x,
       socketOffset(entries.armUpper, 'shoulder', ZERO).y,
     );
@@ -236,8 +251,11 @@ export class PlayerRig implements IRigPreview {
       suffix: '',
     });
 
+    // O cotovelo é filho do pivô do braço superior: girar o braço carrega o
+    // antebraço e a mão. A IK então só resolve ombro e flexão do cotovelo.
     this.elbowPivot.add([armLower, this.handPivot]);
-    this.armPivot.add([armUpper, this.elbowPivot]);
+    this.armUpperPivot.add([this.armUpperImage, this.elbowPivot]);
+    this.armPivot.add(this.armUpperPivot);
     this.torsoPivot.add([backpack, torso, this.headImage, this.armPivot]);
 
     this.rigBody.add([legBack.root, this.torsoPivot, legFront.root]);
@@ -458,16 +476,61 @@ export class PlayerRig implements IRigPreview {
 
   private applyArmPose(): void {
     const localAim = worldAimToLocal(this.aimAngleDegrees, this.facing);
-    const pose = resolveArmPose(localAim);
     const torsoDegrees = radToDeg(this.torsoPivot.rotation);
+    // A mira é resolvida no espaço do tronco, que é o pai do ombro. O flip
+    // também é relativo ao tronco: é ele que carrega o braço e a arma.
+    const aimTorso = normalizeAngle(localAim - torsoDegrees);
+    const flipped = isAimFlipped(aimTorso);
+    // Ângulo da arma no espaço local do braço. No flip, o espelhamento do
+    // armPivot transforma `aimFrame` de volta em `aimTorso` no mundo.
+    const aimFrame = flipped ? normalizeAngle(180 - aimTorso) : aimTorso;
 
-    this.armPivot.setScale(pose.flipped ? -1 : 1, 1);
-    this.armPivot.setRotation(toRadians(pose.rotationDegrees - torsoDegrees));
-    this.elbowPivot.setRotation(0);
+    const stockLocal =
+      this.weaponMount.getGripPose() === 'long'
+        ? this.weaponMount.getStockLocalPoint()
+        : null;
 
-    if (pose.flipped !== this.armBehind) {
-      this.armBehind = pose.flipped;
-      if (pose.flipped) {
+    let target: Point;
+    if (stockLocal) {
+      // Arma longa: a coronha fica no apoio do ombro e a mão fecha no grip.
+      target = weaponHandTarget(
+        this.stockSupportLocal,
+        stockLocal,
+        aimTorso,
+        flipped,
+      );
+    } else {
+      // Arma curta: mão à frente do peito, com o braço dobrado.
+      const reach =
+        (this.armUpperLength + this.armLowerLength) * RIG_POSE.pistolReachRatio;
+      const aimRadians = toRadians(aimTorso);
+      target = {
+        x: this.shoulderLocal.x + Math.cos(aimRadians) * reach,
+        y: this.shoulderLocal.y + Math.sin(aimRadians) * reach,
+      };
+    }
+
+    const localTarget: Point = flipped
+      ? { x: this.shoulderLocal.x - target.x, y: target.y - this.shoulderLocal.y }
+      : { x: target.x - this.shoulderLocal.x, y: target.y - this.shoulderLocal.y };
+    const solution = solveElbowDown(
+      ZERO,
+      localTarget,
+      this.armUpperLength,
+      this.armLowerLength,
+    );
+
+    this.armPivot.setScale(flipped ? -1 : 1, 1);
+    this.armPivot.setRotation(0);
+    this.armUpperPivot.setRotation(toRadians(solution.upperAngleDegrees));
+    this.elbowPivot.setRotation(toRadians(solution.elbowBendDegrees));
+    this.weaponMount.setRotation(
+      toRadians(normalizeAngle(aimFrame - solution.lowerAngleDegrees)),
+    );
+
+    if (flipped !== this.armBehind) {
+      this.armBehind = flipped;
+      if (flipped) {
         // Entre a mochila e o torso: arma atrás do corpo, à frente da mochila.
         this.torsoPivot.moveTo(this.armPivot, 1);
       } else {

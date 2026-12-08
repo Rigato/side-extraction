@@ -11,6 +11,18 @@ import {
 /** Chave do catálogo usada pela SMG; as outras armas são placeholders. */
 export const SMG_CATALOG_KEY = 'weapon_smg';
 
+export type WeaponGripPose = 'long' | 'pistol';
+
+/**
+ * Coronha dos placeholders procedurais, relativa ao grip (origem local).
+ * A pistola não tem coronha; a shotgun apoia a coronha no ombro como a SMG.
+ * Quando esses desenhos virarem PNGs, o socket `stock` passa a vir do catálogo.
+ */
+const PROCEDURAL_STOCK_OFFSETS: Readonly<Record<string, Point | null>> = {
+  weapon_pistol: null,
+  weapon_shotgun: { x: -13, y: -7 },
+};
+
 /**
  * Encaixe visual da arma no socket `hand` do rig.
  *
@@ -21,8 +33,8 @@ export const SMG_CATALOG_KEY = 'weapon_smg';
  * - exibir um muzzle flash curto no socket `muzzle`.
  *
  * O container fica na origem do `handPivot`; a arma é desenhada com a
- * empunhadura em `(0, 0)`, então a rotação/espelhamento do braço valem para o
- * conjunto sem offsets mágicos.
+ * empunhadura em `(0, 0)`. O `PlayerRig` resolve a IK e informa a rotação do
+ * conjunto no espaço local da mão; o espelhamento do braço vale para a arma.
  */
 export class WeaponMount {
   readonly container: Phaser.GameObjects.Container;
@@ -32,9 +44,12 @@ export class WeaponMount {
   private readonly flashGraphics: Phaser.GameObjects.Graphics;
   private readonly smgEntry: AssetEntry;
   private readonly smgMuzzleLocal: Point;
+  private readonly smgStockLocal: Point;
 
   private activeDefId: string | null | undefined = undefined;
   private muzzleLocal: Point = { x: 0, y: 0 };
+  private stockLocal: Point | null = null;
+  private gripPose: WeaponGripPose = 'long';
   private flashRemainingMs = 0;
   private hasVisual = false;
 
@@ -50,9 +65,10 @@ export class WeaponMount {
 
     const grip = entry.sockets.grip;
     const muzzle = entry.sockets.muzzle;
-    if (!grip || !muzzle) {
+    const stock = entry.sockets.stock;
+    if (!grip || !muzzle || !stock) {
       throw new Error(
-        `Sockets "grip"/"muzzle" ausentes em "${SMG_CATALOG_KEY}".`,
+        `Sockets "grip"/"stock"/"muzzle" ausentes em "${SMG_CATALOG_KEY}".`,
       );
     }
 
@@ -64,6 +80,10 @@ export class WeaponMount {
     this.smgMuzzleLocal = {
       x: muzzle.x - grip.x,
       y: muzzle.y - grip.y,
+    };
+    this.smgStockLocal = {
+      x: stock.x - grip.x,
+      y: stock.y - grip.y,
     };
 
     this.catalogImage = scene.add
@@ -112,6 +132,8 @@ export class WeaponMount {
       this.proceduralGraphics.clear();
       this.proceduralGraphics.setVisible(false);
       this.muzzleLocal = { ...this.smgMuzzleLocal };
+      this.stockLocal = { ...this.smgStockLocal };
+      this.gripPose = 'long';
       this.hasVisual = true;
       return;
     }
@@ -123,6 +145,9 @@ export class WeaponMount {
       this.proceduralGraphics.setVisible(true);
       drawProceduralWeapon(this.proceduralGraphics, spec);
       this.muzzleLocal = { x: spec.muzzle.x, y: spec.muzzle.y };
+      const stockOffset = PROCEDURAL_STOCK_OFFSETS[spec.id] ?? null;
+      this.stockLocal = stockOffset ? { ...stockOffset } : null;
+      this.gripPose = stockOffset ? 'long' : 'pistol';
       this.hasVisual = true;
       return;
     }
@@ -131,7 +156,28 @@ export class WeaponMount {
     this.proceduralGraphics.clear();
     this.proceduralGraphics.setVisible(false);
     this.muzzleLocal = { x: 0, y: 0 };
+    this.stockLocal = null;
+    this.gripPose = 'pistol';
     this.hasVisual = false;
+  }
+
+  /** Pose de empunhadura: armas longas apoiam a coronha; pistolas dobram o braço. */
+  getGripPose(): WeaponGripPose {
+    return this.gripPose;
+  }
+
+  /**
+   * Offset local da coronha em relação ao grip; `null` para armas curtas.
+   * A SMG lê o socket `stock` do catálogo; os placeholders procedurais usam
+   * a tabela local acima até virarem PNGs.
+   */
+  getStockLocalPoint(): Point | null {
+    return this.stockLocal ? { ...this.stockLocal } : null;
+  }
+
+  /** Rotação do conjunto arma+mira no espaço local da mão. */
+  setRotation(radians: number): void {
+    this.container.setRotation(radians);
   }
 
   /** Ponto local do muzzle, com a empunhadura como origem. */
