@@ -25,7 +25,18 @@ export interface InventorySummary {
   itemCount: number;
 }
 
+export interface WeaponSlotHud {
+  name: string | null;
+  ammoInMagazine: number;
+  magazineSize: number;
+  reserveAmmo: number;
+  attachedMods: Record<EquipSlot, string | null>;
+}
+
+export type WeaponSlotIndex = 0 | 1;
+
 export interface WeaponHudState {
+  activeIndex: WeaponSlotIndex;
   name: string;
   ammoInMagazine: number;
   magazineSize: number;
@@ -33,6 +44,15 @@ export interface WeaponHudState {
   reloading: boolean;
   spreadDeg: number;
   attachedMods: Record<EquipSlot, string | null>;
+  /** Estado resumido dos dois slots (0 e 1) para o HUD. */
+  slots: [WeaponSlotHud, WeaponSlotHud];
+}
+
+export interface LoadoutState {
+  /** Arma ativa; espelho de `weapons[activeIndex]` para conveniência da UI. */
+  weapon: ItemInstance | null;
+  weapons: [ItemInstance | null, ItemInstance | null];
+  activeIndex: WeaponSlotIndex;
 }
 
 /** Estado completo da UI de inventário, publicado sob demanda. */
@@ -40,7 +60,7 @@ export interface InventoryUiState {
   revision: number;
   stash: InventoryGrid;
   backpack: InventoryGrid;
-  loadout: { weapon: ItemInstance | null };
+  loadout: LoadoutState;
   weight: {
     kg: number;
     maxKg: number;

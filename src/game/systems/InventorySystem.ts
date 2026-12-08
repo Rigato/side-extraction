@@ -44,13 +44,29 @@ import {
 import type { SaveData } from '../../shared/persistence';
 import { SAVE_VERSION, createDefaultSave } from '../../shared/persistence';
 import type { InventoryPort } from '../../shared/ports';
-import type { InventorySummary, InventoryUiState, WeaponHudState } from '../../shared/state';
+import type {
+  InventorySummary,
+  InventoryUiState,
+  WeaponHudState,
+  WeaponSlotHud,
+  WeaponSlotIndex,
+} from '../../shared/state';
 import { getModDef, getWeaponDef } from '../../shared/weapons';
 import type { SaveSink } from './SaveSystem';
 import { getWeightBand, kgToWeightRatio } from './WeightSystem';
 
 const EQUIP_SLOTS: readonly EquipSlot[] = ['muzzle', 'optic', 'underbarrel', 'magazine'];
 const WEIGHT_EPSILON = 1e-9;
+
+function emptyWeaponSlot(): WeaponSlotHud {
+  return {
+    name: null,
+    ammoInMagazine: 0,
+    magazineSize: 0,
+    reserveAmmo: 0,
+    attachedMods: { muzzle: null, optic: null, underbarrel: null, magazine: null },
+  };
+}
 
 const INITIAL_BACKPACK_KIT: readonly { readonly defId: ItemId; readonly quantity: number }[] = [
   { defId: 'item_medkit', quantity: 1 },
@@ -284,6 +300,14 @@ export class InventorySystem implements InventoryPort {
 
   getEquippedWeapon(): ItemInstance | null {
     return this.equippedWeapon;
+  }
+
+  getWeaponSlots(): readonly [ItemInstance | null, ItemInstance | null] {
+    return [this.equippedWeapon, null];
+  }
+
+  getActiveWeaponSlot(): WeaponSlotIndex {
+    return 0;
   }
 
   getAttachedMods(): Readonly<Record<EquipSlot, ItemInstance | null>> {
@@ -686,6 +710,11 @@ export class InventorySystem implements InventoryPort {
       backpack: cloneGrid(this.backpack),
       loadout: {
         weapon: this.equippedWeapon ? cloneInstance(this.equippedWeapon) : null,
+        weapons: [
+          this.equippedWeapon ? cloneInstance(this.equippedWeapon) : null,
+          null,
+        ],
+        activeIndex: 0,
       },
       weight: {
         kg: weightKg,
@@ -724,14 +753,21 @@ export class InventorySystem implements InventoryPort {
       }
     }
 
-    return {
+    const slotHud: WeaponSlotHud = {
       name: def?.name ?? weapon.defId,
       ammoInMagazine: runtime.ammoInMagazine ?? 0,
       magazineSize: runtime.magazineSize ?? weaponDef?.magazineSize ?? 0,
       reserveAmmo: weaponDef ? this.countAmmo(weaponDef.ammoType) : 0,
+      attachedMods,
+    };
+
+    return {
+      activeIndex: 0,
+      ...slotHud,
+      name: slotHud.name ?? weapon.defId,
       reloading: runtime.reloading ?? false,
       spreadDeg: runtime.spreadDeg ?? weaponDef?.spreadBaseDeg ?? 0,
-      attachedMods,
+      slots: [slotHud, emptyWeaponSlot()],
     };
   }
 

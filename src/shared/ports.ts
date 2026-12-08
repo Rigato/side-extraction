@@ -6,7 +6,7 @@
  */
 import type { FactionId } from './combat';
 import type { AmmoType, EquipSlot, ItemId, ItemInstance } from './items';
-import type { Vec2 } from './state';
+import type { Vec2, WeaponSlotIndex } from './state';
 
 /** Consumida por WeaponSystem, LootSystem e InteractionSystem. */
 export interface InventoryPort {
@@ -16,6 +16,9 @@ export interface InventoryPort {
   addLoot(defId: ItemId, quantity: number): boolean;
   getEquippedWeapon(): ItemInstance | null;
   getAttachedMods(): Readonly<Record<EquipSlot, ItemInstance | null>>;
+  /** Slots 0/1 do loadout, na ordem. */
+  getWeaponSlots(): readonly [ItemInstance | null, ItemInstance | null];
+  getActiveWeaponSlot(): WeaponSlotIndex;
 }
 
 export interface ProjectileSpawnOptions {

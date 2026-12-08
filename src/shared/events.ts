@@ -6,6 +6,7 @@ import type {
   GameState,
   InventoryUiState,
   UiMode,
+  WeaponSlotIndex,
 } from './state';
 
 // Reexportado para manter compatibilidade com imports antigos.
@@ -37,8 +38,9 @@ export interface GameEventMap {
     x?: number;
     y?: number;
   };
-  'cmd:equipWeapon': { instanceId: string };
-  'cmd:unequipWeapon': undefined;
+  'cmd:equipWeapon': { instanceId: string; slot?: WeaponSlotIndex };
+  'cmd:unequipWeapon': { slot?: WeaponSlotIndex };
+  'cmd:switchWeapon': { index: WeaponSlotIndex };
   'cmd:attachMod': { instanceId: string; slot: EquipSlot };
   'cmd:detachMod': { slot: EquipSlot };
   'cmd:useItem': { instanceId: string };

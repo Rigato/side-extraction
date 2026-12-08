@@ -89,28 +89,49 @@ export function fixtureStash(): InventoryGrid {
 }
 
 export function fixtureInventoryState(): InventoryUiState {
+  const weapon = makeInstance('fixture_rifle');
+
   return {
     revision: 1,
     stash: fixtureStash(),
     backpack: fixtureBackpack(),
-    loadout: { weapon: makeInstance('fixture_rifle') },
+    loadout: { weapon, weapons: [weapon, null], activeIndex: 0 },
     weight: { kg: 4.2, maxKg: 40, ratio: 0.105, band: 'light' },
   };
 }
 
 export function fixtureWeaponHud(): WeaponHudState {
+  const attachedMods = {
+    muzzle: 'Silenciador',
+    optic: null,
+    underbarrel: null,
+    magazine: 'Carregador estendido',
+  } as const;
+
   return {
+    activeIndex: 0,
     name: 'Rifle de teste',
     ammoInMagazine: 18,
     magazineSize: 30,
     reserveAmmo: 60,
     reloading: false,
     spreadDeg: 1.4,
-    attachedMods: {
-      muzzle: 'Silenciador',
-      optic: null,
-      underbarrel: null,
-      magazine: 'Carregador estendido',
-    },
+    attachedMods: { ...attachedMods },
+    slots: [
+      {
+        name: 'Rifle de teste',
+        ammoInMagazine: 18,
+        magazineSize: 30,
+        reserveAmmo: 60,
+        attachedMods: { ...attachedMods },
+      },
+      {
+        name: null,
+        ammoInMagazine: 0,
+        magazineSize: 0,
+        reserveAmmo: 0,
+        attachedMods: { muzzle: null, optic: null, underbarrel: null, magazine: null },
+      },
+    ],
   };
 }

@@ -14,6 +14,18 @@ import { weightRatioToKg } from './WeightSystem';
 
 const PUBLISH_INTERVAL_MS = 100;
 
+/** Cópia profunda do HUD de arma (snapshots não compartilham objetos mutáveis). */
+function cloneWeaponHud(weapon: WeaponHudState): WeaponHudState {
+  return {
+    ...weapon,
+    attachedMods: { ...weapon.attachedMods },
+    slots: [
+      { ...weapon.slots[0], attachedMods: { ...weapon.slots[0].attachedMods } },
+      { ...weapon.slots[1], attachedMods: { ...weapon.slots[1].attachedMods } },
+    ],
+  };
+}
+
 /**
  * Providers opcionais do snapshot. Cada função é lida uma vez por publicação;
  * o `StatePublisher` não guarda referências aos sistemas (só o player).
@@ -117,17 +129,7 @@ export class StatePublisher {
         totalSlots: summary.totalSlots,
         itemCount: summary.itemCount,
       },
-      weapon: weapon
-        ? {
-            name: weapon.name,
-            ammoInMagazine: weapon.ammoInMagazine,
-            magazineSize: weapon.magazineSize,
-            reserveAmmo: weapon.reserveAmmo,
-            reloading: weapon.reloading,
-            spreadDeg: weapon.spreadDeg,
-            attachedMods: { ...weapon.attachedMods },
-          }
-        : null,
+      weapon: weapon ? cloneWeaponHud(weapon) : null,
       interactPrompt: this.options.interactPrompt?.() ?? null,
       enemiesAlive: this.options.enemiesAlive?.() ?? 0,
     };

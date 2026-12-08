@@ -33,6 +33,8 @@ function makeInventory(
       return accept(defId, quantity);
     },
     getEquippedWeapon: (): ItemInstance | null => null,
+    getWeaponSlots: () => [null, null] as const,
+    getActiveWeaponSlot: () => 0 as const,
     getAttachedMods: (): Readonly<Record<EquipSlot, ItemInstance | null>> => ({
       muzzle: null,
       optic: null,

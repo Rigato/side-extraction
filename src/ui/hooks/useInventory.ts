@@ -42,7 +42,7 @@ export const inventoryCommands = {
   },
 
   unequipWeapon(): void {
-    gameBus.emit('cmd:unequipWeapon', undefined);
+    gameBus.emit('cmd:unequipWeapon', {});
   },
 
   attachMod(instanceId: string, slot: EquipSlot): void {

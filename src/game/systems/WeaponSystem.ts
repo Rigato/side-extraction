@@ -8,7 +8,7 @@ import type {
   UiModePort,
 } from '../../shared/ports';
 import { mulberry32, type Rng } from '../../shared/rng';
-import type { WeaponHudState } from '../../shared/state';
+import type { WeaponHudState, WeaponSlotHud } from '../../shared/state';
 import type {
   EffectiveWeaponStats,
   ModDef,
@@ -236,19 +236,36 @@ export class WeaponSystem {
       return getItemDef(instance.defId)?.name ?? instance.defId;
     };
 
-    return {
+    const activeSlot: WeaponSlotHud = {
       name: getItemDef(active.defId)?.name ?? active.defId,
       ammoInMagazine: Math.max(0, Math.floor(active.state.ammoInMagazine)),
       magazineSize: active.stats.magazineSize,
       reserveAmmo: this.inventoryPort.countAmmo(active.def.ammoType),
-      reloading: active.state.reloadingUntil > now,
-      spreadDeg: active.state.spreadDeg,
       attachedMods: {
         muzzle: modName('muzzle'),
         optic: modName('optic'),
         underbarrel: modName('underbarrel'),
         magazine: modName('magazine'),
       },
+    };
+    const emptySlot: WeaponSlotHud = {
+      name: null,
+      ammoInMagazine: 0,
+      magazineSize: 0,
+      reserveAmmo: 0,
+      attachedMods: { muzzle: null, optic: null, underbarrel: null, magazine: null },
+    };
+    const activeIndex = this.inventoryPort.getActiveWeaponSlot();
+    const slots: [WeaponSlotHud, WeaponSlotHud] =
+      activeIndex === 0 ? [activeSlot, emptySlot] : [emptySlot, activeSlot];
+
+    return {
+      activeIndex,
+      ...activeSlot,
+      name: activeSlot.name ?? active.defId,
+      reloading: active.state.reloadingUntil > now,
+      spreadDeg: active.state.spreadDeg,
+      slots,
     };
   }
 
