@@ -24,17 +24,19 @@ export function DeathOverlay({ className }: DeathOverlayProps) {
         <h2 className="mt-2 text-2xl tracking-[0.16em] text-ink">OPERADOR MORTO</h2>
 
         <p className="mt-4 border-t border-line pt-4 text-[10px] leading-relaxed tracking-[0.1em] text-muted">
-          A mochila foi perdida no setor. Stash e loadout permanecem
-          preservados. Respawn restaura HP, inimigos, containers e loot.
+          MOCHILA E CINTO PERDIDOS · EQUIPAMENTO PRESERVADO. O conteúdo da
+          mochila e do cinto ficou no setor; armadura, cinto, mochila equipada,
+          armas e stash permanecem com o operador. Respawn restaura HP,
+          inimigos, containers e loot.
         </p>
 
         <div className="mt-4 grid grid-cols-2 gap-2 text-[9px] tracking-[0.14em]">
           <div className="border border-line px-2 py-2">
-            <p className="text-muted">MOCHILA</p>
-            <p className="mt-1 text-rust">PERDIDA</p>
+            <p className="text-muted">MOCHILA / CINTO</p>
+            <p className="mt-1 text-rust">CONTEÚDO PERDIDO</p>
           </div>
           <div className="border border-line px-2 py-2">
-            <p className="text-muted">STASH / LOADOUT</p>
+            <p className="text-muted">EQUIPAMENTO / STASH</p>
             <p className="mt-1 text-olive">PRESERVADOS</p>
           </div>
         </div>

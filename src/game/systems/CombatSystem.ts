@@ -4,14 +4,66 @@
  * O sistema é a única porta que aplica dano de combate: valida a relação de
  * facção, publica `combat:hit` e, quando o alvo tem metadados de morte de
  * inimigo, publica `enemy:died` com posição e seed determinística para o loot.
+ *
+ * v0.3.2 (E3): o dano hostil contra o operador passa por `applyArmorReduction`
+ * com a armadura publicada no último `inventory:state`. A redução acontece
+ * AQUI, antes de `Player.takeDamage` — o dono do HP continua validando
+ * quantidade e i-frames, então a janela de invulnerabilidade não muda.
  */
-import { canDamage, type FactionId } from '../../shared/combat';
+import {
+  applyArmorReduction,
+  canDamage,
+  type FactionId,
+} from '../../shared/combat';
 import { gameBus } from '../../shared/gameBus';
+import { getItemDef } from '../../shared/items';
 import type { Damageable } from '../../shared/ports';
+import type { InventoryUiState } from '../../shared/state';
 
 export interface CombatDeathInfo {
   readonly archetypeId: string;
   readonly seed: number;
+}
+
+/** Fachada do estado de inventário que o sistema consulta para a armadura. */
+export type CombatInventoryProvider = () => InventoryUiState | null;
+
+export interface CombatSystemOptions {
+  /**
+   * Inventário publicado. Default: `gameBus.getInventory()` — o
+   * `InventorySystem` publica no boot e a cada commit, então as duas cenas
+   * (raid e sala de teste) ganham a armadura sem wiring extra.
+   */
+  readonly getInventory?: CombatInventoryProvider;
+}
+
+/**
+ * Fração de redução da armadura equipada (pura, testável sem Phaser).
+ *
+ * Lê o item de `loadout.equipment.armor` e o `EquipmentDef` correspondente;
+ * sem armadura (ou com definição que não é de armadura) devolve `0`. A fração
+ * é normalizada em [0, 1]: dano negativo/absurdo vindo de um save adulterado
+ * não amplia o dano recebido.
+ */
+export function resolvePlayerArmorReduction(
+  inventory: InventoryUiState | null,
+): number {
+  const armor = inventory?.loadout.equipment?.armor;
+  if (!armor) {
+    return 0;
+  }
+
+  const equipment = getItemDef(armor.defId)?.equipment;
+  if (!equipment || equipment.slot !== 'armor') {
+    return 0;
+  }
+
+  const reduction = equipment.damageReduction;
+  if (typeof reduction !== 'number' || !Number.isFinite(reduction)) {
+    return 0;
+  }
+
+  return Math.min(1, Math.max(0, reduction));
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -48,6 +100,13 @@ function readDeathInfo(target: Damageable): CombatDeathInfo | null {
 export class CombatSystem {
   private readonly targets = new Map<string, Damageable>();
   private readonly deathEmitted = new Set<string>();
+  private readonly getInventory: CombatInventoryProvider;
+
+  constructor(options: CombatSystemOptions = {}) {
+    this.getInventory =
+      options.getInventory ??
+      ((): InventoryUiState | null => gameBus.getInventory());
+  }
 
   /** Registra ou substitui um alvo pelo `id`. Reabilita emissão de morte. */
   register(target: Damageable): void {
@@ -96,12 +155,16 @@ export class CombatSystem {
       return false;
     }
 
-    target.takeDamage(amount, sourceFaction);
+    // v0.3.2 (E3): a armadura só vale para o operador e só no dano hostil já
+    // validado acima (debug/morte por relógio não passam por este caminho).
+    const damage = this.applyTargetReduction(target, amount);
+
+    target.takeDamage(damage, sourceFaction);
 
     const center = target.center;
     gameBus.emit('combat:hit', {
       targetId: target.id,
-      damage: amount,
+      damage,
       x: center.x,
       y: center.y,
     });
@@ -125,6 +188,23 @@ export class CombatSystem {
     }
 
     return this.applyDamage(target, amount, sourceFaction);
+  }
+
+  /**
+   * Reduz o dano pela armadura do OPERADOR (facção `player`); qualquer outro
+   * alvo (inimigos) recebe o valor original. O `Player` não é importado aqui:
+   * a leitura é estrutural pelo estado publicado, o que mantém o sistema
+   * engine-free e evita ciclo com `entities/Player`.
+   */
+  private applyTargetReduction(target: Damageable, amount: number): number {
+    if (target.faction !== 'player') {
+      return amount;
+    }
+
+    return applyArmorReduction(
+      amount,
+      resolvePlayerArmorReduction(this.getInventory()),
+    );
   }
 
   private emitDeath(target: Damageable): void {

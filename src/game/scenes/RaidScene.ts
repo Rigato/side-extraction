@@ -736,9 +736,15 @@ export class RaidScene extends Phaser.Scene {
     this.extractionChannelMs = null;
     this.player.arcadeBody.setVelocity(0, 0);
 
-    // Regra do WP2: o que foi perdido é capturado antes de a mochila voltar
-    // ao kit inicial no `handleDeath`.
-    const lost = computeLost(this.inventory.getBackpack().items);
+    // Regra do WP2 + E4 (v0.3.2): o que foi perdido é capturado antes de a
+    // mochila voltar ao kit e de o cinto esvaziar no `handleDeath`. O `lost[]`
+    // combina as DUAS grades em uma chamada só de `computeLost` (concat dos
+    // itens) — a agregação por `defId` já soma pilhas repetidas entre elas.
+    const belt = this.inventory.getBeltGrid();
+    const lost = computeLost([
+      ...this.inventory.getBackpack().items,
+      ...(belt ? belt.items : []),
+    ]);
     this.inventory.handleDeath();
 
     const stats: RunStats = {

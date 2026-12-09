@@ -62,15 +62,6 @@ export interface GameEventMap {
     x?: number;
     y?: number;
   };
-  /**
-   * @deprecated Fluxo de lista/pegar-tudo removido na v0.3.2 (E6); migração
-   * para `cmd:moveContainerItem` é do WP2/WP4. Mantido no mapa apenas enquanto
-   * `src/game/entities/Container.ts` e a UI antiga ainda o consomem — a Onda 2
-   * remove handler e evento juntos. Não use em código novo.
-   */
-  'cmd:takeLoot': { containerId: string; instanceId: string };
-  /** @deprecated Ver `cmd:takeLoot` (removido na integração/WP2). */
-  'cmd:takeAllLoot': { containerId: string };
   'cmd:closeContainer': undefined;
   'cmd:resetSave': undefined;
   'cmd:simulateDeath': undefined;

@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { ItemInstance } from '../src/shared/items';
 import type {
   SaveV3,
+  SaveV4,
   SerializedGridItem,
 } from '../src/shared/persistence';
+import { parseSave, serializeSave } from '../src/shared/persistence';
 import { applyAbandonedRun } from '../src/shared/raid';
 import { SAVE_V3_FIXTURE } from './fixtures/etapa3';
+import { SAVE_V4_FIXTURE } from './fixtures/etapa4';
 
 const NOW = new Date('2026-12-10T08:30:00.000Z');
 const OLD_SAVED_AT = SAVE_V3_FIXTURE.savedAt;
@@ -233,5 +236,81 @@ describe('applyAbandonedRun — casos de borda', () => {
     expect(result.raidWasActive).toBe(false);
     expect(Number.isFinite(Date.parse(result.savedAt))).toBe(true);
     expect(backpackContents(result)).toEqual(KIT_CONTENTS);
+  });
+});
+
+describe('applyAbandonedRun — save v4 (WP5/5B)', () => {
+  /**
+   * Reload no meio da raid com save v4: o `RaidScene` converte o `SaveData`
+   * para o shell v3 exigido pela política (`toCompleteSave`) e o retorno NÃO
+   * carrega `belt` — o `serializeSave` seguinte grava um cinto VAZIO. O
+   * equipamento (armadura/cinto/mochila) vem por referência no `loadout` e
+   * sobrevive; só o CONTEÚDO do cinto (da run) se perde.
+   */
+  function cloneV4(): SaveV4 {
+    return JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as SaveV4;
+  }
+
+  /** Shell v3 com o `belt` v4 anexado (o que o `toCompleteSave` entrega). */
+  type AbandonedV4 = SaveV3 & { readonly belt: SaveV4['belt'] };
+
+  function abandonedV4(): AbandonedV4 {
+    const save = { ...cloneV4(), version: 3 as const, raidWasActive: true };
+    return save;
+  }
+
+  it('o cinto cheio da run é zerado no save gravado', () => {
+    const save = abandonedV4();
+    expect(save.belt.items.length).toBeGreaterThan(0);
+
+    const stored = parseSave(serializeSave(applyAbandonedRun(save, NOW)));
+
+    expect(stored.ok).toBe(true);
+    if (!stored.ok) {
+      return;
+    }
+
+    expect(stored.save.version).toBe(4);
+    expect(stored.save.raidWasActive).toBe(false);
+    expect(stored.save.belt.items).toEqual([]);
+    expect(stored.save.belt.width).toBe(3);
+    expect(stored.save.belt.height).toBe(1);
+  });
+
+  it('EQUIPAMENTO preservado: armadura/cinto/mochila continuam equipados', () => {
+    const save = abandonedV4();
+
+    const stored = parseSave(serializeSave(applyAbandonedRun(save, NOW)));
+
+    expect(stored.ok).toBe(true);
+    if (!stored.ok) {
+      return;
+    }
+
+    expect(stored.save.loadout.equipment.armor?.defId).toBe(
+      'equip_body_armor_basic',
+    );
+    expect(stored.save.loadout.equipment.belt?.defId).toBe('equip_belt_basic');
+    expect(stored.save.loadout.equipment.backpack?.defId).toBe(
+      'equip_backpack_basic',
+    );
+  });
+
+  it('a mochila abandonada volta ao kit dentro do save v4', () => {
+    const stored = parseSave(
+      serializeSave(applyAbandonedRun(abandonedV4(), NOW)),
+    );
+
+    expect(stored.ok).toBe(true);
+    if (!stored.ok) {
+      return;
+    }
+
+    expect(
+      stored.save.backpack.items.map((entry) => ({
+        defId: entry.instance.defId,
+        quantity: entry.instance.quantity,
+      })),
+    ).toEqual(KIT_CONTENTS);
   });
 });

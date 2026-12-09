@@ -10,7 +10,7 @@ import {
   type ContainerDefinition,
 } from '../src/game/entities/Container';
 import { rollEnemyLoot } from '../src/game/systems/LootSystem';
-import type { ToastPayload } from '../src/shared/events';
+import type { GameEventMap, ToastPayload } from '../src/shared/events';
 import { gameBus } from '../src/shared/gameBus';
 import type {
   EquipSlot,
@@ -451,27 +451,17 @@ describe('Container (comandos via Event Bus)', () => {
     expect(container.loot.content).toHaveLength(2);
   });
 
-  it('eventos antigos cmd:takeLoot/cmd:takeAllLoot não têm mais handler', () => {
-    const def = definition('crate_common_1');
-    const backpack = makeBackpack(emptyBackpack());
-    const container = makeContainer(def, backpack);
-    container.open();
-    const before = itemIds(container.loot);
-    const first = container.loot.content[0];
+  it('eventos antigos cmd:takeLoot/cmd:takeAllLoot saíram do GameEventMap', () => {
+    // v0.3.2/5C: sem consumidores (Container reescrito no WP2, UI nova emite
+    // `cmd:moveContainerItem`). Guarda de compilação: re-adicionar qualquer um
+    // dos eventos torna o tipo diferente de `never` e quebra o typecheck.
+    type RemovedLootEvents = Extract<
+      keyof GameEventMap,
+      'cmd:takeLoot' | 'cmd:takeAllLoot'
+    >;
+    const removed: [RemovedLootEvents] extends [never] ? true : false = true;
 
-    expect(first).toBeDefined();
-    if (!first) {
-      return;
-    }
-
-    gameBus.emit('cmd:takeLoot', {
-      containerId: def.id,
-      instanceId: first.instance.instanceId,
-    });
-    gameBus.emit('cmd:takeAllLoot', { containerId: def.id });
-
-    expect(backpack.addLootCalls).toBe(0);
-    expect(itemIds(container.loot)).toEqual(before);
+    expect(removed).toBe(true);
   });
 
   it('publica ui:toast warning no barramento por padrão', () => {
