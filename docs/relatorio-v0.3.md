@@ -107,3 +107,17 @@ Gates oficiais entre ondas (typecheck + suíte completa + build), checkpoint loc
 4. Cobertura: smoke automatizado do ciclo de run (o teste que teria pego o blocker), testes dos providers do StatePublisher, extração da seed de boot para módulo puro testável.
 5. Code splitting do bundle; acessibilidade (focus trap) segue pendente da v0.2.
 6. Tela de abrigo completa (Bloco 7) substituindo o hub atual quando o design amadurecer.
+
+---
+
+## 8. Apêndice — correções v0.3.1 (pós-playtest, 2026-12-09)
+
+Três pedidos do usuário para viabilitar o playtest do procgen, entregues na sequência:
+
+1. **Stash inacessível na raid:** UI de inventário contextual ("MOCHILA // INCURSÃO" com stash bloqueada na raid; abrigo com stash; sala de teste livre) + enforcement de backend em todos os comandos que envolvem a stash. Direção futura registrada: **base estilo Terraria** — stashes fabricados, colocados no mundo, acessíveis caminhando até eles.
+2. **Caixas atravessáveis:** `Container.passable` (sem corpo físico), fora do caminho de personagens e da sonda da IA (`aiSolids`); projéteis continuam parando nelas e o grapple ancora.
+3. **Pulo agachado:** liberado com collider agachado de 44 px (1 bloco com 4 px de folga) e velocidade horizontal plena no ar.
+
+O QA flagou uma "quina" da seed 42 que se revelou, após diagnóstico com dump de AABBs, uma parede selada da câmara de extração lida erroneamente como degrau — o mecanismo de pulo agachado está validado em geometria real e sintética. Detalhes e evidências em `docs/plano-implementação-v0.3.md` §17.1 e `/tmp/opencode/wp8c-|wp8d-|wp8e-*`.
+
+**Validação final da v0.3.1: 839 testes / 44 arquivos** (baseline v0.3: 808/41); typecheck/build verdes.

@@ -49,7 +49,7 @@ npm run build
 npm run preview
 ```
 
-**Baseline atual: 808 testes / 41 arquivos**; typecheck e build verdes. Bundle ~1,71 MB bruto / ~480 kB gzip, com o aviso conhecido de chunk > 500 kB.
+**Baseline atual: 839 testes / 44 arquivos** (v0.3 + correções v0.3.1); typecheck e build verdes. Bundle ~1,71 MB bruto / ~480 kB gzip, com o aviso conhecido de chunk > 500 kB.
 
 ---
 
@@ -94,13 +94,19 @@ O v0.2 entregou fundação desacoplada, rig 80 px com IK, locomoção, mira 360�
 - `StatePublisher` publica `raidSeed`/`raidClockMs`/`extractionProximity`/`extractionChannelMs` (providers, default null fora da raid); publica também em `base` (o abrigo depende de `inventory:state`).
 - Rótulos por modo (`resolveMode`): `RAID SECTOR`/`OPERADOR`/sem hint de Backspace em raid; `TEST ROOM` na sala de teste; badge `RAID` no loading.
 
+### 3.7 Correções v0.3.1 (pós-playtest)
+
+- **Stash travada na raid:** `InventoryUiState.stashAvailable` (default true); `InventorySystem.setStashAvailable(bool)` + enforcement no backend (recusa com toast TODO comando que envolve a stash: move/equip/attachMod/useItem/discard e excedente do grant). RaidScene: travada no início da run, liberada ao entrar no abrigo (antes de publicar o modo). TAB na raid mostra "MOCHILA // INCURSÃO" com placeholder de stash bloqueada; `/?test=1` continua sandbox com stash livre.
+- **Caixas atravessáveis:** `Container` com `passable: true` (default, sem corpo Arcade); caixas fora dos colliders de movimento e da sonda da IA — as cenas entregam `aiSolids` (terreno sem caixas) ao `EnemyAiSystem`, mantendo caixas em `solids` para projéteis pararem e grapple ancorar.
+- **Pulo agachado:** liberado (mantém agachamento no ar/aterrissagem); `PLAYER_PHYSICS.crouchHeight = 44` (faixa de travessia = vão − 44 ≥ 4 px sobre degraus de 48 px sob teto de 96 px); multiplicador de agachamento (0,5×) só no chão — no ar, velocidade plena. Ancorado + agachado segue proibido. Pose visual 0,7 (~56 px) excede o collider — pendência cosmética conhecida.
+
 ---
 
 ## 4. Contratos e invariantes
 
 ### 4.1 Herdados (inalterados)
 
-- Humanoides **80 px / 3,08 cabeças**, collider 20×78 (52 agachado); pés em `y=0`; variação só de paleta/acessórios (GDD §5).
+- Humanoides **80 px / 3,08 cabeças**, collider 20×78 (**44 agachado** — 1 bloco com 4 px de folga); pés em `y=0`; variação só de paleta/acessórios (GDD §5).
 - Catálogo é a fonte de dimensões/pivots/sockets; `available:false` não faz requisição; sem hardcode.
 - `src/ui/**` não importa `src/game/**` (exceto `main.ts`); Phaser não importa React; `src/shared/**` não importa Phaser/React; sem `any` na API pública.
 - Grapple: RMB/E ancora (nunca desancora), Espaço desancora, 768 px, bloqueio acima de ratio 1,0; agachar bloqueado ancorado.
@@ -177,7 +183,8 @@ Seja honesto; não apresente como prontas:
 2. **Iluminação, FoW e lanterna (Bloco 2):** pilar 2 do GDD; agora integra com a raid em vez da sala de teste.
 3. Granada + parede frágil (acesso alternativo ao cofre); keycard como variação.
 4. Cobertura de testes: smoke automatizado do ciclo de run, providers do StatePublisher, seed de boot pura.
-5. Code splitting; focus trap/a11y; tela de abrigo completa (Bloco 7) quando o design amadurecer.
+5. Code splitting; focus trap/a11y.
+6. **Base como espaço jogável estilo Terraria (direção do usuário, 2026-12-09):** o abrigo deixa de ser overlay e vira um lugar no mundo — o jogador **fabrica os stashes**, os coloca na base e **caminha até eles para abrir a UI e depositar**. O contrato `stashAvailable` já comporta "stash acessível só quando alcançável". Substitui o hub atual quando o design amadurecer.
 
 ---
 
@@ -224,7 +231,9 @@ Seja honesto; não apresente como prontas:
 | Cena de raid | `src/game/scenes/{RaidScene,raidLevelAssembly}.ts` |
 | Extração/relógio | `src/game/{systems/ExtractionSystem,systems/RaidClockSystem,systems/extractionMath,entities/ExtractionPoint}.ts` |
 | População | `src/game/systems/raidPopulation.ts` |
-| Inventário/save | `src/game/systems/{InventorySystem,SaveSystem}.ts` (save v3, descarte, kit, raidWasActive) |
+| Inventário/save | `src/game/systems/{InventorySystem,SaveSystem}.ts` (save v3, descarte, kit, raidWasActive, stashAvailable) |
+| Física do player | `src/game/entities/playerPhysics.ts`, `src/game/systems/{LocomotionSystem,locomotionMath}.ts` (crouch 44, pulo agachado) |
+| Containers | `src/game/entities/Container.ts` (opção `passable`, default true) |
 | Boot/rotas | `src/game/{scenes/BootScene,config,main}.ts`, `src/shared/routes.ts` |
 | UI raid/base | `src/ui/raid/ResultOverlay.tsx`, `src/ui/base/BaseOverlay.tsx`, `src/ui/hud/RaidStatus.tsx`, `src/ui/components/DiscardAction.tsx` |
 | HUD | `src/ui/hud/DebugHud.tsx` (labels por modo, RaidStatus integrado) |
@@ -235,4 +244,4 @@ Seja honesto; não apresente como prontas:
 
 ## 11. Resumo em uma frase
 
-A v0.3 fecha o core loop: `/` abre um setor procedural determinístico por seed com cofre protegido, 2 extrações e relógio de 15:00; extrair preserva a mochila (Tarkov-style), morrer/expirar/abandonar restaura o kit; o abrigo rearma (stash/descarte/kit básico) e relança raids sem reload; save v3 persiste mochila + flag de run com migrações; 808 testes verdes, QA de navegador e revisão adversarial aprovados — as próximas frentes são playtest de balanceamento e iluminação/FoW.
+A v0.3 fecha o core loop: `/` abre um setor procedural determinístico por seed com cofre protegido, 2 extrações e relógio de 15:00; extrair preserva a mochila (Tarkov-style), morrer/expirar/abandonar restaura o kit; o abrigo rearma (stash/descarte/kit básico) e relança raids sem reload; save v3 persiste mochila + flag de run com migrações; as correções v0.3.1 travam a stash durante a raid, tornam caixas atravessáveis e liberam o pulo agachado com collider de 1 bloco; 839 testes verdes — as próximas frentes são playtest de balanceamento e iluminação/FoW.
