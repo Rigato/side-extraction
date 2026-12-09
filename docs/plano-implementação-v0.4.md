@@ -137,9 +137,9 @@ Sistemas/entidades com API própria; a integração na cena fica toda na Onda 3 
 | 1 — Contratos congelados | **concluída** — commit `ad9a95c`; +48 testes (1022/52); divergência `SectorSolid.kind`/`vaultDoor` registrada em §7 |
 | 2A/2B/2C — Features paralelas | **concluída** — merges em `9e56ff7` (2C), `037e670` (2B), `f74ab07` (2A), `fa9506d` (merge final) |
 | 3 — Integração na raid | **concluída** — commit `feat(v0.4): onda 3 — integração raid: granada, porta do cofre/keycard, frágeis no procgen, iluminação/fow e HUD tático`; gate typecheck/test/build verdes (1081 testes / 58 arquivos); QA manual de navegador fica com o orquestrador |
-| 4E/4F — React a11y+testes · code splitting | pendente |
-| 4G — Smoke automatizado | pendente |
-| 5 — Revisão adversarial + QA + fechamento | pendente |
+| 4E/4F — React a11y+testes · code splitting | **concluída** — 4E `e57956f` (focus trap em 5 overlays + 30 testes de componente, vitest dual node/ui) merged `3fdb15e`; 4F `f19406c` (manualChunks + ponte por alias; entrada ~39 kB gzip, −80%) |
+| 4G — Smoke automatizado | **concluída** — `72bfd3b`; `npm run smoke:run` PASS (10 etapas, 0 erros de console, `?seed=42` ×2); screenshots em `scripts/smoke/artifacts/` (gitignored) |
+| 5 — Revisão adversarial + QA + fechamento | **concluída** — revisor independente: invariantes 1–12 limpos; **veredito BLOQUEADO** por 1 major (porta do cofre respondia `E` só no ar) + 1 minor D1 (crouch persistia sobre a plataforma) → corrigidos em `bcf6903` (+3 testes, **1119/66**, smoke PASS); minors/nits deferidos ao handoff v0.5 §6/§9; QA visual pelo smoke + agente (orquestrador sem leitura de imagem — passe final do usuário na URL); fechamento autorizado |
 
 ## 7. Apêndice — decisões de execução (preenchido durante a versão)
 
