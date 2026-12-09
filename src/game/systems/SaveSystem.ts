@@ -211,8 +211,8 @@ export class SaveSystem implements SaveSink {
 
   /**
    * Tenta recuperar o último backup válido. Em sucesso, o backup é republicado
-   * como principal na versão atual (v1 é migrado) para restaurar a persistência
-   * normal.
+   * como principal na versão atual (v1/v2 são migrados) para restaurar a
+   * persistência normal.
    */
   private loadBackup(): SaveData | null {
     if (!this.storage) {
@@ -236,7 +236,7 @@ export class SaveSystem implements SaveSink {
     }
 
     try {
-      // Backup já na versão atual é republicado byte a byte; v1 é migrado.
+      // Backup já na versão atual é republicado byte a byte; v1/v2 são migrados.
       const payload =
         this.readSaveVersion(raw) === SAVE_VERSION ? raw : serializeSave(parsed.save);
       this.storage.setItem(SAVE_STORAGE_KEY, payload);
@@ -264,10 +264,13 @@ export class SaveSystem implements SaveSink {
   }
 
   /**
-   * Regrava um save antigo (v1) como v2 assim que ele é lido.
+   * Regrava um save antigo (v1/v2) como v3 assim que ele é lido.
    *
-   * A chave física é a mesma; só a versão lógica muda. Falhas de escrita são
-   * ignoradas porque o próximo autosave tenta novamente.
+   * `parseSave` já migra v1→v2→v3 em memória e devolve `SAVE_VERSION` (3),
+   * completando `backpack`/`raidWasActive`; aqui só o bruto antigo é
+   * substituído pelo v3 serializado. A chave física é a mesma; só a versão
+   * lógica muda. Falhas de escrita são ignoradas porque o próximo autosave
+   * tenta novamente.
    */
   private persistMigrationIfNeeded(raw: string, save: SaveData): void {
     if (!this.storage) {
@@ -281,8 +284,8 @@ export class SaveSystem implements SaveSink {
     try {
       this.storage.setItem(SAVE_STORAGE_KEY, serializeSave(save));
     } catch {
-      // melhor manter o save v1 válido do que perder a sessão por uma falha
-      // transitória de escrita; a próxima gravação normal persiste v2.
+      // melhor manter o save antigo válido do que perder a sessão por uma falha
+      // transitória de escrita; a próxima gravação normal persiste v3.
     }
   }
 

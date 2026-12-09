@@ -305,10 +305,11 @@ export class RaidScene extends Phaser.Scene {
       solids: this.solids,
       isAnchored: () => this.grapple.isAttached(),
       onAnchoredJump: () => this.grapple.release(),
-      // Backspace: NÃO registramos `onReset` (run não tem reset de sala).
-      // O LocomotionSystem ainda intercepta a tecla e apenas limpa
-      // coyote/jump buffer; `debug:resetRoom` é ligado pelo WP7 à regeneração
-      // da MESMA seed.
+      // Backspace: registramos um no-op explícito. Sem `onReset`, o
+      // LocomotionSystem chamaria o `reset()` interno e limparia
+      // coyote/jump buffer; em raid a tecla é literalmente inerte.
+      // `debug:resetRoom` vem pelo Event Bus e regenera a MESMA seed.
+      onReset: () => undefined,
     });
 
     this.aim = new AimSystem(this, this.player);
@@ -1072,7 +1073,16 @@ export class RaidScene extends Phaser.Scene {
     this.containerObjects = [];
 
     this.grapple?.destroy();
-    this.physics.world.resume();
-    this.time.paused = false;
+
+    // No SHUTDOWN do scene.restart o plugin Arcade já destruiu o world antes
+    // deste listener rodar; acessar `resume()` sem guarda lançava
+    // "Cannot read properties of null (reading 'resume')" e matava o loop.
+    // `time` também pode estar descartado; ambos os acessos são null-safe.
+    if (this.physics?.world) {
+      this.physics.world.resume();
+    }
+    if (this.time) {
+      this.time.paused = false;
+    }
   }
 }

@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { GameEventMap } from '../../shared/events';
 import { gameBus } from '../../shared/gameBus';
 import {
+  RESULT_KILLS_LABEL,
   formatElapsedMs,
   formatSeed,
   groupLostRows,
@@ -9,6 +10,7 @@ import {
   resultCauseLabel,
   resultEyebrow,
   resultHeadline,
+  resultKitNotice,
   resultSubheadline,
 } from './resultViewMath';
 
@@ -107,6 +109,7 @@ export function ResultOverlay({ result, className }: ResultOverlayProps) {
   const accentSurface = extracted ? 'bg-cyan/[0.04]' : 'bg-rust/[0.04]';
   const lostRows = groupLostRows(stats.lost);
   const lostTotal = lostTotalQuantity(stats.lost);
+  const kitNotice = resultKitNotice(cause);
 
   return (
     <div
@@ -150,10 +153,10 @@ export function ResultOverlay({ result, className }: ResultOverlayProps) {
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
           <dl className="grid grid-cols-3 gap-2">
             <StatCell
-              label="BAIXAS"
+              label={RESULT_KILLS_LABEL}
               value={stats.kills.toString().padStart(2, '0')}
               tone={stats.kills > 0 ? 'text-amber' : 'text-ink'}
-              title={`${stats.kills} baixas confirmadas`}
+              title={`${stats.kills} baixas no setor`}
             />
             <StatCell
               label="TEMPO"
@@ -249,6 +252,12 @@ export function ResultOverlay({ result, className }: ResultOverlayProps) {
                   ))}
                 </ul>
               )}
+
+              {kitNotice && (
+                <p className="border-t border-rust/20 px-3 py-2 text-[8px] leading-relaxed tracking-[0.12em] text-olive">
+                  {kitNotice}
+                </p>
+              )}
             </section>
           )}
 
@@ -261,6 +270,12 @@ export function ResultOverlay({ result, className }: ResultOverlayProps) {
                 A mochila estava vazia no fim da incursão.
               </p>
             </div>
+          )}
+
+          {kitNotice && !stats.lost && (
+            <p className="border border-dashed border-olive/40 px-3 py-2 text-center text-[8px] tracking-[0.12em] text-olive">
+              {kitNotice}
+            </p>
           )}
         </div>
 

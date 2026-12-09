@@ -144,6 +144,12 @@ export function resultHeadline(outcome: RunOutcome): string {
   return outcome === 'extracted' ? 'EXTRAÍDO' : 'OPERADOR MORTO';
 }
 
+/**
+ * Rótulo do contador de mortes. O número conta TODAS as mortes de inimigos no
+ * setor (inclusive facções que se mataram sozinhas), não só as do jogador.
+ */
+export const RESULT_KILLS_LABEL = 'BAIXAS NO SETOR';
+
 /** Sub-cabeçalho do resultado por causa do fim da run. */
 export function resultSubheadline(cause: RunEndCause): string {
   switch (cause) {
@@ -171,6 +177,15 @@ export function resultCauseLabel(cause: RunEndCause): string {
     case 'timeout':
       return 'TEMPO ESGOTADO';
   }
+}
+
+/**
+ * Nota de copy da morte: o kit padrão é restaurado no abrigo, então parte do
+ * que a lista "CARGA PERDIDA" mostra volta com o operador. Na extração nada é
+ * restaurado, logo a nota não aparece.
+ */
+export function resultKitNotice(cause: RunEndCause): string | null {
+  return cause === 'extraction' ? null : 'KIT PADRÃO RESTAURADO NO ABRIGO';
 }
 
 /**

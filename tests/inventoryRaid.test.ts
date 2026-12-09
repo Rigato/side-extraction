@@ -139,6 +139,23 @@ describe('InventorySystem v0.3 — mochila persistente', () => {
     system.setRaidWasActive(true);
     expect(vi.mocked(sink.schedule)).toHaveBeenCalledTimes(1);
   });
+
+  it('resetSave zera raidWasActive explicitamente e não agenda gravação', () => {
+    const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
+    const { system } = makeSystem(saveWith(), sink);
+
+    system.setRaidWasActive(true);
+    expect(system.getRaidWasActive()).toBe(true);
+    expect(vi.mocked(sink.schedule)).toHaveBeenCalledTimes(1);
+
+    system.resetSave();
+
+    expect(sink.reset).toHaveBeenCalledTimes(1);
+    expect(system.getRaidWasActive()).toBe(false);
+    expect(system.createSaveData().raidWasActive).toBe(false);
+    // O reset limpa as chaves; quem persiste os defaults é o restart da cena.
+    expect(vi.mocked(sink.schedule)).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('InventorySystem v0.3 — descarte (D18)', () => {

@@ -30,6 +30,7 @@ import {
 import { formatSeed } from '../raid/resultViewMath';
 import {
   baseLoadoutLabel,
+  computeBasicKitGrant,
   isBasicKitNeeded,
   summarizeBase,
 } from './baseViewMath';
@@ -68,9 +69,11 @@ export interface BaseOverlayProps {
  *
  * Reusa as grades/cards e o painel de detalhes da Etapa 2; toda mutação sai
  * como `cmd:*` no GameBus (o Phaser continua dono do inventário e do save).
- * A montagem por `uiMode` é do WP7 em `App.tsx`. O botão de kit básico usa
- * apenas a heurística `isBasicKitNeeded`; o gate definitivo é do backend
- * (`buildBasicKitGrant`), que responde com toast quando o grant é vazio.
+ * A montagem por `uiMode` é do WP7 em `App.tsx`. O botão de kit básico usa o
+ * MESMO grant do backend (`buildBasicKitGrant` + munição da mochila por tipo);
+ * o backend ainda é quem aplica e responde com toast quando o grant é vazio.
+ * Consumíveis não têm `onUse` aqui: a cura vale só durante a run, já que a
+ * próxima raid recria o operador com HP cheio.
  */
 export function BaseOverlay({
   state: stateOverride,
@@ -96,7 +99,8 @@ export function BaseOverlay({
         null);
 
   const summary = summarizeBase(state);
-  const kitNeeded = isBasicKitNeeded(state?.loadout);
+  const kitGrant = state ? computeBasicKitGrant(state) : null;
+  const kitNeeded = isBasicKitNeeded(state);
 
   useEffect(() => {
     if (!rejection) {
@@ -335,6 +339,8 @@ export function BaseOverlay({
                   onDetachMod={(slot) => inventoryCommands.detachMod(slot)}
                 />
 
+                {/* Consumíveis são usáveis apenas durante a run: sem `onUse`
+                    no abrigo, já que a próxima raid recria o player full HP. */}
                 <ItemDetails
                   item={selection?.item ?? null}
                   def={selectedDef}
@@ -350,13 +356,6 @@ export function BaseOverlay({
                       inventoryCommands.equipWeapon(
                         selection.item.instance.instanceId,
                         slot ?? state.loadout.activeIndex,
-                      );
-                    }
-                  }}
-                  onUse={() => {
-                    if (selection) {
-                      inventoryCommands.useItem(
-                        selection.item.instance.instanceId,
                       );
                     }
                   }}
@@ -420,11 +419,13 @@ export function BaseOverlay({
               onClick={() => gameBus.emit('cmd:requestBasicKit', undefined)}
               disabled={!kitNeeded}
               title={
-                !state?.loadout
-                  ? 'Loadout indisponível: botão liberado; o backend valida o grant e responde com toast se não houver necessidade.'
+                !kitGrant
+                  ? 'Inventário indisponível: botão liberado; o backend valida o grant e responde com toast.'
                   : kitNeeded
-                    ? 'Sem arma nos 2 slots: solicita pistola, munição e medkit.'
-                    : 'Já há arma equipada; o backend recusaria o grant vazio e responderia com toast.'
+                    ? kitGrant.equipPistol
+                      ? 'Sem arma nos 2 slots: solicita pistola, 45× 9mm e 1 medkit.'
+                      : 'Arma equipada sem munição do tipo na mochila: solicita apenas a munição correspondente.'
+                    : 'Grant vazio: arma equipada e munição do tipo já na mochila; nada a repor.'
               }
               className={`border px-3 py-2.5 text-[10px] tracking-[0.18em] transition-colors ${FOCUS_RING} ${
                 kitNeeded

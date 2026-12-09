@@ -1,23 +1,39 @@
 /**
  * Matemática pura do abrigo (`UiMode 'base'`).
  *
- * Decide apenas apresentação: se o botão de kit básico deve ficar habilitado,
- * rótulos de loadout e contagens das grades. O gate definitivo do kit é do
- * backend (`buildBasicKitGrant` em `src/game`, WP7), que responde com toast
- * quando o grant é vazio; aqui a heurística é "nenhum dos 2 slots tem arma".
+ * O gate do EQUIPAMENTO BÁSICO espelha o backend: computa a munição real da
+ * mochila por tipo e chama `buildBasicKitGrant` (o mesmo grant do
+ * `InventorySystem`). A convenção de arma do grant é a primeira arma válida na
+ * ordem dos slots (slot 0, depois slot 1) — `activeIndex` NÃO reordena, igual
+ * ao backend. Munição parada na stash não conta: não é utilizável na raid.
  */
-import type { GridItem, ItemInstance } from '../../shared/items';
+import {
+  getItemDef,
+  type AmmoType,
+  type GridItem,
+  type ItemInstance,
+} from '../../shared/items';
+import { buildBasicKitGrant, type BasicKitGrant } from '../../shared/raid';
 
 /** Visão mínima do loadout: só a dupla de slots (0/1) importa. */
 export interface LoadoutWeaponsView {
   readonly weapons: readonly [ItemInstance | null, ItemInstance | null];
 }
 
-/** Visão mínima do inventário publicada no abrigo. */
-export interface BaseShelterView {
-  readonly stash: { readonly items: readonly GridItem[] };
-  readonly backpack: { readonly items: readonly GridItem[] };
+/** Visão mínima de uma grade: só os itens importam para as contas. */
+export interface GridItemsView {
+  readonly items: readonly GridItem[];
+}
+
+/** Visão mínima do inventário necessária para decidir o kit básico. */
+export interface BasicKitView {
   readonly loadout: LoadoutWeaponsView;
+  readonly backpack: GridItemsView;
+}
+
+/** Visão do abrigo: grades de stash/mochila e loadout. */
+export interface BaseShelterView extends BasicKitView {
+  readonly stash: GridItemsView;
 }
 
 export interface BaseSummary {
@@ -40,13 +56,66 @@ export function countArmedSlots(
 }
 
 /**
- * O jogador está desarmado? `true` quando nenhum dos dois slots tem arma.
- * Loadout indisponível também libera o botão (o backend decide com o grant).
+ * Soma a munição da mochila por tipo, exatamente como o `countAmmo` do
+ * `InventorySystem`: itens com `ammoType` em `ITEM_DEFS`, quantidade bruta,
+ * ignorando stash e itens de outras categorias.
+ */
+export function collectBackpackAmmo(
+  backpack: GridItemsView | null | undefined,
+): Readonly<Record<AmmoType, number>> {
+  const totals: Record<AmmoType, number> = { '9mm': 0, '12g': 0 };
+
+  if (!backpack) {
+    return totals;
+  }
+
+  for (const entry of backpack.items) {
+    const def = getItemDef(entry.instance.defId);
+    if (def?.ammoType) {
+      totals[def.ammoType] += entry.instance.quantity;
+    }
+  }
+
+  return totals;
+}
+
+/** O grant não entrega nada? Mesma checagem de "empty" do backend. */
+export function isBasicKitGrantEmpty(grant: BasicKitGrant): boolean {
+  return (
+    !grant.equipPistol &&
+    grant.ammo9mm <= 0 &&
+    grant.ammo12g <= 0 &&
+    grant.medkits <= 0
+  );
+}
+
+/**
+ * Grant real do kit para a visão do abrigo. Puro e sem estado: pode ser usado
+ * tanto pelo botão quanto por previews/testes.
+ */
+export function computeBasicKitGrant(view: BasicKitView): BasicKitGrant {
+  return buildBasicKitGrant(
+    view.loadout.weapons,
+    collectBackpackAmmo(view.backpack),
+  );
+}
+
+/**
+ * O botão EQUIPAMENTO BÁSICO deve ficar habilitado?
+ *
+ * `true` quando o grant real é não-vazio: desarmado (pistola + munição +
+ * medkit) ou armado sem munição do tipo da primeira arma válida (só munição).
+ * Armado e com munição do tipo ⇒ `false`. Inventário indisponível ⇒ `true`
+ * (fallback antigo: o backend valida e responde com toast).
  */
 export function isBasicKitNeeded(
-  loadout: LoadoutWeaponsView | null | undefined,
+  view: BasicKitView | null | undefined,
 ): boolean {
-  return countArmedSlots(loadout) === 0;
+  if (!view) {
+    return true;
+  }
+
+  return !isBasicKitGrantEmpty(computeBasicKitGrant(view));
 }
 
 /** Rótulo curto do loadout para os chips do cabeçalho do abrigo. */
@@ -78,12 +147,10 @@ export function summarizeBase(
     };
   }
 
-  const armedSlots = countArmedSlots(state.loadout);
-
   return {
     stashItems: state.stash.items.length,
     backpackItems: state.backpack.items.length,
-    armedSlots,
-    basicKitNeeded: armedSlots === 0,
+    armedSlots: countArmedSlots(state.loadout),
+    basicKitNeeded: isBasicKitNeeded(state),
   };
 }

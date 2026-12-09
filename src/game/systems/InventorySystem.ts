@@ -43,7 +43,11 @@ import {
   sumGridWeight,
 } from '../../shared/inventoryMath';
 import type { SaveData } from '../../shared/persistence';
-import { SAVE_VERSION, createDefaultSave } from '../../shared/persistence';
+import {
+  INITIAL_BACKPACK_KIT,
+  SAVE_VERSION,
+  createDefaultSave,
+} from '../../shared/persistence';
 import type { InventoryPort } from '../../shared/ports';
 import {
   BASIC_KIT,
@@ -90,12 +94,6 @@ function resolveActiveIndex(
   }
   return preferred;
 }
-
-const INITIAL_BACKPACK_KIT: readonly { readonly defId: ItemId; readonly quantity: number }[] = [
-  { defId: 'item_medkit', quantity: 1 },
-  { defId: 'ammo_9mm', quantity: 60 },
-  { defId: 'loot_scrap', quantity: 1 },
-];
 
 /** Dados voláteis que o WeaponSystem conhece e o HUD precisa exibir. */
 export interface WeaponHudRuntime {
@@ -1010,6 +1008,9 @@ export class InventorySystem implements InventoryPort {
     }
 
     this.backpack = this.createInitialBackpack();
+    // RESET GERAL também rearma a run: a flag v3 fica explícita aqui, em vez
+    // de depender do restart da cena para zerá-la.
+    this.raidWasActive = false;
 
     this.commit(true, false);
     this.toast('success', 'Save resetado. Stash e loadout padrão restaurados.');

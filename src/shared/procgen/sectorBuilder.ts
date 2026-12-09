@@ -990,6 +990,21 @@ function buildPopulation(
   return { enemies, containers };
 }
 
+/**
+ * Comparação binária de strings (code unit), como nos demais sorts do projeto
+ * (`computeLost`, `graphAdjacency`, `validation`). `localeCompare` depende do
+ * locale/ICU do runtime e quebraria a ordem estável/deep-equal entre ambientes.
+ */
+function compareIdsBinary(a: string, b: string): number {
+  if (a < b) {
+    return -1;
+  }
+  if (a > b) {
+    return 1;
+  }
+  return 0;
+}
+
 function buildLayoutFromSketch(sketch: Sketch, seed: number): SectorLayout {
   const allRects: Rect[] = [
     ...sketch.rooms.map(roomRect),
@@ -1005,7 +1020,7 @@ function buildLayoutFromSketch(sketch: Sketch, seed: number): SectorLayout {
     roomsById.set(placement.nodeId, instantiateRoomPx(placement, seed, offsetX, offsetY));
   }
 
-  const stitches = [...sketch.stitches].sort((a, b) => a.id.localeCompare(b.id));
+  const stitches = [...sketch.stitches].sort((a, b) => compareIdsBinary(a.id, b.id));
   for (const stitch of stitches) {
     roomsById.set(stitch.id, instantiateStitchPx(stitch, offsetX, offsetY));
   }

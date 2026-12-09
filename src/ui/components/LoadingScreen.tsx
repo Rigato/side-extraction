@@ -11,7 +11,7 @@ export function LoadingScreen({ mode }: LoadingScreenProps) {
         <div className="flex items-center justify-between border-b border-line pb-3">
           <span className="text-[11px] tracking-[0.3em] text-muted">SIDE EXTRACTION</span>
           <span className="border border-cyan/40 px-2 py-0.5 text-[10px] tracking-[0.2em] text-cyan">
-            {mode === 'lab' ? 'LAB' : 'TEST'}
+            {mode === 'lab' ? 'LAB' : mode === 'raid' ? 'RAID' : 'TEST'}
           </span>
         </div>
 

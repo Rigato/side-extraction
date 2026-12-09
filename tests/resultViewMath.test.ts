@@ -3,6 +3,7 @@ import {
   CLOCK_CRITICAL_MS,
   CLOCK_WARN_MS,
   PX_PER_METER,
+  RESULT_KILLS_LABEL,
   clockTone,
   formatElapsedMs,
   formatProximityMeters,
@@ -12,6 +13,7 @@ import {
   resultCauseLabel,
   resultEyebrow,
   resultHeadline,
+  resultKitNotice,
   resultSubheadline,
 } from '../src/ui/raid/resultViewMath';
 import { RUN_STATS_DEAD, RUN_STATS_EXTRACTED } from './fixtures/etapa3';
@@ -197,5 +199,19 @@ describe('resultViewMath — textos do resultado', () => {
     expect(resultCauseLabel('extraction')).toBe('EXTRAÇÃO');
     expect(resultCauseLabel('killed')).toBe('ABATIDO');
     expect(resultCauseLabel('timeout')).toBe('TEMPO ESGOTADO');
+  });
+
+  it('rotula baixas como mortes do setor, não do jogador', () => {
+    expect(RESULT_KILLS_LABEL).toBe('BAIXAS NO SETOR');
+  });
+
+  it('avisa que o kit padrão é restaurado só em morte', () => {
+    expect(resultKitNotice('killed')).toBe('KIT PADRÃO RESTAURADO NO ABRIGO');
+    expect(resultKitNotice('timeout')).toBe('KIT PADRÃO RESTAURADO NO ABRIGO');
+    expect(resultKitNotice('extraction')).toBeNull();
+    expect(resultKitNotice(RUN_STATS_DEAD.cause)).toBe(
+      'KIT PADRÃO RESTAURADO NO ABRIGO',
+    );
+    expect(resultKitNotice(RUN_STATS_EXTRACTED.cause)).toBeNull();
   });
 });
