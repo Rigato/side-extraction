@@ -4,8 +4,15 @@ import { canDamage, type FactionId } from '../../shared/combat';
 import { normalizeAngle } from '../../shared/math';
 import type { Damageable } from '../../shared/ports';
 import type { Facing, Vec2 } from '../../shared/state';
+import { canDropThrough } from '../../shared/platformMath';
 import { clampWeightRatio } from '../systems/WeightSystem';
-import { PLAYER_PHYSICS } from './playerPhysics';
+import {
+  DROP_THROUGH_MS,
+  PLAYER_PHYSICS,
+  findPlatformUnderFeet,
+  getOneWayPlatforms,
+  type OneWayPlatform,
+} from './playerPhysics';
 import { PlayerRig } from './PlayerRig';
 
 // Reexportado para manter a API histórica de `Player.ts`; a definição pura
@@ -23,6 +30,8 @@ const HIT_FLASH_MS = 130;
 const DEAD_ALPHA = 0.55;
 
 const BODY_TEXTURE_KEY = 'fx:player-body';
+/** Impulso mínimo para iniciar a queda através da laje (px/s). */
+const DROP_FALL_VELOCITY = 40;
 
 /**
  * Textura invisível do corpo físico. O sprite é escondido; quem desenha é o
@@ -68,6 +77,9 @@ export class Player extends Phaser.Physics.Arcade.Sprite implements Damageable {
   weightRatio = 0.5;
 
   private invulnerableUntil = 0;
+  /** Plataforma com a face superior temporariamente desligada (D1). */
+  private dropPlatform: OneWayPlatform | null = null;
+  private dropUntil = 0;
 
   constructor(scene: Phaser.Scene, catalog: AssetCatalog, x: number, y: number) {
     super(scene, x, y, ensureBodyTexture(scene));
@@ -153,6 +165,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite implements Damageable {
   revive(): void {
     this.hp = this.maxHp;
     this.invulnerableUntil = 0;
+    this.releaseDropThrough();
     this.rig.root.setAlpha(1);
     this.arcadeBody.setVelocity(0, 0);
   }
@@ -172,8 +185,27 @@ export class Player extends Phaser.Physics.Arcade.Sprite implements Damageable {
     this.facing = facing;
   }
 
-  /** Ajusta o corpo físico e a pose. A base do collider continua nos pés. */
+  /**
+   * Ajusta o corpo físico e a pose. A base do collider continua nos pés.
+   *
+   * v0.4/D1: sobre um bloco plataforma **não existe agachar** — `S` derruba
+   * através. O `LocomotionSystem` continua calculando o estado desejado a
+   * partir da tecla `S` (arquivo fora da posse desta onda); a decisão de não
+   * agachar e derrubar é tomada aqui, no dono do collider. O latch por janela
+   * temporal impede re-disparos no mesmo frame, mas permite cair através de
+   * outra plataforma se `S` continuar pressionado após aterrissar.
+   */
   setCrouching(crouching: boolean): void {
+    if (crouching) {
+      const platform = this.standingPlatform();
+      if (platform) {
+        if (this.scene.time.now >= this.dropUntil) {
+          this.requestDropThrough();
+        }
+        return;
+      }
+    }
+
     if (this.crouching === crouching) {
       return;
     }
@@ -197,6 +229,70 @@ export class Player extends Phaser.Physics.Arcade.Sprite implements Damageable {
     body.prevFrame.copy(body.position);
   }
 
+  /**
+   * D1: derruba através da plataforma pisada. A face superior do corpo da
+   * plataforma é desligada por `DROP_THROUGH_MS`; o corpo do player, o array
+   * `solids`, a IA e o grapple não são alterados. Devolve `false` quando não
+   * há plataforma sob os pés (comportamento padrão do `S`: agachar).
+   *
+   * API deixada pronta para a Onda 3 ligar diretamente no input; o caminho
+   * `LocomotionSystem → setCrouching(true)` já a aciona sem wiring extra.
+   */
+  requestDropThrough(durationMs = DROP_THROUGH_MS): boolean {
+    const platform = this.standingPlatform();
+    if (!platform || !canDropThrough(platform.kind)) {
+      return false;
+    }
+
+    if (this.dropPlatform && this.dropPlatform !== platform) {
+      this.releaseDropThrough();
+    }
+
+    const body = this.arcadeBody;
+    this.dropPlatform = platform;
+    this.dropUntil = this.scene.time.now + Math.max(0, durationMs);
+    platform.setTopCollision(false);
+
+    if (body.velocity.y < DROP_FALL_VELOCITY) {
+      body.setVelocityY(DROP_FALL_VELOCITY);
+    }
+    return true;
+  }
+
+  /** `true` enquanto a laje pisada está temporariamente atravessável. */
+  get isDroppingThrough(): boolean {
+    return this.dropPlatform !== null;
+  }
+
+  /** Plataforma one-way cuja face superior coincide com os pés do player. */
+  private standingPlatform(): OneWayPlatform | null {
+    const body = this.arcadeBody;
+    if (!body.blocked.down && !body.touching.down) {
+      return null;
+    }
+    return findPlatformUnderFeet(
+      getOneWayPlatforms(this.scene),
+      body.center.x,
+      body.bottom,
+      PLAYER_PHYSICS.width / 2,
+    );
+  }
+
+  private releaseDropThrough(): void {
+    if (!this.dropPlatform) {
+      return;
+    }
+    this.dropPlatform.setTopCollision(true);
+    this.dropPlatform = null;
+    this.dropUntil = 0;
+  }
+
+  private updateDropThrough(time: number): void {
+    if (this.dropPlatform && time >= this.dropUntil) {
+      this.releaseDropThrough();
+    }
+  }
+
   setWeightRatio(ratio: number): void {
     this.weightRatio = clampWeightRatio(ratio);
     this.rig.setWeightRatio(this.weightRatio);
@@ -209,6 +305,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite implements Damageable {
 
   /** Sincroniza o rig com o corpo físico (chamado depois das correções). */
   syncRig(time: number, delta: number): void {
+    this.updateDropThrough(time);
     const body = this.arcadeBody;
 
     this.rig.root.setPosition(this.x, this.y);
@@ -224,6 +321,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite implements Damageable {
 
   resetTo(x: number, y: number): void {
     this.setCrouching(false);
+    this.releaseDropThrough();
     this.arcadeBody.reset(x, y);
     this.facing = 1;
     this.grounded = false;

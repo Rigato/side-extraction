@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { PLAYER_PHYSICS } from '../src/game/entities/playerPhysics';
+import {
+  DROP_THROUGH_MS,
+  PLATFORM_VISUAL_HEIGHT,
+  PLAYER_PHYSICS,
+  findPlatformUnderFeet,
+  getOneWayPlatforms,
+  registerOneWayPlatforms,
+  solidCollisionFlags,
+  type OneWayPlatform,
+} from '../src/game/entities/playerPhysics';
 
 /** Lado do tile do projeto (px). */
 const TILE_PX = 48;
@@ -38,5 +47,77 @@ describe('PLAYER_PHYSICS', () => {
     const tunnelClearance = 2 * TILE_PX - PLAYER_PHYSICS.crouchHeight;
 
     expect(tunnelClearance).toBeGreaterThanOrEqual(TILE_PX);
+  });
+});
+
+describe('bloco plataforma (D1) — regras puras', () => {
+  it('usa laje visual fina e janela de drop-through curta', () => {
+    expect(PLATFORM_VISUAL_HEIGHT).toBe(12);
+    expect(PLATFORM_VISUAL_HEIGHT).toBeLessThan(TILE_PX);
+    expect(DROP_THROUGH_MS).toBeGreaterThan(0);
+    expect(DROP_THROUGH_MS).toBeLessThan(400);
+  });
+
+  it('desliga passagem por baixo/lateral só no metal', () => {
+    expect(solidCollisionFlags('metal')).toEqual({
+      up: true,
+      down: false,
+      left: false,
+      right: false,
+    });
+    for (const kind of ['floor', 'wall', 'fragile', 'vault_door'] as const) {
+      expect(solidCollisionFlags(kind)).toEqual({
+        up: true,
+        down: true,
+        left: true,
+        right: true,
+      });
+    }
+  });
+});
+
+function platformFixture(): OneWayPlatform {
+  return {
+    kind: 'metal',
+    bounds: { left: 480, right: 720, top: 240, bottom: 288 },
+    setTopCollision: () => undefined,
+  };
+}
+
+describe('registro de plataformas one-way por cena', () => {
+  it('devolve lista vazia para cenas sem montagem de raid', () => {
+    const scene = {};
+    expect(getOneWayPlatforms(scene)).toEqual([]);
+  });
+
+  it('substitui o registro da cena e isola cenas distintas', () => {
+    const raid = {};
+    const lab = {};
+    const platform = platformFixture();
+    registerOneWayPlatforms(raid, [platform]);
+
+    expect(getOneWayPlatforms(raid)).toEqual([platform]);
+    expect(getOneWayPlatforms(lab)).toEqual([]);
+
+    registerOneWayPlatforms(raid, []);
+    expect(getOneWayPlatforms(raid)).toEqual([]);
+  });
+});
+
+describe('findPlatformUnderFeet', () => {
+  it('encontra a laje quando os pés coincidem com o topo da AABB', () => {
+    const platform = platformFixture();
+    expect(findPlatformUnderFeet([platform], 600, 240, 10)).toBe(platform);
+    expect(findPlatformUnderFeet([platform], 600, 242, 10)).toBe(platform);
+    expect(findPlatformUnderFeet([platform], 600, 238, 10)).toBe(platform);
+  });
+
+  it('ignora pés distantes, laterais fora da laje e sólidos não-drop', () => {
+    const platform = platformFixture();
+    expect(findPlatformUnderFeet([platform], 600, 300, 10)).toBeNull();
+    expect(findPlatformUnderFeet([platform], 300, 240, 10)).toBeNull();
+    expect(
+      findPlatformUnderFeet([{ ...platform, kind: 'wall' }], 600, 240, 10),
+    ).toBeNull();
   });
 });

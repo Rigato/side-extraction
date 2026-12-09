@@ -25,6 +25,7 @@ import {
   type PendulumStepOptions,
   type SolidBounds,
 } from '../src/game/systems/grappleMath';
+import { PLATFORM_TILE, canGrappleAnchor } from '../src/shared/platformMath';
 
 const WALL_FAR: SolidBounds = { left: 80, right: 90, top: -10, bottom: 10 };
 const WALL_NEAR: SolidBounds = { left: 40, right: 60, top: -10, bottom: 10 };
@@ -648,6 +649,55 @@ describe('raycastInDirection', () => {
         { x: 50, y: 50 },
         GRAPPLE.maxRange,
         [SQUARE],
+      ),
+    ).toBeNull();
+  });
+});
+
+describe('grapple no bloco plataforma (D1)', () => {
+  /** AABB cheia do tile metal: mesma geometria que `assembleLevel` mantém em `solids`. */
+  const PLATFORM: SolidBounds = { left: 480, right: 720, top: 240, bottom: 288 };
+
+  it('ancora em metal vindo de baixo, como das outras direções', () => {
+    expect(PLATFORM_TILE).toBe('metal');
+    expect(canGrappleAnchor(PLATFORM_TILE)).toBe(true);
+
+    // Mão abaixo da laje, mira para cima: a face inferior é atingida.
+    const fromBelow = raycastInDirection(
+      { x: 600, y: 400 },
+      { x: 600, y: 100 },
+      GRAPPLE.maxRange,
+      [PLATFORM],
+    );
+    expect(fromBelow).not.toBeNull();
+    expect(fromBelow?.y).toBeCloseTo(288);
+    expect(fromBelow?.distance).toBeCloseTo(112);
+
+    // Mesma laje, aproximação lateral e por cima também ancoram.
+    const fromSide = raycastInDirection(
+      { x: 300, y: 264 },
+      { x: 900, y: 264 },
+      GRAPPLE.maxRange,
+      [PLATFORM],
+    );
+    expect(fromSide?.x).toBeCloseTo(480);
+
+    const fromAbove = raycastInDirection(
+      { x: 600, y: 100 },
+      { x: 600, y: 400 },
+      GRAPPLE.maxRange,
+      [PLATFORM],
+    );
+    expect(fromAbove?.y).toBeCloseTo(240);
+  });
+
+  it('não ancora quando a origem já está dentro da laje', () => {
+    expect(
+      raycastInDirection(
+        { x: 600, y: 264 },
+        { x: 600, y: 100 },
+        GRAPPLE.maxRange,
+        [PLATFORM],
       ),
     ).toBeNull();
   });
