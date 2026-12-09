@@ -242,6 +242,11 @@ export class GrappleSystem {
     }
 
     const origin = this.player.rig.getHandWorldPoint();
+    // v0.4/D1: o raycast é direcional, mas não filtra a face atingida. Como
+    // `assembleLevel` mantém a AABB CHEIA do tile `metal` em `solids` (a laje
+    // fina é só visual e a one-way age no corpo Arcade), a aproximação por
+    // baixo também produz âncora — `canGrappleAnchor('metal')` é true no
+    // contrato `platformMath`. Nada aqui depende da direção de aproximação.
     const hit = raycastInDirection(
       origin,
       { x: targetX, y: targetY },

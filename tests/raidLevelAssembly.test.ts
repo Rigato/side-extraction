@@ -13,11 +13,19 @@ import {
   CAMERA_DEADZONE_HEIGHT,
   CAMERA_DEADZONE_WIDTH,
   CAMERA_LERP,
+  FRAGILE_MARKER_COLOR,
+  FRAGILE_TILE_TINT,
+  FRAGILE_TEXTURE_KEY,
   TILE_SIZE,
   TILE_TEXTURE_KEYS,
   assembleLevel,
   planLevelAssembly,
 } from '../src/game/scenes/raidLevelAssembly';
+import {
+  PLATFORM_VISUAL_HEIGHT,
+  getOneWayPlatforms,
+  solidCollisionFlags,
+} from '../src/game/entities/playerPhysics';
 import { buildSector } from '../src/shared/procgen/sectorBuilder';
 import type { SectorLayout, SectorSolid, SectorTile } from '../src/shared/sector';
 
@@ -31,18 +39,37 @@ interface FakeBounds {
   height: number;
 }
 
+interface FakeCollisionFlags {
+  up: boolean;
+  down: boolean;
+  left: boolean;
+  right: boolean;
+}
+
 interface FakeSprite {
   readonly x: number;
   readonly y: number;
   readonly width: number;
   readonly height: number;
   readonly textureKey: string;
-  readonly body: { updateFromGameObject(): void };
+  readonly body: { checkCollision: FakeCollisionFlags; updateFromGameObject(): void };
   origin: readonly [number, number] | null;
   depth: number | null;
+  tint: number | null;
   setOrigin(x: number, y: number): FakeSprite;
   setDepth(depth: number): FakeSprite;
+  setTint(color: number): FakeSprite;
   getBounds(): FakeBounds;
+}
+
+interface FakeGraphics {
+  depth: number | null;
+  readonly strokes: number;
+  readonly lineColors: number[];
+  setDepth(depth: number): FakeGraphics;
+  lineStyle(width: number, color: number, alpha: number): FakeGraphics;
+  strokeRect(x: number, y: number, width: number, height: number): FakeGraphics;
+  lineBetween(x1: number, y1: number, x2: number, y2: number): FakeGraphics;
 }
 
 interface FakeScene {
@@ -51,6 +78,7 @@ interface FakeScene {
   readonly staticBodies: Array<{ sprite: FakeSprite; isStatic: boolean }>;
   readonly worldBounds: Array<{ x: number; y: number; width: number; height: number }>;
   readonly boundsRects: FakeBounds[];
+  readonly graphics: FakeGraphics[];
   readonly camera: {
     bounds: { x: number; y: number; width: number; height: number } | null;
     deadzone: readonly [number, number] | null;
@@ -106,15 +134,23 @@ function createFakeSprite(
     width,
     height,
     textureKey,
-    body: { updateFromGameObject: () => undefined },
+    body: {
+      checkCollision: { up: true, down: true, left: true, right: true },
+      updateFromGameObject: () => undefined,
+    },
     origin: null,
     depth: null,
+    tint: null,
     setOrigin: (originX: number, originY: number): FakeSprite => {
       sprite.origin = [originX, originY];
       return sprite;
     },
     setDepth: (depth: number): FakeSprite => {
       sprite.depth = depth;
+      return sprite;
+    },
+    setTint: (color: number): FakeSprite => {
+      sprite.tint = color;
       return sprite;
     },
     getBounds: (): FakeBounds => {
@@ -137,6 +173,7 @@ function createFakeScene(): FakeScene {
   const worldBounds: Array<{ x: number; y: number; width: number; height: number }> =
     [];
   const boundsRects: FakeBounds[] = [];
+  const graphics: FakeGraphics[] = [];
   const camera: FakeScene['camera'] = {
     bounds: null,
     deadzone: null,
@@ -181,6 +218,35 @@ function createFakeScene(): FakeScene {
         sprites.push(sprite);
         return sprite;
       },
+      graphics: (): FakeGraphics => {
+        let strokes = 0;
+        const lineColors: number[] = [];
+        const graphic: FakeGraphics = {
+          depth: null,
+          lineColors,
+          get strokes() {
+            return strokes;
+          },
+          setDepth: (depth: number): FakeGraphics => {
+            graphic.depth = depth;
+            return graphic;
+          },
+          lineStyle: (_width: number, color: number): FakeGraphics => {
+            lineColors.push(color);
+            return graphic;
+          },
+          strokeRect: (): FakeGraphics => {
+            strokes += 1;
+            return graphic;
+          },
+          lineBetween: (): FakeGraphics => {
+            strokes += 1;
+            return graphic;
+          },
+        };
+        graphics.push(graphic);
+        return graphic;
+      },
     },
     textures: {
       exists: (_key: string): boolean => true,
@@ -193,6 +259,7 @@ function createFakeScene(): FakeScene {
     staticBodies,
     worldBounds,
     boundsRects,
+    graphics,
     camera,
   };
 }
@@ -336,6 +403,8 @@ describe('planLevelAssembly — independência do layout', () => {
         width: 960,
         height: 48,
         tile: 'floor',
+        kind: 'floor',
+        oneWay: false,
         textureKey: 'tile_industrial_floor',
       },
       {
@@ -344,6 +413,8 @@ describe('planLevelAssembly — independência do layout', () => {
         width: 48,
         height: 480,
         tile: 'wall',
+        kind: 'wall',
+        oneWay: false,
         textureKey: 'tile_industrial_wall',
       },
       {
@@ -352,6 +423,8 @@ describe('planLevelAssembly — independência do layout', () => {
         width: 240,
         height: 48,
         tile: 'metal',
+        kind: 'metal',
+        oneWay: true,
         textureKey: 'tile_metal_platform',
       },
     ]);
@@ -432,5 +505,127 @@ describe('assembleLevel — montagem na cena (dublê, sem Phaser)', () => {
     expect(() => assembleLevel(fake.scene, layout, emptyCatalog)).toThrow(
       /tile_industrial_floor.*ausente no catálogo/i,
     );
+  });
+});
+
+describe('planLevelAssembly — tipos efetivos v0.4', () => {
+  it('marca metal como one-way mantendo a geometria original (seed 42)', () => {
+    const layout = buildSector(42);
+    const plan = planLevelAssembly(layout);
+    const metals = plan.tiles.filter((tile) => tile.kind === 'metal');
+
+    expect(metals.length).toBeGreaterThan(0);
+    for (const tile of metals) {
+      expect(tile.oneWay).toBe(true);
+      expect(tile.textureKey).toBe(TILE_TEXTURE_KEYS.metal);
+      expect(tile.height).toBe(TILE_SIZE);
+    }
+
+    // A superfície de caminhada (topo da AABB) não muda.
+    layout.solids.forEach((solid, index) => {
+      const tile = plan.tiles[index];
+      expect(tile).toMatchObject({
+        x: solid.x,
+        y: solid.y,
+        width: solid.width,
+        height: solid.height,
+        kind: solid.kind ?? solid.tile,
+      });
+    });
+  });
+
+  it('resolve sólido frágil com a textura de parede, sem nova chave', () => {
+    const layout = layoutFixture([
+      { x: 96, y: 240, width: 96, height: 96, tile: 'wall', kind: 'fragile' },
+    ]);
+    const plan = planLevelAssembly(layout);
+
+    expect(plan.tiles[0]).toMatchObject({
+      tile: 'wall',
+      kind: 'fragile',
+      oneWay: false,
+      textureKey: FRAGILE_TEXTURE_KEY,
+    });
+    expect(FRAGILE_TEXTURE_KEY).toBe(TILE_TEXTURE_KEYS.wall);
+    expect(Object.values(TILE_TEXTURE_KEYS)).toContain(plan.tiles[0]?.textureKey);
+  });
+});
+
+describe('assembleLevel — bloco plataforma e barricada frágil (D1/D4)', () => {
+  it('desliga só as faces inferior/laterais do metal e preserva o AABB em solids', () => {
+    const layout = layoutFixture([
+      { x: 0, y: 432, width: 960, height: 48, tile: 'floor' },
+      { x: 480, y: 240, width: 240, height: 48, tile: 'metal' },
+    ]);
+    const fake = createFakeScene();
+    const result = assembleLevel(fake.scene, layout, fakeCatalog());
+
+    // Piso cheio: colisão normal nas quatro faces.
+    expect(fake.staticBodies[0]?.sprite.body.checkCollision).toEqual({
+      up: true,
+      down: true,
+      left: true,
+      right: true,
+    });
+    // Plataforma: topo colide; passagem por baixo e lateral liberada.
+    expect(fake.staticBodies[1]?.sprite.body.checkCollision).toEqual({
+      up: true,
+      down: false,
+      left: false,
+      right: false,
+    });
+    expect(solidCollisionFlags('metal')).toEqual({
+      up: true,
+      down: false,
+      left: false,
+      right: false,
+    });
+
+    // `solids` continua com a AABB CHEIA (grapple/IA/projéteis).
+    expect(result.solids[1]).toMatchObject({
+      x: 480,
+      y: 240,
+      width: 240,
+      height: 48,
+    });
+    expect(result.oneWayPlatforms).toHaveLength(1);
+    expect(result.oneWayPlatforms[0]).toMatchObject({
+      kind: 'metal',
+      bounds: { left: 480, right: 720, top: 240, bottom: 288 },
+    });
+    expect(getOneWayPlatforms(fake.scene)).toBe(result.oneWayPlatforms);
+
+    // O drop-through alterna exclusivamente a face superior do corpo da laje.
+    const platform = result.oneWayPlatforms[0];
+    platform?.setTopCollision(false);
+    expect(fake.staticBodies[1]?.sprite.body.checkCollision.up).toBe(false);
+    platform?.setTopCollision(true);
+    expect(fake.staticBodies[1]?.sprite.body.checkCollision.up).toBe(true);
+
+    expect(PLATFORM_VISUAL_HEIGHT).toBeLessThan(TILE_SIZE);
+  });
+
+  it('desenha marcador âmbar no frágil, sem criar chave de catálogo', () => {
+    const layout = layoutFixture([
+      { x: 96, y: 240, width: 96, height: 96, tile: 'wall', kind: 'fragile' },
+    ]);
+    const fake = createFakeScene();
+    const result = assembleLevel(fake.scene, layout, fakeCatalog());
+
+    expect(fake.sprites[0]?.textureKey).toBe(TILE_TEXTURE_KEYS.wall);
+    expect(fake.sprites[0]?.tint).toBe(FRAGILE_TILE_TINT);
+    expect(fake.staticBodies[0]?.sprite.body.checkCollision).toEqual({
+      up: true,
+      down: true,
+      left: true,
+      right: true,
+    });
+    expect(result.fragileMarkers).toHaveLength(1);
+    expect(result.fragileMarkers[0]).toBe(fake.graphics[0]);
+    expect(result.fragileMarkerBySolid.get(result.solids[0]!)).toBe(fake.graphics[0]);
+    expect(fake.graphics[0]?.depth).toBe(1);
+    expect(fake.graphics[0]?.strokes).toBeGreaterThanOrEqual(3);
+    expect(fake.graphics[0]?.lineColors).toContain(FRAGILE_MARKER_COLOR);
+    expect(result.oneWayPlatforms).toHaveLength(0);
   });
 });
