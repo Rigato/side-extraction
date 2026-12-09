@@ -50,3 +50,17 @@ export function createGameConfig(
     },
   };
 }
+
+/**
+ * v0.4/D2 — tuning de iluminação/FoW/lanterna. A definição vive no módulo puro
+ * `systems/lightingTuning.ts` (testável em Node e sem Phaser); reexportamos
+ * aqui para o wiring da cena e para playtest encontrarem as constantes no
+ * ponto canônico de configuração.
+ */
+export {
+  EMISSIVE_COLORS,
+  FOG_TUNING,
+  LIGHTING_TUNING,
+  V04_LANTERN_CONE_HALF_ANGLE_DEG,
+  V04_LANTERN_CONE_RANGE_PX,
+} from './systems/lightingTuning';
