@@ -1,36 +1,68 @@
 import { useEffect, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent } from 'react';
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
+} from 'react';
 import {
   ITEM_DEFS,
+  MAX_WEIGHT_RATIO,
   type GridItem,
   type GridSize,
+  type InventoryGrid as InventoryGridState,
   type ItemCategory,
 } from '../../shared/items';
-import type { ContainerUiState } from '../../shared/state';
-import { useInventory } from '../hooks/useInventory';
-import { containerCommands, useContainer } from '../hooks/useContainer';
+import type {
+  ContainerUiState,
+  InventoryUiState,
+  WeightBand,
+} from '../../shared/state';
+import { containerCommands, useContainerView } from '../hooks/useContainer';
 import { DragGhost } from '../inventory/DragGhost';
 import { InventoryGrid } from '../inventory/InventoryGrid';
 import {
   ITEM_CATEGORY_LABEL,
   ITEM_CATEGORY_TONE,
 } from '../inventory/ItemCard';
-import { WeightBar } from '../inventory/WeightBar';
 import {
   DEFAULT_CELL_SIZE,
   findGridItem,
   formatWeightKg,
   gridWeightKg,
+  hitTestGrid,
   instanceWeightKg,
   itemFootprint,
+  pixelOffsetToCell,
+  pointerToCell,
   resolveItemDef,
+  type Cell,
+  type DropKind,
   type ItemDefLookup,
 } from '../inventory/inventoryViewMath';
-import { usePointerDrag } from '../inventory/usePointerDrag';
+import { usePointerDrag, type DragSession } from '../inventory/usePointerDrag';
+import {
+  BACKPACK_DROP_GRID_ID,
+  CONTAINER_DROP_GRID_ID,
+  CONTAINER_MOVE_LABEL,
+  CONTAINER_TRANSFER_MAX_WEIGHT_KG,
+  CONTAINER_ZONE_LABEL,
+  containerDirectionFor,
+  containerMoveCommand,
+  dropPreviewFor,
+  dropRejectionMessage,
+  parseDropGridId,
+  resolveContainerDrop,
+  targetZoneFor,
+  thinWeightView,
+  type ContainerDirection,
+  type ContainerDropPlan,
+  type ContainerZone,
+} from './containerViewMath';
 
 export interface ContainerOverlayProps {
-  /** Override para preview com fixtures; sem ele lê `useContainer()`. */
+  /** Override para preview com fixtures; sem ele lê `useContainerView()`. */
   state?: ContainerUiState | null;
+  /** Override da mochila para preview com fixtures. */
+  inventory?: InventoryUiState | null;
   /** Lookup opcional para preview com fixtures; padrão `ITEM_DEFS`. */
   defs?: ItemDefLookup;
   cellSize?: number;
@@ -40,6 +72,7 @@ export interface ContainerOverlayProps {
 
 interface ContainerDragMeta {
   readonly instanceId: string;
+  readonly source: ContainerZone;
   readonly name: string;
   readonly category: ItemCategory | null;
   readonly quantity: number;
@@ -47,85 +80,302 @@ interface ContainerDragMeta {
   readonly weightLabel: string;
 }
 
-function pointInside(element: HTMLElement | null, x: number, y: number): boolean {
-  if (!element) {
-    return false;
+interface Selection {
+  readonly item: GridItem;
+  readonly zone: ContainerZone;
+}
+
+interface HoverState {
+  readonly zone: ContainerZone;
+  readonly plan: ContainerDropPlan | null;
+  readonly footprint: GridSize;
+}
+
+interface Rejection {
+  readonly id: number;
+  readonly message: string;
+}
+
+const FOCUS_RING =
+  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus';
+
+const DETAIL_ACTION = `border border-cyan/60 px-3 py-1.5 text-[9px] tracking-[0.16em] text-cyan transition-colors hover:bg-cyan/10 ${FOCUS_RING}`;
+
+const BAND_TONE: Record<WeightBand, { readonly text: string; readonly bar: string }> = {
+  light: { text: 'text-olive', bar: 'bg-olive' },
+  nominal: { text: 'text-cyan', bar: 'bg-cyan' },
+  heavy: { text: 'text-amber', bar: 'bg-amber' },
+  overloaded: { text: 'text-rust', bar: 'bg-rust' },
+};
+
+/** Grade sob o ponteiro durante um arraste (imune ao pointer capture). */
+function findDropZoneAtPoint(
+  clientX: number,
+  clientY: number,
+  containerGrid: InventoryGridState,
+  backpackGrid: InventoryGridState | null,
+  cellSize: number,
+): { zone: ContainerZone; cell: Cell } | null {
+  const element = document.elementFromPoint(clientX, clientY);
+  const gridElement =
+    element instanceof Element
+      ? element.closest<HTMLElement>('[data-drop-grid]')
+      : null;
+  const zone = parseDropGridId(gridElement?.dataset.dropGrid);
+
+  if (!gridElement || !zone) {
+    return null;
   }
 
-  const rect = element.getBoundingClientRect();
-  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+  const grid = zone === 'container' ? containerGrid : backpackGrid;
+  if (!grid) {
+    return null;
+  }
+
+  const rect = gridElement.getBoundingClientRect();
+  const cell = pointerToCell(
+    clientX - rect.left,
+    clientY - rect.top,
+    grid,
+    cellSize,
+  );
+
+  return cell ? { zone, cell } : null;
+}
+
+function ghostKindFor(hover: HoverState | null): DropKind | 'neutral' {
+  if (!hover?.plan) {
+    return 'neutral';
+  }
+
+  if (hover.plan.kind === 'auto') {
+    return hover.plan.reason ? 'invalid' : 'move';
+  }
+
+  return hover.plan.kind;
 }
 
 /**
- * Painel de um container aberto. Lista o conteúdo, permite pegar item/tudo e
- * aceita arrastar um item da grade/lista para a mochila (mesmo `cmd:takeLoot`).
- * O Phaser valida espaço e peso; a UI só emite intenção.
+ * Overlay de saque (v0.3.2, E6): caixa ⟷ mochila, lado a lado.
+ *
+ * A grade é a única interface: arrastar move/troca item nos dois sentidos e
+ * clique simples seleciona para o mini-painel fixo (alternativa de teclado).
+ * Toda mutação sai como `cmd:moveContainerItem`; o backend valida espaço,
+ * troca atômica e peso. Não existe lista de itens nem "pegar tudo".
  */
 export function ContainerOverlay({
   state: stateOverride,
+  inventory: inventoryOverride,
   defs: defsOverride,
   cellSize = DEFAULT_CELL_SIZE,
   onClose,
   className,
 }: ContainerOverlayProps) {
-  const hookState = useContainer();
-  const state = stateOverride === undefined ? hookState : stateOverride;
-  const inventory = useInventory();
+  const view = useContainerView();
+  const state = stateOverride === undefined ? view.container : stateOverride;
+  const inventory =
+    inventoryOverride === undefined ? view.inventory : inventoryOverride;
   const defs = defsOverride ?? ITEM_DEFS;
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [overBackpack, setOverBackpack] = useState(false);
-  const backpackZoneRef = useRef<HTMLDivElement | null>(null);
+  const [hover, setHover] = useState<HoverState | null>(null);
+  const [rejection, setRejection] = useState<Rejection | null>(null);
+  const rejectionId = useRef(0);
   const size =
     Number.isFinite(cellSize) && cellSize > 0 ? cellSize : DEFAULT_CELL_SIZE;
 
-  const backpackIsTarget = (x: number, y: number): boolean =>
-    pointInside(backpackZoneRef.current, x, y);
+  const reject = (message: string) => {
+    rejectionId.current += 1;
+    setRejection({ id: rejectionId.current, message });
+  };
+
+  const planDrop = (
+    direction: ContainerDirection,
+    instanceId: string,
+    pointerCell: Cell | null,
+    grabOffset: Cell,
+  ): ContainerDropPlan | null => {
+    if (!state || !inventory) {
+      return null;
+    }
+
+    return resolveContainerDrop({
+      direction,
+      instanceId,
+      container: state.grid,
+      backpack: inventory.backpack,
+      pointerCell,
+      grabOffset,
+      // O backend valida o peso da GRADE da mochila; `weight.kg` pode incluir
+      // o cinto e não serve para esta conta.
+      backpackWeightKg: gridWeightKg(inventory.backpack, defs),
+      backpackMaxWeightKg: CONTAINER_TRANSFER_MAX_WEIGHT_KG,
+      defs,
+    });
+  };
+
+  const handleDrop = (session: DragSession<ContainerDragMeta>) => {
+    setHover(null);
+
+    if (!state) {
+      return;
+    }
+
+    const direction = containerDirectionFor(session.meta.source);
+    const zone = findDropZoneAtPoint(
+      session.x,
+      session.y,
+      state.grid,
+      inventory?.backpack ?? null,
+      size,
+    );
+
+    // Soltou de volta na grade de origem: desiste da transferência.
+    if (zone && zone.zone === session.meta.source) {
+      return;
+    }
+
+    if (!inventory) {
+      reject('Mochila indisponível: aguardando o inventário.');
+      return;
+    }
+
+    const pointerCell = zone?.cell ?? null;
+    const grabOffset = pointerCell
+      ? pixelOffsetToCell(session.grabOffsetX, session.grabOffsetY, size)
+      : { x: 0, y: 0 };
+    const plan = planDrop(
+      direction,
+      session.meta.instanceId,
+      pointerCell,
+      grabOffset,
+    );
+
+    if (!plan) {
+      return;
+    }
+
+    if (plan.kind === 'invalid') {
+      reject(dropRejectionMessage(plan.reason));
+      return;
+    }
+
+    setSelectedId(session.meta.instanceId);
+    const command = containerMoveCommand(
+      direction,
+      session.meta.instanceId,
+      plan,
+    );
+    containerCommands.moveContainerItem(
+      command.direction,
+      command.instanceId,
+      command.x,
+      command.y,
+    );
+  };
 
   const pointerDrag = usePointerDrag<ContainerDragMeta>({
-    onDrop: (session) => {
-      setOverBackpack(false);
-      if (!state) {
-        return;
-      }
-      if (backpackIsTarget(session.x, session.y)) {
-        containerCommands.takeLoot(state.id, session.meta.instanceId);
-      }
-    },
+    onDrop: handleDrop,
   });
 
   useEffect(() => {
     const session = pointerDrag.session;
-    if (!session?.active) {
-      setOverBackpack(false);
+
+    if (!state || !session?.active) {
+      setHover(null);
       return;
     }
 
-    setOverBackpack(backpackIsTarget(session.x, session.y));
-  }, [pointerDrag.session]);
+    const direction = containerDirectionFor(session.meta.source);
+    const zone = findDropZoneAtPoint(
+      session.x,
+      session.y,
+      state.grid,
+      inventory?.backpack ?? null,
+      size,
+    );
+
+    if (zone && zone.zone === session.meta.source) {
+      setHover({
+        zone: zone.zone,
+        plan: null,
+        footprint: session.meta.footprint,
+      });
+      return;
+    }
+
+    const pointerCell = zone?.cell ?? null;
+    const grabOffset = pointerCell
+      ? pixelOffsetToCell(session.grabOffsetX, session.grabOffsetY, size)
+      : { x: 0, y: 0 };
+    const plan = planDrop(
+      direction,
+      session.meta.instanceId,
+      pointerCell,
+      grabOffset,
+    );
+
+    setHover({
+      zone: zone?.zone ?? targetZoneFor(direction),
+      plan,
+      footprint: session.meta.footprint,
+    });
+    // `planDrop` é derivado de state/inventory/defs; as identidades bastam.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [defs, inventory, pointerDrag.session, size, state]);
+
+  useEffect(() => {
+    if (!rejection) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => setRejection(null), 2800);
+    return () => window.clearTimeout(timer);
+  }, [rejection]);
 
   if (!state) {
     return null;
   }
 
-  const selected = selectedId ? findGridItem(state.grid, selectedId) : null;
-  const isEmpty = state.grid.items.length === 0;
-  const totalWeight = gridWeightKg(state.grid, defs);
+  const openContainer = state;
+  const backpackGrid = inventory?.backpack ?? null;
+  const selection: Selection | null = selectedId
+    ? (() => {
+        const inContainer = findGridItem(openContainer.grid, selectedId);
+        if (inContainer) {
+          return { item: inContainer, zone: 'container' };
+        }
+
+        const inBackpack = backpackGrid
+          ? findGridItem(backpackGrid, selectedId)
+          : null;
+        return inBackpack ? { item: inBackpack, zone: 'backpack' } : null;
+      })()
+    : null;
+  const selectionDef = selection
+    ? resolveItemDef(defs, selection.item.instance.defId)
+    : null;
+  const selectionDirection: ContainerDirection | null = selection
+    ? containerDirectionFor(selection.zone)
+    : null;
+  const selectionWeight = selection
+    ? instanceWeightKg(selection.item.instance, defs)
+    : 0;
+  const selectionFootprint = itemFootprint(selectionDef);
+  const weightView = thinWeightView(inventory?.weight);
+  const weightTone = BAND_TONE[weightView.band];
 
   const handleClose = () => {
     if (onClose) {
       onClose();
-    } else {
-      containerCommands.closeContainer();
+      return;
     }
-  };
-
-  const handleTake = (instanceId: string) => {
-    containerCommands.takeLoot(state.id, instanceId);
+    containerCommands.closeContainer();
   };
 
   const beginItemDrag = (
     item: GridItem,
-    event: ReactPointerEvent<HTMLElement>,
+    source: ContainerZone,
+    event: ReactPointerEvent<HTMLButtonElement>,
   ) => {
     if (event.button !== 0) {
       return;
@@ -147,6 +397,7 @@ export function ContainerOverlay({
       event,
       {
         instanceId: item.instance.instanceId,
+        source,
         name: def?.name ?? item.instance.defId,
         category: def?.category ?? null,
         quantity: item.instance.quantity,
@@ -164,8 +415,72 @@ export function ContainerOverlay({
     setSelectedId(item.instance.instanceId);
   };
 
+  const moveSelection = () => {
+    if (!selection || !selectionDirection) {
+      return;
+    }
+
+    // Alternativa ao arraste: sem coordenadas, o backend encaixa no 1º espaço.
+    containerCommands.moveContainerItem(
+      selectionDirection,
+      selection.item.instance.instanceId,
+    );
+  };
+
+  /**
+   * Enter numa célula focada: o primeiro Enter seleciona o item; com o item já
+   * selecionado, Enter executa a ação do mini-painel (mover para a outra
+   * grade). Botões do painel seguem o comportamento nativo.
+   */
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Enter' || event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || target.dataset.cellIndex === undefined) {
+      return;
+    }
+
+    if (!selection) {
+      return;
+    }
+
+    const gridElement = target.closest<HTMLElement>('[data-drop-grid]');
+    const zone = parseDropGridId(gridElement?.dataset.dropGrid);
+    if (!zone) {
+      return;
+    }
+
+    const grid = zone === 'container' ? openContainer.grid : backpackGrid;
+    if (!grid) {
+      return;
+    }
+
+    const index = Number(target.dataset.cellIndex);
+    if (!Number.isInteger(index) || index < 0) {
+      return;
+    }
+
+    const cell = { x: index % grid.width, y: Math.floor(index / grid.width) };
+    const hit = hitTestGrid(grid.items, defs, cell.x, cell.y);
+
+    if (!hit || hit.instance.instanceId !== selection.item.instance.instanceId) {
+      return;
+    }
+
+    event.preventDefault();
+    moveSelection();
+  };
+
   const dragSession = pointerDrag.session;
   const dragActive = Boolean(dragSession?.active);
+  const ghostKind = ghostKindFor(hover);
+
+  const previewFor = (zone: ContainerZone) =>
+    hover && hover.zone === zone
+      ? dropPreviewFor(hover.plan, hover.footprint)
+      : null;
 
   return (
     <div
@@ -174,144 +489,214 @@ export function ContainerOverlay({
       } ${className ?? ''}`}
     >
       <section
-        className="flex max-h-full w-full max-w-[62rem] flex-col border border-line bg-panel/95 shadow-[0_0_0_1px_rgba(8,10,9,0.7),0_24px_80px_rgba(0,0,0,0.55)]"
+        className="flex max-h-full w-full max-w-[54rem] flex-col border border-line bg-panel/95 shadow-[0_0_0_1px_rgba(8,10,9,0.7),0_24px_80px_rgba(0,0,0,0.55)]"
         role="dialog"
         aria-modal="true"
-        aria-label={`Container ${state.title}`}
+        aria-label={`Caixa ${openContainer.title}`}
+        onKeyDown={handleKeyDown}
       >
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
           <div className="min-w-0">
             <p className="text-[10px] tracking-[0.26em] text-muted">
-              SIDE EXTRACTION // CONTAINER
+              CAIXA // SAQUE
             </p>
-            <h2 className="mt-1 truncate text-sm tracking-[0.16em] text-ink">
-              {state.title.toUpperCase()}
+            <h2 className="mt-0.5 truncate text-sm tracking-[0.16em] text-ink">
+              {openContainer.title.toUpperCase()}
             </h2>
-            <p className="mt-1 truncate text-[8px] tracking-[0.12em] text-muted/70">
-              ID {state.id} · {state.grid.width}×{state.grid.height} ·{' '}
-              {state.grid.items.length} ITENS · {formatWeightKg(totalWeight)}
-            </p>
           </div>
 
-          <button
-            type="button"
-            onClick={handleClose}
-            className="border border-line px-2 py-1 text-[9px] tracking-[0.18em] text-muted transition-colors hover:border-amber/60 hover:text-amber"
-          >
-            FECHAR
-          </button>
+          <div className="flex flex-wrap items-center gap-2 text-[9px] tracking-[0.14em] text-muted">
+            <span className="border border-line px-2 py-1">
+              {openContainer.grid.width}×{openContainer.grid.height}
+            </span>
+            <span className="border border-line px-2 py-1">
+              {openContainer.grid.items.length} NA CAIXA
+            </span>
+            {backpackGrid && (
+              <span className="border border-cyan/40 px-2 py-1 text-cyan">
+                {backpackGrid.items.length} NA MOCHILA
+              </span>
+            )}
+          </div>
         </header>
 
-        <div className="grid min-h-0 flex-1 gap-5 overflow-y-auto p-4 md:grid-cols-[auto_minmax(0,1fr)]">
-          <InventoryGrid
-            grid={state.grid}
-            defs={defs}
-            cellSize={size}
-            label="CONTEÚDO"
-            hint="CLIQUE SELECIONA · ARRASTE PARA A MOCHILA"
-            selectedInstanceId={selectedId}
-            draggingInstanceId={dragSession?.meta.instanceId ?? null}
-            emptyCellsInteractive={false}
-            onSelectItem={handleSelectItem}
-            onItemPointerDown={beginItemDrag}
-            emptyMessage="CONTAINER VAZIO"
-          />
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="flex flex-col gap-6 md:flex-row md:items-start md:justify-center md:gap-8 xl:gap-12">
+            <InventoryGrid
+              grid={openContainer.grid}
+              defs={defs}
+              cellSize={size}
+              label="CAIXA"
+              hint={`ARRASTE PARA A MOCHILA · LIMITE ${CONTAINER_TRANSFER_MAX_WEIGHT_KG} KG`}
+              selectedInstanceId={selectedId}
+              draggingInstanceId={
+                dragSession?.meta.source === 'container'
+                  ? dragSession.meta.instanceId
+                  : null
+              }
+              dropGridId={CONTAINER_DROP_GRID_ID}
+              preview={previewFor('container')}
+              emptyCellsInteractive={false}
+              onSelectItem={handleSelectItem}
+              onItemPointerDown={(item, event) =>
+                beginItemDrag(item, 'container', event)
+              }
+              emptyMessage="CAIXA VAZIA"
+            />
 
-          <div className="min-w-0">
-            <div className="flex items-center justify-between border-b border-line pb-1.5">
-              <p className="text-[10px] tracking-[0.22em] text-muted">ITENS</p>
-              <span className="text-[9px] tracking-[0.12em] text-muted">
-                {state.grid.items.length} · {formatWeightKg(totalWeight)}
+            <div
+              aria-hidden
+              className="hidden shrink-0 flex-col items-center justify-center gap-2 self-stretch md:flex"
+            >
+              <span className="w-px flex-1 bg-line/70" />
+              <span className="text-[10px] tracking-[0.2em] text-muted">⟷</span>
+              <span className="w-px flex-1 bg-line/70" />
+            </div>
+
+            {backpackGrid ? (
+              <InventoryGrid
+                grid={backpackGrid}
+                defs={defs}
+                cellSize={size}
+                label="MOCHILA"
+                hint="ARRASTE PARA A CAIXA · SOLTE EM CÉLULA OCUPADA PARA TROCAR"
+                selectedInstanceId={selectedId}
+                draggingInstanceId={
+                  dragSession?.meta.source === 'backpack'
+                    ? dragSession.meta.instanceId
+                    : null
+                }
+                dropGridId={BACKPACK_DROP_GRID_ID}
+                preview={previewFor('backpack')}
+                emptyCellsInteractive={false}
+                onSelectItem={handleSelectItem}
+                onItemPointerDown={(item, event) =>
+                  beginItemDrag(item, 'backpack', event)
+                }
+                emptyMessage="MOCHILA VAZIA"
+              />
+            ) : (
+              <section className="min-w-0" aria-disabled="true">
+                <div className="mb-2">
+                  <p className="text-[10px] tracking-[0.22em] text-muted">
+                    MOCHILA
+                  </p>
+                  <p className="mt-0.5 text-[9px] tracking-[0.12em] text-muted/85">
+                    AGUARDANDO INVENTÁRIO
+                  </p>
+                </div>
+                <div className="flex h-[12rem] w-[15rem] items-center justify-center border border-dashed border-line bg-void/40 px-4 text-center">
+                  <p className="text-[9px] tracking-[0.16em] text-muted">
+                    MOCHILA INDISPONÍVEL
+                  </p>
+                </div>
+              </section>
+            )}
+          </div>
+
+          <section
+            className="mt-4 flex h-[10rem] flex-col border border-line bg-panel-2/50 p-3"
+            role="region"
+            aria-label="Detalhes do item selecionado"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-line pb-1.5">
+              <p className="text-[10px] tracking-[0.22em] text-muted">
+                ITEM // DETALHES
+              </p>
+              <span className="shrink-0 text-[9px] tracking-[0.14em] text-muted">
+                {selection
+                  ? `${CONTAINER_ZONE_LABEL[selection.zone]} · ${
+                      selectionDef
+                        ? ITEM_CATEGORY_LABEL[selectionDef.category]
+                        : '?'
+                    }`
+                  : 'SEM SELEÇÃO'}
               </span>
             </div>
 
-            {isEmpty ? (
-              <div className="mt-3 border border-dashed border-line/80 px-3 py-8 text-center">
-                <p className="text-[9px] tracking-[0.18em] text-muted">VAZIO</p>
-                <p className="mt-1.5 text-[8px] tracking-[0.08em] text-muted/70">
-                  Nada restou neste container.
+            {selection && selectionDirection ? (
+              <div className="mt-2 flex min-h-0 flex-1 flex-col">
+                <div className="flex items-baseline justify-between gap-3">
+                  <p className="min-w-0 truncate text-[12px] tracking-[0.06em] text-ink">
+                    {selectionDef?.name ?? selection.item.instance.defId}
+                  </p>
+                  <span className="shrink-0 text-[9px] tracking-[0.1em] text-muted">
+                    ×{selection.item.instance.quantity}
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate text-[9px] tracking-[0.08em] text-muted/85">
+                  {selectionFootprint.w}×{selectionFootprint.h} ·{' '}
+                  {formatWeightKg(selectionWeight)} · EM{' '}
+                  {CONTAINER_ZONE_LABEL[selection.zone]}
                 </p>
+
+                <div className="mt-auto flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={moveSelection}
+                    className={DETAIL_ACTION}
+                  >
+                    {CONTAINER_MOVE_LABEL[selectionDirection]}
+                  </button>
+                  <span className="text-[8px] tracking-[0.08em] text-muted/75">
+                    ENTER NA CÉLULA TAMBÉM MOVE
+                  </span>
+                </div>
               </div>
             ) : (
-              <ul className="mt-2 max-h-[19rem] space-y-1.5 overflow-y-auto pr-1">
-                {state.grid.items.map((item) => (
-                  <ContainerRow
-                    key={item.instance.instanceId}
-                    item={item}
-                    defs={defs}
-                    selected={
-                      selected?.instance.instanceId === item.instance.instanceId
-                    }
-                    dragging={
-                      dragActive &&
-                      dragSession?.meta.instanceId === item.instance.instanceId
-                    }
-                    onSelect={() => {
-                      if (pointerDrag.consumeClickSuppression()) {
-                        return;
-                      }
-                      setSelectedId(item.instance.instanceId);
-                    }}
-                    onPointerDown={(event) => beginItemDrag(item, event)}
-                    onTake={() => handleTake(item.instance.instanceId)}
-                  />
-                ))}
-              </ul>
-            )}
-
-            <div
-              ref={backpackZoneRef}
-              data-drop-grid="backpack"
-              role="region"
-              aria-label="Zona para soltar item na mochila"
-              className={`mt-3 border-2 border-dashed px-3 py-3 transition-colors ${
-                overBackpack
-                  ? 'border-cyan bg-cyan/10'
-                  : 'border-line bg-void/30'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <p
-                  className={`text-[9px] tracking-[0.18em] ${
-                    overBackpack ? 'text-cyan' : 'text-muted'
-                  }`}
-                >
-                  {overBackpack ? 'SOLTE PARA PEGAR' : 'MOCHILA // SOLTE AQUI'}
+              <div className="mt-2 flex min-h-0 flex-1 items-center justify-center border border-dashed border-line/70">
+                <p className="text-[9px] tracking-[0.14em] text-muted">
+                  CLIQUE NA GRADE PARA INSPECIONAR E MOVER
                 </p>
-                <span className="text-[8px] tracking-[0.12em] text-muted">
-                  {inventory ? `${inventory.backpack.items.length} ITENS` : '—'}
-                </span>
               </div>
-              <p className="mt-1 text-[8px] leading-relaxed tracking-[0.08em] text-muted/75">
-                Arraste um item da grade ou da lista para esta área para emitir
-                PEGAR. Se não couber, o item permanece no container.
-              </p>
-            </div>
+            )}
+          </section>
 
-            <WeightBar className="mt-3" weight={inventory?.weight} />
-          </div>
+          <p
+            role="alert"
+            className="mt-2 min-h-[1rem] text-[9px] tracking-[0.12em] text-rust"
+          >
+            {rejection ? `✕ ${rejection.message}` : ''}
+          </p>
         </div>
 
-        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-2.5">
-          <p className="text-[8px] leading-relaxed tracking-[0.12em] text-muted">
-            PEGAR ITEM OU PEGAR TUDO · SE A MOCHILA NÃO COUBER, O ITEM FICA AQUI
-          </p>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => containerCommands.takeAllLoot(state.id)}
-              disabled={isEmpty}
-              className="border border-olive/50 px-3 py-1.5 text-[9px] tracking-[0.18em] text-olive transition-colors hover:border-olive hover:bg-olive/10 disabled:cursor-not-allowed disabled:opacity-35"
+        <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-line px-4 py-2.5">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-baseline justify-between gap-3">
+              <p className="text-[9px] tracking-[0.2em] text-muted">
+                PESO // CARGA
+              </p>
+              <span
+                className={`text-[9px] tracking-[0.12em] ${weightTone.text}`}
+              >
+                {weightView.label}
+              </span>
+            </div>
+            <div
+              className="mt-1 h-1.5 overflow-hidden bg-line"
+              role="meter"
+              aria-label="Peso carregado"
+              aria-valuemin={0}
+              aria-valuemax={MAX_WEIGHT_RATIO}
+              aria-valuenow={weightView.ratio}
             >
-              PEGAR TUDO ({state.grid.items.length})
-            </button>
+              <div
+                className={`h-full transition-[width] duration-150 ease-out ${weightTone.bar}`}
+                style={{ width: `${weightView.percent}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-3">
+            <span className="hidden text-[8px] tracking-[0.12em] text-muted/70 sm:inline">
+              ESC TAMBÉM FECHA
+            </span>
             <button
               type="button"
               onClick={handleClose}
-              className="border border-amber/50 px-3 py-1.5 text-[9px] tracking-[0.18em] text-amber transition-colors hover:border-amber hover:bg-amber/10"
+              className={`border border-amber bg-amber/15 px-5 py-2 text-[10px] tracking-[0.2em] text-amber transition-colors hover:bg-amber/25 ${FOCUS_RING}`}
             >
-              FECHAR [E]
+              FECHAR
             </button>
           </div>
         </footer>
@@ -330,80 +715,9 @@ export function ContainerOverlay({
           quantity={dragSession.meta.quantity}
           weightLabel={dragSession.meta.weightLabel}
           footprintLabel={`${dragSession.meta.footprint.w}×${dragSession.meta.footprint.h}`}
-          kind={overBackpack ? 'move' : 'neutral'}
+          kind={ghostKind}
         />
       )}
     </div>
-  );
-}
-
-function ContainerRow({
-  item,
-  defs,
-  selected,
-  dragging,
-  onSelect,
-  onPointerDown,
-  onTake,
-}: {
-  item: GridItem;
-  defs?: ItemDefLookup;
-  selected: boolean;
-  dragging: boolean;
-  onSelect: () => void;
-  onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
-  onTake: () => void;
-}) {
-  const def = resolveItemDef(defs, item.instance.defId);
-  const name = def?.name ?? item.instance.defId;
-  const category = def?.category ?? null;
-  const tone = category ? ITEM_CATEGORY_TONE[category] : null;
-  const categoryLabel = category ? ITEM_CATEGORY_LABEL[category] : '?';
-  const footprint = itemFootprint(def);
-  const weight = instanceWeightKg(item.instance, defs);
-
-  return (
-    <li
-      className={`flex items-center gap-2 border px-2 py-1.5 ${
-        selected
-          ? 'border-cyan/60 bg-cyan/5'
-          : `${tone?.border ?? 'border-line'} ${tone?.background ?? 'bg-void/25'}`
-      } ${dragging ? 'opacity-40' : ''}`}
-    >
-      <button
-        type="button"
-        onClick={onSelect}
-        onPointerDown={onPointerDown}
-        className="min-w-0 flex-1 touch-none text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-cyan"
-        aria-pressed={selected}
-        aria-label={`${name}, ${categoryLabel}, quantidade ${item.instance.quantity}, ${formatWeightKg(
-          weight,
-        )}`}
-      >
-        <div className="flex items-center gap-2">
-          <p className="min-w-0 flex-1 truncate text-[10px] tracking-[0.04em] text-ink">
-            {name}
-          </p>
-          {item.instance.quantity > 1 && (
-            <span className="shrink-0 border border-cyan/50 bg-void/80 px-1 text-[8px] leading-tight text-cyan">
-              ×{item.instance.quantity}
-            </span>
-          )}
-        </div>
-        <p className="mt-0.5 truncate text-[8px] tracking-[0.1em] text-muted">
-          <span className={tone?.text ?? 'text-muted'}>{categoryLabel}</span> ·{' '}
-          {footprint.w}×{footprint.h} · {formatWeightKg(weight)}
-        </p>
-      </button>
-
-      <button
-        type="button"
-        onClick={onTake}
-        className="shrink-0 border border-cyan/40 px-2 py-1 text-[8px] tracking-[0.16em] text-cyan transition-colors hover:border-cyan hover:bg-cyan/10 focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-cyan"
-        aria-label={`Pegar ${name}`}
-      >
-        PEGAR
-      </button>
-    </li>
   );
 }

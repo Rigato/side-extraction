@@ -1,32 +1,11 @@
-import { useEffect, useState } from 'react';
 import { gameBus } from '../../shared/gameBus';
-import {
-  ITEM_DEFS,
-  type ContainerId,
-  type GridItem,
-} from '../../shared/items';
+import { ITEM_DEFS } from '../../shared/items';
 import type { InventoryUiState } from '../../shared/state';
 import { useGameState } from '../hooks/useGameState';
-import { inventoryCommands, useInventory } from '../hooks/useInventory';
-import { InventoryGrid } from '../inventory/InventoryGrid';
-import { ItemDetails } from '../inventory/ItemDetails';
-import { LoadoutPanel } from '../inventory/LoadoutPanel';
-import { WeightBar } from '../inventory/WeightBar';
-import {
-  DEFAULT_CELL_SIZE,
-  activeLoadoutWeapon,
-  canPlaceInstance,
-  clampItemCell,
-  findEquippedSlotIndex,
-  findGridItem,
-  formatWeightKg,
-  isSameCell,
-  itemFootprint,
-  modSlotForDef,
-  resolveItemDef,
-  type Cell,
-  type ItemDefLookup,
-} from '../inventory/inventoryViewMath';
+import { useInventory } from '../hooks/useInventory';
+import { InventoryWorkspace } from '../inventory/InventoryWorkspace';
+import { ThinWeightBar } from '../inventory/ThinWeightBar';
+import { DEFAULT_CELL_SIZE, type ItemDefLookup } from '../inventory/inventoryViewMath';
 import { formatSeed } from '../raid/resultViewMath';
 import {
   baseLoadoutLabel,
@@ -39,15 +18,6 @@ const FOCUS_RING =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus';
 
 const PRIMARY_ACTION = `border border-amber/60 bg-amber/5 px-4 py-2.5 text-[10px] tracking-[0.22em] text-amber transition-colors hover:border-amber hover:bg-amber/10 ${FOCUS_RING}`;
-
-interface Selection {
-  readonly item: GridItem;
-  readonly container: ContainerId;
-}
-
-function containerLabel(container: ContainerId): string {
-  return container === 'stash' ? 'STASH' : 'MOCHILA';
-}
 
 export interface BaseOverlayProps {
   /** Override para preview com fixtures; sem ele lê `useInventory()`. */
@@ -64,16 +34,17 @@ export interface BaseOverlayProps {
 }
 
 /**
- * Abrigo mínimo (`UiMode 'base'`): stash, mochila, loadout, peso, kit básico,
- * descarte e entrada na próxima raid.
+ * Abrigo (`UiMode 'base'`): stash destravada, faixa de equipamento, mochila e
+ * cinto, detalhes fixos, kit básico e entrada na próxima raid.
  *
- * Reusa as grades/cards e o painel de detalhes da Etapa 2; toda mutação sai
- * como `cmd:*` no GameBus (o Phaser continua dono do inventário e do save).
- * A montagem por `uiMode` é do WP7 em `App.tsx`. O botão de kit básico usa o
- * MESMO grant do backend (`buildBasicKitGrant` + munição da mochila por tipo);
- * o backend ainda é quem aplica e responde com toast quando o grant é vazio.
- * Consumíveis não têm `onUse` aqui: a cura vale só durante a run, já que a
- * próxima raid recria o operador com HP cheio.
+ * Decisão v0.3.2 (E2): o abrigo NÃO duplica a UI. Ele monta o MESMO
+ * `InventoryWorkspace` do TAB (`stashAvailable` ligado e `allowUse` desligado)
+ * e acrescenta apenas o chrome do modo base — seed, botão do kit e ENTRAR NA
+ * INCURSÃO. Assim equipar/desequipar armadura, cinto e mochila é idêntico nos
+ * dois lugares e não há duas implementações de drag/seleção para manter.
+ *
+ * Consumíveis continuam sem USAR no abrigo: a próxima raid recria o operador
+ * com HP cheio, então `allowUse={false}` desliga só essa ação.
  */
 export function BaseOverlay({
   state: stateOverride,
@@ -86,10 +57,6 @@ export function BaseOverlay({
   const state = stateOverride === undefined ? hookState : stateOverride;
   const snapshot = useGameState();
   const defs = defsOverride ?? ITEM_DEFS;
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [rejection, setRejection] = useState<string | null>(null);
-  const size =
-    Number.isFinite(cellSize) && cellSize > 0 ? cellSize : DEFAULT_CELL_SIZE;
 
   const seed =
     seedOverride !== undefined
@@ -101,132 +68,6 @@ export function BaseOverlay({
   const summary = summarizeBase(state);
   const kitGrant = state ? computeBasicKitGrant(state) : null;
   const kitNeeded = isBasicKitNeeded(state);
-
-  useEffect(() => {
-    if (!rejection) {
-      return;
-    }
-
-    const timer = window.setTimeout(() => setRejection(null), 2800);
-    return () => window.clearTimeout(timer);
-  }, [rejection]);
-
-  let selection: Selection | null = null;
-  if (state && selectedId) {
-    const inBackpack = findGridItem(state.backpack, selectedId);
-    if (inBackpack) {
-      selection = { item: inBackpack, container: 'backpack' };
-    } else {
-      const inStash = findGridItem(state.stash, selectedId);
-      if (inStash) {
-        selection = { item: inStash, container: 'stash' };
-      }
-    }
-  }
-
-  const selectedDef = selection
-    ? resolveItemDef(defs, selection.item.instance.defId)
-    : null;
-  const activeWeapon = state ? activeLoadoutWeapon(state.loadout) : null;
-  const selectedSlot =
-    state && selection
-      ? findEquippedSlotIndex(
-          state.loadout,
-          selection.item.instance.instanceId,
-        )
-      : null;
-  const selectedEquipped = selectedSlot !== null;
-  const selectedMod =
-    selectedDef?.category === 'mod'
-      ? (selection?.item.instance ?? null)
-      : null;
-
-  const reject = (message: string) => setRejection(message);
-
-  const handleSelectItem = (item: GridItem) => {
-    setSelectedId(item.instance.instanceId);
-  };
-
-  /** Duplo clique em mod: acopla direto no socket declarado em MOD_DEFS. */
-  const handleItemDoubleClick = (item: GridItem) => {
-    const def = resolveItemDef(defs, item.instance.defId);
-    if (def?.category !== 'mod') {
-      return;
-    }
-
-    const slot = modSlotForDef(item.instance.defId);
-    if (!slot) {
-      reject(`Mod sem slot conhecido: ${def.name}.`);
-      return;
-    }
-
-    if (!activeWeapon) {
-      reject('Equipe uma arma antes de acoplar mods.');
-      return;
-    }
-
-    setSelectedId(item.instance.instanceId);
-    inventoryCommands.attachMod(item.instance.instanceId, slot);
-  };
-
-  const handleMoveTo = (to: ContainerId) => {
-    if (!selection) {
-      return;
-    }
-    inventoryCommands.moveItem(
-      selection.container,
-      to,
-      selection.item.instance.instanceId,
-    );
-  };
-
-  /** Fallback clique-seleciona + clique na célula, igual ao overlay de TAB. */
-  const handleCellClick = (target: ContainerId, cell: Cell) => {
-    if (!state || !selection) {
-      return;
-    }
-
-    const targetGrid = target === 'stash' ? state.stash : state.backpack;
-    const footprint = itemFootprint(selectedDef);
-    const clamped = clampItemCell(
-      cell.x,
-      cell.y,
-      footprint.w,
-      footprint.h,
-      targetGrid.width,
-      targetGrid.height,
-    );
-
-    if (
-      !canPlaceInstance(
-        targetGrid,
-        selection.item.instance,
-        defs,
-        clamped.x,
-        clamped.y,
-        selection.item.instance.instanceId,
-      )
-    ) {
-      reject(`Não cabe em ${containerLabel(target)} nessa posição.`);
-      return;
-    }
-
-    if (
-      selection.container === target &&
-      isSameCell(clamped, { x: selection.item.x, y: selection.item.y })
-    ) {
-      return;
-    }
-
-    inventoryCommands.moveItem(
-      selection.container,
-      target,
-      selection.item.instance.instanceId,
-      clamped.x,
-      clamped.y,
-    );
-  };
-
   const loadoutLabel = baseLoadoutLabel(state?.loadout ?? null);
   const seedLabel = seed === null ? '—' : formatSeed(seed);
 
@@ -251,7 +92,7 @@ export function BaseOverlay({
               ABRIGO // REARMAR E RETORNAR
             </h2>
             <p className="mt-1 text-[9px] tracking-[0.1em] text-muted/85">
-              STASH PERSISTENTE · MOCHILA E LOADOUT VÃO COM VOCÊ
+              STASH PERSISTENTE · EQUIPAMENTO, MOCHILA E CINTO VÃO COM VOCÊ
             </p>
           </div>
 
@@ -269,9 +110,7 @@ export function BaseOverlay({
             )}
             <span
               className={`border px-2 py-1 text-[9px] tracking-[0.12em] ${
-                kitNeeded
-                  ? 'border-amber/50 text-amber'
-                  : 'border-olive/40 text-olive'
+                kitNeeded ? 'border-amber/50 text-amber' : 'border-olive/40 text-olive'
               }`}
             >
               {loadoutLabel}
@@ -284,102 +123,13 @@ export function BaseOverlay({
 
         {state ? (
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
-            <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
-              <div className="grid content-start gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-                <InventoryGrid
-                  grid={state.stash}
-                  defs={defs}
-                  cellSize={size}
-                  label="STASH"
-                  hint="PERSISTENTE · CLIQUE EM CÉLULA PARA MOVER"
-                  selectedInstanceId={selectedId}
-                  onSelectItem={handleSelectItem}
-                  onItemDoubleClick={handleItemDoubleClick}
-                  onCellClick={(cell) => handleCellClick('stash', cell)}
-                  emptyMessage="STASH VAZIA"
-                />
-
-                <InventoryGrid
-                  grid={state.backpack}
-                  defs={defs}
-                  cellSize={size}
-                  label="MOCHILA"
-                  hint={`${formatWeightKg(state.weight.kg)} / ${state.weight.maxKg.toFixed(
-                    0,
-                  )} KG · VAI COM VOCÊ`}
-                  selectedInstanceId={selectedId}
-                  onSelectItem={handleSelectItem}
-                  onItemDoubleClick={handleItemDoubleClick}
-                  onCellClick={(cell) => handleCellClick('backpack', cell)}
-                  emptyMessage="MOCHILA VAZIA"
-                />
-              </div>
-
-              <aside className="space-y-3">
-                <WeightBar weight={state.weight} />
-
-                <LoadoutPanel
-                  loadout={state.loadout}
-                  defs={defs}
-                  selectedMod={selectedMod}
-                  onActivateSlot={(index) =>
-                    inventoryCommands.switchWeapon(index)
-                  }
-                  onUnequip={(index) =>
-                    inventoryCommands.unequipWeapon(index)
-                  }
-                  onAttachMod={(slot) => {
-                    if (selectedMod) {
-                      inventoryCommands.attachMod(
-                        selectedMod.instanceId,
-                        slot,
-                      );
-                    }
-                  }}
-                  onDetachMod={(slot) => inventoryCommands.detachMod(slot)}
-                />
-
-                {/* Consumíveis são usáveis apenas durante a run: sem `onUse`
-                    no abrigo, já que a próxima raid recria o player full HP. */}
-                <ItemDetails
-                  item={selection?.item ?? null}
-                  def={selectedDef}
-                  container={selection?.container ?? null}
-                  defs={defs}
-                  equippedWeapon={activeWeapon}
-                  equipped={selectedEquipped}
-                  equippedSlot={selectedSlot}
-                  activeWeaponSlot={state.loadout.activeIndex}
-                  onMove={handleMoveTo}
-                  onEquip={(slot) => {
-                    if (selection) {
-                      inventoryCommands.equipWeapon(
-                        selection.item.instance.instanceId,
-                        slot ?? state.loadout.activeIndex,
-                      );
-                    }
-                  }}
-                  onAttachMod={(slot) => {
-                    if (selection) {
-                      inventoryCommands.attachMod(
-                        selection.item.instance.instanceId,
-                        slot,
-                      );
-                    }
-                  }}
-                  onDetachMod={
-                    selectedEquipped
-                      ? (slot) => inventoryCommands.detachMod(slot)
-                      : undefined
-                  }
-                  onUnequip={() =>
-                    inventoryCommands.unequipWeapon(
-                      selectedSlot ?? state.loadout.activeIndex,
-                    )
-                  }
-                />
-              </aside>
-            </div>
+            <InventoryWorkspace
+              state={state}
+              defs={defs}
+              cellSize={cellSize}
+              stashAvailable
+              allowUse={false}
+            />
           </div>
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
@@ -397,23 +147,17 @@ export function BaseOverlay({
         <footer className="flex flex-wrap items-end justify-between gap-3 border-t border-line px-4 py-3">
           <div className="min-w-0">
             <p className="text-[9px] leading-relaxed tracking-[0.12em] text-muted">
-              CLIQUE SELECIONA · CÉLULA DESTINO MOVE · DETALHES PERMITEM MOVER,
-              EQUIPAR E DESCARTAR
+              EQUIPE ARMADURA, CINTO E MOCHILA PELA FAIXA DO TOPO · CLIQUE EM
+              CÉLULA DESTINO PARA MOVER
             </p>
             <p className="mt-0.5 text-[9px] leading-relaxed tracking-[0.12em] text-muted/85">
               DESCARTE É PERMANENTE E REMOVE A PILHA INTEIRA (2 CLIQUES)
             </p>
-            {rejection && (
-              <p
-                role="alert"
-                className="mt-1 text-[10px] tracking-[0.12em] text-rust"
-              >
-                ✕ {rejection}
-              </p>
-            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {state && <ThinWeightBar weight={state.weight} />}
+
             <button
               type="button"
               onClick={() => gameBus.emit('cmd:requestBasicKit', undefined)}
@@ -439,7 +183,7 @@ export function BaseOverlay({
             <button
               type="button"
               onClick={() => gameBus.emit('cmd:startRun', {})}
-              title="Inicia uma nova incursão com seed aleatória; mochila e loadout atuais seguem com você."
+              title="Inicia uma nova incursão com seed aleatória; equipamento, mochila e cinto atuais seguem com você."
               className={PRIMARY_ACTION}
             >
               ENTRAR NA INCURSÃO

@@ -6,6 +6,8 @@
  * tudo aqui é testável em Node.
  */
 import type {
+  ContainerId,
+  EquipmentSlotId,
   EquipSlot,
   GridItem,
   GridSize,
@@ -13,7 +15,12 @@ import type {
   ItemDef,
   ItemInstance,
 } from '../../shared/items';
-import type { WeaponSlotIndex } from '../../shared/state';
+import {
+  createEmptyEquipment,
+  type BeltUiState,
+  type EquipmentState,
+  type WeaponSlotIndex,
+} from '../../shared/state';
 import { MOD_DEFS, type ModDef } from '../../shared/weapons';
 
 /** Lookup de definições; `ITEM_DEFS` (WP1) é a fonte em produção. */
@@ -69,6 +76,13 @@ export interface DropProbeInput {
   readonly pointerCell: Cell;
   /** Células entre o canto do item e o ponto agarrado no início do arraste. */
   readonly grabOffset: Cell;
+  /**
+   * O destino só aceita footprints 1×1 (cinto vestível, E3).
+   *
+   * Espelha a regra de `canPlaceInBelt`: um item 2×1+ já é inválido antes de
+   * qualquer checagem de célula, então a prévia do arraste mostra a rejeição.
+   */
+  readonly unitFootprintOnly?: boolean;
 }
 
 export interface DropProbeResult {
@@ -663,6 +677,16 @@ export function probeDrop(input: DropProbeInput): DropProbeResult {
     input.instance.instanceId,
   );
 
+  // Cinto: só itens 1×1 entram, mesmo em célula vazia ou em troca.
+  if (input.unitFootprintOnly && (footprint.w !== 1 || footprint.h !== 1)) {
+    return {
+      kind: 'invalid',
+      cell: origin,
+      targetInstanceId: null,
+      footprint,
+    };
+  }
+
   if (occupant) {
     const swap = canSwapItems(
       input.sourceGrid,
@@ -827,3 +851,303 @@ export function formatWeightKg(kg: number): string {
 
   return `${kg < 1 ? kg.toFixed(2) : kg.toFixed(1)} KG`;
 }
+
+/* -------------------------------------------------------------------------- */
+/* v0.3.2 — faixa de equipamento, armazenamento e regras do cinto (E2/E3)      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Nome curto de um container de inventário.
+ *
+ * Vive na view math (e não nos componentes) porque aparece em botões de ação,
+ * mensagens de rejeição e aria-labels de mais de um overlay.
+ */
+export const CONTAINER_LABEL: Record<ContainerId, string> = {
+  stash: 'STASH',
+  backpack: 'MOCHILA',
+  belt: 'CINTO',
+};
+
+export function containerLabel(container: ContainerId): string {
+  return CONTAINER_LABEL[container];
+}
+
+/** Ordem fixa da faixa de equipamento (E2): armas, armadura, cinto, mochila. */
+export const EQUIPMENT_STRIP_ORDER = [
+  'weapon-1',
+  'weapon-2',
+  'armor',
+  'belt',
+  'backpack',
+] as const;
+
+export type EquipmentStripSlotId = (typeof EQUIPMENT_STRIP_ORDER)[number];
+
+/** Ordem canônica dos slots vestíveis (armadura, cinto, mochila). */
+export const WEARABLE_SLOT_ORDER: readonly EquipmentSlotId[] = [
+  'armor',
+  'belt',
+  'backpack',
+];
+
+export const WEARABLE_SLOT_LABEL: Record<EquipmentSlotId, string> = {
+  armor: 'ARMADURA',
+  belt: 'CINTO',
+  backpack: 'MOCHILA',
+};
+
+/** Descrição curta do que o slot guarda (usada nos placeholders vazios). */
+export const WEARABLE_SLOT_HINT: Record<EquipmentSlotId, string> = {
+  armor: 'REDUZ O DANO RECEBIDO',
+  belt: '3 SLOTS 1×1',
+  backpack: '8×6 DE ARMAZENAMENTO',
+};
+
+export const WEAPON_SLOT_LABEL: Record<WeaponSlotIndex, string> = {
+  0: 'ARMA 1',
+  1: 'ARMA 2',
+};
+
+/** Rótulos dos sockets de mod de arma (movidos do antigo `LoadoutPanel`). */
+export const EQUIP_SLOT_ORDER: readonly EquipSlot[] = [
+  'muzzle',
+  'optic',
+  'underbarrel',
+  'magazine',
+];
+
+export const EQUIP_SLOT_LABEL: Record<EquipSlot, string> = {
+  muzzle: 'MUZZLE',
+  optic: 'OPTIC',
+  underbarrel: 'UNDERBARREL',
+  magazine: 'MAGAZINE',
+};
+
+export const EQUIP_SLOT_SHORT: Record<EquipSlot, string> = {
+  muzzle: 'MUZ',
+  optic: 'OPT',
+  underbarrel: 'UND',
+  magazine: 'MAG',
+};
+
+/** Visão mínima do loadout para a faixa de equipamento. */
+export interface LoadoutEquipmentView {
+  readonly weapons: readonly [ItemInstance | null, ItemInstance | null];
+  readonly activeIndex: WeaponSlotIndex;
+  /** Arma ativa espelhada; defensivo, igual a `activeLoadoutWeapon`. */
+  readonly weapon?: ItemInstance | null;
+  /**
+   * Armadura/cinto/mochila equipados. Ausente é lido como equipamento vazio
+   * (padrão documentado em `LoadoutState.equipment`).
+   */
+  readonly equipment?: EquipmentState;
+}
+
+/**
+ * Equipamento efetivo do loadout, com defaults documentados.
+ *
+ * `equipment` ausente (snapshot pré-WP1) ⇒ nenhum slot vestível equipado; a
+ * UI então mostra "SEM MOCHILA EQUIPADA" e esconde o bloco do cinto.
+ */
+export function resolveEquipment(
+  loadout: LoadoutEquipmentView | null | undefined,
+): EquipmentState {
+  return loadout?.equipment ?? createEmptyEquipment();
+}
+
+export function hasBackpackEquipped(
+  loadout: LoadoutEquipmentView | null | undefined,
+): boolean {
+  return resolveEquipment(loadout).backpack !== null;
+}
+
+export function hasBeltEquipped(
+  loadout: LoadoutEquipmentView | null | undefined,
+): boolean {
+  return resolveEquipment(loadout).belt !== null;
+}
+
+/** Uma entrada da faixa de equipamento (arma 1/2 ou slot vestível). */
+export interface EquipmentStripEntry {
+  readonly id: EquipmentStripSlotId;
+  readonly kind: 'weapon' | 'wearable';
+  /** `ARMA 1` | `ARMA 2` | `ARMADURA` | `CINTO` | `MOCHILA`. */
+  readonly label: string;
+  readonly item: ItemInstance | null;
+  /** Arma do slot ativo (índice destacado na faixa). */
+  readonly active: boolean;
+  readonly weaponIndex: WeaponSlotIndex | null;
+  readonly slot: EquipmentSlotId | null;
+}
+
+/**
+ * Faixa de equipamento na ordem fixa de E2: ARMA1 · ARMA2 · ARMADURA · CINTO ·
+ * MOCHILA. Puro: não lê estado global nem o GameBus.
+ */
+export function equipmentStripEntries(
+  loadout: LoadoutEquipmentView | null | undefined,
+): readonly EquipmentStripEntry[] {
+  if (!loadout) {
+    return EQUIPMENT_STRIP_ORDER.map((id, position) => ({
+      id,
+      kind: position < 2 ? 'weapon' : 'wearable',
+      label: stripLabel(id),
+      item: null,
+      active: false,
+      weaponIndex: position < 2 ? (position as WeaponSlotIndex) : null,
+      slot: position < 2 ? null : (WEARABLE_SLOT_ORDER[position - 2] ?? null),
+    }));
+  }
+
+  const equipment = resolveEquipment(loadout);
+  const entries: EquipmentStripEntry[] = [];
+
+  for (const index of [0, 1] as const) {
+    entries.push({
+      id: index === 0 ? 'weapon-1' : 'weapon-2',
+      kind: 'weapon',
+      label: WEAPON_SLOT_LABEL[index],
+      item:
+        loadout.weapons[index] ??
+        (loadout.activeIndex === index ? (loadout.weapon ?? null) : null),
+      active: loadout.activeIndex === index,
+      weaponIndex: index,
+      slot: null,
+    });
+  }
+
+  for (const slot of WEARABLE_SLOT_ORDER) {
+    entries.push({
+      id: slot,
+      kind: 'wearable',
+      label: WEARABLE_SLOT_LABEL[slot],
+      item: equipment[slot],
+      active: false,
+      weaponIndex: null,
+      slot,
+    });
+  }
+
+  return entries;
+}
+
+function stripLabel(id: EquipmentStripSlotId): string {
+  switch (id) {
+    case 'weapon-1':
+      return WEAPON_SLOT_LABEL[0];
+    case 'weapon-2':
+      return WEAPON_SLOT_LABEL[1];
+    default:
+      return WEARABLE_SLOT_LABEL[id];
+  }
+}
+
+/** Visão mínima do inventário para resolver a grade do cinto. */
+export interface BeltStorageView {
+  readonly belt?: BeltUiState | null;
+}
+
+/**
+ * Grade do cinto equipado, ou `null` quando não há cinto.
+ *
+ * `state.belt` é o sinal publicado pelo `InventorySystem` (E3); ausente/null
+ * mantém o bloco do cinto fora da UI. Grades degeneradas também caem em
+ * `null` para não desenhar um bloco vazio sem células.
+ */
+export function beltStorageGrid(
+  state: BeltStorageView | null | undefined,
+): InventoryGrid | null {
+  const belt = state?.belt ?? null;
+  if (!belt) {
+    return null;
+  }
+
+  const { grid } = belt;
+  if (!Number.isFinite(grid.width) || !Number.isFinite(grid.height)) {
+    return null;
+  }
+
+  return grid.width > 0 && grid.height > 0 ? grid : null;
+}
+
+export function hasBeltStorage(state: BeltStorageView | null | undefined): boolean {
+  return beltStorageGrid(state) !== null;
+}
+
+/**
+ * A seção de MODS pertence à arma selecionada (E2): arma equipada ou arma em
+ * grade. Nenhum outro item (loot, munição, mod avulso, equipamento) mostra
+ * sockets de mod.
+ */
+export function modsVisibleForDef(def: ItemDef | null | undefined): boolean {
+  return def?.category === 'weapon';
+}
+
+/** Slot vestível declarado pela definição (null para itens não vestíveis). */
+export function equipmentSlotForDef(
+  def: ItemDef | null | undefined,
+): EquipmentSlotId | null {
+  return def?.equipment?.slot ?? null;
+}
+
+/**
+ * O cinto só aceita itens 1×1 (E3).
+ *
+ * Espelha o guard puro `canPlaceInBelt` de `shared/inventoryMath` — que usa a
+ * tabela canônica — para prévias com lookups alternativos (fixtures de
+ * preview/teste). A validação final de célula continua no backend.
+ */
+export function beltAcceptsInstance(
+  instance: ItemInstance,
+  defs: ItemDefLookup | null | undefined = null,
+): boolean {
+  const footprint = itemFootprint(resolveItemDef(defs, instance.defId));
+  return footprint.w === 1 && footprint.h === 1;
+}
+
+/** Opções de contexto para os destinos de MOVER. */
+export interface MoveTargetsOptions {
+  /** Cinto equipado (bloco do cinto visível). */
+  readonly beltAvailable?: boolean;
+  /** Stash acessível (fora da incursão). */
+  readonly stashAvailable?: boolean;
+}
+
+/**
+ * Destinos de MOVER contextuais por origem. A ordem é a dos botões no painel
+ * de detalhes: o destino mais natural primeiro.
+ */
+export function moveTargetsFor(
+  container: ContainerId,
+  options: MoveTargetsOptions = {},
+): readonly ContainerId[] {
+  const belt = options.beltAvailable ?? false;
+  const stash = options.stashAvailable ?? true;
+  const targets: ContainerId[] = [];
+
+  switch (container) {
+    case 'backpack':
+      if (belt) {
+        targets.push('belt');
+      }
+      if (stash) {
+        targets.push('stash');
+      }
+      break;
+    case 'belt':
+      targets.push('backpack');
+      if (stash) {
+        targets.push('stash');
+      }
+      break;
+    case 'stash':
+      targets.push('backpack');
+      if (belt) {
+        targets.push('belt');
+      }
+      break;
+  }
+
+  return targets;
+}
+

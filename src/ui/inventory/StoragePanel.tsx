@@ -1,0 +1,129 @@
+import type { ReactNode } from 'react';
+import { ITEM_DEFS, type InventoryGrid } from '../../shared/items';
+import {
+  formatWeightKg,
+  gridUsedCells,
+  gridWeightKg,
+  type ItemDefLookup,
+} from './inventoryViewMath';
+
+export interface StoragePanelProps {
+  /** Nome do bloco: `MOCHILA`, `CINTO` ou `STASH`. */
+  title: string;
+  /** Sufixo do indicador de seção; padrão `ARMAZENAMENTO`. */
+  suffix?: string;
+  /** Grade do bloco; `null` quando o equipamento não fornece armazenamento. */
+  grid?: InventoryGrid | null;
+  defs?: ItemDefLookup;
+  /** Tipografia menor (cinto) mantendo a mesma família visual. */
+  compact?: boolean;
+  /** Texto do bloco vazio (substitui a grade sem quebrar o layout). */
+  emptyMessage?: string;
+  /** Linha de apoio do bloco vazio. */
+  emptyHint?: string;
+  /** Altura mínima do bloco vazio, em classes Tailwind. */
+  emptyClassName?: string;
+  /** A grade em si (ou qualquer conteúdo do bloco). */
+  children?: ReactNode;
+  className?: string;
+}
+
+/**
+ * Bloco de armazenamento com o indicador de seção do Layout B refinado (E2).
+ *
+ * O cabeçalho é sempre `NOME // ARMAZENAMENTO` com a mesma família tipográfica;
+ * o cinto usa a variante `compact` (um degrau menor) para hierarquia. As
+ * métricas vêm da grade para que o `InventoryGrid` interno possa esconder o
+ * próprio cabeçalho e não duplicar rótulo.
+ */
+export function StoragePanel({
+  title,
+  suffix = 'ARMAZENAMENTO',
+  grid = null,
+  defs: defsOverride,
+  compact = false,
+  emptyMessage,
+  emptyHint,
+  emptyClassName = 'min-h-[11.25rem]',
+  children,
+  className,
+}: StoragePanelProps) {
+  const defs = defsOverride ?? ITEM_DEFS;
+  const usedCells = grid ? gridUsedCells(grid, defs) : 0;
+  const totalCells = grid ? grid.width * grid.height : 0;
+  const weight = grid ? gridWeightKg(grid, defs) : 0;
+
+  return (
+    <section
+      className={`min-w-0 ${className ?? ''}`}
+      aria-label={`${title}${suffix ? `, ${suffix.toLowerCase()}` : ''}`}
+    >
+      <div
+        className={`flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 ${
+          compact ? 'mb-1' : 'mb-2'
+        }`}
+      >
+        <div className="flex min-w-0 items-baseline gap-1.5">
+          <span
+            className={`truncate tracking-[0.22em] text-muted ${
+              compact ? 'text-[9px]' : 'text-[10px]'
+            }`}
+          >
+            {title}
+          </span>
+          {suffix && (
+            <>
+              <span
+                aria-hidden
+                className={`text-line ${compact ? 'text-[9px]' : 'text-[10px]'}`}
+              >
+                //
+              </span>
+              <span
+                className={`truncate tracking-[0.18em] text-muted/70 ${
+                  compact ? 'text-[8px]' : 'text-[9px]'
+                }`}
+              >
+                {suffix}
+              </span>
+            </>
+          )}
+        </div>
+
+        {grid && (
+          <div
+            className={`shrink-0 text-right leading-relaxed tracking-[0.12em] text-muted ${
+              compact ? 'text-[8px]' : 'text-[9px]'
+            }`}
+          >
+            <span>
+              {grid.width}×{grid.height} · {usedCells}/{totalCells} CÉL ·{' '}
+              {formatWeightKg(weight)}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {grid ? (
+        children
+      ) : (
+        <div
+          className={`flex flex-col items-center justify-center gap-1.5 border border-dashed border-line/80 bg-void/30 px-3 py-6 text-center ${emptyClassName}`}
+        >
+          <p
+            className={`tracking-[0.2em] text-rust ${
+              compact ? 'text-[8px]' : 'text-[9px]'
+            }`}
+          >
+            {emptyMessage ?? `SEM ${title} EQUIPADA`}
+          </p>
+          {emptyHint && (
+            <p className="max-w-[16rem] text-[9px] leading-relaxed tracking-[0.08em] text-muted/85">
+              {emptyHint}
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

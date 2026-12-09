@@ -6,31 +6,49 @@ import {
   Container,
   ContainerLoot,
   createContainerContent,
+  type BackpackGridPort,
   type ContainerDefinition,
 } from '../src/game/entities/Container';
 import { rollEnemyLoot } from '../src/game/systems/LootSystem';
 import type { ToastPayload } from '../src/shared/events';
 import { gameBus } from '../src/shared/gameBus';
-import type { EquipSlot, ItemInstance } from '../src/shared/items';
+import type {
+  EquipSlot,
+  GridItem,
+  InventoryGrid,
+  ItemInstance,
+} from '../src/shared/items';
 import { ITEM_DEFS } from '../src/shared/items';
 import type { InventoryPort } from '../src/shared/ports';
 
-interface MockInventory extends InventoryPort {
-  readonly calls: Array<{ readonly defId: string; readonly quantity: number }>;
+/**
+ * Mochila falsa para o fluxo E6: implementa `InventoryPort` + a porta
+ * estrutural `BackpackGridPort` que o `InventorySystem` (WP1) expõe.
+ */
+interface MockBackpack extends InventoryPort, BackpackGridPort {
+  grid: InventoryGrid;
+  swapCalls: number;
+  publishCalls: number;
+  addLootCalls: number;
+  swapResult: boolean;
 }
 
-function makeInventory(
-  accept: (defId: string, quantity: number) => boolean,
-): MockInventory {
-  const calls: Array<{ defId: string; quantity: number }> = [];
+function cloneGrid(grid: InventoryGrid): InventoryGrid {
+  return structuredClone(grid);
+}
 
-  return {
-    calls,
+function makeBackpack(initial: InventoryGrid): MockBackpack {
+  const backpack: MockBackpack = {
+    grid: cloneGrid(initial),
+    swapCalls: 0,
+    publishCalls: 0,
+    addLootCalls: 0,
+    swapResult: true,
     countAmmo: () => 0,
     consumeAmmo: () => false,
-    addLoot: (defId, quantity) => {
-      calls.push({ defId, quantity });
-      return accept(defId, quantity);
+    addLoot: () => {
+      backpack.addLootCalls += 1;
+      return false;
     },
     getEquippedWeapon: (): ItemInstance | null => null,
     getWeaponSlots: () => [null, null] as const,
@@ -41,11 +59,38 @@ function makeInventory(
       underbarrel: null,
       magazine: null,
     }),
+    getBackpackGrid: () => cloneGrid(backpack.grid),
+    swapBackpackGrid: (next) => {
+      backpack.swapCalls += 1;
+      if (!backpack.swapResult) {
+        return false;
+      }
+      backpack.grid = cloneGrid(next);
+      return true;
+    },
+    publishInventory: () => {
+      backpack.publishCalls += 1;
+    },
   };
+
+  return backpack;
+}
+
+function emptyBackpack(): InventoryGrid {
+  return { width: 8, height: 6, items: [] };
+}
+
+function entry(
+  instanceId: string,
+  defId: string,
+  x: number,
+  y: number,
+): GridItem {
+  return { instance: { instanceId, defId, quantity: 1 }, x, y };
 }
 
 function definition(id: string): ContainerDefinition {
-  const found = CONTAINER_DEFINITIONS.find((entry) => entry.id === id);
+  const found = CONTAINER_DEFINITIONS.find((candidate) => candidate.id === id);
   if (!found) {
     throw new Error(`Container de teste ausente: ${id}`);
   }
@@ -126,146 +171,42 @@ describe('conteúdo determinístico', () => {
 });
 
 describe('ContainerLoot', () => {
-  it('só entrega loot quando o container está aberto', () => {
+  it('abre/fecha e publica a grade via toUiState', () => {
     const loot = new ContainerLoot(definition('crate_common_1'));
-    const inventory = makeInventory(() => true);
-    const first = loot.content[0];
-
-    expect(first).toBeDefined();
-    if (!first) {
-      return;
-    }
-
-    expect(loot.take(first.instance.instanceId, inventory).status).toBe('closed');
-    expect(inventory.calls).toHaveLength(0);
 
     expect(loot.open()).toBe(true);
     expect(loot.isOpen).toBe(true);
-
-    const result = loot.take(first.instance.instanceId, inventory);
-    expect(result.status).toBe('ok');
-    expect(result.item?.instanceId).toBe(first.instance.instanceId);
-    expect(inventory.calls).toHaveLength(1);
-    expect(loot.content.some((item) => item.instance.instanceId === first.instance.instanceId)).toBe(false);
+    expect(loot.open()).toBe(false);
+    expect(loot.toUiState().grid.items).toHaveLength(2);
+    expect(loot.toUiState().title).toBe('Caixa de Suprimentos');
 
     expect(loot.close()).toBe(true);
     expect(loot.isOpen).toBe(false);
+    expect(loot.close()).toBe(false);
   });
 
-  it('informa item ausente sem chamar o inventário', () => {
+  it('replaceContent aplica a grade e reset restaura o determinístico', () => {
     const loot = new ContainerLoot(definition('crate_common_1'));
-    const inventory = makeInventory(() => true);
-    loot.open();
-
-    expect(loot.take('nao-existe', inventory)).toEqual({
-      status: 'missing',
-      item: null,
-    });
-    expect(inventory.calls).toHaveLength(0);
-  });
-
-  it('mantém o item e emite warning quando a mochila está cheia', () => {
-    const toasts: ToastPayload[] = [];
-    const loot = new ContainerLoot(definition('crate_common_1'), {
-      onToast: (payload) => {
-        toasts.push(payload);
-      },
-    });
-    const inventory = makeInventory(() => false);
-    loot.open();
-    const first = loot.content[0];
-
-    expect(first).toBeDefined();
-    if (!first) {
-      return;
-    }
-
-    const result = loot.take(first.instance.instanceId, inventory);
-
-    expect(result.status).toBe('full');
-    expect(result.item?.instanceId).toBe(first.instance.instanceId);
-    expect(loot.content).toHaveLength(2);
-    expect(loot.content[0]?.instance.instanceId).toBe(first.instance.instanceId);
-    expect(toasts).toHaveLength(1);
-    expect(toasts[0]?.tone).toBe('warning');
-  });
-
-  it('pegar tudo com mochila cheia mantém todos os itens e avisa', () => {
-    const toasts: ToastPayload[] = [];
-    const loot = new ContainerLoot(definition('crate_common_1'), {
-      onToast: (payload) => {
-        toasts.push(payload);
-      },
-    });
-    loot.open();
     const before = itemIds(loot);
-
-    const result = loot.takeAll(makeInventory(() => false));
-
-    expect(result).toEqual({
-      status: 'ok',
-      taken: 0,
-      failed: before.length,
-      remaining: before.length,
-    });
-    expect(itemIds(loot)).toEqual(before);
-    expect(toasts).toHaveLength(1);
-    expect(toasts[0]?.tone).toBe('warning');
-  });
-
-  it('pegar tudo move só o que couber e mantém o restante', () => {
-    const loot = new ContainerLoot(definition('crate_common_1'));
     loot.open();
-    const before = itemIds(loot);
-    let calls = 0;
-    const inventory = makeInventory(() => {
-      calls += 1;
-      return calls === 1;
-    });
 
-    const result = loot.takeAll(inventory);
-
-    expect(result.taken).toBe(1);
-    expect(result.failed).toBe(before.length - 1);
-    expect(result.remaining).toBe(before.length - 1);
-    expect(itemIds(loot)).toEqual(before.slice(1));
-  });
-
-  it('pegar tudo com sucesso esvazia o container', () => {
-    const loot = new ContainerLoot(definition('crate_rare_1'));
-    const inventory = makeInventory(() => true);
-    loot.open();
-    const before = itemIds(loot);
-    const beforeDefIds = loot.content.map((item) => item.instance.defId);
-
-    const result = loot.takeAll(inventory);
-
-    expect(result).toEqual({
-      status: 'ok',
-      taken: before.length,
-      failed: 0,
-      remaining: 0,
-    });
-    expect(loot.content).toHaveLength(0);
-    expect(inventory.calls.map((call) => call.defId).sort()).toEqual(
-      [...beforeDefIds].sort(),
-    );
-    expect(loot.isOpen).toBe(true);
-  });
-
-  it('reset restaura o conteúdo determinístico e fecha', () => {
-    const loot = new ContainerLoot(definition('crate_common_1'));
-    const inventory = makeInventory(() => true);
-    loot.open();
-    const before = itemIds(loot);
-
-    loot.takeAll(inventory);
+    loot.replaceContent({ width: 8, height: 4, items: [] });
     expect(loot.content).toHaveLength(0);
 
     loot.reset();
 
     expect(loot.isOpen).toBe(false);
     expect(itemIds(loot)).toEqual(before);
+  });
+
+  it('gridSnapshot isola o conteúdo de mutações externas', () => {
+    const loot = new ContainerLoot(definition('crate_common_1'));
+    const snapshot = loot.gridSnapshot();
+
+    snapshot.items.splice(0);
+    snapshot.items.push(entry('intruso', 'loot_scrap', 0, 0));
+
+    expect(loot.content).toHaveLength(2);
   });
 });
 
@@ -285,17 +226,20 @@ describe('Container (comandos via Event Bus)', () => {
 
   function makeContainer(
     def: ContainerDefinition,
-    inventory: InventoryPort,
+    backpack: MockBackpack,
     onToast?: (payload: ToastPayload) => void,
   ): Container {
-    const container = new Container(def, { inventory, onToast });
+    const container = new Container(def, {
+      inventory: backpack,
+      onToast,
+    });
     created.push(container);
     return container;
   }
 
   it('abre, publica container:state e fecha por cmd:closeContainer', () => {
     const def = definition('crate_common_1');
-    const container = makeContainer(def, makeInventory(() => true));
+    const container = makeContainer(def, makeBackpack(emptyBackpack()));
 
     expect(container.isOpen).toBe(false);
     expect(container.interactionPrompt).toBe('ABRIR CAIXA DE SUPRIMENTOS [E]');
@@ -313,10 +257,11 @@ describe('Container (comandos via Event Bus)', () => {
     expect(gameBus.getContainer()).toBeNull();
   });
 
-  it('trata cmd:takeLoot do container aberto', () => {
+  it('toBackpack move o item para a mochila e publica os dois estados', () => {
     const def = definition('crate_common_1');
-    const inventory = makeInventory(() => true);
-    const container = makeContainer(def, inventory);
+    const backpack = makeBackpack(emptyBackpack());
+    const container = makeContainer(def, backpack);
+    container.open();
     const first = container.loot.content[0];
 
     expect(first).toBeDefined();
@@ -324,22 +269,116 @@ describe('Container (comandos via Event Bus)', () => {
       return;
     }
 
-    container.open();
-    gameBus.emit('cmd:takeLoot', {
-      containerId: def.id,
+    gameBus.emit('cmd:moveContainerItem', {
+      direction: 'toBackpack',
       instanceId: first.instance.instanceId,
     });
 
-    expect(inventory.calls).toHaveLength(1);
-    expect(inventory.calls[0]?.defId).toBe(first.instance.defId);
-    expect(container.loot.content).toHaveLength(1);
+    expect(container.loot.content.map((item) => item.instance.instanceId)).not.toContain(
+      first.instance.instanceId,
+    );
+    expect(
+      backpack.grid.items.some(
+        (item) => item.instance.instanceId === first.instance.instanceId,
+      ),
+    ).toBe(true);
+    expect(backpack.swapCalls).toBe(1);
+    expect(backpack.publishCalls).toBe(1);
     expect(gameBus.getContainer()?.grid.items).toHaveLength(1);
+    // O fluxo antigo (addLoot) não é mais usado.
+    expect(backpack.addLootCalls).toBe(0);
   });
 
-  it('ignora comandos de outro container ou com o container fechado', () => {
+  it('toContainer guarda um item da mochila na caixa', () => {
     const def = definition('crate_common_1');
-    const inventory = makeInventory(() => true);
-    const container = makeContainer(def, inventory);
+    const backpack = makeBackpack({
+      width: 8,
+      height: 6,
+      items: [entry('bag-medkit', 'item_medkit', 0, 0)],
+    });
+    const container = makeContainer(def, backpack);
+
+    // Container fechado: nenhuma transferência.
+    gameBus.emit('cmd:moveContainerItem', {
+      direction: 'toContainer',
+      instanceId: 'bag-medkit',
+    });
+    expect(backpack.swapCalls).toBe(0);
+    expect(backpack.grid.items).toHaveLength(1);
+
+    container.open();
+    const before = container.loot.content.length;
+
+    gameBus.emit('cmd:moveContainerItem', {
+      direction: 'toContainer',
+      instanceId: 'bag-medkit',
+    });
+
+    expect(backpack.grid.items).toHaveLength(0);
+    expect(backpack.swapCalls).toBe(1);
+    expect(backpack.publishCalls).toBe(1);
+    expect(container.loot.content).toHaveLength(before + 1);
+    expect(
+      container.loot.content.some(
+        (item) => item.instance.instanceId === 'bag-medkit',
+      ),
+    ).toBe(true);
+    expect(gameBus.getContainer()?.grid.items).toHaveLength(before + 1);
+  });
+
+  it('faz swap atômico na célula ocupada (mochila → caixa)', () => {
+    const def = definition('crate_common_1');
+    const backpack = makeBackpack({
+      width: 8,
+      height: 6,
+      items: [entry('bag-scrap', 'loot_scrap', 0, 0)],
+    });
+    const container = makeContainer(def, backpack);
+    container.open();
+    const occupant = container.loot.content.find(
+      (item) => item.x === 0 && item.y === 0,
+    );
+
+    expect(occupant).toBeDefined();
+    if (!occupant) {
+      return;
+    }
+
+    gameBus.emit('cmd:moveContainerItem', {
+      direction: 'toContainer',
+      instanceId: 'bag-scrap',
+      x: 0,
+      y: 0,
+    });
+
+    expect(
+      container.loot.content.some(
+        (item) => item.instance.instanceId === 'bag-scrap',
+      ),
+    ).toBe(true);
+    expect(
+      backpack.grid.items.some(
+        (item) => item.instance.instanceId === occupant.instance.instanceId,
+      ),
+    ).toBe(true);
+  });
+
+  it('falha sem mutação e avisa quando a mochila não tem espaço', () => {
+    const def = definition('crate_common_1');
+    const toasts: ToastPayload[] = [];
+    // Mochila 8×6 tomada por 48 sucatas 1×1.
+    const fullItems: GridItem[] = [];
+    for (let y = 0; y < 6; y += 1) {
+      for (let x = 0; x < 8; x += 1) {
+        fullItems.push(entry(`bag-${x}-${y}`, 'loot_scrap', x, y));
+      }
+    }
+    const backpack = makeBackpack({ width: 8, height: 6, items: fullItems });
+    const container = makeContainer(def, backpack, (payload) => {
+      toasts.push(payload);
+    });
+    container.open();
+    const before = itemIds(container.loot);
     const first = container.loot.content[0];
 
     expect(first).toBeDefined();
@@ -347,38 +386,92 @@ describe('Container (comandos via Event Bus)', () => {
       return;
     }
 
-    gameBus.emit('cmd:takeLoot', {
-      containerId: def.id,
+    gameBus.emit('cmd:moveContainerItem', {
+      direction: 'toBackpack',
       instanceId: first.instance.instanceId,
     });
-    expect(inventory.calls).toHaveLength(0);
 
+    expect(backpack.swapCalls).toBe(0);
+    expect(backpack.publishCalls).toBe(0);
+    expect(itemIds(container.loot)).toEqual(before);
+    expect(gameBus.getContainer()?.grid.items).toHaveLength(before.length);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]?.tone).toBe('warning');
+    expect(toasts[0]?.message).toContain('Sem espaço na mochila');
+  });
+
+  it('falha sem mutação quando swapBackpackGrid recusa a grade', () => {
+    const def = definition('crate_common_1');
+    const toasts: ToastPayload[] = [];
+    const backpack = makeBackpack(emptyBackpack());
+    backpack.swapResult = false;
+    const container = makeContainer(def, backpack, (payload) => {
+      toasts.push(payload);
+    });
     container.open();
-    gameBus.emit('cmd:takeLoot', {
-      containerId: 'crate_common_2',
+    const before = itemIds(container.loot);
+    const first = container.loot.content[0];
+
+    expect(first).toBeDefined();
+    if (!first) {
+      return;
+    }
+
+    gameBus.emit('cmd:moveContainerItem', {
+      direction: 'toBackpack',
       instanceId: first.instance.instanceId,
     });
-    expect(inventory.calls).toHaveLength(0);
+
+    expect(backpack.swapCalls).toBe(1);
+    expect(backpack.publishCalls).toBe(0);
+    expect(itemIds(container.loot)).toEqual(before);
+    expect(gameBus.getContainer()?.grid.items).toHaveLength(before.length);
+    expect(toasts.at(-1)?.tone).toBe('warning');
+    expect(toasts.at(-1)?.message).toContain('recusou');
+  });
+
+  it('não responde a cmd:moveContainerItem com o container fechado', () => {
+    const def = definition('crate_common_1');
+    const backpack = makeBackpack(emptyBackpack());
+    const container = makeContainer(def, backpack);
+    const first = container.loot.content[0];
+
+    expect(first).toBeDefined();
+    if (!first) {
+      return;
+    }
+
+    gameBus.emit('cmd:moveContainerItem', {
+      direction: 'toBackpack',
+      instanceId: first.instance.instanceId,
+    });
+
+    expect(backpack.swapCalls).toBe(0);
+    expect(backpack.grid.items).toHaveLength(0);
     expect(container.loot.content).toHaveLength(2);
   });
 
-  it('trata cmd:takeAllLoot e mantém os itens sem espaço', () => {
+  it('eventos antigos cmd:takeLoot/cmd:takeAllLoot não têm mais handler', () => {
     const def = definition('crate_common_1');
-    const toasts: ToastPayload[] = [];
-    const container = makeContainer(
-      def,
-      makeInventory(() => false),
-      (payload) => {
-        toasts.push(payload);
-      },
-    );
+    const backpack = makeBackpack(emptyBackpack());
+    const container = makeContainer(def, backpack);
     container.open();
     const before = itemIds(container.loot);
+    const first = container.loot.content[0];
 
+    expect(first).toBeDefined();
+    if (!first) {
+      return;
+    }
+
+    gameBus.emit('cmd:takeLoot', {
+      containerId: def.id,
+      instanceId: first.instance.instanceId,
+    });
     gameBus.emit('cmd:takeAllLoot', { containerId: def.id });
 
+    expect(backpack.addLootCalls).toBe(0);
     expect(itemIds(container.loot)).toEqual(before);
-    expect(toasts.some((toast) => toast.tone === 'warning')).toBe(true);
   });
 
   it('publica ui:toast warning no barramento por padrão', () => {
@@ -387,11 +480,20 @@ describe('Container (comandos via Event Bus)', () => {
     const unsubscribe = gameBus.on('ui:toast', (payload) => {
       toasts.push(payload);
     });
-    const container = makeContainer(def, makeInventory(() => false));
+    const backpack = makeBackpack(emptyBackpack());
+    backpack.swapResult = false;
+    const container = makeContainer(def, backpack);
 
     try {
       container.open();
-      gameBus.emit('cmd:takeAllLoot', { containerId: def.id });
+      const first = container.loot.content[0];
+      if (!first) {
+        return;
+      }
+      gameBus.emit('cmd:moveContainerItem', {
+        direction: 'toBackpack',
+        instanceId: first.instance.instanceId,
+      });
 
       expect(container.loot.content).toHaveLength(2);
       expect(toasts.some((toast) => toast.tone === 'warning')).toBe(true);
@@ -402,12 +504,22 @@ describe('Container (comandos via Event Bus)', () => {
 
   it('reset fecha e restaura o conteúdo do container', () => {
     const def = definition('crate_rare_2');
-    const container = makeContainer(def, makeInventory(() => true));
+    const backpack = makeBackpack(emptyBackpack());
+    const container = makeContainer(def, backpack);
     container.open();
     const before = itemIds(container.loot);
+    const first = container.loot.content[0];
 
-    gameBus.emit('cmd:takeAllLoot', { containerId: def.id });
-    expect(container.loot.content).toHaveLength(0);
+    expect(first).toBeDefined();
+    if (!first) {
+      return;
+    }
+
+    gameBus.emit('cmd:moveContainerItem', {
+      direction: 'toBackpack',
+      instanceId: first.instance.instanceId,
+    });
+    expect(container.loot.content).toHaveLength(before.length - 1);
 
     container.reset();
 

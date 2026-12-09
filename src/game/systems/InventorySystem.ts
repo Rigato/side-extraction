@@ -5,11 +5,14 @@
  * `InventoryPort` e executa os comandos `cmd:*` de inventário do Event Bus.
  *
  * Regras centrais:
- * - A mochila aceita até 40 kg (ratio 1,0) e rejeita acima de 48 kg (ratio 1,2).
+ * - Peso carregado = mochila + cinto; aceita até 40 kg (ratio 1,0) e rejeita
+ *   acima de 48 kg (ratio 1,2).
  * - Loot/pickup entra por `addLoot` (funde pilhas); dividir usa `splitStack`
  *   na matemática pura.
- * - Morte perde a mochila e restaura o kit inicial; stash, armas e mods ficam.
- * - Save v3 persiste stash, loadout, mochila e `raidWasActive` (D14).
+ * - Morte (E4) perde a mochila e o conteúdo do cinto (kit inicial volta) e
+ *   mantém equipamentos, stash, armas e mods.
+ * - v0.3.2: equipamento vestível (armadura/cinto/mochila), cinto como terceira
+ *   grade (3×1, só itens 1×1) e save v4 real (equipment/backpack/belt).
  * - v0.3.1: `setStashAvailable(false)` trava a stash durante a incursão;
  *   todo comando que moveria itens de/para ela é recusado sem mutação.
  *
@@ -19,6 +22,7 @@ import type { ToastPayload } from '../../shared/events';
 import { GameBus, gameBus } from '../../shared/gameBus';
 import {
   BACKPACK_GRID,
+  BELT_GRID,
   ITEM_DEFS,
   MAX_CARRY_WEIGHT_KG,
   MAX_WEIGHT_RATIO,
@@ -26,7 +30,9 @@ import {
 } from '../../shared/items';
 import type {
   AmmoType,
+  ContainerId,
   EquipSlot,
+  EquipmentSlotId,
   GridItem,
   InventoryGrid,
   ItemDef,
@@ -37,6 +43,8 @@ import {
   addItem,
   autoPlace,
   canPlace,
+  canPlaceInBelt,
+  carriedWeight,
   findItem,
   itemWeight,
   moveItem as moveGridItem,
@@ -56,7 +64,10 @@ import {
   buildBasicKitGrant,
   type BasicKitGrant,
 } from '../../shared/raid';
+import { createEmptyEquipment } from '../../shared/state';
 import type {
+  BeltUiState,
+  EquipmentState,
   InventorySummary,
   InventoryUiState,
   WeaponHudState,
@@ -68,6 +79,7 @@ import type { SaveSink } from './SaveSystem';
 import { getWeightBand, kgToWeightRatio } from './WeightSystem';
 
 const EQUIP_SLOTS: readonly EquipSlot[] = ['muzzle', 'optic', 'underbarrel', 'magazine'];
+const EQUIPMENT_SLOTS: readonly EquipmentSlotId[] = ['armor', 'belt', 'backpack'];
 const WEIGHT_EPSILON = 1e-9;
 
 function emptyWeaponSlot(): WeaponSlotHud {
@@ -163,6 +175,28 @@ function cloneGrid(grid: InventoryGrid): InventoryGrid {
   };
 }
 
+function cloneEquipment(equipment: EquipmentState): EquipmentState {
+  return {
+    armor: equipment.armor ? cloneInstance(equipment.armor) : null,
+    belt: equipment.belt ? cloneInstance(equipment.belt) : null,
+    backpack: equipment.backpack ? cloneInstance(equipment.backpack) : null,
+  };
+}
+
+function isEquipmentSlotId(value: string): value is EquipmentSlotId {
+  return (EQUIPMENT_SLOTS as readonly string[]).includes(value);
+}
+
+function isContainerId(value: string): value is ContainerId {
+  return value === 'stash' || value === 'backpack' || value === 'belt';
+}
+
+/** Item elegível ao cinto: a grade do item precisa ser exatamente 1×1 (E3). */
+function isBeltItem(instance: ItemInstance): boolean {
+  const def = getItemDef(instance.defId);
+  return def !== undefined && def.grid.w === 1 && def.grid.h === 1;
+}
+
 function emptyModSlots(): Record<EquipSlot, ItemInstance | null> {
   return { muzzle: null, optic: null, underbarrel: null, magazine: null };
 }
@@ -179,6 +213,16 @@ export class InventorySystem implements InventoryPort {
 
   private stash: InventoryGrid;
   private backpack: InventoryGrid;
+  /**
+   * v0.3.2 (E3): itens vestíveis equipados (armadura/cinto/mochila).
+   * Sempre preenchido; `createEmptyEquipment()` como base.
+   */
+  private equipment: EquipmentState;
+  /**
+   * Conteúdo do cinto vestível (`null` sem cinto equipado). A grade só aceita
+   * itens 1×1 e acompanha o `beltSlots` do `EquipmentDef` do cinto equipado.
+   */
+  private beltGrid: InventoryGrid | null;
   private weapons: [ItemInstance | null, ItemInstance | null];
   private activeIndex: WeaponSlotIndex;
   private revision = 0;
@@ -223,6 +267,15 @@ export class InventorySystem implements InventoryPort {
       initialSave.loadout.activeIndex,
     );
 
+    // v0.3.2 (E3): equipamento vestível. `parseSave` sempre devolve um v4
+    // completo; um SaveData legado (testes/writers antigos) sem
+    // `loadout.equipment` cai no conjunto vazio, nunca em `undefined`.
+    const savedEquipment = initialSave.loadout.equipment;
+    this.equipment = savedEquipment
+      ? cloneEquipment(savedEquipment)
+      : createEmptyEquipment();
+    this.beltGrid = this.equipment.belt ? this.loadBeltGrid(initialSave) : null;
+
     for (const entry of this.stash.items) {
       this.collectInstanceIds(entry.instance);
     }
@@ -231,8 +284,19 @@ export class InventorySystem implements InventoryPort {
         this.collectInstanceIds(weapon);
       }
     }
+    for (const slot of EQUIPMENT_SLOTS) {
+      const equipped = this.equipment[slot];
+      if (equipped) {
+        this.collectInstanceIds(equipped);
+      }
+    }
+    if (this.beltGrid) {
+      for (const entry of this.beltGrid.items) {
+        this.collectInstanceIds(entry.instance);
+      }
+    }
 
-    // v0.3: a mochila é persistente. Boot carrega a grade do save (v3);
+    // v0.3: a mochila é persistente. Boot carrega a grade do save (v3/v4);
     // um `SaveData` legado sem `backpack` cai no kit inicial de sessão.
     this.backpack = initialSave.backpack
       ? {
@@ -253,11 +317,6 @@ export class InventorySystem implements InventoryPort {
 
     this.unsubscribers.push(
       this.bus.on('cmd:moveItem', (payload) => {
-        // O cinto (v0.3.2) entra no backend no WP1; até lá, comandos que o
-        // envolvem são ignorados aqui em vez de quebrar a tipagem do payload.
-        if (payload.from === 'belt' || payload.to === 'belt') {
-          return;
-        }
         this.moveItem(payload.from, payload.to, payload.instanceId, payload.x, payload.y);
       }),
       this.bus.on('cmd:equipWeapon', (payload) => {
@@ -265,6 +324,12 @@ export class InventorySystem implements InventoryPort {
       }),
       this.bus.on('cmd:unequipWeapon', (payload) => {
         this.unequipWeapon(payload.slot);
+      }),
+      this.bus.on('cmd:equipEquipment', (payload) => {
+        this.equipEquipment(payload.instanceId, payload.slot);
+      }),
+      this.bus.on('cmd:unequipEquipment', (payload) => {
+        this.unequipEquipment(payload.slot);
       }),
       this.bus.on('cmd:switchWeapon', (payload) => {
         this.switchWeapon(payload.index);
@@ -279,10 +344,6 @@ export class InventorySystem implements InventoryPort {
         this.useItem(payload.instanceId);
       }),
       this.bus.on('cmd:discardItem', (payload) => {
-        // Descarte a partir do cinto também é do WP1 (v0.3.2).
-        if (payload.from === 'belt') {
-          return;
-        }
         this.discardItem(payload.from, payload.instanceId);
       }),
       this.bus.on('cmd:requestBasicKit', () => {
@@ -371,7 +432,7 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
-    if (this.exceedsWeightLimit(sumGridWeight(simulated, ITEM_DEFS))) {
+    if (this.exceedsWeightLimit(carriedWeight(simulated, this.beltGrid))) {
       return false;
     }
 
@@ -410,12 +471,17 @@ export class InventorySystem implements InventoryPort {
   /* ---------------------------------------------------------------------- */
 
   moveItem(
-    from: 'stash' | 'backpack',
-    to: 'stash' | 'backpack',
+    from: ContainerId,
+    to: ContainerId,
     instanceId: string,
     x?: number,
     y?: number,
   ): boolean {
+    if (!isContainerId(from) || !isContainerId(to)) {
+      this.toast('error', 'Origem/destino de movimento inválido.');
+      return false;
+    }
+
     // v0.3.1: com a stash travada, qualquer movimento que a envolva é
     // recusado — inclusive reorganizar dentro dela — sem tocar nas grades.
     if (!this.stashAvailable && (from === 'stash' || to === 'stash')) {
@@ -423,65 +489,298 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
-    if (from === to) {
-      const grid = from === 'stash' ? this.stash : this.backpack;
+    if ((from === 'belt' || to === 'belt') && !this.beltGrid) {
+      this.toast('warning', 'Nenhum cinto equipado.');
+      return false;
+    }
 
+    const sourceGrid = this.gridFor(from);
+    const targetGrid = this.gridFor(to);
+    if (!sourceGrid || !targetGrid) {
+      this.toast('warning', 'Nenhum cinto equipado.');
+      return false;
+    }
+
+    if (from === to) {
       // Destino ocupado por outro item: tenta a troca atômica antes do move.
-      const swap = this.trySwapInGrid(grid, instanceId, x, y);
+      const swap = this.simulateSwap(sourceGrid, instanceId, x, y);
       if (swap === 'no-space') {
         this.toast('warning', 'Não cabe nessa posição.');
         return false;
       }
-      if (swap === 'ok') {
-        this.commit(false, from === 'stash');
+      if (swap !== 'none') {
+        this.setGrid(from, swap);
+        this.commit(false, from === 'stash' || from === 'belt');
         return true;
       }
 
-      if (!moveGridItem(grid, grid, instanceId, x, y)) {
+      if (!moveGridItem(sourceGrid, sourceGrid, instanceId, x, y)) {
         this.toast('warning', 'Não cabe nessa posição.');
         return false;
       }
 
-      const stashChanged = from === 'stash';
-      this.commit(false, stashChanged);
+      this.commit(false, from === 'stash' || from === 'belt');
       return true;
     }
 
-    if (to === 'backpack') {
-      const entry = findItem(this.stash, instanceId);
-      if (!entry) {
-        this.toast('error', 'Item não encontrado na stash.');
-        return false;
-      }
+    const entry = findItem(sourceGrid, instanceId);
+    if (!entry) {
+      this.toast('error', `Item não encontrado ${this.containerLabel(from)}.`);
+      return false;
+    }
 
+    // Cinto só carrega itens 1×1 (guard puro `canPlaceInBelt`).
+    if (to === 'belt' && !isBeltItem(entry.instance)) {
+      this.toast('warning', 'O cinto só aceita itens 1×1.');
+      return false;
+    }
+
+    // Tirar da stash aumenta o peso carregado (mochila + cinto). Entre
+    // mochila e cinto o total não muda.
+    if (from === 'stash') {
       const projectedWeight =
-        sumGridWeight(this.backpack, ITEM_DEFS) + itemWeight(entry.instance, ITEM_DEFS);
+        this.getCarriedWeightKg() + itemWeight(entry.instance, ITEM_DEFS);
       if (this.exceedsWeightLimit(projectedWeight)) {
         this.toast('warning', 'Peso máximo da mochila excedido (48 kg).');
         return false;
       }
-
-      const hasTarget = x !== undefined && y !== undefined;
-      const fits = hasTarget
-        ? canPlace(this.backpack, entry.instance, x, y)
-        : autoPlace(this.backpack, entry.instance) !== null;
-
-      if (!fits || !moveGridItem(this.stash, this.backpack, instanceId, x, y)) {
-        this.toast('warning', 'Não há espaço na mochila.');
-        return false;
-      }
-
-      this.commit(true, true);
-      return true;
     }
 
-    if (!moveGridItem(this.backpack, this.stash, instanceId, x, y)) {
-      this.toast('warning', 'Não há espaço na stash.');
+    const hasTarget = x !== undefined && y !== undefined;
+    const fits =
+      to === 'belt'
+        ? hasTarget
+          ? canPlaceInBelt(targetGrid, entry.instance, x, y)
+          : autoPlace(targetGrid, entry.instance) !== null
+        : hasTarget
+          ? canPlace(targetGrid, entry.instance, x, y)
+          : autoPlace(targetGrid, entry.instance) !== null;
+
+    if (!fits || !moveGridItem(sourceGrid, targetGrid, instanceId, x, y)) {
+      this.toast('warning', this.containerSpaceMessage(to));
       return false;
     }
 
-    this.commit(true, true);
+    const weightChanged = from === 'stash' || to === 'stash';
+    const persist = from === 'stash' || to === 'stash' || from === 'belt' || to === 'belt';
+    this.commit(weightChanged, persist);
     return true;
+  }
+
+  /**
+   * Equipa armadura/cinto/mochila (v0.3.2, E3) a partir da mochila ou da stash
+   * (respeitando `stashAvailable`).
+   *
+   * Regras atômicas:
+   * - valida `EquipmentDef` × `slot` (item de armadura só entra em armor etc.);
+   * - o item substituído volta para a mochila (`autoPlace`); sem espaço, nada
+   *   muda e o comando é recusado;
+   * - mochila nova só é aceita se o conteúdo ATUAL couber na grade dela
+   *   (`backpackGrid`); trocar para grade menor realoca via `autoPlace`;
+   * - equipar cinto cria a grade `BELT_GRID` (preservando o conteúdo atual ao
+   *   trocar por um cinto de mesmo tamanho).
+   */
+  equipEquipment(instanceId: string, slot: EquipmentSlotId): boolean {
+    if (!isEquipmentSlotId(slot)) {
+      this.toast('error', `Slot de equipamento inválido: ${String(slot)}.`);
+      return false;
+    }
+
+    if (this.equipment[slot]?.instanceId === instanceId) {
+      return true;
+    }
+
+    const backpackEntry = findItem(this.backpack, instanceId);
+    const stashEntry = backpackEntry ? undefined : findItem(this.stash, instanceId);
+    const entry = backpackEntry ?? stashEntry;
+
+    if (!entry) {
+      this.toast('error', 'Equipamento não encontrado no inventário.');
+      return false;
+    }
+
+    // v0.3.1: equipar puxando da stash move o item para fora dela.
+    if (!backpackEntry && !this.stashAvailable) {
+      this.stashLockedToast();
+      return false;
+    }
+
+    const def = getItemDef(entry.instance.defId);
+    if (!def || def.category !== 'equipment' || !def.equipment) {
+      this.toast('error', 'O item selecionado não é um equipamento.');
+      return false;
+    }
+
+    if (def.equipment.slot !== slot) {
+      this.toast('error', `${def.name} não é equipamento de ${slot}.`);
+      return false;
+    }
+
+    if (slot === 'backpack' && !def.equipment.backpackGrid) {
+      this.toast('error', `${def.name} não define uma grade de mochila.`);
+      return false;
+    }
+
+    const weightBefore = this.getCarriedWeightKg();
+
+    // Grade da mochila simulada, já sem o item que está sendo equipado.
+    let workingBackpack = cloneGrid(this.backpack);
+    let workingStash = this.stash;
+
+    if (backpackEntry) {
+      removeItem(workingBackpack, instanceId);
+    } else {
+      const simulatedStash = cloneGrid(this.stash);
+      removeItem(simulatedStash, instanceId);
+      workingStash = simulatedStash;
+    }
+
+    // Equipar mochila: a nova grade precisa comportar o conteúdo atual.
+    if (slot === 'backpack') {
+      const targetSize = def.equipment.backpackGrid;
+      if (!targetSize) {
+        this.toast('error', `${def.name} não define uma grade de mochila.`);
+        return false;
+      }
+
+      if (
+        targetSize.w !== workingBackpack.width ||
+        targetSize.h !== workingBackpack.height
+      ) {
+        const rebuilt = this.rebuildGrid(
+          workingBackpack.items,
+          targetSize.w,
+          targetSize.h,
+          false,
+        );
+        if (!rebuilt) {
+          this.toast('warning', 'Esvazie a mochila antes de trocar.');
+          return false;
+        }
+        workingBackpack = rebuilt;
+      }
+    }
+
+    // O item substituído volta para a mochila, sem espaço ⇒ recusa atômica.
+    const previous = this.equipment[slot];
+    if (previous) {
+      const stored = cloneInstance(previous);
+      const result = addItem(workingBackpack, stored);
+      if (result.remainingQuantity > 0) {
+        this.toast('warning', 'Sem espaço na mochila para o item substituído.');
+        return false;
+      }
+    }
+
+    // Cinto: cria/preserva a grade vestível (3×1 no cinto básico).
+    let workingBelt = this.beltGrid;
+    if (slot === 'belt') {
+      const slots = def.equipment.beltSlots ?? BELT_GRID.w;
+      const needsRebuild =
+        !workingBelt || workingBelt.width !== slots || workingBelt.height !== 1;
+
+      if (needsRebuild) {
+        const rebuilt = this.rebuildGrid(
+          workingBelt ? workingBelt.items : [],
+          slots,
+          1,
+          true,
+        );
+        if (!rebuilt) {
+          this.toast('warning', 'Esvazie o cinto antes de trocar.');
+          return false;
+        }
+        workingBelt = rebuilt;
+      }
+    }
+
+    if (this.exceedsWeightLimit(carriedWeight(workingBackpack, workingBelt))) {
+      this.toast('warning', 'Peso máximo da mochila excedido (48 kg).');
+      return false;
+    }
+
+    this.backpack = workingBackpack;
+    this.stash = workingStash;
+    this.equipment[slot] = entry.instance;
+    if (slot === 'belt') {
+      this.beltGrid = workingBelt;
+    }
+
+    const weightChanged =
+      Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+    this.commit(weightChanged, true);
+    this.toast('success', `Equipado: ${def.name}.`);
+    return true;
+  }
+
+  /**
+   * Desequipa armadura/cinto/mochila (v0.3.2, E3) devolvendo o item à mochila
+   * (fallback para a stash destravada). Mochila e cinto só saem VAZIOS.
+   */
+  unequipEquipment(slot: EquipmentSlotId): boolean {
+    if (!isEquipmentSlotId(slot)) {
+      this.toast('error', `Slot de equipamento inválido: ${String(slot)}.`);
+      return false;
+    }
+
+    const item = this.equipment[slot];
+    if (!item) {
+      this.toast('info', 'Nenhum equipamento nesse slot.');
+      return false;
+    }
+
+    if (slot === 'backpack' && this.backpack.items.length > 0) {
+      this.toast('warning', 'Esvazie a mochila antes de desequipar.');
+      return false;
+    }
+
+    if (slot === 'belt' && this.beltGrid && this.beltGrid.items.length > 0) {
+      this.toast('warning', 'Esvazie o cinto antes de desequipar.');
+      return false;
+    }
+
+    const def = getItemDef(item.defId);
+    const name = def?.name ?? item.defId;
+    const weightBefore = this.getCarriedWeightKg();
+
+    const backpackCandidate = this.storeInGrid('backpack', item, this.backpack);
+    if (backpackCandidate) {
+      this.backpack = backpackCandidate;
+      this.equipment[slot] = null;
+      if (slot === 'belt') {
+        this.beltGrid = null;
+      }
+      const weightChanged =
+        Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+      this.commit(weightChanged, true);
+      this.toast('success', `Desequipado: ${name}.`);
+      return true;
+    }
+
+    if (this.stashAvailable) {
+      const stashCandidate = this.storeInGrid('stash', item, this.stash);
+      if (stashCandidate) {
+        this.stash = stashCandidate;
+        this.equipment[slot] = null;
+        if (slot === 'belt') {
+          this.beltGrid = null;
+        }
+        const weightChanged =
+          Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+        this.commit(weightChanged, true);
+        this.toast('success', `Desequipado: ${name}.`);
+        return true;
+      }
+
+      this.toast(
+        'warning',
+        'Sem espaço na mochila ou na stash para guardar o equipamento.',
+      );
+      return false;
+    }
+
+    this.toast('warning', 'Sem espaço na mochila para guardar o equipamento.');
+    return false;
   }
 
   /**
@@ -771,7 +1070,7 @@ export class InventorySystem implements InventoryPort {
       }
     }
 
-    if (this.exceedsWeightLimit(sumGridWeight(simulated, ITEM_DEFS))) {
+    if (this.exceedsWeightLimit(carriedWeight(simulated, this.beltGrid))) {
       this.toast('warning', 'Peso máximo da mochila excedido (48 kg).');
       return false;
     }
@@ -816,7 +1115,8 @@ export class InventorySystem implements InventoryPort {
     }
 
     const simulated = cloneGrid(this.backpack);
-    const projectedWeight = sumGridWeight(simulated, ITEM_DEFS) + itemWeight(mod, ITEM_DEFS);
+    const projectedWeight =
+      carriedWeight(simulated, this.beltGrid) + itemWeight(mod, ITEM_DEFS);
     if (this.exceedsWeightLimit(projectedWeight)) {
       this.toast('warning', 'Peso máximo da mochila excedido (48 kg).');
       return false;
@@ -877,10 +1177,11 @@ export class InventorySystem implements InventoryPort {
 
   /**
    * Descarte (D18): remove a INSTÂNCIA inteira (a pilha completa) da grade de
-   * origem, publica, persiste e confirma por toast. Vale para mochila e stash.
+   * origem, publica, persiste e confirma por toast. Vale para mochila, stash e
+   * cinto vestível.
    */
-  discardItem(from: 'stash' | 'backpack', instanceId: string): boolean {
-    if (from !== 'stash' && from !== 'backpack') {
+  discardItem(from: ContainerId, instanceId: string): boolean {
+    if (!isContainerId(from)) {
       this.toast('error', 'Origem de descarte inválida.');
       return false;
     }
@@ -891,7 +1192,12 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
-    const grid = from === 'stash' ? this.stash : this.backpack;
+    const grid = this.gridFor(from);
+    if (!grid) {
+      this.toast('warning', 'Nenhum cinto equipado.');
+      return false;
+    }
+
     const entry = findItem(grid, instanceId);
     if (!entry) {
       this.toast('error', 'Item não encontrado para descarte.');
@@ -907,7 +1213,7 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
-    this.commit(from === 'backpack', true);
+    this.commit(from !== 'stash', true);
     this.toast('success', `Descartado: ${name} ×${quantity}.`);
     return true;
   }
@@ -950,7 +1256,7 @@ export class InventorySystem implements InventoryPort {
   applyBasicKit(grant: BasicKitGrant): void {
     const granted: string[] = [];
     let partial = false;
-    const weightBefore = sumGridWeight(this.backpack, ITEM_DEFS);
+    const weightBefore = this.getCarriedWeightKg();
 
     if (grant.equipPistol) {
       const emptySlot: WeaponSlotIndex | null =
@@ -994,7 +1300,7 @@ export class InventorySystem implements InventoryPort {
     }
 
     const weightChanged =
-      sumGridWeight(this.backpack, ITEM_DEFS) > weightBefore + WEIGHT_EPSILON;
+      this.getCarriedWeightKg() > weightBefore + WEIGHT_EPSILON;
     this.commit(weightChanged, true);
 
     if (granted.length === 0) {
@@ -1053,13 +1359,17 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * Regra de morte da v0.3: a mochila perdida volta ao kit inicial (D14);
-   * stash, armas e mods são preservados. O `lost[]` do resultado é capturado
-   * pela cena ANTES desta chamada.
+   * Regra de morte (v0.3.2, E4): a mochila perdida volta ao kit inicial; o
+   * conteúdo do cinto é perdido (a grade vestível esvazia); itens EQUIPADOS
+   * (armas, armadura, cinto, mochila) e a stash são preservados. O `lost[]` do
+   * resultado é capturado pela cena ANTES desta chamada.
    */
   handleDeath(): void {
     this.backpack = this.createInitialBackpack();
-    this.commit(true, false);
+    if (this.beltGrid) {
+      this.beltGrid = { width: this.beltGrid.width, height: this.beltGrid.height, items: [] };
+    }
+    this.commit(true, true);
   }
 
   /** RESET SAVE: limpa as três chaves e recarrega defaults + kit inicial. */
@@ -1098,13 +1408,49 @@ export class InventorySystem implements InventoryPort {
       }
     }
 
-    this.backpack = this.createInitialBackpack();
+    // v0.3.2: reset também rearma equipamento e cinto (defaults v4).
+    this.equipment = cloneEquipment(defaults.loadout.equipment);
+    this.beltGrid = defaults.loadout.equipment.belt
+      ? {
+          width: defaults.belt.width,
+          height: defaults.belt.height,
+          items: defaults.belt.items.map((entry): GridItem => ({
+            instance: cloneInstance(entry.instance),
+            x: entry.x,
+            y: entry.y,
+          })),
+        }
+      : null;
+    for (const slot of EQUIPMENT_SLOTS) {
+      const equipped = this.equipment[slot];
+      if (equipped) {
+        this.collectInstanceIds(equipped);
+      }
+    }
+    if (this.beltGrid) {
+      for (const entry of this.beltGrid.items) {
+        this.collectInstanceIds(entry.instance);
+      }
+    }
+
+    this.backpack = {
+      width: defaults.backpack.width,
+      height: defaults.backpack.height,
+      items: defaults.backpack.items.map((entry): GridItem => ({
+        instance: cloneInstance(entry.instance),
+        x: entry.x,
+        y: entry.y,
+      })),
+    };
+    for (const entry of this.backpack.items) {
+      this.collectInstanceIds(entry.instance);
+    }
     // RESET GERAL também rearma a run: a flag v3 fica explícita aqui, em vez
     // de depender do restart da cena para zerá-la.
     this.raidWasActive = false;
 
     this.commit(true, false);
-    this.toast('success', 'Save resetado. Stash e loadout padrão restaurados.');
+    this.toast('success', 'Save resetado. Stash, equipamento e loadout padrão restaurados.');
   }
 
   /* ---------------------------------------------------------------------- */
@@ -1119,16 +1465,76 @@ export class InventorySystem implements InventoryPort {
     return cloneGrid(this.backpack);
   }
 
+  /**
+   * Grade da mochila para consumidores externos (WP2/`containerMath`).
+   *
+   * Devolve uma CÓPIA — o consumidor não deve mutá-la. Para aplicar uma
+   * alteração, use `swapBackpackGrid` (substituição atômica validada).
+   */
+  getBackpackGrid(): InventoryGrid {
+    return cloneGrid(this.backpack);
+  }
+
+  /**
+   * Substituição atômica da grade da mochila (contrato consumido pelo WP2).
+   *
+   * Valida dimensões (as da mochila equipada), limites/sobreposição de todas
+   * as entradas e o peso carregado com o cinto atual. Em qualquer falha devolve
+   * `false` sem tocar no estado; em sucesso publica `inventory:state` e agenda
+   * o save.
+   */
+  swapBackpackGrid(next: InventoryGrid): boolean {
+    if (
+      !Number.isInteger(next.width) ||
+      !Number.isInteger(next.height) ||
+      next.width !== this.backpack.width ||
+      next.height !== this.backpack.height
+    ) {
+      return false;
+    }
+
+    const validated = this.buildValidatedGrid(next);
+    if (!validated) {
+      return false;
+    }
+
+    if (this.exceedsWeightLimit(carriedWeight(validated, this.beltGrid))) {
+      return false;
+    }
+
+    this.backpack = validated;
+    this.commit(true, true);
+    return true;
+  }
+
+  /** Conteúdo do cinto vestível (cópia) ou `null` sem cinto equipado. */
+  getBeltGrid(): InventoryGrid | null {
+    return this.beltGrid ? cloneGrid(this.beltGrid) : null;
+  }
+
+  /** Equipamento vestível equipado (cópia; nunca `undefined`). */
+  getEquipment(): EquipmentState {
+    return cloneEquipment(this.equipment);
+  }
+
+  /** Peso só da grade da mochila (sem o cinto). */
   getBackpackWeightKg(): number {
     return sumGridWeight(this.backpack, ITEM_DEFS);
   }
 
+  /** Peso carregado: mochila + cinto (E3). Equipados não contam. */
+  getCarriedWeightKg(): number {
+    return carriedWeight(this.backpack, this.beltGrid);
+  }
+
   getWeightRatio(): number {
-    return kgToWeightRatio(this.getBackpackWeightKg());
+    return kgToWeightRatio(this.getCarriedWeightKg());
   }
 
   getInventorySummary(): InventorySummary {
     let usedSlots = 0;
+    let itemCount = this.backpack.items.length;
+    let totalSlots = this.backpack.width * this.backpack.height;
 
     for (const entry of this.backpack.items) {
       const def = getItemDef(entry.instance.defId);
@@ -1137,22 +1543,39 @@ export class InventorySystem implements InventoryPort {
       }
     }
 
+    if (this.beltGrid) {
+      totalSlots += this.beltGrid.width * this.beltGrid.height;
+      itemCount += this.beltGrid.items.length;
+      for (const entry of this.beltGrid.items) {
+        const def = getItemDef(entry.instance.defId);
+        if (def) {
+          usedSlots += def.grid.w * def.grid.h;
+        }
+      }
+    }
+
     return {
-      weightKg: this.getBackpackWeightKg(),
+      weightKg: this.getCarriedWeightKg(),
       maxWeightKg: MAX_CARRY_WEIGHT_KG,
       usedSlots,
-      totalSlots: this.backpack.width * this.backpack.height,
-      itemCount: this.backpack.items.length,
+      totalSlots,
+      itemCount,
     };
   }
 
   getInventoryUiState(): InventoryUiState {
-    const weightKg = this.getBackpackWeightKg();
+    const weightKg = this.getCarriedWeightKg();
     const ratio = kgToWeightRatio(weightKg);
     const weapons: [ItemInstance | null, ItemInstance | null] = [
       this.weapons[0] ? cloneInstance(this.weapons[0]) : null,
       this.weapons[1] ? cloneInstance(this.weapons[1]) : null,
     ];
+    const belt: BeltUiState | null = this.beltGrid
+      ? {
+          grid: cloneGrid(this.beltGrid),
+          slots: this.beltGrid.width * this.beltGrid.height,
+        }
+      : null;
 
     return {
       revision: this.revision,
@@ -1163,7 +1586,10 @@ export class InventorySystem implements InventoryPort {
         weapon: weapons[this.activeIndex],
         weapons,
         activeIndex: this.activeIndex,
+        // v0.3.2: sempre preenchido (`createEmptyEquipment()` como base).
+        equipment: cloneEquipment(this.equipment),
       },
+      belt,
       weight: {
         kg: weightKg,
         maxKg: MAX_CARRY_WEIGHT_KG,
@@ -1249,8 +1675,27 @@ export class InventorySystem implements InventoryPort {
   /* Save                                                                    */
   /* ---------------------------------------------------------------------- */
 
-  /** Save v3: stash + loadout + mochila persistente + flag de run ativa. */
+  /**
+   * Save v4 (v0.3.2): stash + loadout com equipamento REAL + mochila + cinto +
+   * flag de run ativa.
+   *
+   * `belt` é SEMPRE gravado: sem cinto equipado vai a grade vazia 3×1 (nunca
+   * omite o campo, para o conteúdo persistido não ser apagado por um writer
+   * incompleto — regra do WP0b).
+   */
   createSaveData(): SaveData {
+    const belt = this.beltGrid
+      ? {
+          width: this.beltGrid.width,
+          height: this.beltGrid.height,
+          items: this.beltGrid.items.map((entry) => ({
+            instance: cloneInstance(entry.instance),
+            x: entry.x,
+            y: entry.y,
+          })),
+        }
+      : { width: BELT_GRID.w, height: BELT_GRID.h, items: [] };
+
     return {
       version: SAVE_VERSION,
       savedAt: this.now().toISOString(),
@@ -1272,6 +1717,7 @@ export class InventorySystem implements InventoryPort {
           y: entry.y,
         })),
       },
+      belt,
       raidWasActive: this.raidWasActive,
       loadout: {
         weapons: [
@@ -1279,6 +1725,7 @@ export class InventorySystem implements InventoryPort {
           this.weapons[1] ? cloneInstance(this.weapons[1]) : null,
         ],
         activeIndex: this.activeIndex,
+        equipment: cloneEquipment(this.equipment),
       },
     };
   }
@@ -1294,9 +1741,14 @@ export class InventorySystem implements InventoryPort {
   /* ---------------------------------------------------------------------- */
 
   private createInitialBackpack(): InventoryGrid {
+    // A grade do kit acompanha a mochila EQUIPADA (default 8×6).
+    const equippedDef = this.equipment.backpack
+      ? getItemDef(this.equipment.backpack.defId)
+      : undefined;
+    const size = equippedDef?.equipment?.backpackGrid ?? BACKPACK_GRID;
     const grid: InventoryGrid = {
-      width: BACKPACK_GRID.w,
-      height: BACKPACK_GRID.h,
+      width: size.w,
+      height: size.h,
       items: [],
     };
 
@@ -1305,6 +1757,156 @@ export class InventorySystem implements InventoryPort {
     }
 
     return grid;
+  }
+
+  /**
+   * Grade do cinto para o boot: carrega o conteúdo persistido do save (v4) ou
+   * começa vazia; as dimensões seguem o `beltSlots` do cinto equipado.
+   */
+  private loadBeltGrid(initialSave: SaveData): InventoryGrid {
+    const saved = initialSave.belt;
+    if (saved) {
+      return {
+        width: saved.width,
+        height: saved.height,
+        items: saved.items.map((entry): GridItem => ({
+          instance: cloneInstance(entry.instance),
+          x: entry.x,
+          y: entry.y,
+        })),
+      };
+    }
+
+    return this.createEmptyBeltGrid();
+  }
+
+  private createEmptyBeltGrid(): InventoryGrid {
+    const equippedDef = this.equipment.belt
+      ? getItemDef(this.equipment.belt.defId)
+      : undefined;
+    const slots = equippedDef?.equipment?.beltSlots ?? BELT_GRID.w;
+    return { width: slots, height: 1, items: [] };
+  }
+
+  /**
+   * Recoloca `entries` numa grade nova (grade menor, cinto novo). Devolve a
+   * grade simulada ou `null` se algum item não couber (falha atômica).
+   */
+  private rebuildGrid(
+    entries: readonly GridItem[],
+    width: number,
+    height: number,
+    beltOnly: boolean,
+  ): InventoryGrid | null {
+    const grid: InventoryGrid = { width, height, items: [] };
+
+    for (const entry of entries) {
+      const instance = cloneInstance(entry.instance);
+      const placement = beltOnly
+        ? isBeltItem(instance)
+          ? autoPlace(grid, instance)
+          : null
+        : autoPlace(grid, instance);
+
+      if (!placement) {
+        return null;
+      }
+
+      grid.items.push({ instance, x: placement.x, y: placement.y });
+    }
+
+    return grid;
+  }
+
+  /**
+   * Cópia validada da grade informada (limites/sobreposição) ou `null`.
+   * Usada por `swapBackpackGrid` para não aceitar estado inválido do WP2.
+   */
+  private buildValidatedGrid(source: InventoryGrid): InventoryGrid | null {
+    const built: InventoryGrid = {
+      width: source.width,
+      height: source.height,
+      items: [],
+    };
+
+    for (const entry of source.items) {
+      const instance = cloneInstance(entry.instance);
+      if (!canPlace(built, instance, entry.x, entry.y)) {
+        return null;
+      }
+      built.items.push({ instance, x: entry.x, y: entry.y });
+    }
+
+    return built;
+  }
+
+  /**
+   * Tenta guardar um item de equipamento numa grade (mochila valida o peso
+   * carregado; stash não). Devolve a grade simulada ou `null`.
+   */
+  private storeInGrid(
+    container: 'backpack' | 'stash',
+    instance: ItemInstance,
+    baseGrid: InventoryGrid,
+  ): InventoryGrid | null {
+    const simulated = cloneGrid(baseGrid);
+    const stored = cloneInstance(instance);
+
+    if (container === 'backpack') {
+      const projectedWeight =
+        carriedWeight(simulated, this.beltGrid) + itemWeight(stored, ITEM_DEFS);
+      if (this.exceedsWeightLimit(projectedWeight)) {
+        return null;
+      }
+    }
+
+    const result = addItem(simulated, stored);
+    if (result.remainingQuantity > 0) {
+      return null;
+    }
+
+    return simulated;
+  }
+
+  /** Referência viva da grade do container (mutável pelos comandos). */
+  private gridFor(container: ContainerId): InventoryGrid | null {
+    if (container === 'stash') {
+      return this.stash;
+    }
+    if (container === 'backpack') {
+      return this.backpack;
+    }
+    return this.beltGrid;
+  }
+
+  private setGrid(container: ContainerId, grid: InventoryGrid): void {
+    if (container === 'stash') {
+      this.stash = grid;
+    } else if (container === 'backpack') {
+      this.backpack = grid;
+    } else if (this.beltGrid) {
+      this.beltGrid = grid;
+    }
+  }
+
+  private containerLabel(container: ContainerId): string {
+    if (container === 'belt') {
+      return 'no cinto';
+    }
+    if (container === 'stash') {
+      return 'na stash';
+    }
+    return 'na mochila';
+  }
+
+  private containerSpaceMessage(container: ContainerId): string {
+    if (container === 'belt') {
+      return 'Não há espaço no cinto.';
+    }
+    if (container === 'stash') {
+      return 'Não há espaço na stash.';
+    }
+    return 'Não há espaço na mochila.';
   }
 
   /** Slot 0/1 que contém a instância, ou `null`. */
@@ -1319,23 +1921,24 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * Troca o item `instanceId` com o item que ocupa a célula de destino.
+   * Simula a troca do item `instanceId` com o item que ocupa a célula de
+   * destino, devolvendo a grade simulada pronta para commit.
    *
    * Retorna `'none'` quando não há troca a tentar (destino vazio, fora dos
    * limites ou sobreposição de mais de um item), deixando o fluxo normal
    * seguir. `'no-space'` significa que a troca foi tentada mas um dos dois
    * itens não cabe na posição do outro; nesse caso nada é alterado.
-   * `'ok'` aplica a grade simulada e devolve o controle ao chamador.
    *
    * A simulação remove os dois itens, valida as duas colocações e só então
-   * substitui a grade real — sem estado parcial e sem fundir pilhas.
+   * devolve a grade — sem estado parcial e sem fundir pilhas. O chamador
+   * aplica via `setGrid`.
    */
-  private trySwapInGrid(
+  private simulateSwap(
     grid: InventoryGrid,
     instanceId: string,
     x: number | undefined,
     y: number | undefined,
-  ): 'none' | 'ok' | 'no-space' {
+  ): 'none' | 'no-space' | InventoryGrid {
     if (x === undefined || y === undefined) {
       return 'none';
     }
@@ -1407,13 +2010,7 @@ export class InventorySystem implements InventoryPort {
     }
     placeItem(simulated, occupantInstance, sourcePosition.x, sourcePosition.y);
 
-    if (grid === this.stash) {
-      this.stash = simulated;
-    } else {
-      this.backpack = simulated;
-    }
-
-    return 'ok';
+    return simulated;
   }
 
   /**
@@ -1429,7 +2026,7 @@ export class InventorySystem implements InventoryPort {
 
     if (container === 'backpack') {
       const projectedWeight =
-        sumGridWeight(simulated, ITEM_DEFS) + itemWeight(instance, ITEM_DEFS);
+        carriedWeight(simulated, this.beltGrid) + itemWeight(instance, ITEM_DEFS);
       if (this.exceedsWeightLimit(projectedWeight)) {
         return null;
       }
@@ -1486,8 +2083,7 @@ export class InventorySystem implements InventoryPort {
     }
 
     let remaining = quantity;
-    const projected =
-      sumGridWeight(this.backpack, ITEM_DEFS) + def.weightKg * quantity;
+    const projected = this.getCarriedWeightKg() + def.weightKg * quantity;
 
     if (!this.exceedsWeightLimit(projected)) {
       remaining = this.addQuantityToGrid(this.backpack, defId, remaining);

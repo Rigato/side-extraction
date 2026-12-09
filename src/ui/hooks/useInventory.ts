@@ -1,7 +1,11 @@
 import { useSyncExternalStore } from 'react';
 import type { GameEventMap } from '../../shared/events';
 import { gameBus } from '../../shared/gameBus';
-import type { ContainerId, EquipSlot } from '../../shared/items';
+import type {
+  ContainerId,
+  EquipmentSlotId,
+  EquipSlot,
+} from '../../shared/items';
 import type { InventoryUiState, WeaponSlotIndex } from '../../shared/state';
 
 const subscribe = (onStoreChange: () => void) =>
@@ -55,6 +59,19 @@ export const inventoryCommands = {
 
   switchWeapon(index: WeaponSlotIndex): void {
     gameBus.emit('cmd:switchWeapon', { index });
+  },
+
+  /**
+   * Equipa armadura/cinto/mochila de um item da mochila ou da stash (E3).
+   * O backend valida o `EquipmentDef` do item contra o slot pedido.
+   */
+  equipEquipment(instanceId: string, slot: EquipmentSlotId): void {
+    gameBus.emit('cmd:equipEquipment', { instanceId, slot });
+  },
+
+  /** Desequipa o item vestível do slot; o backend devolve para a mochila. */
+  unequipEquipment(slot: EquipmentSlotId): void {
+    gameBus.emit('cmd:unequipEquipment', { slot });
   },
 
   attachMod(instanceId: string, slot: EquipSlot): void {

@@ -1,0 +1,345 @@
+/**
+ * Matemática pura da UI de saque (v0.3.2, E6): caixa ⟷ mochila.
+ *
+ * Converte a intenção do arraste em um plano de queda previsível para a prévia
+ * e para o comando `cmd:moveContainerItem`. Nada aqui conhece React, Phaser ou
+ * o Event Bus: as funções recebem os snapshots publicados e devolvem dados.
+ *
+ * ## Relação com o backend (`containerMath.moveOrSwapBetweenGrids`)
+ *
+ * - A célula devolvida em `ContainerDropPlan.cell` é o **canto superior
+ *   esquerdo** do item no destino (o mesmo `x`/`y` que o backend espera), não a
+ *   célula sob o ponteiro.
+ * - `kind: 'swap'` quando a célula alvo está ocupada e o ocupante cabe na
+ *   posição deixada pela origem; o backend efetiva a troca atômica.
+ * - `kind: 'invalid'` é só prévia/feedback local: o overlay não emite o
+ *   comando nesse caso. O backend continua sendo a autoridade final e publica
+ *   o toast quando algo falhar.
+ * - `kind: 'auto'` (sem célula) vira comando **sem** `x`/`y`: o backend usa
+ *   `autoPlace`. `reason` pode vir preenchido apenas como aviso de prévia.
+ *
+ * O limite de peso acompanha o backend: `MAX_CARRY_WEIGHT_KG × 1,2` (48 kg) e
+ * incide só quando o destino é a mochila; o item que sai da mochila em um swap
+ * desconta do peso projetado. O peso usado é o da grade da mochila (não o
+ * `weight.kg` publicado, que também pode incluir o cinto).
+ */
+import type { GameEventMap } from '../../shared/events';
+import { MAX_CARRY_WEIGHT_KG, MAX_WEIGHT_RATIO } from '../../shared/items';
+import type { GridSize, InventoryGrid } from '../../shared/items';
+import type { InventoryUiState, WeightBand } from '../../shared/state';
+import {
+  findFreePlacement,
+  findGridItem,
+  instanceWeightKg,
+  itemFootprint,
+  probeDrop,
+  resolveItemDef,
+  type Cell,
+  type ItemDefLookup,
+} from '../inventory/inventoryViewMath';
+
+/** Direção da transferência emitida em `cmd:moveContainerItem`. */
+export type ContainerDirection = 'toBackpack' | 'toContainer';
+
+/** Grade do overlay de saque. O cinto não participa deste fluxo. */
+export type ContainerZone = 'container' | 'backpack';
+
+/** `data-drop-grid` da grade da caixa. */
+export const CONTAINER_DROP_GRID_ID = 'container';
+/** `data-drop-grid` da grade da mochila. */
+export const BACKPACK_DROP_GRID_ID = 'backpack';
+
+/**
+ * Limite de peso da transferência para a mochila, espelhando
+ * `Container.moveContainerItem` (40 kg × 1,2 = 48 kg).
+ */
+export const CONTAINER_TRANSFER_MAX_WEIGHT_KG = MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO;
+
+/** Motivos estáveis, iguais aos de `containerMath.moveOrSwapBetweenGrids`. */
+export type ContainerDropReason =
+  | 'item-ausente'
+  | 'sem-espaco'
+  | 'destino-ocupado'
+  | 'peso-excedido';
+
+/**
+ * Resultado da prévia. `auto` = sem célula (o backend encaixa onde couber);
+ * os demais espelham `DropKind` para reutilizar o visual da grade.
+ */
+export type ContainerDropKind = 'move' | 'swap' | 'invalid' | 'auto';
+
+export interface ContainerDropPlan {
+  readonly kind: ContainerDropKind;
+  /** Canto superior esquerdo no destino; `null` em `auto` e `invalid` sem alvo. */
+  readonly cell: Cell | null;
+  /** Instância sob o alvo quando a queda é (ou seria) uma troca. */
+  readonly targetInstanceId: string | null;
+  /** Preenchido quando `kind === 'invalid'` (e como aviso em `auto`). */
+  readonly reason: ContainerDropReason | null;
+}
+
+export interface ContainerDropInput {
+  readonly direction: ContainerDirection;
+  readonly instanceId: string;
+  /** Grade da caixa (snapshot de `container:state`). */
+  readonly container: InventoryGrid;
+  /** Grade da mochila (snapshot de `inventory:state.backpack`). */
+  readonly backpack: InventoryGrid;
+  /**
+   * Célula sob o ponteiro na grade de destino. `null` quando o ponteiro não
+   * está sobre ela — nesse caso a queda é `auto`.
+   */
+  readonly pointerCell: Cell | null;
+  /** Células entre o canto do item e o ponto agarrado no começo do arraste. */
+  readonly grabOffset: Cell;
+  /** Peso atual da grade da mochila (não use o total que inclui o cinto). */
+  readonly backpackWeightKg: number;
+  /** Limite absoluto do destino mochila (default: 48 kg). */
+  readonly backpackMaxWeightKg?: number;
+  readonly defs: ItemDefLookup | null | undefined;
+}
+
+/** Rótulo curto de cada grade. */
+export const CONTAINER_ZONE_LABEL: Record<ContainerZone, string> = {
+  container: 'CAIXA',
+  backpack: 'MOCHILA',
+};
+
+/** Ação do mini-painel por direção (origem → destino). */
+export const CONTAINER_MOVE_LABEL: Record<ContainerDirection, string> = {
+  toBackpack: 'MOVER PARA MOCHILA',
+  toContainer: 'MOVER PARA CAIXA',
+};
+
+/** Mensagens de falha da prévia; espelham o texto dos toasts do backend. */
+export const CONTAINER_DROP_REASON_MESSAGE: Record<ContainerDropReason, string> = {
+  'item-ausente': 'O item não está mais nessa grade.',
+  'sem-espaco': 'Não há espaço para o item no destino.',
+  'destino-ocupado': 'Destino ocupado: o item não cabe na troca.',
+  'peso-excedido': `Peso máximo da mochila excedido (${CONTAINER_TRANSFER_MAX_WEIGHT_KG} kg).`,
+};
+
+const WEIGHT_EPSILON_KG = 1e-9;
+
+/** Lê `data-drop-grid`; qualquer outro valor é ignorado. */
+export function parseDropGridId(
+  value: string | null | undefined,
+): ContainerZone | null {
+  if (value === CONTAINER_DROP_GRID_ID) {
+    return 'container';
+  }
+  if (value === BACKPACK_DROP_GRID_ID) {
+    return 'backpack';
+  }
+  return null;
+}
+
+/** Arrastar a partir desta grade vai para a outra. */
+export function containerDirectionFor(zone: ContainerZone): ContainerDirection {
+  return zone === 'container' ? 'toBackpack' : 'toContainer';
+}
+
+/** Grade de onde o item sai. */
+export function sourceZoneFor(direction: ContainerDirection): ContainerZone {
+  return direction === 'toBackpack' ? 'container' : 'backpack';
+}
+
+/** Grade para onde o item vai. */
+export function targetZoneFor(direction: ContainerDirection): ContainerZone {
+  return direction === 'toBackpack' ? 'backpack' : 'container';
+}
+
+/** Texto do botão do mini-painel para a direção. */
+export function containerMoveLabel(direction: ContainerDirection): string {
+  return CONTAINER_MOVE_LABEL[direction];
+}
+
+/** Texto de falha, com fallback para motivos desconhecidos. */
+export function dropRejectionMessage(reason: ContainerDropReason | null): string {
+  return reason
+    ? CONTAINER_DROP_REASON_MESSAGE[reason]
+    : 'Não foi possível mover o item.';
+}
+
+function invalid(
+  reason: ContainerDropReason,
+  cell: Cell | null = null,
+  targetInstanceId: string | null = null,
+): ContainerDropPlan {
+  return { kind: 'invalid', cell, targetInstanceId, reason };
+}
+
+function exceedsLimit(projectedKg: number, maxKg: number): boolean {
+  return projectedKg > maxKg + WEIGHT_EPSILON_KG;
+}
+
+/** Peso de uma instância numa grade, se ela existir; senão 0. */
+function weightInGrid(
+  grid: InventoryGrid,
+  instanceId: string,
+  defs: ItemDefLookup | null | undefined,
+): number {
+  const entry = findGridItem(grid, instanceId);
+  return entry ? instanceWeightKg(entry.instance, defs) : 0;
+}
+
+/**
+ * Resolve a queda de um arraste entre as duas grades.
+ *
+ * - Célula válida e livre → `move` com o canto superior esquerdo calculado
+ *   (com clamp, o mesmo comportamento que o `InventoryGrid` desenha).
+ * - Célula ocupada → `swap` se os dois itens couberem um no lugar do outro;
+ *   senão `invalid` com motivo `destino-ocupado`.
+ * - Célula inválida por limite/footprint → `invalid` com `sem-espaco`.
+ * - Mochila acima do limite de peso → `invalid` com `peso-excedido` (no swap,
+ *   descontando o item que sai da mochila).
+ * - Sem célula (ponteiro fora do destino) → `auto` sem coordenadas; `reason`
+ *   só antecipa uma falha provável para a prévia.
+ */
+export function resolveContainerDrop(input: ContainerDropInput): ContainerDropPlan {
+  const direction = input.direction;
+  const targetIsBackpack = direction === 'toBackpack';
+  const sourceGrid = targetIsBackpack ? input.container : input.backpack;
+  const targetGrid = targetIsBackpack ? input.backpack : input.container;
+  const sourceItem = findGridItem(sourceGrid, input.instanceId);
+
+  if (!sourceItem) {
+    return invalid('item-ausente');
+  }
+
+  const footprint = itemFootprint(
+    resolveItemDef(input.defs, sourceItem.instance.defId),
+  );
+  const itemWeight = instanceWeightKg(sourceItem.instance, input.defs);
+  const baseWeight =
+    Number.isFinite(input.backpackWeightKg) && input.backpackWeightKg > 0
+      ? input.backpackWeightKg
+      : 0;
+  const maxWeight = input.backpackMaxWeightKg ?? CONTAINER_TRANSFER_MAX_WEIGHT_KG;
+
+  // Sem célula: o backend decide a posição. O peso é a única falha previsível
+  // (e a falta de espaço, que dá para sondar).
+  if (!input.pointerCell) {
+    if (targetIsBackpack && exceedsLimit(baseWeight + itemWeight, maxWeight)) {
+      return { kind: 'auto', cell: null, targetInstanceId: null, reason: 'peso-excedido' };
+    }
+
+    if (!findFreePlacement(targetGrid, footprint, input.defs)) {
+      return { kind: 'auto', cell: null, targetInstanceId: null, reason: 'sem-espaco' };
+    }
+
+    return { kind: 'auto', cell: null, targetInstanceId: null, reason: null };
+  }
+
+  const probe = probeDrop({
+    sourceGrid,
+    targetGrid,
+    defs: input.defs,
+    instance: sourceItem.instance,
+    pointerCell: input.pointerCell,
+    grabOffset: input.grabOffset,
+  });
+
+  if (probe.kind === 'invalid') {
+    return invalid(
+      probe.targetInstanceId ? 'destino-ocupado' : 'sem-espaco',
+      probe.cell,
+      probe.targetInstanceId,
+    );
+  }
+
+  if (targetIsBackpack) {
+    const leavingWeight = probe.targetInstanceId
+      ? weightInGrid(targetGrid, probe.targetInstanceId, input.defs)
+      : 0;
+
+    if (exceedsLimit(baseWeight + itemWeight - leavingWeight, maxWeight)) {
+      return invalid('peso-excedido', probe.cell, probe.targetInstanceId);
+    }
+  }
+
+  return {
+    kind: probe.kind,
+    cell: probe.cell,
+    targetInstanceId: probe.targetInstanceId,
+    reason: null,
+  };
+}
+
+/**
+ * Payload final do comando. `auto` (e `invalid` sem célula) sai **sem** `x`/`y`
+ * para o backend usar `autoPlace`; `move`/`swap` levam as coordenadas do canto.
+ */
+export function containerMoveCommand(
+  direction: ContainerDirection,
+  instanceId: string,
+  plan: ContainerDropPlan,
+): GameEventMap['cmd:moveContainerItem'] {
+  const payload: GameEventMap['cmd:moveContainerItem'] = { direction, instanceId };
+
+  if (plan.kind !== 'auto' && plan.cell) {
+    payload.x = plan.cell.x;
+    payload.y = plan.cell.y;
+  }
+
+  return payload;
+}
+
+/** Prévia da grade: converte o plano em `CellPreview`; `null` quando não há. */
+export function dropPreviewFor(
+  plan: ContainerDropPlan | null,
+  footprint: GridSize,
+): { cell: Cell; footprint: GridSize; kind: 'move' | 'swap' | 'invalid' } | null {
+  if (!plan || plan.kind === 'auto' || !plan.cell) {
+    return null;
+  }
+
+  return { cell: plan.cell, footprint, kind: plan.kind };
+}
+
+/** Leitura compacta do peso: `12.4 / 40 KG`. */
+export function formatWeightThin(kg: number, maxKg: number): string {
+  const current = Number.isFinite(kg) && kg > 0 ? kg : 0;
+  const max = Number.isFinite(maxKg) && maxKg > 0 ? maxKg : 0;
+  return `${current.toFixed(1)} / ${max.toFixed(0)} KG`;
+}
+
+export interface ThinWeightView {
+  /** Ex.: `12.4 / 40 KG`; `—` sem estado publicado. */
+  readonly label: string;
+  /** 0..100 sobre o limite absoluto (1,2 × capacidade). */
+  readonly percent: number;
+  readonly band: WeightBand;
+  /** Ratio publicado, sanitizado (≥ 0). */
+  readonly ratio: number;
+}
+
+const EMPTY_THIN_WEIGHT: ThinWeightView = {
+  label: '—',
+  percent: 0,
+  band: 'light',
+  ratio: 0,
+};
+
+/** Barra fina do rodapé a partir de `inventory:state.weight`. */
+export function thinWeightView(
+  weight: InventoryUiState['weight'] | null | undefined,
+): ThinWeightView {
+  if (!weight) {
+    return EMPTY_THIN_WEIGHT;
+  }
+
+  const ratio =
+    Number.isFinite(weight.ratio) && weight.ratio > 0 ? weight.ratio : 0;
+  const percent = Math.min(
+    100,
+    Math.max(0, (ratio / MAX_WEIGHT_RATIO) * 100),
+  );
+
+  return {
+    label: formatWeightThin(weight.kg, weight.maxKg),
+    percent,
+    band: weight.band,
+    ratio,
+  };
+}

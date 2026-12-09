@@ -1,19 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import type { GridItem, ItemDef } from '../src/shared/items';
+import { ITEM_DEFS, type GridItem, type ItemDef } from '../src/shared/items';
 import {
   DEFAULT_CELL_SIZE,
   activeLoadoutWeapon,
   attachedModCount,
+  beltAcceptsInstance,
+  beltStorageGrid,
   canPlaceFootprint,
   canPlaceInstance,
   canSwapItems,
   cellToPx,
   clampItemCell,
   compatibleSlots,
+  containerLabel,
+  equipmentSlotForDef,
+  equipmentStripEntries,
   findEquippedSlotIndex,
   findFreePlacement,
   findGridItem,
   formatWeightKg,
+  hasBackpackEquipped,
+  hasBeltEquipped,
+  hasBeltStorage,
   gridPixelSize,
   gridUsedCells,
   gridWeightKg,
@@ -25,10 +33,13 @@ import {
   itemBounds,
   itemFootprint,
   modSlotForDef,
+  modsVisibleForDef,
+  moveTargetsFor,
   pixelOffsetToCell,
   planSwapMoves,
   pointerToCell,
   probeDrop,
+  resolveEquipment,
   resolveItemDef,
   slotAcceptsMod,
   dragDistancePx,
@@ -36,6 +47,13 @@ import {
 } from '../src/ui/inventory/inventoryViewMath';
 import { MOD_DEFS } from '../src/shared/weapons';
 import { FIXTURE_DEFS, makeGrid, makeInstance } from './fixtures/etapa2';
+import {
+  ARMOR_INSTANCE,
+  BACKPACK_INSTANCE,
+  BELT_INSTANCE,
+  BELT_UI_STATE,
+  LOADOUT_STATE_EQUIPPED,
+} from './fixtures/etapa4';
 
 function gridItem(
   defId: string,
@@ -717,5 +735,227 @@ describe('inventoryViewMath — mods e slots compatíveis', () => {
     expect(slotAcceptsMod('underbarrel', 'mod_foregrip')).toBe(true);
     expect(slotAcceptsMod('muzzle', 'mod_foregrip')).toBe(false);
     expect(slotAcceptsMod('muzzle', null)).toBe(false);
+  });
+});
+
+describe('inventoryViewMath — faixa de equipamento (E2)', () => {
+  const bareLoadout = {
+    weapon: null,
+    weapons: [null, null] as [null, null],
+    activeIndex: 0 as const,
+  };
+
+  it('ordena ARMA 1 · ARMA 2 · ARMADURA · CINTO · MOCHILA', () => {
+    const entries = equipmentStripEntries(bareLoadout);
+
+    expect(entries.map((entry) => entry.id)).toEqual([
+      'weapon-1',
+      'weapon-2',
+      'armor',
+      'belt',
+      'backpack',
+    ]);
+    expect(entries.map((entry) => entry.label)).toEqual([
+      'ARMA 1',
+      'ARMA 2',
+      'ARMADURA',
+      'CINTO',
+      'MOCHILA',
+    ]);
+    expect(entries.every((entry) => entry.item === null)).toBe(true);
+    expect(entries.map((entry) => entry.kind)).toEqual([
+      'weapon',
+      'weapon',
+      'wearable',
+      'wearable',
+      'wearable',
+    ]);
+  });
+
+  it('marca o slot ativo e preenche arma + equipamento do loadout', () => {
+    const entries = equipmentStripEntries(LOADOUT_STATE_EQUIPPED);
+
+    expect(entries[0]?.active).toBe(true);
+    expect(entries[1]?.active).toBe(false);
+    expect(entries[0]?.item?.instanceId).toBe('fixture-loadout-smg');
+    expect(entries[1]?.item).toBeNull();
+    expect(entries[2]?.item).toBe(ARMOR_INSTANCE);
+    expect(entries[3]?.item).toBe(BELT_INSTANCE);
+    expect(entries[4]?.item).toBe(BACKPACK_INSTANCE);
+    expect(entries[2]?.slot).toBe('armor');
+    expect(entries[0]?.weaponIndex).toBe(0);
+  });
+
+  it('lê equipamento ausente como vazio (default documentado)', () => {
+    expect(resolveEquipment(bareLoadout)).toEqual({
+      armor: null,
+      belt: null,
+      backpack: null,
+    });
+    expect(hasBackpackEquipped(bareLoadout)).toBe(false);
+    expect(hasBeltEquipped(bareLoadout)).toBe(false);
+    expect(equipmentStripEntries(null)).toHaveLength(5);
+    expect(equipmentStripEntries(null).every((entry) => entry.item === null)).toBe(
+      true,
+    );
+  });
+
+  it('usa o espelho weapon para o slot ativo quando weapons está vazio', () => {
+    const mirror = makeInstance('fixture_rifle');
+    const entries = equipmentStripEntries({
+      weapon: mirror,
+      weapons: [null, null],
+      activeIndex: 1,
+      equipment: undefined,
+    });
+
+    expect(entries[0]?.item).toBeNull();
+    expect(entries[1]?.item).toBe(mirror);
+    expect(entries[1]?.active).toBe(true);
+  });
+});
+
+describe('inventoryViewMath — armazenamento do cinto (E3)', () => {
+  it('devolve a grade publicada e reconhece o cinto equipado', () => {
+    const state = { belt: BELT_UI_STATE };
+
+    expect(beltStorageGrid(state)).toBe(BELT_UI_STATE.grid);
+    expect(hasBeltStorage(state)).toBe(true);
+    expect(hasBeltEquipped(LOADOUT_STATE_EQUIPPED)).toBe(true);
+  });
+
+  it('trata cinto ausente, null e grade degenerada como sem armazenamento', () => {
+    expect(beltStorageGrid({})).toBeNull();
+    expect(beltStorageGrid({ belt: null })).toBeNull();
+    expect(beltStorageGrid(null)).toBeNull();
+    expect(hasBeltStorage({ belt: null })).toBe(false);
+
+    const degenerate = { belt: { grid: makeGrid(0, 1), slots: 0 } };
+    expect(beltStorageGrid(degenerate)).toBeNull();
+    expect(hasBeltStorage(degenerate)).toBe(false);
+  });
+
+  it('mantém cinto equipado e publicação independentes (contrato tolerante)', () => {
+    // Equipado mas sem grade publicada (snapshot pré-WP1): nada para desenhar.
+    expect(hasBeltEquipped(LOADOUT_STATE_EQUIPPED)).toBe(true);
+    expect(hasBeltStorage({})).toBe(false);
+  });
+});
+
+describe('inventoryViewMath — regras do cinto e mods contextuais (E2/E3)', () => {
+  it('aceita somente itens 1×1 no cinto', () => {
+    expect(beltAcceptsInstance(makeInstance('fixture_scrap'), FIXTURE_DEFS)).toBe(
+      true,
+    );
+    expect(
+      beltAcceptsInstance(makeInstance('fixture_medkit'), FIXTURE_DEFS),
+    ).toBe(false);
+    expect(beltAcceptsInstance(makeInstance('fixture_rifle'), FIXTURE_DEFS)).toBe(
+      false,
+    );
+    expect(beltAcceptsInstance(ARMOR_INSTANCE, ITEM_DEFS)).toBe(false);
+    expect(beltAcceptsInstance(BELT_INSTANCE, ITEM_DEFS)).toBe(false);
+    // Sem definição a UI assume footprint 1×1 (fallback do `itemFootprint`);
+    // o backend valida de novo com a tabela canônica.
+    expect(beltAcceptsInstance(makeInstance('def_desconhecida'), FIXTURE_DEFS)).toBe(
+      true,
+    );
+  });
+
+  it('mostra mods apenas para arma (equipada ou em grade)', () => {
+    expect(modsVisibleForDef(FIXTURE_DEFS.fixture_rifle ?? null)).toBe(true);
+    expect(modsVisibleForDef(ITEM_DEFS.weapon_pistol)).toBe(true);
+    expect(modsVisibleForDef(ITEM_DEFS.mod_optic)).toBe(false);
+    expect(modsVisibleForDef(ITEM_DEFS.ammo_9mm)).toBe(false);
+    expect(modsVisibleForDef(ITEM_DEFS.loot_scrap)).toBe(false);
+    expect(modsVisibleForDef(ITEM_DEFS.equip_body_armor_basic)).toBe(false);
+    expect(modsVisibleForDef(null)).toBe(false);
+    expect(modsVisibleForDef(undefined)).toBe(false);
+  });
+
+  it('descobre o slot vestível declarado pela definição', () => {
+    expect(equipmentSlotForDef(ITEM_DEFS.equip_body_armor_basic)).toBe('armor');
+    expect(equipmentSlotForDef(ITEM_DEFS.equip_belt_basic)).toBe('belt');
+    expect(equipmentSlotForDef(ITEM_DEFS.equip_backpack_basic)).toBe('backpack');
+    expect(equipmentSlotForDef(ITEM_DEFS.weapon_pistol)).toBeNull();
+    expect(equipmentSlotForDef(ITEM_DEFS.loot_scrap)).toBeNull();
+    expect(equipmentSlotForDef(null)).toBeNull();
+  });
+});
+
+describe('inventoryViewMath — destinos de mover e rótulos (E2)', () => {
+  it('monta destinos contextuais por container', () => {
+    expect(
+      moveTargetsFor('backpack', { beltAvailable: true, stashAvailable: true }),
+    ).toEqual(['belt', 'stash']);
+    expect(
+      moveTargetsFor('backpack', { beltAvailable: false, stashAvailable: false }),
+    ).toEqual([]);
+    expect(
+      moveTargetsFor('belt', { beltAvailable: true, stashAvailable: true }),
+    ).toEqual(['backpack', 'stash']);
+    expect(
+      moveTargetsFor('stash', { beltAvailable: true, stashAvailable: true }),
+    ).toEqual(['backpack', 'belt']);
+    expect(moveTargetsFor('stash', { stashAvailable: true })).toEqual([
+      'backpack',
+    ]);
+  });
+
+  it('rotula os containers de armazenamento', () => {
+    expect(containerLabel('stash')).toBe('STASH');
+    expect(containerLabel('backpack')).toBe('MOCHILA');
+    expect(containerLabel('belt')).toBe('CINTO');
+  });
+});
+
+describe('inventoryViewMath — probeDrop com a regra 1×1 do cinto', () => {
+  it('rejeita item 2×1+ mesmo com o cinto vazio', () => {
+    const belt = makeGrid(3, 1);
+    const medkit = makeInstance('fixture_medkit');
+    const result = probeDrop({
+      sourceGrid: makeGrid(8, 6, [{ instance: medkit, x: 0, y: 0 }]),
+      targetGrid: belt,
+      defs: FIXTURE_DEFS,
+      instance: medkit,
+      pointerCell: { x: 0, y: 0 },
+      grabOffset: { x: 0, y: 0 },
+      unitFootprintOnly: true,
+    });
+
+    expect(result.kind).toBe('invalid');
+    expect(result.footprint).toEqual({ w: 1, h: 2 });
+  });
+
+  it('aceita mover e trocar itens 1×1 entre mochila e cinto', () => {
+    const belt = makeGrid(3, 1);
+    const scrap = makeInstance('fixture_scrap');
+    const move = probeDrop({
+      sourceGrid: makeGrid(8, 6, [{ instance: scrap, x: 0, y: 0 }]),
+      targetGrid: belt,
+      defs: FIXTURE_DEFS,
+      instance: scrap,
+      pointerCell: { x: 2, y: 0 },
+      grabOffset: { x: 0, y: 0 },
+      unitFootprintOnly: true,
+    });
+
+    expect(move).toMatchObject({ kind: 'move', cell: { x: 2, y: 0 } });
+
+    const occupant = makeInstance('fixture_scrap');
+    const occupied = makeGrid(3, 1, [{ instance: occupant, x: 1, y: 0 }]);
+    const sourceBelt = makeGrid(3, 1, [{ instance: scrap, x: 0, y: 0 }]);
+    const swap = probeDrop({
+      sourceGrid: sourceBelt,
+      targetGrid: occupied,
+      defs: FIXTURE_DEFS,
+      instance: scrap,
+      pointerCell: { x: 1, y: 0 },
+      grabOffset: { x: 0, y: 0 },
+      unitFootprintOnly: true,
+    });
+
+    expect(swap.kind).toBe('swap');
+    expect(swap.targetInstanceId).toBe(occupant.instanceId);
   });
 });

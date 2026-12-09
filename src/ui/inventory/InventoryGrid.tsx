@@ -58,6 +58,12 @@ export interface InventoryGridProps {
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => void;
   emptyMessage?: string;
+  /**
+   * Cabeçalho próprio (label/hint/métricas). O inventário v0.3.2 desenha o
+   * indicador de seção no `StoragePanel` e desliga este bloco para não
+   * duplicar o rótulo; o overlay de container mantém o padrão ligado.
+   */
+  showHeader?: boolean;
   className?: string;
 }
 
@@ -104,6 +110,7 @@ export function InventoryGrid({
   emptyCellsInteractive = true,
   onItemPointerDown,
   emptyMessage,
+  showHeader = true,
   className,
 }: InventoryGridProps) {
   const defs = defsOverride ?? ITEM_DEFS;
@@ -198,26 +205,28 @@ export function InventoryGrid({
 
   return (
     <section className={`min-w-0 ${className ?? ''}`}>
-      <div className="mb-2 flex items-end justify-between gap-3">
-        <div className="min-w-0">
-          {label && (
-            <p className="truncate text-[10px] tracking-[0.22em] text-muted">{label}</p>
-          )}
-          {hint && (
-            <p className="mt-0.5 truncate text-[9px] tracking-[0.12em] text-muted/85">
-              {hint}
+      {showHeader && (
+        <div className="mb-2 flex items-end justify-between gap-3">
+          <div className="min-w-0">
+            {label && (
+              <p className="truncate text-[10px] tracking-[0.22em] text-muted">{label}</p>
+            )}
+            {hint && (
+              <p className="mt-0.5 truncate text-[9px] tracking-[0.12em] text-muted/85">
+                {hint}
+              </p>
+            )}
+          </div>
+          <div className="shrink-0 text-right text-[9px] leading-relaxed tracking-[0.12em] text-muted">
+            <p>
+              {grid.width}×{grid.height} · {usedCells}/{totalCells} CÉL
             </p>
-          )}
+            <p className="text-muted/85">
+              {grid.items.length} ITENS · {formatWeightKg(totalWeight)}
+            </p>
+          </div>
         </div>
-        <div className="shrink-0 text-right text-[9px] leading-relaxed tracking-[0.12em] text-muted">
-          <p>
-            {grid.width}×{grid.height} · {usedCells}/{totalCells} CÉL
-          </p>
-          <p className="text-muted/85">
-            {grid.items.length} ITENS · {formatWeightKg(totalWeight)}
-          </p>
-        </div>
-      </div>
+      )}
 
       <div className="overflow-x-auto pb-1">
         <div

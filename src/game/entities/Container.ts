@@ -2,9 +2,16 @@
  * Container de loot do mundo.
  *
  * O núcleo (`ContainerLoot`) é puro e testável em Node: gera o conteúdo com a
- * tabela de loot + seed própria, controla aberto/fechado e move itens para a
- * mochila via `InventoryPort`. A entidade `Container` adiciona o visual, o
- * AABB 48×48 e o tratamento dos comandos do React no Event Bus.
+ * tabela de loot + seed própria e controla aberto/fechado. A entidade
+ * `Container` adiciona o visual, o AABB 48×48 e o tratamento dos comandos do
+ * React no Event Bus.
+ *
+ * v0.3.2 (E6): a transferência é **bidirecional** e atômica. O comando
+ * `cmd:moveContainerItem` move/troca um item entre o conteúdo aberto e a
+ * mochila real (via `containerMath.moveOrSwapBetweenGrids`). Os antigos
+ * `cmd:takeLoot`/`cmd:takeAllLoot` (lista/pegar-tudo) **não têm mais handler
+ * aqui**; os eventos seguem `@deprecated` no mapa apenas até o WP5 removê-los
+ * junto com a UI antiga.
  *
  * v0.3.1: a caixa é **passável** por padrão — não cria corpo Arcade e não
  * bloqueia o movimento de personagens (um corredor de 2 blocos com caixa
@@ -16,16 +23,17 @@
  * contrário, desenha um retângulo procedural (sem PNG novo).
  */
 import type Phaser from 'phaser';
+import {
+  moveOrSwapBetweenGrids,
+  type MoveOrSwapResult,
+} from '../../shared/containerMath';
 import type { ToastPayload } from '../../shared/events';
 import { gameBus } from '../../shared/gameBus';
+import { autoPlace, placeItem } from '../../shared/inventoryMath';
 import {
-  autoPlace,
-  findItem,
-  placeItem,
-  removeItem,
-} from '../../shared/inventoryMath';
-import {
-  getItemDef,
+  MAX_CARRY_WEIGHT_KG,
+  MAX_WEIGHT_RATIO,
+  type EquipSlot,
   type GridItem,
   type GridSize,
   type InventoryGrid,
@@ -116,23 +124,106 @@ export const CONTAINER_DEFINITIONS = [
   },
 ] as const satisfies readonly ContainerDefinition[];
 
-export type ContainerTakeStatus = 'ok' | 'missing' | 'full' | 'closed';
-
-export interface ContainerTakeResult {
-  readonly status: ContainerTakeStatus;
-  readonly item: ItemInstance | null;
+/**
+ * Porta estrutural para a mochila real (v0.3.2, E6).
+ *
+ * O WP1 implementa estes dois métodos no `InventorySystem`; o Container os
+ * consome por esta interface local para não importar `src/game/systems/**
+ * (o contrato é congelado e os WPs da Onda 1 são disjuntos). `publishInventory`
+ * é opcional e só é chamado quando existe (o `swapBackpackGrid` do WP1 já
+ * publica no commit normal).
+ */
+export interface BackpackGridPort {
+  /** Cópia da grade da mochila (o Container nunca muta esta referência). */
+  getBackpackGrid(): InventoryGrid;
+  /** Substituição atômica validada; `false` mantém a grade anterior. */
+  swapBackpackGrid(next: InventoryGrid): boolean;
+  /** Republica `inventory:state` (opcional, conveniência do handler). */
+  publishInventory?(): void;
 }
 
-export interface ContainerTakeAllResult {
-  readonly status: 'ok' | 'closed';
-  readonly taken: number;
-  readonly failed: number;
-  readonly remaining: number;
+/** Detecta a porta de mochila em um `InventoryPort` (o InventorySystem real). */
+function detectBackpackGridPort(value: unknown): BackpackGridPort | null {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+
+  const candidate = value as {
+    getBackpackGrid?: unknown;
+    swapBackpackGrid?: unknown;
+  };
+
+  if (
+    typeof candidate.getBackpackGrid !== 'function' ||
+    typeof candidate.swapBackpackGrid !== 'function'
+  ) {
+    return null;
+  }
+
+  return candidate as unknown as BackpackGridPort;
 }
 
-export interface ContainerLootOptions {
-  /** Recebe avisos de mochila cheia; o Container liga isso ao `ui:toast`. */
-  readonly onToast?: (payload: ToastPayload) => void;
+const EQUIP_SLOTS: readonly EquipSlot[] = [
+  'muzzle',
+  'optic',
+  'underbarrel',
+  'magazine',
+];
+
+function cloneInstance(instance: ItemInstance): ItemInstance {
+  const clone: ItemInstance = {
+    instanceId: instance.instanceId,
+    defId: instance.defId,
+    quantity: instance.quantity,
+  };
+
+  if (instance.mods) {
+    const mods: Partial<Record<EquipSlot, ItemInstance>> = {};
+    for (const slot of EQUIP_SLOTS) {
+      const mod = instance.mods[slot];
+      if (mod) {
+        mods[slot] = cloneInstance(mod);
+      }
+    }
+    clone.mods = mods;
+  }
+
+  return clone;
+}
+
+function cloneGrid(grid: InventoryGrid): InventoryGrid {
+  return {
+    width: grid.width,
+    height: grid.height,
+    items: grid.items.map((entry): GridItem => ({
+      instance: cloneInstance(entry.instance),
+      x: entry.x,
+      y: entry.y,
+    })),
+  };
+}
+
+/** Texto de toast para cada `reason` estável de `containerMath`. */
+function transferFailureMessage(
+  reason: string | undefined,
+  direction: 'toBackpack' | 'toContainer',
+): string {
+  switch (reason) {
+    case 'item-ausente':
+      return direction === 'toBackpack'
+        ? 'Item não encontrado na caixa.'
+        : 'Item não encontrado na mochila.';
+    case 'peso-excedido':
+      return `Peso máximo da mochila excedido (${MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO} kg).`;
+    case 'destino-ocupado':
+      return 'Destino ocupado: o item não cabe na troca.';
+    case 'sem-espaco':
+      return direction === 'toBackpack'
+        ? 'Sem espaço na mochila.'
+        : 'Sem espaço na caixa.';
+    default:
+      return 'Transferência não realizada.';
+  }
 }
 
 function guaranteeEntry(guarantee: ContainerGuarantee): LootEntry {
@@ -164,10 +255,6 @@ function buildContainerTable(definition: ContainerDefinition): LootTable {
     entries: base.entries,
     guaranteed,
   };
-}
-
-function itemDisplayName(defId: ItemId): string {
-  return getItemDef(defId)?.name ?? defId;
 }
 
 /**
@@ -214,13 +301,11 @@ export function createContainerContent(definition: ContainerDefinition): Invento
  */
 export class ContainerLoot {
   private readonly definition: ContainerDefinition;
-  private readonly onToast: (payload: ToastPayload) => void;
   private grid: InventoryGrid;
   private opened = false;
 
-  constructor(definition: ContainerDefinition, options: ContainerLootOptions = {}) {
+  constructor(definition: ContainerDefinition) {
     this.definition = definition;
-    this.onToast = options.onToast ?? (() => undefined);
     this.grid = createContainerContent(definition);
   }
 
@@ -276,69 +361,21 @@ export class ContainerLoot {
     this.grid = createContainerContent(this.definition);
   }
 
-  take(instanceId: string, inventory: InventoryPort): ContainerTakeResult {
-    if (!this.opened) {
-      return { status: 'closed', item: null };
-    }
-
-    const entry = findItem(this.grid, instanceId);
-    if (!entry) {
-      return { status: 'missing', item: null };
-    }
-
-    const item = entry.instance;
-    if (!inventory.addLoot(item.defId, item.quantity)) {
-      this.onToast({
-        tone: 'warning',
-        message: `Sem espaço na mochila para ${itemDisplayName(item.defId)} ×${item.quantity}.`,
-      });
-      return { status: 'full', item };
-    }
-
-    removeItem(this.grid, instanceId);
-    return { status: 'ok', item };
+  /**
+   * Cópia profunda do conteúdo para uma simulação atômica de transferência.
+   * O chamador pode mutar a cópia livremente; nada muda até `replaceContent`.
+   */
+  gridSnapshot(): InventoryGrid {
+    return cloneGrid(this.grid);
   }
 
-  takeAll(inventory: InventoryPort): ContainerTakeAllResult {
-    if (!this.opened) {
-      return {
-        status: 'closed',
-        taken: 0,
-        failed: 0,
-        remaining: this.grid.items.length,
-      };
-    }
-
-    const snapshot = [...this.grid.items];
-    let taken = 0;
-    let failed = 0;
-
-    for (const entry of snapshot) {
-      const item = entry.instance;
-      if (inventory.addLoot(item.defId, item.quantity)) {
-        removeItem(this.grid, item.instanceId);
-        taken += 1;
-      } else {
-        failed += 1;
-      }
-    }
-
-    if (failed > 0) {
-      this.onToast({
-        tone: 'warning',
-        message:
-          failed === 1
-            ? 'Sem espaço na mochila: 1 item permaneceu no container.'
-            : `Sem espaço na mochila: ${failed} itens permaneceram no container.`,
-      });
-    }
-
-    return {
-      status: 'ok',
-      taken,
-      failed,
-      remaining: this.grid.items.length,
-    };
+  /**
+   * Substitui o conteúdo por uma grade já validada (transferência atômica
+   * container ↔ mochila). A entidade `Container` publica `container:state`
+   * depois; o núcleo não conhece o Event Bus.
+   */
+  replaceContent(next: InventoryGrid): void {
+    this.grid = cloneGrid(next);
   }
 }
 
@@ -358,14 +395,22 @@ export interface ContainerOptions {
   readonly passable?: boolean;
   /** Override de toast (testes); padrão publica `ui:toast` no GameBus. */
   readonly onToast?: (payload: ToastPayload) => void;
+  /**
+   * Porta da mochila real (v0.3.2, E6). Default: detecta
+   * `getBackpackGrid`/`swapBackpackGrid` no `inventory` recebido (o
+   * `InventorySystem` do WP1). Sem a porta, `cmd:moveContainerItem` falha
+   * com toast e não muta nada.
+   */
+  readonly backpack?: BackpackGridPort;
 }
 
 type ContainerVisual = Phaser.GameObjects.Image | Phaser.GameObjects.Rectangle;
 
 /**
  * Container interativo: AABB 48×48, conteúdo determinístico e comandos
- * `cmd:takeLoot`, `cmd:takeAllLoot` e `cmd:closeContainer`. Passável por
- * personagens por padrão (sem corpo Arcade).
+ * `cmd:moveContainerItem` (bidirecional, E6) e `cmd:closeContainer`. Os
+ * antigos `cmd:takeLoot`/`cmd:takeAllLoot` não têm handler (fluxo removido).
+ * Passável por personagens por padrão (sem corpo Arcade).
  */
 export class Container implements Interactable {
   readonly definition: ContainerDefinition;
@@ -377,7 +422,8 @@ export class Container implements Interactable {
     readonly height: number;
   };
 
-  private readonly inventory: InventoryPort;
+  private readonly onToast: (payload: ToastPayload) => void;
+  private readonly backpackPort: BackpackGridPort | null;
   private readonly passable: boolean;
   private readonly unsubscribers: Array<() => void> = [];
   private visual: ContainerVisual | null = null;
@@ -386,7 +432,6 @@ export class Container implements Interactable {
 
   constructor(definition: ContainerDefinition, options: ContainerOptions) {
     this.definition = definition;
-    this.inventory = options.inventory;
     this.bounds = {
       x: definition.x,
       y: definition.y,
@@ -394,13 +439,15 @@ export class Container implements Interactable {
       height: CONTAINER_SIZE,
     };
 
-    const toast =
+    this.onToast =
       options.onToast ??
       ((payload: ToastPayload): void => {
         gameBus.emit('ui:toast', payload);
       });
 
-    this.loot = new ContainerLoot(definition, { onToast: toast });
+    this.loot = new ContainerLoot(definition);
+    this.backpackPort =
+      options.backpack ?? detectBackpackGridPort(options.inventory);
     this.passable = options.passable ?? true;
 
     if (options.scene) {
@@ -412,25 +459,17 @@ export class Container implements Interactable {
     }
 
     this.unsubscribers.push(
-      gameBus.on('cmd:takeLoot', (payload) => {
-        if (
-          this.destroyed ||
-          payload.containerId !== this.definition.id ||
-          !this.isOpen
-        ) {
+      gameBus.on('cmd:moveContainerItem', (payload) => {
+        // Sem containerId no contrato: só o container ABERTO responde.
+        if (this.destroyed || !this.isOpen) {
           return;
         }
-        this.takeLoot(payload.instanceId);
-      }),
-      gameBus.on('cmd:takeAllLoot', (payload) => {
-        if (
-          this.destroyed ||
-          payload.containerId !== this.definition.id ||
-          !this.isOpen
-        ) {
-          return;
-        }
-        this.takeAllLoot();
+        this.moveContainerItem(
+          payload.direction,
+          payload.instanceId,
+          payload.x,
+          payload.y,
+        );
       }),
       gameBus.on('cmd:closeContainer', () => {
         if (this.destroyed || !this.isOpen) {
@@ -516,33 +555,73 @@ export class Container implements Interactable {
     return true;
   }
 
-  takeLoot(instanceId: string): ContainerTakeResult {
-    if (this.destroyed) {
-      return { status: 'closed', item: null };
+  /**
+   * Transfere (ou troca) um item entre o container ABERTO e a mochila.
+   *
+   * A simulação roda em cópias das duas grades; só depois de o
+   * `swapBackpackGrid` da mochila aceitar a grade final o conteúdo do
+   * container é substituído. Em qualquer falha nenhuma das duas grades muda e
+   * um toast com o motivo traduzido é publicado.
+   */
+  moveContainerItem(
+    direction: 'toBackpack' | 'toContainer',
+    instanceId: string,
+    x?: number,
+    y?: number,
+  ): MoveOrSwapResult {
+    if (this.destroyed || !this.isOpen) {
+      return { ok: false, reason: 'container-fechado' };
     }
 
-    const result = this.loot.take(instanceId, this.inventory);
-    if (result.status === 'ok') {
-      this.publish();
-    }
-    return result;
-  }
-
-  takeAllLoot(): ContainerTakeAllResult {
-    if (this.destroyed) {
-      return {
-        status: 'closed',
-        taken: 0,
-        failed: 0,
-        remaining: this.loot.content.length,
-      };
+    const port = this.backpackPort;
+    if (!port) {
+      this.toast('error', 'Mochila indisponível para transferência.');
+      return { ok: false, reason: 'mochila-indisponivel' };
     }
 
-    const result = this.loot.takeAll(this.inventory);
-    if (result.taken > 0) {
-      this.publish();
+    // Grades de trabalho: o conteúdo do container e a mochila nunca são
+    // mutados antes do commit (o swap do WP1 valida a grade final).
+    const containerGrid = this.loot.gridSnapshot();
+    const backpackGrid = cloneGrid(port.getBackpackGrid());
+
+    const result =
+      direction === 'toBackpack'
+        ? moveOrSwapBetweenGrids({
+            from: containerGrid,
+            to: backpackGrid,
+            instanceId,
+            x,
+            y,
+            toMaxWeightKg: MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO,
+          })
+        : moveOrSwapBetweenGrids({
+            from: backpackGrid,
+            to: containerGrid,
+            instanceId,
+            x,
+            y,
+          });
+
+    if (!result.ok) {
+      this.toast('warning', transferFailureMessage(result.reason, direction));
+      return result;
     }
-    return result;
+
+    if (!port.swapBackpackGrid(backpackGrid)) {
+      this.toast(
+        'warning',
+        direction === 'toBackpack'
+          ? 'A mochila recusou o item.'
+          : 'A mochila recusou a troca.',
+      );
+      return { ok: false, reason: 'mochila-recusou' };
+    }
+
+    this.loot.replaceContent(containerGrid);
+    this.publish();
+    port.publishInventory?.();
+
+    return { ok: true };
   }
 
   /** Restaura conteúdo/estado fechado; usado pelo reset da sala. */
@@ -578,6 +657,10 @@ export class Container implements Interactable {
 
   private publish(): void {
     gameBus.publishContainer(this.loot.toUiState());
+  }
+
+  private toast(tone: ToastPayload['tone'], message: string): void {
+    this.onToast({ tone, message });
   }
 
   private createView(

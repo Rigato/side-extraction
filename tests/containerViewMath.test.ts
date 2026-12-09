@@ -1,0 +1,403 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ITEM_DEFS,
+  type GridItem,
+  type InventoryGrid,
+  type ItemInstance,
+} from '../src/shared/items';
+import {
+  BACKPACK_GRID_FOR_SWAP,
+  CONTAINER_GRID_FOR_SWAP,
+} from './fixtures/etapa4';
+import {
+  BACKPACK_DROP_GRID_ID,
+  CONTAINER_DROP_GRID_ID,
+  CONTAINER_MOVE_LABEL,
+  CONTAINER_TRANSFER_MAX_WEIGHT_KG,
+  CONTAINER_ZONE_LABEL,
+  containerDirectionFor,
+  containerMoveCommand,
+  containerMoveLabel,
+  dropPreviewFor,
+  dropRejectionMessage,
+  formatWeightThin,
+  parseDropGridId,
+  resolveContainerDrop,
+  sourceZoneFor,
+  targetZoneFor,
+  thinWeightView,
+  type ContainerDropInput,
+  type ContainerDropReason,
+} from '../src/ui/container/containerViewMath';
+import type { InventoryUiState } from '../src/shared/state';
+
+const DEFS = ITEM_DEFS;
+
+function grid(
+  width: number,
+  height: number,
+  items: GridItem[] = [],
+): InventoryGrid {
+  return { width, height, items };
+}
+
+function item(
+  instanceId: string,
+  defId: string,
+  x: number,
+  y: number,
+  quantity = 1,
+): GridItem {
+  const instance: ItemInstance = { instanceId, defId, quantity };
+  return { instance, x, y };
+}
+
+/** Caixa 8×4 com uma sucata em (0,0); mochila 8×6 vazia. */
+function dropInput(
+  overrides: Partial<ContainerDropInput> = {},
+): ContainerDropInput {
+  return {
+    direction: 'toBackpack',
+    instanceId: 'box-scrap',
+    container: grid(8, 4, [item('box-scrap', 'loot_scrap', 0, 0)]),
+    backpack: grid(8, 6, []),
+    pointerCell: { x: 2, y: 2 },
+    grabOffset: { x: 0, y: 0 },
+    backpackWeightKg: 0,
+    backpackMaxWeightKg: CONTAINER_TRANSFER_MAX_WEIGHT_KG,
+    defs: DEFS,
+    ...overrides,
+  };
+}
+
+describe('containerViewMath — direções, zonas e rótulos', () => {
+  it('lê data-drop-grid apenas para as duas grades do overlay', () => {
+    expect(parseDropGridId(CONTAINER_DROP_GRID_ID)).toBe('container');
+    expect(parseDropGridId(BACKPACK_DROP_GRID_ID)).toBe('backpack');
+    expect(parseDropGridId('stash')).toBeNull();
+    expect(parseDropGridId('')).toBeNull();
+    expect(parseDropGridId(undefined)).toBeNull();
+  });
+
+  it('mapeia origem/destino e rótulos por direção', () => {
+    expect(containerDirectionFor('container')).toBe('toBackpack');
+    expect(containerDirectionFor('backpack')).toBe('toContainer');
+    expect(sourceZoneFor('toBackpack')).toBe('container');
+    expect(sourceZoneFor('toContainer')).toBe('backpack');
+    expect(targetZoneFor('toBackpack')).toBe('backpack');
+    expect(targetZoneFor('toContainer')).toBe('container');
+
+    expect(CONTAINER_ZONE_LABEL.container).toBe('CAIXA');
+    expect(CONTAINER_ZONE_LABEL.backpack).toBe('MOCHILA');
+    expect(CONTAINER_MOVE_LABEL.toBackpack).toBe('MOVER PARA MOCHILA');
+    expect(CONTAINER_MOVE_LABEL.toContainer).toBe('MOVER PARA CAIXA');
+    expect(containerMoveLabel('toContainer')).toBe('MOVER PARA CAIXA');
+  });
+
+  it('expõe o mesmo limite de peso do backend (40 kg × 1,2)', () => {
+    expect(CONTAINER_TRANSFER_MAX_WEIGHT_KG).toBe(48);
+  });
+});
+
+describe('containerViewMath — queda caixa → mochila', () => {
+  it('move para a célula apontada com o canto do item', () => {
+    const plan = resolveContainerDrop(
+      dropInput({ pointerCell: { x: 3, y: 1 } }),
+    );
+
+    expect(plan).toEqual({
+      kind: 'move',
+      cell: { x: 3, y: 1 },
+      targetInstanceId: null,
+      reason: null,
+    });
+  });
+
+  it('prende o canto superior esquerdo dentro da grade (clamp)', () => {
+    const plan = resolveContainerDrop(
+      dropInput({
+        instanceId: 'box-electronics',
+        container: grid(8, 4, [
+          item('box-electronics', 'loot_electronics', 0, 0),
+        ]),
+        pointerCell: { x: 7, y: 5 },
+      }),
+    );
+
+    // 1×2 no fundo da mochila 8×6: y máximo é 4.
+    expect(plan.kind).toBe('move');
+    expect(plan.cell).toEqual({ x: 7, y: 4 });
+  });
+
+  it('desconta o deslocamento do ponto agarrado', () => {
+    const plan = resolveContainerDrop(
+      dropInput({
+        instanceId: 'box-electronics',
+        container: grid(8, 4, [
+          item('box-electronics', 'loot_electronics', 0, 0),
+        ]),
+        pointerCell: { x: 4, y: 3 },
+        grabOffset: { x: 1, y: 1 },
+      }),
+    );
+
+    expect(plan.cell).toEqual({ x: 3, y: 2 });
+  });
+
+  it('indica swap quando a célula ocupada permite a troca', () => {
+    const plan = resolveContainerDrop({
+      direction: 'toBackpack',
+      instanceId: 'fixture-swap-scrap',
+      container: CONTAINER_GRID_FOR_SWAP,
+      backpack: BACKPACK_GRID_FOR_SWAP,
+      pointerCell: { x: 0, y: 0 },
+      grabOffset: { x: 0, y: 0 },
+      backpackWeightKg: 0.5,
+      backpackMaxWeightKg: CONTAINER_TRANSFER_MAX_WEIGHT_KG,
+      defs: DEFS,
+    });
+
+    expect(plan).toEqual({
+      kind: 'swap',
+      cell: { x: 0, y: 0 },
+      targetInstanceId: 'fixture-swap-bag-scrap',
+      reason: null,
+    });
+  });
+
+  it('rejeita a troca quando o item do destino não cabe na origem', () => {
+    const plan = resolveContainerDrop(
+      dropInput({
+        instanceId: 'box-electronics',
+        container: grid(4, 3, [
+          item('box-electronics', 'loot_electronics', 1, 0),
+        ]),
+        backpack: grid(8, 6, [item('bag-shotgun', 'weapon_shotgun', 0, 0)]),
+        pointerCell: { x: 0, y: 0 },
+        backpackWeightKg: 4.4,
+      }),
+    );
+
+    expect(plan.kind).toBe('invalid');
+    expect(plan.reason).toBe('destino-ocupado');
+    expect(plan.cell).toEqual({ x: 0, y: 0 });
+    expect(plan.targetInstanceId).toBe('bag-shotgun');
+  });
+
+  it('rejeita por falta de espaço quando o footprint não cabe', () => {
+    const plan = resolveContainerDrop(
+      dropInput({
+        instanceId: 'box-medkit',
+        container: grid(8, 4, [item('box-medkit', 'item_medkit', 0, 0)]),
+        backpack: grid(8, 1),
+        pointerCell: { x: 2, y: 0 },
+      }),
+    );
+
+    expect(plan).toEqual({
+      kind: 'invalid',
+      cell: { x: 2, y: 0 },
+      targetInstanceId: null,
+      reason: 'sem-espaco',
+    });
+  });
+
+  it('rejeita quando o peso projetado excede o limite da mochila', () => {
+    const plan = resolveContainerDrop(
+      dropInput({ backpackWeightKg: 47.6, pointerCell: { x: 2, y: 2 } }),
+    );
+
+    expect(plan.kind).toBe('invalid');
+    expect(plan.reason).toBe('peso-excedido');
+  });
+
+  it('aceita exatamente no limite (48 kg)', () => {
+    const plan = resolveContainerDrop(
+      dropInput({ backpackWeightKg: 47.5, pointerCell: { x: 2, y: 2 } }),
+    );
+
+    expect(plan.kind).toBe('move');
+  });
+
+  it('no swap, desconta o peso do item que sai da mochila', () => {
+    const plan = resolveContainerDrop(
+      dropInput({
+        container: grid(8, 4, [item('box-scrap', 'loot_scrap', 0, 0)]),
+        backpack: grid(8, 6, [item('bag-shotgun', 'weapon_shotgun', 0, 0)]),
+        pointerCell: { x: 0, y: 0 },
+        backpackWeightKg: 47.6,
+      }),
+    );
+
+    // 47,6 + 0,5 − 4,4 = 43,7 kg: a troca libera peso.
+    expect(plan.kind).toBe('swap');
+    expect(plan.targetInstanceId).toBe('bag-shotgun');
+  });
+});
+
+describe('containerViewMath — queda mochila → caixa', () => {
+  it('move para a célula apontada sem aplicar limite de peso', () => {
+    const plan = resolveContainerDrop({
+      direction: 'toContainer',
+      instanceId: 'bag-medkit',
+      container: grid(8, 4),
+      backpack: grid(8, 6, [item('bag-medkit', 'item_medkit', 0, 0)]),
+      pointerCell: { x: 3, y: 1 },
+      grabOffset: { x: 0, y: 0 },
+      // Acima do limite: guardar na caixa não é limitado por peso.
+      backpackWeightKg: 60,
+      backpackMaxWeightKg: CONTAINER_TRANSFER_MAX_WEIGHT_KG,
+      defs: DEFS,
+    });
+
+    expect(plan).toEqual({
+      kind: 'move',
+      cell: { x: 3, y: 1 },
+      targetInstanceId: null,
+      reason: null,
+    });
+  });
+});
+
+describe('containerViewMath — autoPlace e falhas', () => {
+  it('sem célula válida devolve auto com o plano limpo', () => {
+    const plan = resolveContainerDrop(dropInput({ pointerCell: null }));
+
+    expect(plan).toEqual({
+      kind: 'auto',
+      cell: null,
+      targetInstanceId: null,
+      reason: null,
+    });
+  });
+
+  it('auto antecipa peso excedido e falta de espaço como aviso', () => {
+    const heavy = resolveContainerDrop(
+      dropInput({ pointerCell: null, backpackWeightKg: 47.8 }),
+    );
+    const full = resolveContainerDrop({
+      direction: 'toContainer',
+      instanceId: 'bag-scrap',
+      container: grid(1, 1, [item('box-scrap', 'loot_scrap', 0, 0)]),
+      backpack: grid(8, 6, [item('bag-scrap', 'loot_scrap', 0, 0)]),
+      pointerCell: null,
+      grabOffset: { x: 0, y: 0 },
+      backpackWeightKg: 0.5,
+      backpackMaxWeightKg: CONTAINER_TRANSFER_MAX_WEIGHT_KG,
+      defs: DEFS,
+    });
+
+    expect(heavy.kind).toBe('auto');
+    expect(heavy.reason).toBe('peso-excedido');
+    expect(full.kind).toBe('auto');
+    expect(full.reason).toBe('sem-espaco');
+  });
+
+  it('devolve invalid quando a instância não existe na origem', () => {
+    const plan = resolveContainerDrop(dropInput({ instanceId: 'fantasma' }));
+
+    expect(plan.kind).toBe('invalid');
+    expect(plan.reason).toBe('item-ausente');
+    expect(plan.cell).toBeNull();
+  });
+
+  it('assume 1×1 e peso 0 quando a definição é desconhecida (defs nulo)', () => {
+    const plan = resolveContainerDrop(dropInput({ defs: null }));
+
+    expect(plan.kind).toBe('move');
+    expect(plan.cell).toEqual({ x: 2, y: 2 });
+  });
+});
+
+describe('containerViewMath — comando emitido', () => {
+  it('leva x/y quando o plano tem célula', () => {
+    const plan = resolveContainerDrop(
+      dropInput({ pointerCell: { x: 3, y: 1 } }),
+    );
+    const payload = containerMoveCommand('toBackpack', 'box-scrap', plan);
+
+    expect(payload).toEqual({
+      direction: 'toBackpack',
+      instanceId: 'box-scrap',
+      x: 3,
+      y: 1,
+    });
+  });
+
+  it('auto sai SEM x/y para o backend usar autoPlace', () => {
+    const plan = resolveContainerDrop(dropInput({ pointerCell: null }));
+    const payload = containerMoveCommand('toBackpack', 'box-scrap', plan);
+
+    expect(payload).toEqual({
+      direction: 'toBackpack',
+      instanceId: 'box-scrap',
+    });
+    expect('x' in payload).toBe(false);
+    expect('y' in payload).toBe(false);
+  });
+
+  it('converte o plano na prévia da grade', () => {
+    const footprint = { w: 1, h: 1 };
+    const move = resolveContainerDrop(dropInput());
+    const auto = resolveContainerDrop(dropInput({ pointerCell: null }));
+
+    expect(dropPreviewFor(move, footprint)).toEqual({
+      cell: { x: 2, y: 2 },
+      footprint,
+      kind: 'move',
+    });
+    expect(dropPreviewFor(auto, footprint)).toBeNull();
+    expect(dropPreviewFor(null, footprint)).toBeNull();
+  });
+
+  it('tem mensagem para todos os motivos, com fallback', () => {
+    const reasons: readonly ContainerDropReason[] = [
+      'item-ausente',
+      'sem-espaco',
+      'destino-ocupado',
+      'peso-excedido',
+    ];
+
+    for (const reason of reasons) {
+      expect(dropRejectionMessage(reason).length).toBeGreaterThan(0);
+    }
+    expect(dropRejectionMessage(null)).toBe('Não foi possível mover o item.');
+  });
+});
+
+describe('containerViewMath — peso fino do rodapé', () => {
+  it('formata kg/máximo com uma casa no atual', () => {
+    expect(formatWeightThin(12.44, 40)).toBe('12.4 / 40 KG');
+    expect(formatWeightThin(0, 40)).toBe('0.0 / 40 KG');
+    expect(formatWeightThin(Number.NaN, 40)).toBe('0.0 / 40 KG');
+    expect(formatWeightThin(-3, -1)).toBe('0.0 / 0 KG');
+  });
+
+  it('deriva percentual e faixa do peso publicado', () => {
+    const weight: InventoryUiState['weight'] = {
+      kg: 20,
+      maxKg: 40,
+      ratio: 0.5,
+      band: 'nominal',
+    };
+    const view = thinWeightView(weight);
+
+    expect(view.label).toBe('20.0 / 40 KG');
+    expect(view.band).toBe('nominal');
+    expect(view.ratio).toBe(0.5);
+    expect(view.percent).toBeCloseTo((0.5 / 1.2) * 100, 6);
+  });
+
+  it('satura a barra em 100% na sobrecarga e trata estado ausente', () => {
+    expect(
+      thinWeightView({ kg: 55, maxKg: 40, ratio: 1.5, band: 'overloaded' })
+        .percent,
+    ).toBe(100);
+    expect(
+      thinWeightView({ kg: 10, maxKg: 40, ratio: Number.NaN, band: 'light' })
+        .percent,
+    ).toBe(0);
+    expect(thinWeightView(null).label).toBe('—');
+    expect(thinWeightView(undefined).percent).toBe(0);
+  });
+});
