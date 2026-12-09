@@ -1,0 +1,436 @@
+/**
+ * Testes da montagem da raid (WP4).
+ *
+ * `planLevelAssembly` é pura e roda contra o layout real do `buildSector`
+ * (WP1) em Node. `assembleLevel` é validada com um dublê estrutural de cena
+ * (sem carregar Phaser): ordem/count dos TileSprites, corpos estáticos, array
+ * `solids` e spawn. O comportamento visual/colisão real fica para o QA de
+ * navegador (WP8).
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  CAMERA_CENTER_OFFSET_Y,
+  CAMERA_DEADZONE_HEIGHT,
+  CAMERA_DEADZONE_WIDTH,
+  CAMERA_LERP,
+  TILE_SIZE,
+  TILE_TEXTURE_KEYS,
+  assembleLevel,
+  planLevelAssembly,
+} from '../src/game/scenes/raidLevelAssembly';
+import { buildSector } from '../src/shared/procgen/sectorBuilder';
+import type { SectorLayout, SectorSolid, SectorTile } from '../src/shared/sector';
+
+type SceneLike = Parameters<typeof assembleLevel>[0];
+type CatalogLike = Parameters<typeof assembleLevel>[2];
+
+interface FakeBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface FakeSprite {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly textureKey: string;
+  readonly body: { updateFromGameObject(): void };
+  origin: readonly [number, number] | null;
+  depth: number | null;
+  setOrigin(x: number, y: number): FakeSprite;
+  setDepth(depth: number): FakeSprite;
+  getBounds(): FakeBounds;
+}
+
+interface FakeScene {
+  readonly scene: SceneLike;
+  readonly sprites: FakeSprite[];
+  readonly staticBodies: Array<{ sprite: FakeSprite; isStatic: boolean }>;
+  readonly worldBounds: Array<{ x: number; y: number; width: number; height: number }>;
+  readonly boundsRects: FakeBounds[];
+  readonly camera: {
+    bounds: { x: number; y: number; width: number; height: number } | null;
+    deadzone: readonly [number, number] | null;
+    center: readonly [number, number] | null;
+  };
+}
+
+const SEEDS = [42, 7, 20261209] as const;
+
+const TILE_KINDS: readonly SectorTile[] = ['floor', 'wall', 'metal'];
+
+function isTileAligned(value: number): boolean {
+  return Number.isInteger(value) && value % TILE_SIZE === 0;
+}
+
+function layoutFixture(solids: SectorSolid[]): SectorLayout {
+  return {
+    seed: 123,
+    world: { width: 960, height: 480 },
+    spawn: { x: 96, y: 240 },
+    rooms: [],
+    solids,
+    extractionPoints: [],
+    vaultRoomId: 'vault-0',
+    enemySpawns: [],
+    containers: [],
+  };
+}
+
+function fakeCatalog(): CatalogLike {
+  const assets: Record<string, { key: string }> = {};
+
+  for (const key of Object.values(TILE_TEXTURE_KEYS)) {
+    assets[key] = { key };
+  }
+
+  return { assets } as unknown as CatalogLike;
+}
+
+function createFakeSprite(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  textureKey: string,
+  boundsRects: FakeBounds[],
+): FakeSprite {
+  let sprite: FakeSprite;
+
+  sprite = {
+    x,
+    y,
+    width,
+    height,
+    textureKey,
+    body: { updateFromGameObject: () => undefined },
+    origin: null,
+    depth: null,
+    setOrigin: (originX: number, originY: number): FakeSprite => {
+      sprite.origin = [originX, originY];
+      return sprite;
+    },
+    setDepth: (depth: number): FakeSprite => {
+      sprite.depth = depth;
+      return sprite;
+    },
+    getBounds: (): FakeBounds => {
+      const rect = { x, y, width, height };
+      boundsRects.push(rect);
+      return rect;
+    },
+  };
+
+  return sprite;
+}
+
+/**
+ * Dublê mínimo da cena: registra TileSprites, corpos estáticos, bounds do
+ * mundo e os retângulos devolvidos por `getBounds()`. Não carrega Phaser.
+ */
+function createFakeScene(): FakeScene {
+  const sprites: FakeSprite[] = [];
+  const staticBodies: Array<{ sprite: FakeSprite; isStatic: boolean }> = [];
+  const worldBounds: Array<{ x: number; y: number; width: number; height: number }> =
+    [];
+  const boundsRects: FakeBounds[] = [];
+  const camera: FakeScene['camera'] = {
+    bounds: null,
+    deadzone: null,
+    center: null,
+  };
+
+  const scene = {
+    physics: {
+      world: {
+        setBounds: (x: number, y: number, width: number, height: number): void => {
+          worldBounds.push({ x, y, width, height });
+        },
+      },
+      add: {
+        existing: (sprite: FakeSprite, isStatic: boolean): void => {
+          staticBodies.push({ sprite, isStatic });
+        },
+      },
+    },
+    cameras: {
+      main: {
+        setBounds: (x: number, y: number, width: number, height: number): void => {
+          camera.bounds = { x, y, width, height };
+        },
+        setDeadzone: (width: number, height: number): void => {
+          camera.deadzone = [width, height];
+        },
+        centerOn: (x: number, y: number): void => {
+          camera.center = [x, y];
+        },
+      },
+    },
+    add: {
+      tileSprite: (
+        x: number,
+        y: number,
+        width: number,
+        height: number,
+        textureKey: string,
+      ): FakeSprite => {
+        const sprite = createFakeSprite(x, y, width, height, textureKey, boundsRects);
+        sprites.push(sprite);
+        return sprite;
+      },
+    },
+    textures: {
+      exists: (_key: string): boolean => true,
+    },
+  };
+
+  return {
+    scene: scene as unknown as SceneLike,
+    sprites,
+    staticBodies,
+    worldBounds,
+    boundsRects,
+    camera,
+  };
+}
+
+describe('planLevelAssembly — constantes de montagem', () => {
+  it('usa o tile do catálogo e os parâmetros da sala de teste', () => {
+    expect(TILE_SIZE).toBe(48);
+    expect(TILE_TEXTURE_KEYS).toEqual({
+      floor: 'tile_industrial_floor',
+      wall: 'tile_industrial_wall',
+      metal: 'tile_metal_platform',
+    });
+    expect(CAMERA_DEADZONE_WIDTH).toBe(320);
+    expect(CAMERA_DEADZONE_HEIGHT).toBe(180);
+    expect(CAMERA_LERP).toBe(0.12);
+    expect(CAMERA_CENTER_OFFSET_Y).toBe(120);
+  });
+});
+
+describe('planLevelAssembly — layout real do buildSector', () => {
+  it('preserva contagem e ordem exata de layout.solids (seed 42)', () => {
+    const layout = buildSector(42);
+    const plan = planLevelAssembly(layout);
+
+    expect(plan.tiles.length).toBe(layout.solids.length);
+    expect(plan.tiles.length).toBeGreaterThan(0);
+
+    layout.solids.forEach((solid, index) => {
+      const tile = plan.tiles[index];
+      expect(tile, `tile ${index}`).toBeDefined();
+      expect(tile).toMatchObject({
+        x: solid.x,
+        y: solid.y,
+        width: solid.width,
+        height: solid.height,
+        tile: solid.tile,
+      });
+    });
+  });
+
+  it('resolve a textura de cada sólido pelo tipo de tile', () => {
+    const plan = planLevelAssembly(buildSector(42));
+
+    for (const tile of plan.tiles) {
+      expect(TILE_KINDS).toContain(tile.tile);
+      expect(tile.textureKey).toBe(TILE_TEXTURE_KEYS[tile.tile]);
+    }
+  });
+
+  it('devolve spawn, world, bounds e centro de câmera derivados do layout', () => {
+    const layout = buildSector(42);
+    const plan = planLevelAssembly(layout);
+
+    expect(plan.seed).toBe(layout.seed);
+    expect(plan.spawn).toEqual({ x: layout.spawn.x, y: layout.spawn.y });
+    expect(plan.world).toEqual({
+      width: layout.world.width,
+      height: layout.world.height,
+    });
+    expect(plan.cameraBounds).toEqual({
+      x: 0,
+      y: 0,
+      width: layout.world.width,
+      height: layout.world.height,
+    });
+    expect(plan.cameraCenter).toEqual({
+      x: layout.spawn.x,
+      y: layout.spawn.y - CAMERA_CENTER_OFFSET_Y,
+    });
+  });
+
+  it('mantém todo sólido em múltiplos de 48 px, com dimensões positivas', () => {
+    for (const seed of SEEDS) {
+      const layout = buildSector(seed);
+      const plan = planLevelAssembly(layout);
+
+      expect(plan.tiles.length, `seed ${seed}`).toBeGreaterThan(0);
+
+      for (const tile of plan.tiles) {
+        expect(isTileAligned(tile.x), `seed ${seed} x=${tile.x}`).toBe(true);
+        expect(isTileAligned(tile.y), `seed ${seed} y=${tile.y}`).toBe(true);
+        expect(isTileAligned(tile.width), `seed ${seed} w=${tile.width}`).toBe(true);
+        expect(isTileAligned(tile.height), `seed ${seed} h=${tile.height}`).toBe(true);
+        expect(tile.width, `seed ${seed}`).toBeGreaterThan(0);
+        expect(tile.height, `seed ${seed}`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('espelha as invariantes do layout em 3 seeds (spawn dentro do mundo)', () => {
+    for (const seed of SEEDS) {
+      const layout = buildSector(seed);
+      const plan = planLevelAssembly(layout);
+
+      expect(plan.seed).toBe(layout.seed);
+      expect(plan.spawn.x).toBeGreaterThan(0);
+      expect(plan.spawn.y).toBeGreaterThan(0);
+      expect(plan.spawn.x).toBeLessThanOrEqual(plan.world.width);
+      expect(plan.spawn.y).toBeLessThanOrEqual(plan.world.height);
+      expect(plan.cameraBounds.width).toBe(plan.world.width);
+      expect(plan.cameraBounds.height).toBe(plan.world.height);
+
+      const keys = new Set(plan.tiles.map((tile) => tile.textureKey));
+      for (const key of keys) {
+        expect(Object.values(TILE_TEXTURE_KEYS)).toContain(key);
+      }
+    }
+  });
+
+  it('é determinística para a mesma seed', () => {
+    const first = planLevelAssembly(buildSector(42));
+    const second = planLevelAssembly(buildSector(42));
+
+    expect(first).toEqual(second);
+  });
+});
+
+describe('planLevelAssembly — independência do layout', () => {
+  it('não muta o layout e cria objetos de tile novos', () => {
+    const layout = buildSector(42);
+    const snapshot = structuredClone(layout);
+    const plan = planLevelAssembly(layout);
+
+    expect(layout).toEqual(snapshot);
+    expect(plan.tiles[0]).not.toBe(layout.solids[0]);
+  });
+
+  it('mapeia um layout mínimo feito à mão', () => {
+    const layout = layoutFixture([
+      { x: 0, y: 432, width: 960, height: 48, tile: 'floor' },
+      { x: 0, y: 0, width: 48, height: 480, tile: 'wall' },
+      { x: 480, y: 240, width: 240, height: 48, tile: 'metal' },
+    ]);
+
+    const plan = planLevelAssembly(layout);
+
+    expect(plan.tiles).toEqual([
+      {
+        x: 0,
+        y: 432,
+        width: 960,
+        height: 48,
+        tile: 'floor',
+        textureKey: 'tile_industrial_floor',
+      },
+      {
+        x: 0,
+        y: 0,
+        width: 48,
+        height: 480,
+        tile: 'wall',
+        textureKey: 'tile_industrial_wall',
+      },
+      {
+        x: 480,
+        y: 240,
+        width: 240,
+        height: 48,
+        tile: 'metal',
+        textureKey: 'tile_metal_platform',
+      },
+    ]);
+    expect(plan.seed).toBe(123);
+    expect(plan.spawn).toEqual({ x: 96, y: 240 });
+    expect(plan.cameraCenter).toEqual({ x: 96, y: 120 });
+  });
+
+  it('aceita layout sem sólidos (lista vazia, sem lançar)', () => {
+    const plan = planLevelAssembly(layoutFixture([]));
+
+    expect(plan.tiles).toEqual([]);
+    expect(plan.cameraBounds).toEqual({ x: 0, y: 0, width: 960, height: 480 });
+  });
+});
+
+describe('assembleLevel — montagem na cena (dublê, sem Phaser)', () => {
+  it('cria um TileSprite estático por sólido, na ordem, e devolve solids/spawn', () => {
+    const layout = buildSector(42);
+    const fake = createFakeScene();
+    const result = assembleLevel(fake.scene, layout, fakeCatalog());
+
+    expect(fake.sprites).toHaveLength(layout.solids.length);
+    expect(result.platformObjects).toHaveLength(layout.solids.length);
+    expect(result.solids).toHaveLength(layout.solids.length);
+    expect(fake.staticBodies).toHaveLength(layout.solids.length);
+    expect(fake.worldBounds).toEqual([
+      { x: 0, y: 0, width: layout.world.width, height: layout.world.height },
+    ]);
+    expect(fake.camera.bounds).toEqual({
+      x: 0,
+      y: 0,
+      width: layout.world.width,
+      height: layout.world.height,
+    });
+    expect(fake.camera.deadzone).toEqual([CAMERA_DEADZONE_WIDTH, CAMERA_DEADZONE_HEIGHT]);
+    expect(fake.camera.center).toEqual([
+      layout.spawn.x,
+      layout.spawn.y - CAMERA_CENTER_OFFSET_Y,
+    ]);
+    expect(result.spawn).toEqual(layout.spawn);
+
+    layout.solids.forEach((solid, index) => {
+      const sprite = fake.sprites[index];
+      expect(sprite, `sprite ${index}`).toBeDefined();
+      expect(sprite).toMatchObject({
+        x: solid.x,
+        y: solid.y,
+        width: solid.width,
+        height: solid.height,
+        textureKey: TILE_TEXTURE_KEYS[solid.tile],
+      });
+      expect(sprite?.origin).toEqual([0, 0]);
+      expect(sprite?.depth).toBe(0);
+
+      const registered = fake.staticBodies[index];
+      expect(registered?.isStatic).toBe(true);
+      expect(registered?.sprite).toBe(sprite);
+
+      // Cada sólido é exatamente o retângulo devolvido por `getBounds()`.
+      expect(result.solids[index]).toBe(fake.boundsRects[index]);
+      expect(result.solids[index]).toMatchObject({
+        x: solid.x,
+        y: solid.y,
+        width: solid.width,
+        height: solid.height,
+      });
+    });
+  });
+
+  it('lança erro claro quando o catálogo não tem a textura do tile', () => {
+    const layout = layoutFixture([
+      { x: 0, y: 432, width: 960, height: 48, tile: 'floor' },
+    ]);
+    const fake = createFakeScene();
+    const emptyCatalog = { assets: {} } as unknown as CatalogLike;
+
+    expect(() => assembleLevel(fake.scene, layout, emptyCatalog)).toThrow(
+      /tile_industrial_floor.*ausente no catálogo/i,
+    );
+  });
+});
