@@ -47,7 +47,7 @@ function ensureBodyTexture(scene: Phaser.Scene): string {
 }
 
 /**
- * Player da sala de teste: corpo Arcade 20×78 (47 agachado, 1 bloco com 1 px
+ * Player da sala de teste: corpo Arcade 20×78 (44 agachado, 1 bloco com 4 px
  * de folga) com origem nos pés, rig modular de 80 px pendurado na mesma
  * posição e estado de locomoção/mira.
  *

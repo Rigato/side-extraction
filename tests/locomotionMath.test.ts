@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  resolveCrouchSpeedMultiplier,
   resolveCrouchState,
   type CrouchStateInput,
 } from '../src/game/systems/locomotionMath';
@@ -56,5 +57,49 @@ describe('resolveCrouchState', () => {
 
   it('não inventa agachamento quando solto e sem estado anterior', () => {
     expect(resolveCrouchState(IDLE)).toBe(false);
+  });
+});
+
+describe('resolveCrouchSpeedMultiplier', () => {
+  const GROUND_CROUCH = 0.5;
+
+  it('aplica 0,5× agachado com os pés no chão', () => {
+    expect(
+      resolveCrouchSpeedMultiplier({
+        crouching: true,
+        grounded: true,
+        crouchMultiplier: GROUND_CROUCH,
+      }),
+    ).toBe(GROUND_CROUCH);
+  });
+
+  it('usa velocidade plena no ar agachado (crouch-jump)', () => {
+    expect(
+      resolveCrouchSpeedMultiplier({
+        crouching: true,
+        grounded: false,
+        crouchMultiplier: GROUND_CROUCH,
+      }),
+    ).toBe(1);
+  });
+
+  it('não reduz a velocidade no ar sem agachamento', () => {
+    expect(
+      resolveCrouchSpeedMultiplier({
+        crouching: false,
+        grounded: false,
+        crouchMultiplier: GROUND_CROUCH,
+      }),
+    ).toBe(1);
+  });
+
+  it('não reduz a velocidade no chão sem agachamento', () => {
+    expect(
+      resolveCrouchSpeedMultiplier({
+        crouching: false,
+        grounded: true,
+        crouchMultiplier: GROUND_CROUCH,
+      }),
+    ).toBe(1);
   });
 });

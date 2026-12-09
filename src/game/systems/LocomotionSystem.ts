@@ -1,6 +1,9 @@
 import Phaser from 'phaser';
 import { PLAYER_PHYSICS, type Player } from '../entities/Player';
-import { resolveCrouchState } from './locomotionMath';
+import {
+  resolveCrouchSpeedMultiplier,
+  resolveCrouchState,
+} from './locomotionMath';
 import { getWeightProfile, type WeightProfile } from './WeightSystem';
 
 /**
@@ -129,7 +132,7 @@ export class LocomotionSystem {
     const crouchHeld = this.keys.crouch.isDown;
     const wasCrouching = this.player.crouching;
 
-    // Agachar é um estado do collider (20×78 ↔ 20×47). Ancorado nunca agacha
+    // Agachar é um estado do collider (20×78 ↔ 20×44). Ancorado nunca agacha
     // (o pêndulo usa o collider em pé); S segurado mantém o agachamento no ar
     // e na aterrissagem; soltar S só levanta se houver espaço.
     const canStand =
@@ -190,9 +193,14 @@ export class LocomotionSystem {
       this.player.setFacing(axis > 0 ? 1 : -1);
     }
 
-    const crouchMultiplier = this.player.crouching
-      ? LOCOMOTION.crouchSpeedMultiplier
-      : 1;
+    // O 0,5× do agachamento só vale no chão: no ar o crouch-jump usa a
+    // velocidade plena do perfil de peso para cruzar a faixa estreita sobre o
+    // degrau antes de cair fora dela (ver `resolveCrouchSpeedMultiplier`).
+    const crouchMultiplier = resolveCrouchSpeedMultiplier({
+      crouching: this.player.crouching,
+      grounded,
+      crouchMultiplier: LOCOMOTION.crouchSpeedMultiplier,
+    });
     const maxSpeed = LOCOMOTION.runSpeed * this.profile.speedMultiplier * crouchMultiplier;
     const acceleration = grounded
       ? LOCOMOTION.groundAcceleration
