@@ -118,6 +118,22 @@ export interface ContainerUiState {
   grid: InventoryGrid;
 }
 
+/**
+ * Estado tático publicado para o HUD (v0.4, D3/D5).
+ *
+ * Publicado pelo sistema de granadas/explosão e pelo de interação, com
+ * retenção no `GameBus` (padrão de `inventory:state`): o React pode montar
+ * depois do boot do Phaser e ainda receber os valores atuais.
+ */
+export interface TacticalHudState {
+  /** Granadas (`item_grenade`) na mochila + cinto do inventário atual. */
+  readonly grenadeCount: number;
+  /** `true` quando `item_keycard` está na mochila/cinto. */
+  readonly hasKeycard: boolean;
+  /** `true` depois que a porta do cofre foi aberta nesta run. */
+  readonly vaultDoorOpen: boolean;
+}
+
 export interface PlayerState {
   position: Vec2;
   velocity: Vec2;

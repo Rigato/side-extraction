@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ENEMY_ARCHETYPES } from '../src/shared/combat';
 import {
   getLootTable,
+  KEYCARD_LOOT_TABLE_ID,
   LOOT_TABLES,
   rollLootTable,
   validateLootTable,
@@ -289,5 +290,37 @@ describe('tabelas inválidas', () => {
     for (const id of TABLE_IDS) {
       expect(() => validateLootTable(LOOT_TABLES[id])).not.toThrow();
     }
+  });
+});
+
+describe('keycard — contrato de loot v0.4 (D5)', () => {
+  it('oferece uma tabela dedicada com 0 rolagens e 1 keycard garantido', () => {
+    expect(KEYCARD_LOOT_TABLE_ID).toBe('keycard_crate');
+    const table = getLootTable(KEYCARD_LOOT_TABLE_ID);
+    expect(table).toBe(LOOT_TABLES.keycard_crate);
+    expect(table?.rolls).toBe(0);
+    expect(table?.entries).toEqual([]);
+    expect(table?.guaranteed).toEqual([entry('item_keycard', 1, 1, 0)]);
+    expect(() => validateLootTable(table as LootTable)).not.toThrow();
+  });
+
+  it('rola o keycard de forma determinística para qualquer seed', () => {
+    const expected = [{ defId: 'item_keycard', quantity: 1 }];
+    expect(rollLootTable(LOOT_TABLES.keycard_crate, mulberry32(42))).toEqual(expected);
+    expect(rollLootTable(LOOT_TABLES.keycard_crate, mulberry32(4242))).toEqual(expected);
+  });
+
+  it('aceita item_keycard como garantido em qualquer tabela canônica', () => {
+    const table: LootTable = {
+      ...LOOT_TABLES.common_crate,
+      rolls: 0,
+      entries: [],
+      guaranteed: [entry('item_keycard', 1, 1, 0)],
+    };
+
+    expect(() => validateLootTable(table)).not.toThrow();
+    expect(rollLootTable(table, mulberry32(7))).toEqual([
+      { defId: 'item_keycard', quantity: 1 },
+    ]);
   });
 });

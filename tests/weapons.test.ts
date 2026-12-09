@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CONSUMABLE_DEFS,
   GRENADE_DEF,
+  GRENADE_THROW,
   MEDKIT_HEAL_AMOUNT,
   MOD_DEFS,
   WEAPON_DEFS,
@@ -238,6 +239,19 @@ describe('CONSUMABLE_DEFS e granada', () => {
     });
     expect(CONSUMABLE_DEFS.item_grenade.id).toBe('item_grenade');
     expect(CONSUMABLE_DEFS.item_grenade.cooldownMs).toBe(GRENADE_DEF.fuseMs);
+  });
+
+  it('expõe constantes nomeadas de arremesso para a Onda 2C (D3)', () => {
+    expect(GRENADE_THROW).toEqual({
+      speedPxPerSec: 900,
+      minAngleDeg: -80,
+      maxAngleDeg: 5,
+      gravityPxPerSecSq: 2200,
+      noiseRadiusPx: 1200,
+    });
+    expect(GRENADE_THROW.noiseRadiusPx).toBeGreaterThan(WEAPON_DEFS.weapon_shotgun.noiseRadius);
+    expect(GRENADE_THROW.speedPxPerSec).toBeGreaterThan(0);
+    expect(GRENADE_THROW.minAngleDeg).toBeLessThan(GRENADE_THROW.maxAngleDeg);
   });
 });
 

@@ -4,7 +4,7 @@ import { TypedEventBus } from '../src/shared/eventBus';
 import type { GameEventMap } from '../src/shared/events';
 import { GameBus } from '../src/shared/gameBus';
 import type { RunStats } from '../src/shared/raid';
-import type { GameState } from '../src/shared/state';
+import type { GameState, TacticalHudState } from '../src/shared/state';
 
 interface TestEvents {
   ping: { value: number };
@@ -192,6 +192,33 @@ describe('TypedEventBus', () => {
       stats,
     });
   });
+
+  it('aceita os payloads tático/granada/cofre do contrato v0.4', () => {
+    const bus = new TypedEventBus<GameEventMap>();
+    const thrown = vi.fn();
+    const opened = vi.fn();
+    const exploded = vi.fn();
+    const hud = vi.fn();
+    const tactical: TacticalHudState = {
+      grenadeCount: 2,
+      hasKeycard: true,
+      vaultDoorOpen: false,
+    };
+
+    bus.on('cmd:throwGrenade', thrown);
+    bus.on('cmd:openVaultDoor', opened);
+    bus.on('combat:explosion', exploded);
+    bus.on('hud:tactical', hud);
+    bus.emit('cmd:throwGrenade', { x: 960, y: 540 });
+    bus.emit('cmd:openVaultDoor', { doorId: 'vault-door-1' });
+    bus.emit('combat:explosion', { x: 960, y: 540, radiusPx: 160 });
+    bus.emit('hud:tactical', tactical);
+
+    expect(thrown).toHaveBeenCalledWith({ x: 960, y: 540 });
+    expect(opened).toHaveBeenCalledWith({ doorId: 'vault-door-1' });
+    expect(exploded).toHaveBeenCalledWith({ x: 960, y: 540, radiusPx: 160 });
+    expect(hud).toHaveBeenCalledWith(tactical);
+  });
 });
 
 describe('GameBus', () => {
@@ -256,6 +283,43 @@ describe('GameBus', () => {
     expect(bus.getSnapshot()).toBeNull();
     expect(bus.getCatalog()).toBeNull();
     expect(bus.getCatalogStatus()).toBeNull();
+  });
+
+  it('retém e substitui o último hud:tactical (granadas/keycard/porta)', () => {
+    const bus = new GameBus();
+    const listener = vi.fn();
+    const unsubscribe = bus.on('hud:tactical', listener);
+    const first: TacticalHudState = {
+      grenadeCount: 3,
+      hasKeycard: true,
+      vaultDoorOpen: false,
+    };
+
+    expect(bus.getTacticalHud()).toBeNull();
+    bus.publishTacticalHud(first);
+    expect(bus.getTacticalHud()).toBe(first);
+    expect(listener).toHaveBeenCalledWith(first);
+
+    const second: TacticalHudState = {
+      grenadeCount: 2,
+      hasKeycard: false,
+      vaultDoorOpen: true,
+    };
+    bus.publishTacticalHud(second);
+    expect(bus.getTacticalHud()).toBe(second);
+    unsubscribe();
+    bus.publishTacticalHud(first);
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(bus.getTacticalHud()).toBe(first);
+  });
+
+  it('clear também descarta o hud:tactical retido', () => {
+    const bus = new GameBus();
+    bus.publishTacticalHud({ grenadeCount: 1, hasKeycard: true, vaultDoorOpen: false });
+    expect(bus.getTacticalHud()).not.toBeNull();
+
+    bus.clear();
+    expect(bus.getTacticalHud()).toBeNull();
   });
 
   it('permite retry de boot depois de um status de erro', () => {

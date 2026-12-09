@@ -61,6 +61,8 @@ export interface ItemDef {
   readonly weightKg: number;
   readonly stackMax: number;
   readonly value: number;
+  /** Texto curto de inventário/UI (v0.4); ausente nos itens legados. */
+  readonly description?: string;
   readonly assetKey?: string;
   readonly ammoType?: AmmoType;
   /** Presente apenas em itens da categoria `equipment`. */
@@ -105,6 +107,14 @@ export const BODY_ARMOR_BASIC_REDUCTION = 0.25;
 
 /** Slots de armazenamento do cinto básico (E3). */
 export const BELT_SLOTS_BASIC = 3;
+
+/**
+ * Id canônico do cartão que abre a porta do cofre (v0.4, D5).
+ *
+ * Item comum: vai na mochila/cinto, perde na morte, preserva na extração —
+ * nenhum caso especial no save (D6).
+ */
+export const KEYCARD_ITEM_ID = 'item_keycard' as const;
 
 /**
  * Grade do cinto básico: uma linha de 3 células 1×1.
@@ -210,6 +220,17 @@ const ITEM_DEFINITIONS = {
     weightKg: 0.5,
     stackMax: 1,
     value: 80,
+  },
+  item_keycard: {
+    id: KEYCARD_ITEM_ID,
+    name: 'Cartão-chave',
+    description:
+      'Cartão de acesso ao cofre. Ocupa a mochila ou o cinto como qualquer loot; abre a porta e é consumido.',
+    category: 'loot',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.1,
+    stackMax: 1,
+    value: 40,
   },
   equip_body_armor_basic: {
     id: 'equip_body_armor_basic',

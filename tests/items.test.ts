@@ -13,6 +13,7 @@ const EXPECTED_IDS = [
   'equip_belt_basic',
   'equip_body_armor_basic',
   'item_grenade',
+  'item_keycard',
   'item_medkit',
   'loot_electronics',
   'loot_medsupplies',
@@ -28,7 +29,7 @@ const EXPECTED_IDS = [
 ] as const;
 
 describe('ITEM_DEFS', () => {
-  it('contém exatamente os 18 itens (15 da v0.2 + 3 de equipamento)', () => {
+  it('contém exatamente os 19 itens (15 da v0.2 + 3 de equipamento + keycard)', () => {
     expect(Object.keys(ITEM_DEFS).sort()).toEqual([...EXPECTED_IDS]);
   });
 
@@ -106,6 +107,24 @@ describe('ITEM_DEFS', () => {
       weightKg: 0.5,
       stackMax: 1,
     });
+  });
+
+  it('define o keycard do cofre como loot comum 1×1 e peso simbólico (D5)', () => {
+    const keycard = requireItemDef('item_keycard');
+
+    expect(keycard).toMatchObject({
+      id: 'item_keycard',
+      name: 'Cartão-chave',
+      category: 'loot',
+      grid: { w: 1, h: 1 },
+      weightKg: 0.1,
+      stackMax: 1,
+      value: 40,
+    });
+    expect(keycard.description).toContain('cofre');
+    expect(isStackable(keycard)).toBe(false);
+    expect(keycard.equipment).toBeUndefined();
+    expect(keycard.ammoType).toBeUndefined();
   });
 
   it('define as munições com pilha 120/40 e peso por unidade', () => {

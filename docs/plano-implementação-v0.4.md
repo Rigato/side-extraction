@@ -143,4 +143,8 @@ Sistemas/entidades com API própria; a integração na cena fica toda na Onda 3 
 
 ## 7. Apêndice — decisões de execução (preenchido durante a versão)
 
-*(vazio)*
+- **Onda 1 entregue (contratos congelados):** `sector.ts` documenta `metal` como bloco plataforma (passagem subindo, `S` derruba, hook ancora por baixo, não bloqueia visão); `items.ts` ganha `item_keycard` (loot comum 1×1, 0,1 kg, com descrição); `weapons.ts` ganha `GRENADE_THROW`; novos módulos puros `visibilityMath`, `explosionMath`, `platformMath` e `tacticalHudMath`.
+- **Porta do cofre:** representação escolhida = campo dedicado `SectorLayout.vaultDoor` (com `id`, `roomId` e AABB), e não um tile em `solids` — zero alteração de geometria/ordens, determinismo de `?seed=42` preservado; `cmd:openVaultDoor` consome o keycard e `hud:tactical` é retido no `GameBus` (granadas, keycard, porta).
+- **Divergência registrada (arquivo proibido):** `SectorTile` **não** foi ampliado literalmente com `'fragile'`/`'vault_door'` porque `src/game/scenes/raidLevelAssembly.ts` (fora da posição desta onda) declara `TILE_TEXTURE_KEYS: Readonly<Record<SectorTile, string>>`; ampliar o union quebraria o typecheck. A v0.4 usa `SectorSolidKindV04`/`SectorTileKind` e o campo opcional `SectorSolid.kind` (`{ tile: 'wall', kind: 'fragile' }`), com helpers puros; a Onda 2C/3 migra para `SectorTile` quando atualizar o mapa de texturas.
+- **Decisão de barramento:** `cmd:throwGrenade` existe em `GameEventMap` (não fica só na cena) com o ponto de mira em px, para teclado/UI/smoke usarem o mesmo caminho; `combat:explosion` carrega o clarão âmbar e o ruído permanece em `noise:emitted`.
+- **Testes:** baseline 974/48 → **1022 testes / 52 arquivos** (4 arquivos novos; extensões dos existentes); `npm run typecheck` 0 erros, `npm run test:run` verde, `npm run build` verde (aviso de chunk conhecido). Sem alteração em `src/game/**`, `src/ui/**`, arte, docs protegidos ou no algoritmo do procgen.

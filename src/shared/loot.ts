@@ -29,7 +29,12 @@ export type LootTableId =
   | 'rare_crate'
   | 'scavenger_loot'
   | 'corporate_loot'
-  | 'vault_crate';
+  | 'vault_crate'
+  /** v0.4/D5: container determinístico do cartão do cofre (ramo distante). */
+  | 'keycard_crate';
+
+/** Tabela cujo único conteúdo é o cartão de acesso ao cofre. */
+export const KEYCARD_LOOT_TABLE_ID: LootTableId = 'keycard_crate';
 
 function entry(defId: ItemId, min: number, max: number, weight: number): LootEntry {
   return { defId, min, max, weight };
@@ -123,6 +128,20 @@ export const LOOT_TABLES: Readonly<Record<LootTableId, LootTable>> = {
     ],
     guaranteed: [entry('loot_electronics', 2, 2, 1)],
   },
+  /**
+   * v0.4/D5: o procgen escolhe (pela seed) um container em ramo distante do
+   * cofre e o marca com esta tabela — `rolls: 0` mantém a geometria/loot
+   * existentes intactos e entrega exatamente 1 `item_keycard` garantido.
+   * Alternativamente, `SectorContainer.guaranteed: KEYCARD_ITEM_ID` funciona
+   * em qualquer tabela canônica, pois a validação aceita qualquer item de
+   * `ITEM_DEFS`. A colocação em si é da Onda 3.
+   */
+  keycard_crate: {
+    id: 'keycard_crate',
+    rolls: 0,
+    entries: [],
+    guaranteed: [entry('item_keycard', 1, 1, 0)],
+  },
 };
 
 /** Busca por id sem cast; devolve null para tabelas desconhecidas. */
@@ -132,7 +151,8 @@ export function getLootTable(id: string): LootTable | null {
     id === 'rare_crate' ||
     id === 'scavenger_loot' ||
     id === 'corporate_loot' ||
-    id === 'vault_crate'
+    id === 'vault_crate' ||
+    id === 'keycard_crate'
   ) {
     return LOOT_TABLES[id];
   }

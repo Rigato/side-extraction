@@ -6,6 +6,7 @@ import type {
   ContainerUiState,
   GameState,
   InventoryUiState,
+  TacticalHudState,
   UiMode,
   WeaponSlotIndex,
 } from './state';
@@ -69,6 +70,18 @@ export interface GameEventMap {
   'cmd:discardItem': { from: ContainerId; instanceId: string };
   'cmd:requestBasicKit': undefined;
   'cmd:goToBase': undefined;
+  /**
+   * v0.4/D3: arremesso de granada. Decisão de contrato: o evento EXISTE no
+   * barramento (e não fica só na cena) para que teclado (`G`), UI e testes de
+   * smoke usem o mesmo caminho; a cena assina e delega ao sistema de granada.
+   * `x`/`y` são o ponto de mira em coordenadas de mundo (px).
+   */
+  'cmd:throwGrenade': { x: number; y: number };
+  /**
+   * v0.4/D5: interação com a porta do cofre perto dela (`E`). O backend
+   * procura `item_keycard` no inventário, consome-o e abre; sem chave, toast.
+   */
+  'cmd:openVaultDoor': { doorId: string };
 
   // Estado publicado pelo Phaser para a UI.
   'inventory:state': InventoryUiState;
@@ -82,9 +95,13 @@ export interface GameEventMap {
     heldMs: number;
     totalMs: number;
   } | null;
+  /** HUD tático v0.4: granadas, keycard e estado da porta do cofre. */
+  'hud:tactical': TacticalHudState;
 
   // Eventos internos de gameplay.
   'noise:emitted': { x: number; y: number; radius: number; faction: FactionId };
+  /** Clarão âmbar/efeitos da explosão (D3); `noise:emitted` é separado. */
+  'combat:explosion': { x: number; y: number; radiusPx: number };
   'combat:shot': { x: number; y: number; faction: FactionId };
   'combat:hit': { targetId: string; damage: number; x: number; y: number };
   'enemy:died': { archetypeId: string; x: number; y: number; seed: number };

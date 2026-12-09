@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { getLootTable } from '../src/shared/loot';
-import type { SectorLayout, SectorRoom } from '../src/shared/sector';
+import { KEYCARD_ITEM_ID } from '../src/shared/items';
+import {
+  solidTileKind,
+  type SectorLayout,
+  type SectorRoom,
+  type SectorSolid,
+  type SectorVaultDoor,
+} from '../src/shared/sector';
 import { SECTOR_FIXTURE } from './fixtures/etapa3';
 
 const TILE = 48;
@@ -128,5 +135,59 @@ describe('fixture de setor (contrato do WP0)', () => {
     expect(vaultCrate).toBeDefined();
     expect(vaultCrate?.tableId).toBe('vault_crate');
     expect(vaultCrate?.guaranteed).toBe('loot_electronics');
+  });
+});
+
+describe('contrato v0.4 — blocos, frágeis e porta do cofre', () => {
+  it('mantém `metal` como tile base e resolve o tipo estendido do sólido', () => {
+    const platform: SectorSolid = { x: 0, y: 96, width: 48, height: 48, tile: 'metal' };
+    const fragile: SectorSolid = {
+      x: 48,
+      y: 96,
+      width: 48,
+      height: 96,
+      tile: 'wall',
+      kind: 'fragile',
+    };
+
+    expect(solidTileKind(platform)).toBe('metal');
+    expect(platform.kind).toBeUndefined();
+    expect(solidTileKind(fragile)).toBe('fragile');
+    expect(fragile.tile).toBe('wall');
+  });
+
+  it('representa a porta do cofre como campo dedicado e opcional no layout', () => {
+    const door: SectorVaultDoor = {
+      id: 'vault-door-1',
+      roomId: SECTOR_FIXTURE.vaultRoomId,
+      x: 240,
+      y: 480,
+      width: 48,
+      height: 96,
+    };
+    const withDoor: SectorLayout = { ...SECTOR_FIXTURE, vaultDoor: door };
+
+    expect(SECTOR_FIXTURE.vaultDoor).toBeUndefined();
+    expect(withDoor.vaultDoor).toBe(door);
+    expect(withDoor.vaultDoor?.roomId).toBe(withDoor.vaultRoomId);
+    for (const value of [door.x, door.y, door.width, door.height]) {
+      expect(isTileAligned(value)).toBe(true);
+    }
+  });
+
+  it('aceita o keycard como guaranteed de container sem caso especial', () => {
+    const container: SectorLayout['containers'][number] = {
+      id: 'keycard-cache',
+      roomId: SECTOR_FIXTURE.rooms[0]?.id ?? '',
+      title: 'Caixa de Acesso',
+      x: 96,
+      y: 96,
+      seed: 42,
+      tableId: 'common_crate',
+      guaranteed: KEYCARD_ITEM_ID,
+    };
+
+    expect(container.guaranteed).toBe('item_keycard');
+    expect(getLootTable(container.tableId)).not.toBeNull();
   });
 });

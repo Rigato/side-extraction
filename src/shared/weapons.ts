@@ -283,6 +283,23 @@ export const GRENADE_DEF = {
 } as const;
 
 /**
+ * Parâmetros de arremesso (v0.4/D3) para a Onda 2C: mira do mouse, trajetória
+ * balística e ruído da explosão. Convenção de ângulo igual à de `aimAngle`:
+ * 0° = direita, positivo = horário na tela (Y crescendo para baixo), então
+ * arremessos para cima usam ângulos negativos.
+ *
+ * `noiseRadiusPx` é maior que o de qualquer arma (`WEAPON_DEFS`): a explosão
+ * atrai inimigos muito além do tiroteio, integrando-se a `noise:emitted`.
+ */
+export const GRENADE_THROW = {
+  speedPxPerSec: 900,
+  minAngleDeg: -80,
+  maxAngleDeg: 5,
+  gravityPxPerSecSq: 2200,
+  noiseRadiusPx: 1200,
+} as const;
+
+/**
  * Consumíveis e explosivos.
  *
  * A granada aparece aqui para que o inventário encontre a definição pelo

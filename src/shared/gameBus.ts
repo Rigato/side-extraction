@@ -1,7 +1,13 @@
 import type { CatalogReport, CatalogStatus } from './assets';
 import { TypedEventBus, type EventHandler, type Unsubscribe } from './eventBus';
 import type { GameEventMap } from './events';
-import type { ContainerUiState, GameState, InventoryUiState, UiMode } from './state';
+import type {
+  ContainerUiState,
+  GameState,
+  InventoryUiState,
+  TacticalHudState,
+  UiMode,
+} from './state';
 
 /**
  * Fachada do Event Bus com retenção dos últimos valores publicados.
@@ -16,6 +22,7 @@ export class GameBus {
   private lastCatalogStatus: CatalogStatus | null = null;
   private lastInventory: InventoryUiState | null = null;
   private lastContainer: ContainerUiState | null = null;
+  private lastTacticalHud: TacticalHudState | null = null;
   private lastUiMode: UiMode = 'game';
   private lastRunEnded: GameEventMap['run:ended'] | null = null;
 
@@ -55,6 +62,7 @@ export class GameBus {
     this.lastCatalogStatus = null;
     this.lastInventory = null;
     this.lastContainer = null;
+    this.lastTacticalHud = null;
     this.lastUiMode = 'game';
     this.lastRunEnded = null;
   }
@@ -96,6 +104,11 @@ export class GameBus {
     this.bus.emit('container:state', state);
   }
 
+  publishTacticalHud(state: TacticalHudState): void {
+    this.lastTacticalHud = state;
+    this.bus.emit('hud:tactical', state);
+  }
+
   publishUiMode(mode: UiMode): void {
     this.lastUiMode = mode;
     this.bus.emit('ui:mode', { mode });
@@ -112,6 +125,10 @@ export class GameBus {
 
   getContainer(): ContainerUiState | null {
     return this.lastContainer;
+  }
+
+  getTacticalHud(): TacticalHudState | null {
+    return this.lastTacticalHud;
   }
 
   getUiMode(): UiMode {
