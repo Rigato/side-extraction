@@ -17,6 +17,7 @@ export class GameBus {
   private lastInventory: InventoryUiState | null = null;
   private lastContainer: ContainerUiState | null = null;
   private lastUiMode: UiMode = 'game';
+  private lastRunEnded: GameEventMap['run:ended'] | null = null;
 
   on<K extends keyof GameEventMap & string>(
     event: K,
@@ -55,6 +56,7 @@ export class GameBus {
     this.lastInventory = null;
     this.lastContainer = null;
     this.lastUiMode = 'game';
+    this.lastRunEnded = null;
   }
 
   publishState(state: GameState): void {
@@ -99,6 +101,11 @@ export class GameBus {
     this.bus.emit('ui:mode', { mode });
   }
 
+  publishRunEnded(payload: GameEventMap['run:ended']): void {
+    this.lastRunEnded = payload;
+    this.bus.emit('run:ended', payload);
+  }
+
   getInventory(): InventoryUiState | null {
     return this.lastInventory;
   }
@@ -109,6 +116,10 @@ export class GameBus {
 
   getUiMode(): UiMode {
     return this.lastUiMode;
+  }
+
+  getRunEnded(): GameEventMap['run:ended'] | null {
+    return this.lastRunEnded;
   }
 }
 

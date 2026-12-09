@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { GameEventMap } from '../src/shared/events';
 import { GameBus } from '../src/shared/gameBus';
 import type {
   ContainerUiState,
@@ -26,6 +27,22 @@ function containerState(id: string): ContainerUiState {
     id,
     title: `Container ${id}`,
     grid: { width: 4, height: 3, items: [] },
+  };
+}
+
+function runEndedPayload(seed: number): GameEventMap['run:ended'] {
+  return {
+    outcome: 'extracted',
+    cause: 'extraction',
+    stats: {
+      outcome: 'extracted',
+      cause: 'extraction',
+      seed,
+      elapsedMs: 60_000,
+      kills: 2,
+      carried: { itemCount: 3, weightKg: 4.5, value: 120 },
+      lost: null,
+    },
   };
 }
 
@@ -87,6 +104,31 @@ describe('GameBus — retenção de inventário, container e modo de UI', () => 
     expect(modes).toEqual(['inventory', 'container', 'result', 'base']);
   });
 
+  it('retém e substitui o último run:ended', () => {
+    const bus = new GameBus();
+    const listener = vi.fn();
+    const unsubscribe = bus.on('run:ended', listener);
+
+    expect(bus.getRunEnded()).toBeNull();
+
+    const first = runEndedPayload(1);
+    bus.publishRunEnded(first);
+    expect(bus.getRunEnded()).toBe(first);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledWith(first);
+
+    const second = runEndedPayload(2);
+    bus.publishRunEnded(second);
+    expect(bus.getRunEnded()).toBe(second);
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenNthCalledWith(2, second);
+
+    unsubscribe();
+    bus.publishRunEnded(runEndedPayload(3));
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(bus.getRunEnded()?.stats.seed).toBe(3);
+  });
+
   it('mantém inventário/container/ui:mode independentes entre si', () => {
     const bus = new GameBus();
     const inventory = inventoryState(7);
@@ -101,34 +143,41 @@ describe('GameBus — retenção de inventário, container e modo de UI', () => 
     expect(bus.getUiMode()).toBe('container');
   });
 
-  it('clear descarta os três valores retidos e remove os listeners', () => {
+  it('clear descarta os quatro valores retidos e remove os listeners', () => {
     const bus = new GameBus();
     const inventoryListener = vi.fn();
     const containerListener = vi.fn();
     const uiModeListener = vi.fn();
+    const runEndedListener = vi.fn();
     bus.on('inventory:state', inventoryListener);
     bus.on('container:state', containerListener);
     bus.on('ui:mode', uiModeListener);
+    bus.on('run:ended', runEndedListener);
 
     bus.publishInventory(inventoryState(1));
     bus.publishContainer(containerState('crate-c'));
     bus.publishUiMode('dead');
+    bus.publishRunEnded(runEndedPayload(7));
 
     bus.clear();
 
     expect(bus.getInventory()).toBeNull();
     expect(bus.getContainer()).toBeNull();
     expect(bus.getUiMode()).toBe('game');
+    expect(bus.getRunEnded()).toBeNull();
 
     bus.publishInventory(inventoryState(2));
     bus.publishContainer(containerState('crate-d'));
     bus.publishUiMode('inventory');
+    bus.publishRunEnded(runEndedPayload(8));
 
     expect(inventoryListener).toHaveBeenCalledTimes(1);
     expect(containerListener).toHaveBeenCalledTimes(1);
     expect(uiModeListener).toHaveBeenCalledTimes(1);
+    expect(runEndedListener).toHaveBeenCalledTimes(1);
     expect(bus.getInventory()?.revision).toBe(2);
     expect(bus.getContainer()?.id).toBe('crate-d');
     expect(bus.getUiMode()).toBe('inventory');
+    expect(bus.getRunEnded()?.stats.seed).toBe(8);
   });
 });
