@@ -22,6 +22,7 @@ import { normalizeAngle } from '../../shared/math';
 import type { Damageable, ProjectileSpawner } from '../../shared/ports';
 import { mulberry32, type Rng } from '../../shared/rng';
 import type { Facing, Vec2 } from '../../shared/state';
+import { isPointVisible, type VisionRect } from '../../shared/visibilityMath';
 import { Enemy, ENEMY_PHYSICS } from '../entities/Enemy';
 import {
   ENEMY_AI_TUNING,
@@ -43,7 +44,12 @@ import {
   type AiTargetCandidate,
   type BurstState,
   type EnemyAiState,
+  type LanternConeBuffer,
 } from './enemyAiMath';
+import {
+  V04_LANTERN_CONE_HALF_ANGLE_DEG,
+  V04_LANTERN_CONE_RANGE_PX,
+} from './lightingTuning';
 
 export interface EnemyAiSystemOptions {
   readonly solids: readonly RectLike[];
@@ -58,6 +64,23 @@ export interface EnemyAiSystemOptions {
   readonly platforms?: readonly Phaser.GameObjects.GameObject[];
   /** Override de QA/teste; default são os seis spawns da seção 7.3. */
   readonly spawns?: readonly EnemySpawnConfig[];
+
+  /**
+   * v0.4/D2: providers da lanterna do jogador. VISÃO, não ruído — o
+   * `NoiseSystem` não é alterado. Quando ausentes, a reação é desligada e o
+   * comportamento é idêntico ao da v0.3.
+   */
+  readonly getLanternOrigin?: () => Vec2 | null;
+  readonly getLanternAimDeg?: () => number;
+  readonly lanternHalfAngleDeg?: number;
+  readonly lanternRangePx?: number;
+  /**
+   * Retângulos opacos com tipo efetivo. Sem este campo, todos os `solids`
+   * recebidos são tratados como opacos (fallback conservador); a Onda 3 passa
+   * `visionBlockersFromSector(layout.solids, layout.vaultDoor)` para que a
+   * laje `metal` não bloqueie a luz.
+   */
+  readonly lanternBlockers?: readonly VisionRect[];
 }
 
 interface EnemyRuntime {
@@ -94,6 +117,10 @@ export class EnemyAiSystem {
   private readonly platforms: readonly Phaser.GameObjects.GameObject[];
   private readonly collisionTargets: readonly Phaser.GameObjects.GameObject[];
   private readonly spawns: readonly EnemySpawnConfig[];
+  private readonly getLanternOrigin: (() => Vec2 | null) | null;
+  private readonly getLanternAimDeg: (() => number) | null;
+  private readonly lanternBlockers: readonly VisionRect[];
+  private readonly lanternCone: LanternConeBuffer;
   private readonly colliders: Phaser.Physics.Arcade.Collider[] = [];
   private readonly fallbackSolids: Phaser.GameObjects.Zone[] = [];
   private readonly runtimes: EnemyRuntime[] = [];
@@ -108,6 +135,23 @@ export class EnemyAiSystem {
     this.combat = options.combat;
     this.platforms = [...(options.platforms ?? [])];
     this.spawns = options.spawns ?? ENEMY_SPAWNS;
+    this.getLanternOrigin = options.getLanternOrigin ?? null;
+    this.getLanternAimDeg = options.getLanternAimDeg ?? null;
+    this.lanternBlockers =
+      options.lanternBlockers ??
+      options.solids.map((solid): VisionRect => ({
+        x: solid.x,
+        y: solid.y,
+        width: solid.width,
+        height: solid.height,
+        tile: 'wall',
+      }));
+    this.lanternCone = {
+      angleDeg: 0,
+      halfAngleDeg:
+        options.lanternHalfAngleDeg ?? V04_LANTERN_CONE_HALF_ANGLE_DEG,
+      rangePx: options.lanternRangePx ?? V04_LANTERN_CONE_RANGE_PX,
+    };
 
     if (this.platforms.length === 0) {
       this.fallbackSolids = this.createFallbackSolids();
@@ -134,6 +178,16 @@ export class EnemyAiSystem {
     const now = this.scene.time.now;
     const candidates = this.collectCandidates(this.getPlayerTarget()).map(toCandidate);
 
+    const lanternOrigin = this.getLanternOrigin?.() ?? null;
+    const hasLantern =
+      lanternOrigin !== null &&
+      Number.isFinite(lanternOrigin.x) &&
+      Number.isFinite(lanternOrigin.y);
+    if (hasLantern) {
+      const rawAim = this.getLanternAimDeg?.() ?? 0;
+      this.lanternCone.angleDeg = Number.isFinite(rawAim) ? rawAim : 0;
+    }
+
     for (const runtime of this.runtimes) {
       const enemy = runtime.enemy;
 
@@ -149,7 +203,13 @@ export class EnemyAiSystem {
         continue;
       }
 
-      this.updateRuntime(runtime, candidates, now, delta);
+      this.updateRuntime(
+        runtime,
+        candidates,
+        now,
+        delta,
+        hasLantern ? lanternOrigin : null,
+      );
     }
   }
 
@@ -321,9 +381,22 @@ export class EnemyAiSystem {
     candidates: readonly AiTargetCandidate[],
     now: number,
     delta: number,
+    lanternOrigin: Vec2 | null,
   ): void {
     const enemy = runtime.enemy;
     const tuning = this.getTuning(runtime);
+
+    // v0.4/D2: a lanterna é VISÃO do jogador sobre o inimigo, não ruído.
+    // Um inimigo hostil iluminado entra em alerta e investiga a origem da luz.
+    const sawLantern =
+      lanternOrigin !== null &&
+      this.factionSystem.isHostile('player', enemy.faction) &&
+      isPointVisible(
+        lanternOrigin,
+        enemy.eye,
+        this.lanternCone,
+        this.lanternBlockers,
+      );
     const observer = {
       id: enemy.id,
       faction: enemy.faction,
@@ -347,10 +420,16 @@ export class EnemyAiSystem {
       alive: enemy.isAlive(),
       hasVisibleTarget: visible !== null,
       heardNoise: runtime.heardNoise,
+      sawLantern,
       alertRemainingMs: runtime.alertRemainingMs,
       alertDurationMs: tuning.alertDurationMs,
       deltaMs: delta,
     });
+
+    if (sawLantern && transition.state === 'alert' && !runtime.heardNoise && lanternOrigin) {
+      // Reutiliza o objeto quando possível: nenhuma alocação por frame.
+      this.setAlertPoint(runtime, lanternOrigin.x, lanternOrigin.y);
+    }
     runtime.heardNoise = false;
 
     if (transition.lostTarget) {
@@ -557,6 +636,16 @@ export class EnemyAiSystem {
     return Math.max(500, Math.ceil(travelMs));
   }
 
+  /** Atualiza o ponto de investigação sem allocates no caminho quente. */
+  private setAlertPoint(runtime: EnemyRuntime, x: number, y: number): void {
+    if (runtime.alertPoint) {
+      runtime.alertPoint.x = x;
+      runtime.alertPoint.y = y;
+    } else {
+      runtime.alertPoint = { x, y };
+    }
+  }
+
   private handleNoise(noise: {
     x: number;
     y: number;
@@ -599,7 +688,7 @@ export class EnemyAiSystem {
       }
 
       runtime.heardNoise = true;
-      runtime.alertPoint = { x: noise.x, y: noise.y };
+      this.setAlertPoint(runtime, noise.x, noise.y);
       runtime.alertRemainingMs = this.getTuning(runtime).alertDurationMs;
     }
   }

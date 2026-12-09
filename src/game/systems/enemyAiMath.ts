@@ -14,6 +14,13 @@ import {
 } from '../../shared/combat';
 import { normalizeAngle, radToDeg } from '../../shared/math';
 import type { Vec2 } from '../../shared/state';
+import {
+  isPointVisible,
+  LANTERN_CONE_HALF_ANGLE_DEG,
+  LANTERN_CONE_RANGE_PX,
+  type VisionCone,
+  type VisionRect,
+} from '../../shared/visibilityMath';
 
 export type EnemyAiState = 'patrol' | 'alert' | 'combat' | 'dead';
 
@@ -53,6 +60,12 @@ export interface AiStateInput {
   readonly alive: boolean;
   readonly hasVisibleTarget: boolean;
   readonly heardNoise: boolean;
+  /**
+   * v0.4/D2: o inimigo está dentro do cone da lanterna do jogador. É VISÃO,
+   * não ruído — o `NoiseSystem` continua somente leitura. Opcional para não
+   * mudar os chamadores/testes da v0.3.
+   */
+  readonly sawLantern?: boolean;
   readonly alertRemainingMs: number;
   readonly alertDurationMs: number;
   readonly deltaMs: number;
@@ -116,6 +129,51 @@ export function aimAngleDeg(from: Vec2, to: Vec2): number {
   return normalizeAngle(radToDeg(Math.atan2(to.y - from.y, to.x - from.x)));
 }
 
+/** Origem e direção do cone da lanterna (v0.4/D2). */
+export interface LanternSource {
+  readonly origin: Vec2;
+  readonly angleDeg: number;
+  readonly halfAngleDeg?: number;
+  readonly rangePx?: number;
+}
+
+/** Buffer mutável passado pelo chamador para evitar alocação por frame. */
+export interface LanternConeBuffer {
+  angleDeg: number;
+  halfAngleDeg: number;
+  rangePx: number;
+}
+
+/**
+ * Um ponto está iluminado pela lanterna? Usa `visibilityMath` (cone + raycast):
+ * `metal` não bloqueia a laje fina; paredes/porta do cofre bloqueiam.
+ */
+export function isLanternLit(
+  point: Vec2,
+  lantern: LanternSource,
+  blockers: readonly VisionRect[],
+  reusableCone?: LanternConeBuffer,
+): boolean {
+  if (
+    !isFiniteVec2(point) ||
+    !isFiniteVec2(lantern.origin) ||
+    !Number.isFinite(lantern.angleDeg)
+  ) {
+    return false;
+  }
+
+  const cone: LanternConeBuffer = reusableCone ?? {
+    angleDeg: 0,
+    halfAngleDeg: 0,
+    rangePx: 0,
+  };
+  cone.angleDeg = lantern.angleDeg;
+  cone.halfAngleDeg = lantern.halfAngleDeg ?? LANTERN_CONE_HALF_ANGLE_DEG;
+  cone.rangePx = lantern.rangePx ?? LANTERN_CONE_RANGE_PX;
+
+  return isPointVisible(lantern.origin, point, cone as VisionCone, blockers);
+}
+
 function sanitizeTime(value: number, fallback = 0): number {
   return Number.isFinite(value) ? Math.max(0, value) : fallback;
 }
@@ -160,7 +218,7 @@ export function stepAiState(input: AiStateInput): AiStateResult {
     };
   }
 
-  if (input.heardNoise) {
+  if (input.heardNoise || input.sawLantern === true) {
     return {
       state: 'alert',
       alertRemainingMs: alertDurationMs,
