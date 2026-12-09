@@ -184,6 +184,13 @@ export function InventoryWorkspace({
   const activeWeaponSlot = state.loadout.activeIndex;
 
   const [selection, setSelection] = useState<SelectionRef | null>(null);
+  /**
+   * Mod "em mãos": último mod selecionado na mochila/cinto/stash. É o alvo dos
+   * sockets de mod da arma ativa — restaura o fluxo do antigo `LoadoutPanel`
+   * (seleciona o mod, clica no socket). Some sozinho quando o mod sai das
+   * grades (acoplado/descartado).
+   */
+  const [heldModId, setHeldModId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);
   const rejectionId = useRef(0);
@@ -481,6 +488,48 @@ export function InventoryWorkspace({
 
   const emptyCopy = emptyStateCopy(resolved, stashAvailable);
 
+  /** Mod em mãos resolvido no snapshot atual (some ao acoplar/descartar). */
+  const heldMod = (() => {
+    if (!heldModId) {
+      return null;
+    }
+
+    const grids: readonly (InventoryGridState | null)[] = [
+      state.backpack,
+      beltGrid,
+      stashAvailable ? state.stash : null,
+    ];
+
+    for (const grid of grids) {
+      const entry = grid ? findGridItem(grid, heldModId) : null;
+      if (entry) {
+        return entry.instance;
+      }
+    }
+
+    return null;
+  })();
+
+  const weaponIsActive =
+    resolved?.kind === 'weapon' && resolved.weaponIndex === activeWeaponSlot;
+
+  /**
+   * Acopla o mod em mãos no socket pedido. Usado pelos botões do painel do mod
+   * e pelos sockets vazios da arma ativa (fluxo do antigo LoadoutPanel).
+   */
+  const handleAttachMod = (slot: EquipSlot) => {
+    if (!heldMod) {
+      reject('Selecione um mod na mochila para acoplar.');
+      return;
+    }
+
+    inventoryCommands.attachMod(heldMod.instanceId, slot);
+    if (activeWeapon) {
+      // Confirmação: a arma ativa passa a mostrar o mod recém-acoplado.
+      setSelection({ kind: 'weapon', index: activeWeaponSlot });
+    }
+  };
+
   /* ---------------------------------------------------------------------- */
   /* Handlers de item                                                        */
   /* ---------------------------------------------------------------------- */
@@ -490,9 +539,12 @@ export function InventoryWorkspace({
       return;
     }
     setSelection({ kind: 'container', instanceId: item.instance.instanceId });
+    if (resolveItemDef(defs, item.instance.defId)?.category === 'mod') {
+      setHeldModId(item.instance.instanceId);
+    }
   };
 
-  /** Duplo clique em mod: acopla direto no socket declarado em MOD_DEFS. */
+  /** Duplo clique em mod: acopla no socket declarado em MOD_DEFS. */
   const handleItemDoubleClick = (item: GridItem) => {
     const def = resolveItemDef(defs, item.instance.defId);
     if (def?.category !== 'mod') {
@@ -510,8 +562,11 @@ export function InventoryWorkspace({
       return;
     }
 
-    setSelection({ kind: 'container', instanceId: item.instance.instanceId });
+    // Mantém o mod "em mãos" e deixa a arma ativa selecionada como confirmação
+    // visual do encaixe.
+    setHeldModId(item.instance.instanceId);
     inventoryCommands.attachMod(item.instance.instanceId, slot);
+    setSelection({ kind: 'weapon', index: activeWeaponSlot });
   };
 
   const handleItemPointerDown = (
@@ -800,6 +855,8 @@ export function InventoryWorkspace({
             equipped={selectedEquippedWeaponSlot !== null}
             equippedSlot={selectedEquippedWeaponSlot}
             activeWeaponSlot={activeWeaponSlot}
+            weaponIsActive={weaponIsActive}
+            modInHands={heldMod}
             equippedEquipmentSlot={
               resolved?.kind === 'equipment' && resolved.item ? resolved.slot : null
             }
@@ -849,11 +906,7 @@ export function InventoryWorkspace({
                   }
                 : undefined
             }
-            onAttachMod={(slot) => {
-              if (resolved?.item) {
-                inventoryCommands.attachMod(resolved.item.instanceId, slot);
-              }
-            }}
+            onAttachMod={handleAttachMod}
             onDetachMod={
               resolved?.kind === 'weapon' &&
               resolved.weaponIndex === activeWeaponSlot

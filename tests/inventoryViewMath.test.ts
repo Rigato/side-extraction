@@ -33,6 +33,7 @@ import {
   itemBounds,
   itemFootprint,
   modSlotForDef,
+  modSocketViews,
   modsVisibleForDef,
   moveTargetsFor,
   pixelOffsetToCell,
@@ -957,5 +958,121 @@ describe('inventoryViewMath — probeDrop com a regra 1×1 do cinto', () => {
 
     expect(swap.kind).toBe('swap');
     expect(swap.targetInstanceId).toBe(occupant.instanceId);
+  });
+});
+
+describe('inventoryViewMath — sockets de mod da arma (v0.3.2)', () => {
+  function rifleWithOptic() {
+    return makeInstance('fixture_rifle', 1, {
+      mods: { optic: makeInstance('mod_optic') },
+    });
+  }
+
+  it('lista os quatro sockets na ordem canônica', () => {
+    const views = modSocketViews({ weapon: makeInstance('fixture_rifle') });
+
+    expect(views.map((view) => view.slot)).toEqual([
+      'muzzle',
+      'optic',
+      'underbarrel',
+      'magazine',
+    ]);
+    expect(views.map((view) => view.label)).toEqual([
+      'MUZZLE',
+      'OPTIC',
+      'UNDERBARREL',
+      'MAGAZINE',
+    ]);
+    expect(views.map((view) => view.action)).toEqual([
+      'attach',
+      'attach',
+      'attach',
+      'attach',
+    ]);
+  });
+
+  it('oferece DESACOPLAR no socket ocupado e bloqueia vazios sem mod em mãos', () => {
+    const views = modSocketViews({ weapon: rifleWithOptic(), modInHands: null });
+    const optic = views.find((view) => view.slot === 'optic');
+    const muzzle = views.find((view) => view.slot === 'muzzle');
+
+    expect(optic?.action).toBe('detach');
+    expect(optic?.enabled).toBe(true);
+    expect(optic?.mod?.defId).toBe('mod_optic');
+    expect(optic?.reason).toBe('REMOVER OPTIC');
+    expect(muzzle?.action).toBe('attach');
+    expect(muzzle?.enabled).toBe(false);
+    expect(muzzle?.reason).toBe('SELECIONE UM MOD NA MOCHILA');
+  });
+
+  it('habilita ACOPLAR no slot do mod em mãos e mantém o resto bloqueado', () => {
+    const suppressor = makeInstance('mod_suppressor');
+    const views = modSocketViews({
+      weapon: rifleWithOptic(),
+      modInHands: suppressor,
+    });
+    const muzzle = views.find((view) => view.slot === 'muzzle');
+    const under = views.find((view) => view.slot === 'underbarrel');
+    const optic = views.find((view) => view.slot === 'optic');
+
+    expect(muzzle?.compatible).toBe(true);
+    expect(muzzle?.enabled).toBe(true);
+    expect(muzzle?.reason).toBe('ACOPLAR MUZZLE');
+    expect(under?.compatible).toBe(false);
+    expect(under?.enabled).toBe(false);
+    expect(under?.reason).toBe('INCOMPATÍVEL COM O MOD EM MÃOS');
+    // Socket ocupado continua desacoplável mesmo com outro mod em mãos.
+    expect(optic?.action).toBe('detach');
+    expect(optic?.enabled).toBe(true);
+  });
+
+  it('bloqueia sockets quando a arma não é a ativa (backend só altera a ativa)', () => {
+    const views = modSocketViews({
+      weapon: rifleWithOptic(),
+      weaponIsActive: false,
+      modInHands: makeInstance('mod_suppressor'),
+    });
+
+    expect(views.every((view) => !view.enabled)).toBe(true);
+    expect(views.find((view) => view.slot === 'optic')?.reason).toBe(
+      'SÓ A ARMA ATIVA DESACOPLA',
+    );
+    expect(views.find((view) => view.slot === 'muzzle')?.reason).toBe(
+      'SÓ A ARMA ATIVA RECEBE MODS',
+    );
+  });
+
+  it('bloqueia tudo sem arma e explica o motivo', () => {
+    const views = modSocketViews({
+      weapon: null,
+      modInHands: makeInstance('mod_optic'),
+    });
+
+    expect(views.every((view) => !view.enabled)).toBe(true);
+    expect(views.every((view) => view.reason === 'SEM ARMA')).toBe(true);
+    expect(views.every((view) => view.mod === null)).toBe(true);
+  });
+
+  it('aceita lookup de mods customizado e bloqueia mod sem slot conhecido', () => {
+    const custom = modSocketViews({
+      weapon: makeInstance('fixture_rifle'),
+      modInHands: makeInstance('mod_custom'),
+      mods: { mod_custom: { slot: 'magazine' } },
+    });
+
+    expect(custom.find((view) => view.slot === 'magazine')?.enabled).toBe(true);
+    expect(
+      custom
+        .filter((view) => view.slot !== 'magazine')
+        .every((view) => !view.enabled),
+    ).toBe(true);
+
+    const unknown = modSocketViews({
+      weapon: makeInstance('fixture_rifle'),
+      modInHands: makeInstance('mod_nao_existe'),
+    });
+
+    expect(unknown.every((view) => !view.enabled)).toBe(true);
+    expect(unknown[0]?.reason).toBe('INCOMPATÍVEL COM O MOD EM MÃOS');
   });
 });

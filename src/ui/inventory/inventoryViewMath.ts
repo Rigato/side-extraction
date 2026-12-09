@@ -1150,3 +1150,105 @@ export function moveTargetsFor(
 
   return targets;
 }
+
+/* -------------------------------------------------------------------------- */
+/* v0.3.2 — sockets de mod da arma (v0.3.2 hotfix: fluxo do LoadoutPanel)      */
+/* -------------------------------------------------------------------------- */
+
+/** Entrada da seção de mods de uma arma selecionada. */
+export interface ModSocketInput {
+  /** Arma cujos sockets serão desenhados (equipada ou em grade). */
+  readonly weapon: ItemInstance | null;
+  /**
+   * A arma é a ATIVA do loadout? O backend (`cmd:attachMod`/`cmd:detachMod`)
+   * só altera a arma ativa, então sockets de outra arma são somente leitura.
+   * Default: `true` (o card do topo ativa o slot ao ser clicado).
+   */
+  readonly weaponIsActive?: boolean;
+  /**
+   * Mod "em mãos" — o mod selecionado na mochila/cinto/stash. É ele que um
+   * socket vazio recebe, restaurando o fluxo "seleciona o mod, clica no slot"
+   * do antigo `LoadoutPanel`.
+   */
+  readonly modInHands?: ItemInstance | null;
+  readonly mods?: ModDefLookup | null;
+}
+
+/** Um socket de mod com a ação disponível e o motivo quando bloqueada. */
+export interface ModSocketView {
+  readonly slot: EquipSlot;
+  readonly label: string;
+  readonly short: string;
+  /** Mod acoplado neste socket, quando houver. */
+  readonly mod: ItemInstance | null;
+  /** O mod em mãos encaixa neste socket? */
+  readonly compatible: boolean;
+  /** Ação oferecida: desacoplar o ocupado ou acoplar o mod em mãos. */
+  readonly action: 'attach' | 'detach';
+  readonly enabled: boolean;
+  /** Motivo/instrução curta (vazio quando habilitada). */
+  readonly reason: string;
+}
+
+/**
+ * Modelo puro da seção de MODS da arma selecionada.
+ *
+ * Regras (espelham o backend): socket ocupado ⇒ DESACOPLAR; socket vazio ⇒
+ * ACOPLAR o mod em mãos, se ele encaixar; só a arma ATIVA é alterável, porque
+ * `cmd:attachMod`/`cmd:detachMod` não recebem alvo.
+ */
+export function modSocketViews(
+  input: ModSocketInput,
+): readonly ModSocketView[] {
+  const { weapon } = input;
+  const weaponIsActive = input.weaponIsActive ?? true;
+  const mods = input.mods ?? MOD_DEFS;
+  const modInHands = input.modInHands ?? null;
+  const heldSlot = modInHands ? modSlotForDef(modInHands.defId, mods) : null;
+
+  return EQUIP_SLOT_ORDER.map((slot) => {
+    const label = EQUIP_SLOT_LABEL[slot];
+    const mod = weapon?.mods?.[slot] ?? null;
+
+    if (mod) {
+      const enabled = Boolean(weapon && weaponIsActive);
+      return {
+        slot,
+        label,
+        short: EQUIP_SLOT_SHORT[slot],
+        mod,
+        compatible: false,
+        action: 'detach' as const,
+        enabled,
+        reason: !weapon
+          ? 'SEM ARMA'
+          : !weaponIsActive
+            ? 'SÓ A ARMA ATIVA DESACOPLA'
+            : `REMOVER ${label}`,
+      };
+    }
+
+    const compatible = heldSlot === slot;
+    const enabled = Boolean(weapon && weaponIsActive && compatible);
+
+    return {
+      slot,
+      label,
+      short: EQUIP_SLOT_SHORT[slot],
+      mod: null,
+      compatible,
+      action: 'attach' as const,
+      enabled,
+      reason: !weapon
+        ? 'SEM ARMA'
+        : !weaponIsActive
+          ? 'SÓ A ARMA ATIVA RECEBE MODS'
+          : !modInHands
+            ? 'SELECIONE UM MOD NA MOCHILA'
+            : !compatible
+              ? 'INCOMPATÍVEL COM O MOD EM MÃOS'
+              : `ACOPLAR ${label}`,
+    };
+  });
+}
+

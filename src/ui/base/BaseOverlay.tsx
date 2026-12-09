@@ -151,7 +151,8 @@ export function BaseOverlay({
               CÉLULA DESTINO PARA MOVER
             </p>
             <p className="mt-0.5 text-[9px] leading-relaxed tracking-[0.12em] text-muted/85">
-              DESCARTE É PERMANENTE E REMOVE A PILHA INTEIRA (2 CLIQUES)
+              MODS: SELECIONE O MOD E CLIQUE NO SLOT DA ARMA ATIVA · DESCARTE É
+              PERMANENTE (2 CLIQUES)
             </p>
           </div>
 

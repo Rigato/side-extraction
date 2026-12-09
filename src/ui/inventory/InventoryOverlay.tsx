@@ -145,7 +145,8 @@ export function InventoryOverlay({
                 : 'ARRASTE PARA ORGANIZAR A MOCHILA · CLIQUE NO ITEM E NA CÉLULA COMO ALTERNATIVA'}
             </p>
             <p className="mt-0.5 text-[9px] leading-relaxed tracking-[0.12em] text-muted/85">
-              DUPLO CLIQUE EM MOD ACOPLA NA ARMA ATIVA · DESEQUIPAR PELO CARD DO SLOT
+              SELECIONE UM MOD E USE ACOPLAR NA ARMA ATIVA · DUPLO CLIQUE TAMBÉM
+              ACOPLA
             </p>
           </div>
 

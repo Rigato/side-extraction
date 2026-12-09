@@ -2,6 +2,7 @@ import type { ItemDef } from '../../shared/items';
 import { ITEM_CATEGORY_TONE } from '../inventory/ItemCard';
 import {
   WEARABLE_SLOT_HINT,
+  attachedModCount,
   formatWeightKg,
   instanceWeightKg,
   type EquipmentStripEntry,
@@ -48,6 +49,7 @@ export function EquipmentSlotCard({
   const name = def?.name ?? item?.defId ?? null;
   const weight = item ? instanceWeightKg(item, defs) : 0;
   const weightLabel = item ? formatWeightKg(weight) : null;
+  const mods = item ? attachedModCount(item) : 0;
   const emptyHint =
     entry.slot !== null
       ? WEARABLE_SLOT_HINT[entry.slot]
@@ -63,8 +65,8 @@ export function EquipmentSlotCard({
 
   const ariaLabel = item
     ? `${entry.label}: ${name}, ${weightLabel ?? '0.00 KG'}${
-        entry.active ? ', ativo' : ''
-      }`
+        mods > 0 ? `, ${mods} mods` : ''
+      }${entry.active ? ', ativo' : ''}`
     : `${entry.label}: vazio`;
 
   return (
@@ -124,7 +126,10 @@ export function EquipmentSlotCard({
           {item ? weightLabel : emptyHint}
         </span>
         {item && entry.weaponIndex !== null && (
-          <span className="shrink-0 text-muted/85">S{entry.weaponIndex + 1}</span>
+          <span className="shrink-0 text-muted/85">
+            S{entry.weaponIndex + 1}
+            {mods > 0 ? ` · M${mods}` : ''}
+          </span>
         )}
       </span>
     </button>

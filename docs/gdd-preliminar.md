@@ -45,6 +45,7 @@
 
 ### 4.2. Peso e Inventário
 * **Grade + Peso:** A mochila possui slots (grade) e limite de peso (kg).
+* **Equipamento Vestível:** além das armas, o operador equipa **Colete** (reduz o dano recebido; o básico confere 25%), **Cinto** (armazenamento vestível extra, apenas slots 1×1; o básico dá 3 slots) e **Mochila** (a mochila é um item equipável que define a grade de armazenamento; a padrão é 8×6). Itens vestidos não contam no peso; o conteúdo de mochila e cinto conta. Na morte, os equipamentos permanecem com o personagem; o conteúdo (mochila e cinto) é perdido. *(Adicionado em 2026-12-09 com autorização do usuário, refletindo o implementado na v0.3.2.)*
 * **Faixas de Peso:**
   * `< 50%`: Mobilidade total (100% velocidade e pulo).
   * `50% – 85%`: Leve penalidade de velocidade (85%).
@@ -82,6 +83,7 @@
 | :--- | :--- | :--- |
 | **Biomas** | 1 bioma (Setor Industrial / Caldeiras) | 4+ biomas desbloqueáveis (Shopping Soterrado, Metrô, Labs) |
 | **Armas** | 3 armas + 1 explosivo + 4 mods | 7 classes completas (incluindo Snipers e Armas Grandes) |
+| **Equipamento** | Colete (25% de redução), cinto (3 slots 1×1) e mochila equipável | Peças variadas (durabilidade, raridades, cintos e mochilas maiores) |
 | **Inimigos** | 2 facções simples (luta autônoma) | 4+ facções, mutantes, anomalias e chefões |
 | **Base** | Tela simples de Stash + Loadout | Base construível 2D, containers específicos e NPCs |
 | **Progressão** | Loot e equipamentos | Árvore de talentos RPG, Pets e Modo Survival/Ondas |

@@ -13,12 +13,14 @@ import {
   EQUIP_SLOT_ORDER,
   EQUIP_SLOT_SHORT,
   WEARABLE_SLOT_LABEL,
+  attachedModCount,
   containerLabel,
   equipmentSlotForDef,
   formatWeightKg,
   instanceWeightKg,
   itemFootprint,
   modSlotForDef,
+  modSocketViews,
   modsVisibleForDef,
   resolveItemDef,
   slotAcceptsMod,
@@ -45,6 +47,14 @@ export interface ItemDetailsProps {
   activeWeaponSlot?: WeaponSlotIndex;
   /** Slot vestível da armadura/cinto/mochila selecionada e equipada. */
   equippedEquipmentSlot?: EquipmentSlotId | null;
+  /** A arma selecionada é a ativa do loadout (backend só altera a ativa). */
+  weaponIsActive?: boolean;
+  /**
+   * Mod "em mãos" (último mod selecionado na mochila/cinto/stash). Sockets
+   * vazios da arma ativa oferecem ACOPLAR para ele — restaura o fluxo do
+   * antigo `LoadoutPanel` (seleciona o mod, clica no slot).
+   */
+  modInHands?: ItemInstance | null;
   /** Destinos de MOVER contextuais, na ordem dos botões. */
   moveTargets?: readonly ContainerId[];
   onMove?: (to: ContainerId) => void;
@@ -102,6 +112,8 @@ export function ItemDetails({
   equippedSlot = null,
   activeWeaponSlot = 0,
   equippedEquipmentSlot = null,
+  weaponIsActive = true,
+  modInHands = null,
   moveTargets = [],
   onMove,
   onEquip,
@@ -139,14 +151,28 @@ export function ItemDetails({
   const activeWeaponName = equippedWeapon
     ? (resolveItemDef(defs, equippedWeapon.defId)?.name ?? equippedWeapon.defId)
     : null;
+  const weapon = item?.instance ?? null;
+  const socketViews = isWeapon
+    ? modSocketViews({ weapon, weaponIsActive, modInHands })
+    : [];
+  const attachedCount = isWeapon ? attachedModCount(weapon) : 0;
+  const heldModName = modInHands
+    ? (resolveItemDef(defs, modInHands.defId)?.name ?? modInHands.defId)
+    : null;
+  const modHint = !weaponIsActive
+    ? 'SÓ A ARMA ATIVA RECEBE MODS · ATIVE O SLOT NA FAIXA'
+    : attachedCount >= 4
+      ? 'TODOS OS SLOTS OCUPADOS'
+      : heldModName
+        ? `MOD EM MÃOS: ${heldModName} · CLIQUE EM ACOPLAR`
+        : 'SELECIONE UM MOD NA MOCHILA E CLIQUE EM ACOPLAR';
   const hasActions =
     (moveTargets.length > 0 && onMove) ||
     canEquip ||
     canEquipWearable ||
     canUse ||
     (equipped && onUnequip) ||
-    (isEquippedWearable && onUnequipEquipment) ||
-    (category === 'mod' && onAttachMod);
+    (isEquippedWearable && onUnequipEquipment);
 
   return (
     <section
@@ -195,6 +221,152 @@ export function ItemDetails({
             )}
           </div>
 
+          {isWeapon && (
+            <div className="border-t border-line pt-2">
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="text-[8px] tracking-[0.16em] text-muted">
+                  MODS // SLOTS
+                </p>
+                <span className="shrink-0 text-[8px] tracking-[0.1em] text-muted/85">
+                  {attachedCount}/4
+                </span>
+              </div>
+
+              <ul className="mt-1 space-y-1 text-[9px]">
+                {socketViews.map((view) => {
+                  const attachedName = view.mod
+                    ? (resolveItemDef(defs, view.mod.defId)?.name ??
+                      view.mod.defId)
+                    : null;
+                  const actionDisabled =
+                    !view.enabled ||
+                    (view.action === 'detach' ? !onDetachMod : !onAttachMod);
+
+                  return (
+                    <li
+                      key={view.slot}
+                      className="flex items-center justify-between gap-2"
+                    >
+                      <span className="flex min-w-0 items-baseline gap-1.5">
+                        <span className="w-[5.25rem] shrink-0 truncate text-[8px] tracking-[0.12em] text-muted">
+                          {view.label}
+                        </span>
+                        <span
+                          className={`truncate ${
+                            attachedName ? 'text-cyan' : 'text-muted/70'
+                          }`}
+                        >
+                          {attachedName ?? '—'}
+                        </span>
+                      </span>
+
+                      <button
+                        type="button"
+                        disabled={actionDisabled}
+                        title={view.reason}
+                        aria-label={
+                          view.action === 'detach'
+                            ? `Remover ${view.label}`
+                            : `Acoplar em ${view.label}`
+                        }
+                        onClick={() =>
+                          view.action === 'detach'
+                            ? onDetachMod?.(view.slot)
+                            : onAttachMod?.(view.slot)
+                        }
+                        className={`shrink-0 border px-1.5 py-0.5 text-[8px] tracking-[0.12em] transition-colors ${FOCUS_RING} ${
+                          actionDisabled
+                            ? 'cursor-not-allowed border-line bg-void/30 text-muted/70'
+                            : view.action === 'detach'
+                              ? 'border-line text-muted hover:border-rust/60 hover:text-rust'
+                              : 'border-cyan/50 text-cyan hover:bg-cyan/10'
+                        }`}
+                      >
+                        {view.action === 'detach' ? 'DESACOPLAR' : 'ACOPLAR'}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              <p className="mt-1 text-[8px] leading-relaxed tracking-[0.06em] text-muted/85">
+                {modHint}
+              </p>
+            </div>
+          )}
+
+          {category === 'mod' && onAttachMod && (
+            <div className="border-t border-line pt-2">
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="text-[8px] tracking-[0.16em] text-muted">
+                  ACOPLAR NA ARMA ATIVA
+                </p>
+                <span className="shrink-0 text-[8px] tracking-[0.1em] text-muted/85">
+                  TIPO {modSlot ? EQUIP_SLOT_LABEL[modSlot] : '?'}
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-[9px] tracking-[0.06em] text-ink">
+                {activeWeaponName ?? 'SEM ARMA ATIVA'}
+              </p>
+              <div className="mt-1 grid grid-cols-4 gap-1">
+                {EQUIP_SLOT_ORDER.map((slot) => {
+                  const compatible = slotAcceptsMod(slot, item.instance.defId);
+                  const enabled = Boolean(
+                    equippedWeapon !== null &&
+                      onAttachMod !== undefined &&
+                      compatible,
+                  );
+                  const currentMod = equippedWeapon?.mods?.[slot] ?? null;
+                  const currentName = currentMod
+                    ? (resolveItemDef(defs, currentMod.defId)?.name ??
+                      currentMod.defId)
+                    : null;
+                  const title = !equippedWeapon
+                    ? 'Equipe uma arma antes de acoplar mods.'
+                    : !compatible
+                      ? `Incompatível: o mod é ${
+                          modSlot ? EQUIP_SLOT_LABEL[modSlot] : 'desconhecido'
+                        }.`
+                      : currentName
+                        ? `Substituir ${EQUIP_SLOT_LABEL[slot]} (${currentName})`
+                        : `Acoplar em ${EQUIP_SLOT_LABEL[slot]}`;
+
+                  return (
+                    <button
+                      key={slot}
+                      type="button"
+                      disabled={!enabled}
+                      onClick={() => onAttachMod(slot)}
+                      title={title}
+                      aria-label={title}
+                      className={`border px-1 py-1 text-[8px] tracking-[0.08em] transition-colors ${FOCUS_RING} ${
+                        enabled
+                          ? 'border-cyan/50 text-cyan hover:bg-cyan/10'
+                          : 'cursor-not-allowed border-line bg-void/30 text-muted/80'
+                      }`}
+                    >
+                      {EQUIP_SLOT_SHORT[slot]}
+                    </button>
+                  );
+                })}
+              </div>
+              {!equippedWeapon ? (
+                <p className="mt-1 text-[8px] leading-relaxed text-muted/85">
+                  Sem arma equipada para receber o mod.
+                </p>
+              ) : !modSlot ? (
+                <p className="mt-1 text-[8px] leading-relaxed text-muted/85">
+                  Mod sem slot conhecido; não é possível acoplar.
+                </p>
+              ) : (
+                <p className="mt-1 text-[8px] leading-relaxed text-muted/85">
+                  Compatível com {EQUIP_SLOT_LABEL[modSlot]} · duplo clique na
+                  grade também acopla.
+                </p>
+              )}
+            </div>
+          )}
+
           <dl className="space-y-1 text-[9px] tracking-[0.06em]">
             <StatRow label="PESO" value={formatWeightKg(weight)} />
             <StatRow label="VALOR" value={`${value.toFixed(0)} CR`} />
@@ -229,52 +401,6 @@ export function ItemDetails({
               />
             )}
           </dl>
-
-          {isWeapon && (
-            <div className="border-t border-line pt-2">
-              <p className="text-[8px] tracking-[0.16em] text-muted">
-                MODS ACOPLADOS
-              </p>
-              <ul className="mt-1 space-y-0.5 text-[9px]">
-                {EQUIP_SLOT_ORDER.map((slot) => {
-                  const mod = item.instance.mods?.[slot] ?? null;
-                  const modDef = mod ? resolveItemDef(defs, mod.defId) : null;
-
-                  return (
-                    <li key={slot} className="flex items-center justify-between gap-2">
-                      <span className="shrink-0 text-muted">
-                        {EQUIP_SLOT_LABEL[slot]}
-                      </span>
-                      <span
-                        className={`flex min-w-0 items-center gap-1 ${
-                          mod ? 'text-cyan' : 'text-muted/85'
-                        }`}
-                      >
-                        <span className="truncate">
-                          {mod ? (modDef?.name ?? mod.defId) : '—'}
-                        </span>
-                        {mod && onDetachMod && (
-                          <button
-                            type="button"
-                            onClick={() => onDetachMod(slot)}
-                            aria-label={`Remover ${EQUIP_SLOT_LABEL[slot]}`}
-                            className={`shrink-0 px-0.5 text-[11px] leading-none text-muted transition-colors hover:text-rust ${FOCUS_RING}`}
-                          >
-                            ×
-                          </button>
-                        )}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-              {!onDetachMod && (
-                <p className="mt-1 text-[8px] leading-relaxed text-muted/70">
-                  SOLTAR MODS EXIGE A ARMA ATIVA
-                </p>
-              )}
-            </div>
-          )}
 
           {hasActions && (
             <div className="space-y-1.5 border-t border-line pt-2">
@@ -345,72 +471,6 @@ export function ItemDetails({
                   </button>
                 )}
               </div>
-
-              {category === 'mod' && onAttachMod && (
-                <div className="border-t border-line pt-2">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <p className="text-[8px] tracking-[0.16em] text-muted">
-                      ACOPLAR MOD NA ARMA ATIVA
-                    </p>
-                    <span className="shrink-0 text-[8px] tracking-[0.1em] text-muted/85">
-                      TIPO {modSlot ? EQUIP_SLOT_LABEL[modSlot] : '?'}
-                    </span>
-                  </div>
-                  <p className="mt-0.5 truncate text-[9px] tracking-[0.06em] text-ink">
-                    {activeWeaponName ?? 'SEM ARMA ATIVA'}
-                  </p>
-                  <div className="mt-1 grid grid-cols-4 gap-1">
-                    {EQUIP_SLOT_ORDER.map((slot) => {
-                      const compatible = slotAcceptsMod(
-                        slot,
-                        item.instance.defId,
-                      );
-                      const enabled = Boolean(
-                        equippedWeapon !== null && onAttachMod !== undefined && compatible,
-                      );
-                      const title = !equippedWeapon
-                        ? 'Equipe uma arma antes de acoplar mods.'
-                        : !compatible
-                          ? `Incompatível: o mod é ${
-                              modSlot ? EQUIP_SLOT_LABEL[modSlot] : 'desconhecido'
-                            }.`
-                          : `Acoplar em ${EQUIP_SLOT_LABEL[slot]}`;
-
-                      return (
-                        <button
-                          key={slot}
-                          type="button"
-                          disabled={!enabled}
-                          onClick={() => onAttachMod(slot)}
-                          title={title}
-                          aria-label={title}
-                          className={`border px-1 py-1 text-[8px] tracking-[0.08em] transition-colors ${FOCUS_RING} ${
-                            enabled
-                              ? 'border-cyan/50 text-cyan hover:bg-cyan/10'
-                              : 'cursor-not-allowed border-line bg-void/30 text-muted/80'
-                          }`}
-                        >
-                          {EQUIP_SLOT_SHORT[slot]}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {!equippedWeapon ? (
-                    <p className="mt-1 text-[8px] leading-relaxed text-muted/85">
-                      Sem arma equipada para receber o mod.
-                    </p>
-                  ) : !modSlot ? (
-                    <p className="mt-1 text-[8px] leading-relaxed text-muted/85">
-                      Mod sem slot conhecido; não é possível acoplar.
-                    </p>
-                  ) : (
-                    <p className="mt-1 text-[8px] leading-relaxed text-muted/85">
-                      Compatível com {EQUIP_SLOT_LABEL[modSlot]} · duplo clique na
-                      grade também acopla.
-                    </p>
-                  )}
-                </div>
-              )}
             </div>
           )}
 
