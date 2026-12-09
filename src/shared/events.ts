@@ -1,6 +1,6 @@
 import type { CatalogReport, CatalogStatus } from './assets';
 import type { FactionId } from './combat';
-import type { ContainerId, EquipSlot } from './items';
+import type { ContainerId, EquipmentSlotId, EquipSlot } from './items';
 import type { RunEndCause, RunOutcome, RunStats } from './raid';
 import type {
   ContainerUiState,
@@ -42,10 +42,34 @@ export interface GameEventMap {
   'cmd:equipWeapon': { instanceId: string; slot?: WeaponSlotIndex };
   'cmd:unequipWeapon': { slot?: WeaponSlotIndex };
   'cmd:switchWeapon': { index: WeaponSlotIndex };
+  /**
+   * Equipa armadura/cinto/mochila de um item da mochila/stash (v0.3.2, E3).
+   * O backend valida o `EquipmentDef` e a `stashAvailable`.
+   */
+  'cmd:equipEquipment': { instanceId: string; slot: EquipmentSlotId };
+  /** Desequipa o item vestível do slot, devolvendo-o à mochila (WP1). */
+  'cmd:unequipEquipment': { slot: EquipmentSlotId };
   'cmd:attachMod': { instanceId: string; slot: EquipSlot };
   'cmd:detachMod': { slot: EquipSlot };
   'cmd:useItem': { instanceId: string };
+  /**
+   * Transferência container ↔ mochila nas duas direções, com swap atômico na
+   * célula ocupada (E6). `x`/`y` opcionais: sem eles, o backend usa autoPlace.
+   */
+  'cmd:moveContainerItem': {
+    direction: 'toBackpack' | 'toContainer';
+    instanceId: string;
+    x?: number;
+    y?: number;
+  };
+  /**
+   * @deprecated Fluxo de lista/pegar-tudo removido na v0.3.2 (E6); migração
+   * para `cmd:moveContainerItem` é do WP2/WP4. Mantido no mapa apenas enquanto
+   * `src/game/entities/Container.ts` e a UI antiga ainda o consomem — a Onda 2
+   * remove handler e evento juntos. Não use em código novo.
+   */
   'cmd:takeLoot': { containerId: string; instanceId: string };
+  /** @deprecated Ver `cmd:takeLoot` (removido na integração/WP2). */
   'cmd:takeAllLoot': { containerId: string };
   'cmd:closeContainer': undefined;
   'cmd:resetSave': undefined;

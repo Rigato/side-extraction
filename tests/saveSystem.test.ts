@@ -30,11 +30,24 @@ function makeSave(
   ];
 
   return {
-    version: 3,
+    version: 4,
     savedAt: '2026-12-07T12:00:00.000Z',
     stash: { width: 12, height: 8, items },
     backpack: { width: 8, height: 6, items: [] },
-    loadout: { weapons: slots, activeIndex },
+    belt: { width: 3, height: 1, items: [] },
+    loadout: {
+      weapons: slots,
+      activeIndex,
+      equipment: {
+        armor: null,
+        belt: null,
+        backpack: {
+          instanceId: 'w-backpack',
+          defId: 'equip_backpack_basic',
+          quantity: 1,
+        },
+      },
+    },
     raidWasActive: false,
   };
 }
@@ -53,6 +66,11 @@ function makeV1Save(
 
 function activeWeaponOf(save: SaveData): ItemInstance | null {
   return save.loadout.weapons[save.loadout.activeIndex];
+}
+
+/** defId da mochila equipada, quando o writer/parser a inclui. */
+function loadoutEquipBackpack(save: SaveData): string | undefined {
+  return save.loadout.equipment?.backpack?.defId;
 }
 
 function weapon(instanceId: string, defId = 'weapon_smg'): ItemInstance {
@@ -99,13 +117,14 @@ describe('parseSave / serializeSave', () => {
     }
 
     expect(parsed.save).toEqual(save);
-    expect(parsed.save.version).toBe(3);
-    expect(parsed.save.stash.items).toHaveLength(18);
+    expect(parsed.save.version).toBe(4);
+    expect(parsed.save.stash.items).toHaveLength(20);
     expect(parsed.save.backpack.items).toHaveLength(3);
     expect(parsed.save.raidWasActive).toBe(false);
     expect(parsed.save.loadout.weapons[0]?.defId).toBe('weapon_smg');
     expect(parsed.save.loadout.weapons[1]).toBeNull();
     expect(parsed.save.loadout.activeIndex).toBe(0);
+    expect(loadoutEquipBackpack(parsed.save)).toBe('equip_backpack_basic');
   });
 
   it('faz round-trip de dois slots com o índice ativo preservado', () => {
@@ -124,7 +143,7 @@ describe('parseSave / serializeSave', () => {
     expect(activeWeaponOf(parsed.save)?.instanceId).toBe('w-shotgun');
   });
 
-  it('migra SaveV1 para v3 levando a arma para o slot 0 e preservando a stash', () => {
+  it('migra SaveV1 para v4 levando a arma para o slot 0 e preservando a stash', () => {
     const stashItems: StashItem[] = [
       {
         instance: { instanceId: 'loot-1', defId: 'loot_scrap', quantity: 1 },
@@ -144,9 +163,12 @@ describe('parseSave / serializeSave', () => {
       throw new Error(parsed.reason);
     }
 
-    expect(parsed.save.version).toBe(3);
-    expect(parsed.save.stash.items).toHaveLength(2);
+    expect(parsed.save.version).toBe(4);
+    // 2 itens originais + armadura + cinto básicos (migração aditiva E5).
+    expect(parsed.save.stash.items).toHaveLength(4);
     expect(parsed.save.stash.items.map((entry) => entry.instance.defId).sort()).toEqual([
+      'equip_belt_basic',
+      'equip_body_armor_basic',
       'loot_scrap',
       'weapon_pistol',
     ]);
@@ -405,10 +427,11 @@ describe('SaveSystem — carga e recuperação', () => {
     const system = new SaveSystem({ storage, bus: new GameBus(), now: FIXED_NOW });
 
     const save = system.load();
-    expect(save.stash.items).toHaveLength(18);
+    expect(save.stash.items).toHaveLength(20);
     expect(save.loadout.weapons[0]?.defId).toBe('weapon_smg');
     expect(save.loadout.weapons[1]).toBeNull();
     expect(save.loadout.activeIndex).toBe(0);
+    expect(loadoutEquipBackpack(save)).toBe('equip_backpack_basic');
     expect(storage.getItem(SAVE_STORAGE_KEY)).toBeNull();
   });
 
@@ -423,10 +446,10 @@ describe('SaveSystem — carga e recuperação', () => {
     expect(activeWeaponOf(loaded)?.instanceId).toBe('w-pistol');
     expect(activeWeaponOf(loaded)?.defId).toBe('weapon_pistol');
     expect(storage.getItem(SAVE_STORAGE_KEY)).not.toBeNull();
-    expect(requireOk(storage.getItem(SAVE_STORAGE_KEY)).version).toBe(3);
+    expect(requireOk(storage.getItem(SAVE_STORAGE_KEY)).version).toBe(4);
   });
 
-  it('lê save v1 da mesma chave, migra para v3 e regrava na versão nova', () => {
+  it('lê save v1 da mesma chave, migra para v4 e regrava na versão nova', () => {
     const storage = new MemoryStorage();
     const system = new SaveSystem({ storage, bus: new GameBus(), now: FIXED_NOW });
     const legacy = makeV1Save(
@@ -442,26 +465,28 @@ describe('SaveSystem — carga e recuperação', () => {
     storage.setItem(SAVE_STORAGE_KEY, JSON.stringify(legacy));
 
     const loaded = system.load();
-    expect(loaded.version).toBe(3);
-    expect(loaded.stash.items).toHaveLength(1);
+    expect(loaded.version).toBe(4);
+    // 1 item original + armadura + cinto básicos (migração aditiva E5).
+    expect(loaded.stash.items).toHaveLength(3);
     expect(loaded.loadout.weapons[0]?.instanceId).toBe('w-v1');
     expect(loaded.loadout.weapons[1]).toBeNull();
     expect(loaded.loadout.activeIndex).toBe(0);
     expect(loaded.backpack).toBeDefined();
     expect(loaded.backpack?.items).toHaveLength(3);
+    expect(loadoutEquipBackpack(loaded)).toBe('equip_backpack_basic');
     expect(loaded.raidWasActive).toBe(false);
 
     // A migração é persistida já na carga (mesma chave física).
     const migratedRaw = storage.getItem(SAVE_STORAGE_KEY);
     expect(migratedRaw).not.toBeNull();
     const migrated = JSON.parse(migratedRaw ?? '{}') as Record<string, unknown>;
-    expect(migrated['version']).toBe(3);
+    expect(migrated['version']).toBe(4);
 
     expect(system.saveNow(loaded)).toBe(true);
     const persisted = storage.getItem(SAVE_STORAGE_KEY);
     expect(persisted).not.toBeNull();
     const raw = JSON.parse(persisted ?? '{}') as Record<string, unknown>;
-    expect(raw['version']).toBe(3);
+    expect(raw['version']).toBe(4);
   });
 
   it('save corrompido vira SAVE_CORRUPT_KEY, limpa a principal e usa defaults com toast', () => {
@@ -478,7 +503,7 @@ describe('SaveSystem — carga e recuperação', () => {
     const system = new SaveSystem({ storage, bus, now: FIXED_NOW });
     const save = system.load();
 
-    expect(save.stash.items).toHaveLength(18);
+    expect(save.stash.items).toHaveLength(20);
     expect(storage.getItem(SAVE_CORRUPT_KEY)).toBe(corrupt);
     expect(storage.getItem(SAVE_STORAGE_KEY)).toBeNull();
     expect(toasts.some((toast) => toast.tone === 'warning')).toBe(true);
@@ -528,7 +553,7 @@ describe('SaveSystem — carga e recuperação', () => {
     const system = new SaveSystem({ storage, bus, now: FIXED_NOW });
     const save = system.load();
 
-    expect(save.stash.items).toHaveLength(18);
+    expect(save.stash.items).toHaveLength(20);
     expect(save.loadout.weapons[0]?.defId).toBe('weapon_smg');
     expect(storage.getItem(SAVE_CORRUPT_KEY)).toBe(corrupt);
     expect(storage.getItem(SAVE_STORAGE_KEY)).toBeNull();
@@ -554,7 +579,7 @@ describe('SaveSystem — carga e recuperação', () => {
     );
   });
 
-  it('migra backup v1 ao recuperar e repõe a principal já em v3', () => {
+  it('migra backup v1 ao recuperar e repõe a principal já em v4', () => {
     const storage = new MemoryStorage();
     const bus = new GameBus();
     const legacy = makeV1Save([], weapon('w-backup-v1', 'weapon_pistol'));
@@ -564,15 +589,16 @@ describe('SaveSystem — carga e recuperação', () => {
     const system = new SaveSystem({ storage, bus, now: FIXED_NOW });
     const save = system.load();
 
-    expect(save.version).toBe(3);
+    expect(save.version).toBe(4);
     expect(save.backpack).toBeDefined();
     expect(save.backpack?.items).toHaveLength(3);
+    expect(loadoutEquipBackpack(save)).toBe('equip_backpack_basic');
     expect(save.raidWasActive).toBe(false);
     expect(activeWeaponOf(save)?.instanceId).toBe('w-backup-v1');
     const mainRaw = storage.getItem(SAVE_STORAGE_KEY);
     expect(mainRaw).not.toBeNull();
     const raw = JSON.parse(mainRaw ?? '{}') as Record<string, unknown>;
-    expect(raw['version']).toBe(3);
+    expect(raw['version']).toBe(4);
   });
 
   it('versão desconhecida é tratada como corrupção', () => {
@@ -585,7 +611,7 @@ describe('SaveSystem — carga e recuperação', () => {
     const system = new SaveSystem({ storage, bus, now: FIXED_NOW });
     const save = system.load();
 
-    expect(save.stash.items).toHaveLength(18);
+    expect(save.stash.items).toHaveLength(20);
     expect(storage.getItem(SAVE_CORRUPT_KEY)).toBe(JSON.stringify(raw));
     expect(storage.getItem(SAVE_STORAGE_KEY)).toBeNull();
   });
@@ -606,7 +632,7 @@ describe('SaveSystem — carga e recuperação', () => {
     const system = new SaveSystem({ storage: throwing, bus, now: FIXED_NOW });
 
     expect(() => system.load()).not.toThrow();
-    expect(system.load().stash.items).toHaveLength(18);
+    expect(system.load().stash.items).toHaveLength(20);
     expect(system.saveNow(makeSave())).toBe(false);
     expect(() => system.reset()).not.toThrow();
   });
@@ -614,7 +640,7 @@ describe('SaveSystem — carga e recuperação', () => {
   it('sem storage (Node/ambiente bloqueado) opera só em memória', () => {
     const system = new SaveSystem({ storage: null, bus: new GameBus(), now: FIXED_NOW });
 
-    expect(system.load().stash.items).toHaveLength(18);
+    expect(system.load().stash.items).toHaveLength(20);
     expect(system.saveNow(makeSave())).toBe(false);
     expect(() => system.reset()).not.toThrow();
   });

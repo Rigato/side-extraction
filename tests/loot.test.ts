@@ -27,48 +27,52 @@ const TABLE_IDS: readonly LootTableId[] = [
 ];
 
 describe('LOOT_TABLES', () => {
-  it('common_crate: 2 rolagens e pesos da seção 7.4', () => {
+  it('common_crate: 2 rolagens e pesos normalizados com o cinto básico', () => {
     expect(LOOT_TABLES.common_crate.rolls).toBe(2);
     expectWeights(LOOT_TABLES.common_crate, [
-      ['ammo_9mm', 35],
-      ['loot_scrap', 30],
-      ['loot_medsupplies', 20],
-      ['item_medkit', 10],
+      ['ammo_9mm', 32],
+      ['loot_scrap', 28],
+      ['loot_medsupplies', 18],
+      ['item_medkit', 9],
       ['mod_compensator', 5],
+      ['equip_belt_basic', 8],
     ]);
   });
 
-  it('rare_crate: 3 rolagens e pesos da seção 7.4', () => {
+  it('rare_crate: 3 rolagens e pesos normalizados com o colete básico', () => {
     expect(LOOT_TABLES.rare_crate.rolls).toBe(3);
     expectWeights(LOOT_TABLES.rare_crate, [
-      ['loot_electronics', 30],
-      ['ammo_12g', 20],
-      ['item_medkit', 20],
-      ['mod_optic', 15],
-      ['mod_extended_mag', 10],
+      ['loot_electronics', 28],
+      ['ammo_12g', 18],
+      ['item_medkit', 18],
+      ['mod_optic', 14],
+      ['mod_extended_mag', 9],
       ['weapon_pistol', 5],
+      ['equip_body_armor_basic', 8],
     ]);
   });
 
-  it('scavenger_loot: 1 rolagem e pesos da seção 7.4', () => {
+  it('scavenger_loot: 1 rolagem e pesos normalizados com o cinto básico', () => {
     expect(LOOT_TABLES.scavenger_loot.rolls).toBe(1);
     expectWeights(LOOT_TABLES.scavenger_loot, [
-      ['loot_scrap', 50],
-      ['ammo_9mm', 30],
-      ['loot_medsupplies', 15],
+      ['loot_scrap', 47],
+      ['ammo_9mm', 28],
+      ['loot_medsupplies', 14],
       ['mod_foregrip', 5],
+      ['equip_belt_basic', 6],
     ]);
   });
 
-  it('corporate_loot: 2 rolagens e pesos da seção 7.4', () => {
+  it('corporate_loot: 2 rolagens e pesos normalizados com o colete básico', () => {
     expect(LOOT_TABLES.corporate_loot.rolls).toBe(2);
     expectWeights(LOOT_TABLES.corporate_loot, [
-      ['loot_electronics', 40],
-      ['ammo_9mm', 25],
-      ['item_medkit', 15],
-      ['mod_optic', 10],
+      ['loot_electronics', 37],
+      ['ammo_9mm', 23],
+      ['item_medkit', 14],
+      ['mod_optic', 9],
       ['mod_extended_mag', 7],
       ['weapon_shotgun', 3],
+      ['equip_body_armor_basic', 7],
     ]);
   });
 

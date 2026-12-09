@@ -6,22 +6,34 @@
  * dependência de `localStorage`: o armazenamento concreto é responsabilidade
  * do `SaveSystem` (Phaser/game).
  *
- * v3 adiciona a mochila persistente (`backpack`) e a flag `raidWasActive`. A
- * chave física continua `...:v1` de propósito: saves v1/v2 são lidos, migrados
- * em memória e regravados como v3.
+ * v3 adiciona a mochila persistente (`backpack`) e a flag `raidWasActive`.
+ * v4 (v0.3.2) adiciona o equipamento vestível (`loadout.equipment`:
+ * armadura/cinto/mochila) e o conteúdo do cinto (`belt`), e migra
+ * v1→v2→v3→v4 de forma aditiva (armadura e cinto básicos entram na stash se
+ * ausentes; mochila básica fica equipada; cinto nasce vazio). A chave física
+ * continua `...:v1` de propósito: saves antigos são lidos, migrados em
+ * memória e regravados como v4.
  */
 import {
   BACKPACK_GRID,
+  BELT_GRID,
   ITEM_DEFS,
   STASH_GRID,
   getItemDef,
 } from './items';
-import type { EquipSlot, GridItem, InventoryGrid, ItemId, ItemInstance } from './items';
+import type {
+  EquipmentSlotId,
+  EquipSlot,
+  GridItem,
+  InventoryGrid,
+  ItemId,
+  ItemInstance,
+} from './items';
 import { addItem, autoPlace, canPlace, placeItem } from './inventoryMath';
 import type { WeaponSlotIndex } from './state';
 import { getModDef, getWeaponDef } from './weapons';
 
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 export const SAVE_STORAGE_KEY = 'side-extraction:save:v1';
 export const SAVE_BACKUP_KEY = 'side-extraction:save:v1:backup';
 export const SAVE_CORRUPT_KEY = 'side-extraction:save:v1:corrupt';
@@ -49,8 +61,20 @@ export interface SerializedLoadoutV2 {
   readonly activeIndex: WeaponSlotIndex;
 }
 
-/** Alias de compatibilidade: o loadout gravado atualmente é o de dois slots. */
+/** Alias de compatibilidade: o loadout de dois slots (v2/v3). */
 export type SerializedLoadout = SerializedLoadoutV2;
+
+/** Equipamento vestível serializado (v0.3.2, E3). */
+export interface SerializedEquipment {
+  readonly armor: ItemInstance | null;
+  readonly belt: ItemInstance | null;
+  readonly backpack: ItemInstance | null;
+}
+
+/** Loadout v4: dois slots de arma + equipamento vestível. */
+export interface SerializedLoadoutV4 extends SerializedLoadoutV2 {
+  readonly equipment: SerializedEquipment;
+}
 
 export interface SaveV1 {
   readonly version: 1;
@@ -78,19 +102,49 @@ export interface SaveV3 {
 }
 
 /**
+ * Save v4 (v0.3.2): SaveV3 + `loadout.equipment` + `belt`.
+ *
+ * `belt` é o CONTEÚDO do cinto vestível (grade 3×1, só itens 1×1), persistido
+ * como a mochila. A política de morte continua: o cinto esvazia ao morrer,
+ * mas um reload no abrigo preserva o que estava nele.
+ */
+export interface SaveV4 {
+  readonly version: 4;
+  readonly savedAt: string;
+  readonly stash: SerializedGrid;
+  readonly backpack: SerializedGrid;
+  /** Conteúdo do cinto vestível (3×1; vazio sem cinto equipado). */
+  readonly belt: SerializedGrid;
+  readonly loadout: SerializedLoadoutV4;
+  readonly raidWasActive: boolean;
+}
+
+/**
  * Visão pública de leitura/escrita do save.
  *
- * `backpack`/`raidWasActive` são opcionais apenas no tipo para que o
- * `InventorySystem`/`SaveSystem` atuais (src/game, WP7) continuem compilando
- * antes da integração. `parseSave` sempre devolve os campos (v3 completo) e
- * `serializeSave` preenche os ausentes com os defaults, de modo que nenhum save
- * gravado por este módulo fica estruturalmente incompleto.
+ * `backpack`/`belt`/`raidWasActive`/`loadout.equipment` são opcionais apenas
+ * no tipo para que o `InventorySystem`/`SaveSystem` atuais (src/game, pré-WP1)
+ * continuem compilando antes da integração; `version` é `number` pelo mesmo
+ * motivo (writers em migração ainda carregam a versão antiga). `parseSave`
+ * sempre devolve um SaveV4 completo e `serializeSave` preenche os ausentes
+ * com os defaults (mochila kit, cinto vazio, equipamento básico,
+ * `raidWasActive: false`, versão atual), de modo que nenhum save gravado
+ * fique incompleto.
  */
-export type SaveData = Omit<SaveV3, 'backpack' | 'raidWasActive'> &
-  Partial<Pick<SaveV3, 'backpack' | 'raidWasActive'>>;
+export type SaveData = Omit<
+  SaveV4,
+  'version' | 'backpack' | 'belt' | 'raidWasActive' | 'loadout'
+> & {
+  readonly version: number;
+  readonly backpack?: SerializedGrid;
+  readonly belt?: SerializedGrid;
+  readonly raidWasActive?: boolean;
+  readonly loadout: SerializedLoadoutV2 &
+    Partial<Pick<SerializedLoadoutV4, 'equipment'>>;
+};
 
 export type SaveParseResult =
-  | { readonly ok: true; readonly save: SaveV3 }
+  | { readonly ok: true; readonly save: SaveV4 }
   | { readonly ok: false; readonly reason: string };
 
 /* -------------------------------------------------------------------------- */
@@ -100,7 +154,7 @@ export type SaveParseResult =
 /**
  * Kit inicial da mochila, replicado puro a partir de `INITIAL_BACKPACK_KIT`
  * privado do `InventorySystem` (src/game): medkit ×1, 9mm ×60, sucata ×1.
- * Assim a migração v1/v2→v3 e o save padrão não dependem de src/game.
+ * Assim a migração v1/v2→v4 e o save padrão não dependem de src/game.
  */
 export const INITIAL_BACKPACK_KIT: readonly {
   readonly defId: ItemId;
@@ -169,6 +223,124 @@ export function createDefaultBackpack(
   };
 
   return buildDefaultBackpackGrid(nextId);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Cinto vestível (v0.3.2)                                                    */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Grade vazia do cinto básico (3×1). Formato idêntico ao da mochila.
+ *
+ * O cinto nasce vazio na migração/default (E5) e é reconstruído vazio quando
+ * o writer legado o omite; o conteúdo REAL é responsabilidade do
+ * `InventorySystem` (WP1).
+ */
+export function createEmptyBelt(): SerializedGrid {
+  return { width: BELT_GRID.w, height: BELT_GRID.h, items: [] };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Equipamento vestível (v0.3.2)                                              */
+/* -------------------------------------------------------------------------- */
+
+const EQUIPMENT_SLOTS: readonly EquipmentSlotId[] = ['armor', 'belt', 'backpack'];
+
+/** Itens devolvidos à stash na migração v1/v2/v3→v4 (E5), se ausentes. */
+const MIGRATION_STASH_EQUIPMENT: readonly ItemId[] = [
+  'equip_body_armor_basic',
+  'equip_belt_basic',
+];
+
+export interface DefaultEquipmentOptions {
+  /** Gerador de instanceIds; recebe um contador 1..n. */
+  readonly nextInstanceId?: (index: number) => string;
+  /** IDs já usados em grades/loadout; o equipamento nunca os repete. */
+  readonly takenIds?: ReadonlySet<string>;
+}
+
+/**
+ * Equipamento padrão (E5): armadura/cinto `null` e mochila básica EQUIPADA.
+ *
+ * A mochila equipada é apenas a instância do item (metadado); a grade 8×6
+ * continua em `save.backpack`. `takenIds` evita colisão com stash/loadout.
+ */
+export function createDefaultEquipment(
+  options: DefaultEquipmentOptions = {},
+): SerializedEquipment {
+  const makeId =
+    options.nextInstanceId ??
+    ((index: number): string => `equip-${index.toString().padStart(4, '0')}`);
+  const taken = new Set<string>(options.takenIds ?? []);
+  let counter = 0;
+
+  const nextId = (): string => {
+    for (;;) {
+      counter += 1;
+      const id = makeId(counter);
+      if (!taken.has(id)) {
+        taken.add(id);
+        return id;
+      }
+    }
+  };
+
+  return {
+    armor: null,
+    belt: null,
+    backpack: {
+      instanceId: nextId(),
+      defId: 'equip_backpack_basic',
+      quantity: 1,
+    },
+  };
+}
+
+/**
+ * Migração aditiva (E5): garante armadura e cinto básicos na stash.
+ *
+ * Só adiciona o que não existir por `defId`; se a stash estiver cheia, ignora
+ * em vez de falhar (o save do usuário nunca é descartado por falta de espaço).
+ * Novos `instanceId` são registrados em `seenIds` para não colidir com o
+ * equipamento gerado em seguida.
+ */
+function ensureStashEquipment(
+  stash: SerializedGrid,
+  seenIds: Set<string>,
+): SerializedGrid {
+  const grid: InventoryGrid = {
+    width: stash.width,
+    height: stash.height,
+    items: [...stash.items],
+  };
+  const taken = new Set<string>(seenIds);
+  let counter = 0;
+
+  const nextId = (): string => {
+    for (;;) {
+      counter += 1;
+      const id = `migrate-${counter.toString().padStart(4, '0')}`;
+      if (!taken.has(id)) {
+        taken.add(id);
+        seenIds.add(id);
+        return id;
+      }
+    }
+  };
+
+  for (const defId of MIGRATION_STASH_EQUIPMENT) {
+    if (grid.items.some((entry) => entry.instance.defId === defId)) {
+      continue;
+    }
+
+    const instance: ItemInstance = { instanceId: nextId(), defId, quantity: 1 };
+    const placement = autoPlace(grid, instance);
+    if (placement) {
+      grid.items.push({ instance, x: placement.x, y: placement.y });
+    }
+  }
+
+  return { width: grid.width, height: grid.height, items: grid.items };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -341,6 +513,37 @@ function parseGrid(
   return { ok: true, value: { width, height, items: grid.items } };
 }
 
+/**
+ * Valida a grade do cinto (v0.3.2): 3×1, sem sobreposição e SÓ itens 1×1.
+ *
+ * Reusa o `parseGrid` (defIds/quantidade/limites) e acrescenta a regra de
+ * colocação do cinto (E3). Mensagem dedicada para o item grande.
+ */
+function parseBeltGrid(
+  raw: unknown,
+  seenIds: Set<string>,
+): Parsed<SerializedGrid> {
+  const gridResult = parseGrid(raw, BELT_GRID.w, BELT_GRID.h, 'save.belt', seenIds);
+  if (!gridResult.ok) {
+    return gridResult;
+  }
+
+  for (let index = 0; index < gridResult.value.items.length; index += 1) {
+    const entry = gridResult.value.items[index];
+    const def = entry ? getItemDef(entry.instance.defId) : undefined;
+
+    if (!def || def.grid.w !== 1 || def.grid.h !== 1) {
+      const defId = entry?.instance.defId ?? '?';
+      const size = def ? `${def.grid.w}×${def.grid.h}` : '?';
+      return fail(
+        `save.belt.items[${index}]: apenas itens 1×1 (${defId} ocupa ${size})`,
+      );
+    }
+  }
+
+  return gridResult;
+}
+
 function parseWeapon(
   raw: unknown,
   seenIds: Set<string>,
@@ -430,6 +633,81 @@ function parseLoadoutV2(
   return { ok: true, value: { weapons, activeIndex } };
 }
 
+function parseEquipment(
+  raw: unknown,
+  seenIds: Set<string>,
+  context: string,
+): Parsed<SerializedEquipment> {
+  if (!isRecord(raw)) {
+    return fail(`${context}: equipamento inválido`);
+  }
+
+  const slots: Record<EquipmentSlotId, ItemInstance | null> = {
+    armor: null,
+    belt: null,
+    backpack: null,
+  };
+
+  for (const slot of EQUIPMENT_SLOTS) {
+    const rawSlot = raw[slot];
+    if (rawSlot === undefined || rawSlot === null) {
+      continue;
+    }
+
+    const instanceResult = parseItemInstance(
+      rawSlot,
+      seenIds,
+      false,
+      `${context}.${slot}`,
+    );
+    if (!instanceResult.ok) {
+      return instanceResult;
+    }
+
+    const def = getItemDef(instanceResult.value.defId);
+    if (def?.category !== 'equipment' || def.equipment?.slot !== slot) {
+      return fail(
+        `${context}.${slot}: ${instanceResult.value.defId} não é equipamento de ${slot}`,
+      );
+    }
+
+    slots[slot] = instanceResult.value;
+  }
+
+  return { ok: true, value: slots };
+}
+
+/** Loadout v4: valida armas/índice (v2) e o equipamento, se presente. */
+function parseLoadoutV4(
+  raw: unknown,
+  seenIds: Set<string>,
+): Parsed<SerializedLoadoutV2 & { readonly equipment?: SerializedEquipment }> {
+  const baseResult = parseLoadoutV2(raw, seenIds);
+  if (!baseResult.ok) {
+    return baseResult;
+  }
+
+  // `parseLoadoutV2` já garantiu que `raw` é um record.
+  const rawEquipment = isRecord(raw) ? raw['equipment'] : undefined;
+  if (rawEquipment === undefined) {
+    return { ok: true, value: baseResult.value };
+  }
+
+  const equipmentResult = parseEquipment(
+    rawEquipment,
+    seenIds,
+    'loadout.equipment',
+  );
+  if (!equipmentResult.ok) {
+    return equipmentResult;
+  }
+
+  return {
+    ok: true,
+    value: { ...baseResult.value, equipment: equipmentResult.value },
+  };
+}
+
 function parseRaidWasActive(raw: unknown): Parsed<boolean> {
   if (raw === undefined) {
     // Compatibilidade com um writer v3 incompleto (InventorySystem pré-WP7).
@@ -443,13 +721,43 @@ function parseRaidWasActive(raw: unknown): Parsed<boolean> {
   return { ok: true, value: raw };
 }
 
-function parseSaveValue(raw: unknown): Parsed<SaveV3> {
+/**
+ * Migração v1/v2/v3→v4 (E5): stash aditiva + equipamento padrão.
+ *
+ * A mochila básica entra EQUIPADA (preserva a experiência 8×6), armadura/
+ * cinto básicos entram na stash para o jogador equipar e o cinto nasce vazio
+ * (não existia antes da v0.3.2). `seenIds` continua sendo preenchido para que
+ * o equipamento gerado não colida.
+ */
+function buildMigratedSave(
+  savedAt: string,
+  stash: SerializedGrid,
+  backpack: SerializedGrid,
+  loadout: SerializedLoadoutV2,
+  raidWasActive: boolean,
+  seenIds: Set<string>,
+): SaveV4 {
+  const migratedStash = ensureStashEquipment(stash, seenIds);
+  const equipment = createDefaultEquipment({ takenIds: seenIds });
+
+  return {
+    version: SAVE_VERSION,
+    savedAt,
+    stash: migratedStash,
+    backpack,
+    belt: createEmptyBelt(),
+    loadout: { weapons: loadout.weapons, activeIndex: loadout.activeIndex, equipment },
+    raidWasActive,
+  };
+}
+
+function parseSaveValue(raw: unknown): Parsed<SaveV4> {
   if (!isRecord(raw)) {
     return fail('save: estrutura inválida');
   }
 
   const version = raw['version'];
-  if (version !== 1 && version !== 2 && version !== 3) {
+  if (version !== 1 && version !== 2 && version !== 3 && version !== 4) {
     if (version === undefined) {
       return fail('save: versão ausente');
     }
@@ -476,17 +784,14 @@ function parseSaveValue(raw: unknown): Parsed<SaveV3> {
 
     return {
       ok: true,
-      value: {
-        version: SAVE_VERSION,
+      value: buildMigratedSave(
         savedAt,
-        stash: stashResult.value,
-        backpack: createDefaultBackpack({ takenIds: seenIds }),
-        loadout: {
-          weapons: [legacyLoadout.value.weapon, null],
-          activeIndex: 0,
-        },
-        raidWasActive: false,
-      },
+        stashResult.value,
+        createDefaultBackpack({ takenIds: seenIds }),
+        { weapons: [legacyLoadout.value.weapon, null], activeIndex: 0 },
+        false,
+        seenIds,
+      ),
     };
   }
 
@@ -498,18 +803,23 @@ function parseSaveValue(raw: unknown): Parsed<SaveV3> {
 
     return {
       ok: true,
-      value: {
-        version: SAVE_VERSION,
+      value: buildMigratedSave(
         savedAt,
-        stash: stashResult.value,
-        backpack: createDefaultBackpack({ takenIds: seenIds }),
-        loadout: legacyLoadout.value,
-        raidWasActive: false,
-      },
+        stashResult.value,
+        createDefaultBackpack({ takenIds: seenIds }),
+        legacyLoadout.value,
+        false,
+        seenIds,
+      ),
     };
   }
 
-  const loadoutResult = parseLoadoutV2(raw['loadout'], seenIds);
+  const loadoutResult: Parsed<
+    SerializedLoadoutV2 & { readonly equipment?: SerializedEquipment }
+  > =
+    version === 4
+      ? parseLoadoutV4(raw['loadout'], seenIds)
+      : parseLoadoutV2(raw['loadout'], seenIds);
   if (!loadoutResult.ok) {
     return loadoutResult;
   }
@@ -518,7 +828,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV3> {
   let backpack: SerializedGrid;
 
   if (rawBackpack === undefined) {
-    // Compatibilidade com um writer v3 incompleto (InventorySystem pré-WP7).
+    // Compatibilidade com um writer legado incompleto (pré-WP7/pré-WP1).
     backpack = createDefaultBackpack({ takenIds: seenIds });
   } else {
     const backpackResult = parseGrid(
@@ -534,10 +844,42 @@ function parseSaveValue(raw: unknown): Parsed<SaveV3> {
     backpack = backpackResult.value;
   }
 
+  let belt = createEmptyBelt();
+  if (version === 4) {
+    const rawBelt = raw['belt'];
+    if (rawBelt !== undefined) {
+      const beltResult = parseBeltGrid(rawBelt, seenIds);
+      if (!beltResult.ok) {
+        return beltResult;
+      }
+      belt = beltResult.value;
+    }
+  }
+
   const raidWasActiveResult = parseRaidWasActive(raw['raidWasActive']);
   if (!raidWasActiveResult.ok) {
     return raidWasActiveResult;
   }
+
+  if (version === 3) {
+    return {
+      ok: true,
+      value: buildMigratedSave(
+        savedAt,
+        stashResult.value,
+        backpack,
+        loadoutResult.value,
+        raidWasActiveResult.value,
+        seenIds,
+      ),
+    };
+  }
+
+  // v4: equipamento ausente (writer em migração) cai no default, depois de a
+  // mochila já ter reservado os ids para não haver colisão.
+  const equipment =
+    loadoutResult.value.equipment ??
+    createDefaultEquipment({ takenIds: seenIds });
 
   return {
     ok: true,
@@ -546,7 +888,12 @@ function parseSaveValue(raw: unknown): Parsed<SaveV3> {
       savedAt,
       stash: stashResult.value,
       backpack,
-      loadout: loadoutResult.value,
+      belt,
+      loadout: {
+        weapons: loadoutResult.value.weapons,
+        activeIndex: loadoutResult.value.activeIndex,
+        equipment,
+      },
       raidWasActive: raidWasActiveResult.value,
     },
   };
@@ -593,16 +940,17 @@ function collectGridIds(grid: SerializedGrid, into: Set<string>): void {
 /**
  * Serializa um save validado. O chamador é dono de garantir a validade.
  *
- * Writers ainda não migrados (InventorySystem/SaveSystem pré-WP7) podem omitir
- * `backpack`/`raidWasActive`; aqui os campos são preenchidos com os defaults
- * (mochila kit, `raidWasActive: false`) para que todo JSON gravado seja um v3
- * estruturalmente completo.
+ * Writers ainda não migrados (InventorySystem/SaveSystem pré-WP1) podem omitir
+ * `backpack`/`belt`/`raidWasActive`/`loadout.equipment`; aqui os campos
+ * ausentes são preenchidos com os defaults (mochila kit, cinto VAZIO,
+ * equipamento padrão com a mochila básica equipada, `raidWasActive: false`,
+ * versão atual) para que todo JSON gravado por este módulo seja um v4
+ * estruturalmente completo. A stash NÃO é alterada aqui: adicionar
+ * armadura/cinto é exclusivo da migração de saves antigos (o jogador pode
+ * tê-los descartado legitimamente). O `belt` fornecido é preservado — apenas
+ * a ausência vira grade vazia (não regenera conteúdo).
  */
 export function serializeSave(save: SaveData): string {
-  if (save.backpack !== undefined && save.raidWasActive !== undefined) {
-    return JSON.stringify(save);
-  }
-
   const takenIds = new Set<string>();
   collectGridIds(save.stash, takenIds);
   for (const weapon of save.loadout.weapons) {
@@ -613,11 +961,33 @@ export function serializeSave(save: SaveData): string {
   if (save.backpack) {
     collectGridIds(save.backpack, takenIds);
   }
+  if (save.belt) {
+    collectGridIds(save.belt, takenIds);
+  }
+
+  const equipment = save.loadout.equipment;
+  if (equipment) {
+    for (const slot of EQUIPMENT_SLOTS) {
+      const instance = equipment[slot];
+      if (instance) {
+        collectInstance(instance, takenIds);
+      }
+    }
+  }
 
   const backpack = save.backpack ?? createDefaultBackpack({ takenIds });
+  const belt = save.belt ?? createEmptyBelt();
+  const resolvedEquipment = equipment ?? createDefaultEquipment({ takenIds });
   const raidWasActive = save.raidWasActive ?? false;
 
-  return JSON.stringify({ ...save, backpack, raidWasActive });
+  return JSON.stringify({
+    ...save,
+    version: SAVE_VERSION,
+    backpack,
+    belt,
+    loadout: { ...save.loadout, equipment: resolvedEquipment },
+    raidWasActive,
+  });
 }
 
 export interface DefaultSaveOptions {
@@ -628,9 +998,10 @@ export interface DefaultSaveOptions {
 }
 
 /**
- * Save padrão da v0.3: stash completo, SMG equipada e mochila com o kit inicial.
+ * Save padrão da v0.3.2: stash completo (armadura e cinto básicos incluídos),
+ * SMG equipada, mochila com o kit inicial e mochila básica EQUIPADA (E5).
  */
-export function createDefaultSave(options: DefaultSaveOptions = {}): SaveV3 {
+export function createDefaultSave(options: DefaultSaveOptions = {}): SaveV4 {
   const grid: InventoryGrid = { width: STASH_GRID.w, height: STASH_GRID.h, items: [] };
   const makeId =
     options.nextInstanceId ??
@@ -685,8 +1056,22 @@ export function createDefaultSave(options: DefaultSaveOptions = {}): SaveV3 {
   add('loot_electronics', 1);
   add('loot_electronics', 1);
 
+  // Equipamento vestível (E5): armadura e cinto na stash para o jogador
+  // equipar; a mochila básica já vai EQUIPADA (preserva a grade 8×6).
+  add('equip_body_armor_basic', 1);
+  add('equip_belt_basic', 1);
+
   const weapon: ItemInstance = { instanceId: nextId(), defId: 'weapon_smg', quantity: 1 };
   const backpack = createDefaultBackpack({
+    nextInstanceId: makeId,
+    takenIds: usedIds,
+  });
+  // `createDefaultBackpack` usa uma cópia interna de `takenIds`; registre os
+  // ids do kit antes de gerar o equipamento para não haver colisão.
+  for (const entry of backpack.items) {
+    usedIds.add(entry.instance.instanceId);
+  }
+  const equipment = createDefaultEquipment({
     nextInstanceId: makeId,
     takenIds: usedIds,
   });
@@ -697,7 +1082,8 @@ export function createDefaultSave(options: DefaultSaveOptions = {}): SaveV3 {
     savedAt: now.toISOString(),
     stash: { width: grid.width, height: grid.height, items: grid.items },
     backpack,
-    loadout: { weapons: [weapon, null], activeIndex: 0 },
+    belt: createEmptyBelt(),
+    loadout: { weapons: [weapon, null], activeIndex: 0, equipment },
     raidWasActive: false,
   };
 }

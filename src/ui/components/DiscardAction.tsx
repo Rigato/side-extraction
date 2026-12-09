@@ -11,6 +11,7 @@ const FOCUS_RING =
 const CONTAINER_LABEL: Record<ContainerId, string> = {
   stash: 'STASH',
   backpack: 'MOCHILA',
+  belt: 'CINTO',
 };
 
 export interface DiscardActionProps {

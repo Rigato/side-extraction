@@ -3,6 +3,8 @@ import {
   addItem,
   autoPlace,
   canPlace,
+  canPlaceInBelt,
+  carriedWeight,
   findItem,
   moveItem,
   placeItem,
@@ -290,6 +292,70 @@ describe('addItem (pilhas)', () => {
     expect(grid.items).toHaveLength(2);
     expect(first.quantity).toBe(1);
     expect(second.quantity).toBe(1);
+  });
+});
+
+describe('canPlaceInBelt (v0.3.2)', () => {
+  function beltGrid(): InventoryGrid {
+    return makeGrid(3, 1);
+  }
+
+  it('aceita somente itens 1×1 dentro dos limites', () => {
+    const grid = beltGrid();
+    const scrap = makeItem('loot_scrap');
+
+    expect(canPlaceInBelt(grid, scrap, 0, 0)).toBe(true);
+    expect(canPlaceInBelt(grid, scrap, 2, 0)).toBe(true);
+    expect(canPlaceInBelt(grid, scrap, 3, 0)).toBe(false);
+    expect(canPlaceInBelt(grid, scrap, 0, 1)).toBe(false);
+  });
+
+  it('recusa itens maiores que 1×1 mesmo com espaço livre', () => {
+    const grid = beltGrid();
+    const belt = makeItem('equip_belt_basic'); // 2×1
+    const medkit = makeItem('item_medkit'); // 1×2
+
+    expect(canPlaceInBelt(grid, belt, 0, 0)).toBe(false);
+    expect(canPlaceInBelt(grid, medkit, 0, 0)).toBe(false);
+  });
+
+  it('respeita sobreposição e defId desconhecido', () => {
+    const grid = beltGrid();
+    const first = makeItem('loot_scrap');
+    const second = makeItem('loot_scrap');
+    const unknown = makeItem('does_not_exist');
+
+    expect(canPlaceInBelt(grid, first, 1, 0)).toBe(true);
+    expect(placeItem(grid, first, 1, 0)).toBe(true);
+    expect(canPlaceInBelt(grid, second, 1, 0)).toBe(false);
+    expect(canPlaceInBelt(grid, second, 0, 0)).toBe(true);
+    expect(canPlaceInBelt(grid, unknown, 0, 0)).toBe(false);
+  });
+});
+
+describe('carriedWeight (v0.3.2)', () => {
+  it('soma mochila + cinto e aceita cinto ausente', () => {
+    const backpack = makeGrid(4, 4);
+    const belt = makeGrid(3, 1);
+
+    expect(placeItem(backpack, makeItem('loot_scrap'), 0, 0)).toBe(true);
+    expect(placeItem(backpack, makeItem('item_medkit'), 1, 0)).toBe(true);
+    expect(placeItem(belt, makeItem('ammo_9mm', 50), 0, 0)).toBe(true);
+
+    // 0,5 (sucata) + 0,9 (medkit) + 0,5 (50×9mm) = 1,9 kg.
+    expect(carriedWeight(backpack, belt)).toBeCloseTo(1.9, 6);
+    expect(carriedWeight(backpack, null)).toBeCloseTo(1.4, 6);
+  });
+
+  it('conta o mods acoplados como no peso da grade', () => {
+    const backpack = makeGrid(4, 4);
+    const weapon = makeItem('weapon_smg');
+    weapon.mods = {
+      optic: { instanceId: 'math-mod', defId: 'mod_optic', quantity: 1 },
+    };
+
+    expect(placeItem(backpack, weapon, 0, 0)).toBe(true);
+    expect(carriedWeight(backpack, null)).toBeCloseTo(2.85, 6);
   });
 });
 

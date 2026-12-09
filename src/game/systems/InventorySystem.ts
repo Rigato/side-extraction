@@ -253,6 +253,11 @@ export class InventorySystem implements InventoryPort {
 
     this.unsubscribers.push(
       this.bus.on('cmd:moveItem', (payload) => {
+        // O cinto (v0.3.2) entra no backend no WP1; até lá, comandos que o
+        // envolvem são ignorados aqui em vez de quebrar a tipagem do payload.
+        if (payload.from === 'belt' || payload.to === 'belt') {
+          return;
+        }
         this.moveItem(payload.from, payload.to, payload.instanceId, payload.x, payload.y);
       }),
       this.bus.on('cmd:equipWeapon', (payload) => {
@@ -274,6 +279,10 @@ export class InventorySystem implements InventoryPort {
         this.useItem(payload.instanceId);
       }),
       this.bus.on('cmd:discardItem', (payload) => {
+        // Descarte a partir do cinto também é do WP1 (v0.3.2).
+        if (payload.from === 'belt') {
+          return;
+        }
         this.discardItem(payload.from, payload.instanceId);
       }),
       this.bus.on('cmd:requestBasicKit', () => {

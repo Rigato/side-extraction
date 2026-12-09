@@ -245,3 +245,16 @@ export function hasLineOfSight(from: Vec2, to: Vec2, solids: readonly RectLike[]
 
   return true;
 }
+
+/**
+ * Aplica a redução de dano da armadura equipada (v0.3.2, E3).
+ *
+ * A fração vem do `EquipmentDef.damageReduction` do item efetivamente
+ * equipado (`equip_body_armor_basic` ⇒ 0,25); esta função é pura e
+ * multiplicativa, com clamp em 0 para nunca devolver dano negativo.
+ * Reduções fora de [0, 1] são toleradas: valores maiores que 1 zeram o dano e
+ * valores negativos o aumentam (o chamador valida o `EquipmentDef` no save).
+ */
+export function applyArmorReduction(damage: number, reduction: number): number {
+  return Math.max(0, damage * (1 - reduction));
+}

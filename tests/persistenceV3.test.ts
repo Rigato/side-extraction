@@ -15,12 +15,14 @@ import type {
   SaveV1,
   SaveV2,
   SaveV3,
+  SaveV4,
 } from '../src/shared/persistence';
 import { SAVE_V3_FIXTURE } from './fixtures/etapa3';
+import { SAVE_V4_FIXTURE } from './fixtures/etapa4';
 
 const FIXED_NOW = (): Date => new Date('2026-12-09T12:00:00.000Z');
 
-function requireOk(raw: unknown): SaveV3 {
+function requireOk(raw: unknown): SaveV4 {
   const parsed = parseSave(raw);
   if (!parsed.ok) {
     throw new Error(parsed.reason);
@@ -40,7 +42,7 @@ function collectInstanceIds(instance: ItemInstance, into: string[]): void {
   }
 }
 
-function collectSaveIds(save: SaveV3): string[] {
+function collectSaveIds(save: SaveV4): string[] {
   const ids: string[] = [];
 
   for (const entry of save.stash.items) {
@@ -49,9 +51,17 @@ function collectSaveIds(save: SaveV3): string[] {
   for (const entry of save.backpack.items) {
     collectInstanceIds(entry.instance, ids);
   }
+  for (const entry of save.belt.items) {
+    collectInstanceIds(entry.instance, ids);
+  }
   for (const weapon of save.loadout.weapons) {
     if (weapon) {
       collectInstanceIds(weapon, ids);
+    }
+  }
+  for (const instance of Object.values(save.loadout.equipment)) {
+    if (instance) {
+      collectInstanceIds(instance, ids);
     }
   }
 
@@ -64,21 +74,25 @@ function clonedFixture(): SaveV3 {
 
 describe('chaves e versão do save', () => {
   it('mantém as chaves físicas da v1 e sobe apenas a versão lógica', () => {
-    expect(SAVE_VERSION).toBe(3);
+    expect(SAVE_VERSION).toBe(4);
     expect(SAVE_STORAGE_KEY).toBe('side-extraction:save:v1');
     expect(SAVE_BACKUP_KEY).toBe('side-extraction:save:v1:backup');
     expect(SAVE_CORRUPT_KEY).toBe('side-extraction:save:v1:corrupt');
   });
 });
 
-describe('SaveV3 — defaults e round-trip', () => {
-  it('createDefaultSave gera v3 com mochila kit e raidWasActive=false', () => {
+describe('SaveV4 — defaults e round-trip', () => {
+  it('createDefaultSave gera v4 com mochila kit, equipamento e raidWasActive=false', () => {
     const save = createDefaultSave({ now: FIXED_NOW });
 
-    expect(save.version).toBe(3);
+    expect(save.version).toBe(4);
     expect(save.savedAt).toBe(FIXED_NOW().toISOString());
     expect(save.raidWasActive).toBe(false);
-    expect(save.stash.items).toHaveLength(18);
+    // 18 itens da v0.3 + armadura + cinto básicos (E5).
+    expect(save.stash.items).toHaveLength(20);
+    expect(save.stash.items.map((entry) => entry.instance.defId)).toEqual(
+      expect.arrayContaining(['equip_body_armor_basic', 'equip_belt_basic']),
+    );
     expect(save.backpack.width).toBe(8);
     expect(save.backpack.height).toBe(6);
     expect(save.backpack.items.map((entry) => entry.instance.defId).sort()).toEqual([
@@ -86,32 +100,43 @@ describe('SaveV3 — defaults e round-trip', () => {
       'item_medkit',
       'loot_scrap',
     ]);
+    expect(save.belt).toEqual({ width: 3, height: 1, items: [] });
     expect(save.loadout.weapons[0]?.defId).toBe('weapon_smg');
     expect(save.loadout.weapons[1]).toBeNull();
     expect(save.loadout.activeIndex).toBe(0);
+    expect(save.loadout.equipment.armor).toBeNull();
+    expect(save.loadout.equipment.belt).toBeNull();
+    expect(save.loadout.equipment.backpack?.defId).toBe('equip_backpack_basic');
   });
 
-  it('createDefaultSave não repete instanceIds entre stash, mochila e loadout', () => {
+  it('createDefaultSave não repete instanceIds entre stash, mochila, loadout e equipamento', () => {
     const save = createDefaultSave({ now: FIXED_NOW });
     const ids = collectSaveIds(save);
 
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('faz round-trip da fixture v3 sem perder campos', () => {
+  it('faz round-trip da fixture v3 migrando para v4 com equipamento padrão', () => {
     const parsed = requireOk(serializeSave(SAVE_V3_FIXTURE));
 
-    expect(parsed).toEqual(SAVE_V3_FIXTURE);
-    expect(parsed.version).toBe(3);
+    expect(parsed.version).toBe(4);
+    expect(parsed.stash).toEqual(SAVE_V3_FIXTURE.stash);
+    expect(parsed.backpack).toEqual(SAVE_V3_FIXTURE.backpack);
+    expect(parsed.belt).toEqual({ width: 3, height: 1, items: [] });
+    expect(parsed.loadout.weapons).toEqual(SAVE_V3_FIXTURE.loadout.weapons);
+    expect(parsed.loadout.activeIndex).toBe(SAVE_V3_FIXTURE.loadout.activeIndex);
+    expect(parsed.loadout.equipment.backpack?.defId).toBe('equip_backpack_basic');
     expect(parsed.raidWasActive).toBe(false);
   });
 
-  it('preserva raidWasActive=true no round-trip', () => {
-    const active: SaveV3 = { ...clonedFixture(), raidWasActive: true };
+  it('preserva raidWasActive=true e o equipamento no round-trip', () => {
+    const active = { ...clonedFixture(), raidWasActive: true };
     const parsed = requireOk(serializeSave(active));
 
-    expect(parsed).toEqual(active);
     expect(parsed.raidWasActive).toBe(true);
+    expect(parsed.stash).toEqual(active.stash);
+    expect(parsed.loadout.weapons).toEqual(active.loadout.weapons);
+    expect(parsed.loadout.equipment.backpack?.defId).toBe('equip_backpack_basic');
   });
 
   it('nunca lança para entradas corrompidas', () => {
@@ -133,8 +158,8 @@ describe('SaveV3 — defaults e round-trip', () => {
   });
 });
 
-describe('migração v1/v2 → v3', () => {
-  it('migra v1: arma para o slot 0, stash preservada, mochila kit e raidWasActive=false', () => {
+describe('migração v1/v2/v3 → v4', () => {
+  it('migra v1: arma para o slot 0, stash preservada + equipamento, mochila kit e raidWasActive=false', () => {
     const legacy: SaveV1 = {
       version: 1,
       savedAt: '2026-12-07T12:00:00.000Z',
@@ -162,9 +187,19 @@ describe('migração v1/v2 → v3', () => {
 
     const parsed = requireOk(JSON.stringify(legacy));
 
-    expect(parsed.version).toBe(3);
+    expect(parsed.version).toBe(4);
     expect(parsed.savedAt).toBe(legacy.savedAt);
-    expect(parsed.stash).toEqual(legacy.stash);
+    // Migração aditiva (E5): os itens originais permanecem e entram armadura
+    // e cinto básicos.
+    expect(parsed.stash.items.map((entry) => entry.instance.defId)).toEqual(
+      expect.arrayContaining([
+        'loot_scrap',
+        'weapon_pistol',
+        'equip_body_armor_basic',
+        'equip_belt_basic',
+      ]),
+    );
+    expect(parsed.stash.items).toHaveLength(4);
     expect(parsed.loadout.weapons[0]?.instanceId).toBe('legacy-shotgun');
     expect(parsed.loadout.weapons[1]).toBeNull();
     expect(parsed.loadout.activeIndex).toBe(0);
@@ -176,6 +211,9 @@ describe('migração v1/v2 → v3', () => {
       'item_medkit',
       'loot_scrap',
     ]);
+    expect(parsed.loadout.equipment.armor).toBeNull();
+    expect(parsed.loadout.equipment.belt).toBeNull();
+    expect(parsed.loadout.equipment.backpack?.defId).toBe('equip_backpack_basic');
 
     const ids = collectSaveIds(parsed);
     expect(new Set(ids).size).toBe(ids.length);
@@ -197,16 +235,70 @@ describe('migração v1/v2 → v3', () => {
 
     const parsed = requireOk(legacy);
 
-    expect(parsed.version).toBe(3);
-    expect(parsed.stash).toEqual(legacy.stash);
+    expect(parsed.version).toBe(4);
+    expect(parsed.stash.items.map((entry) => entry.instance.defId)).toEqual(
+      expect.arrayContaining(['equip_body_armor_basic', 'equip_belt_basic']),
+    );
     expect(parsed.loadout.weapons[0]?.instanceId).toBe('v2-pistol');
     expect(parsed.loadout.weapons[1]?.instanceId).toBe('v2-shotgun');
     expect(parsed.loadout.activeIndex).toBe(1);
     expect(parsed.raidWasActive).toBe(false);
     expect(parsed.backpack.items).toHaveLength(3);
+    expect(parsed.loadout.equipment.backpack?.defId).toBe('equip_backpack_basic');
 
     const ids = collectSaveIds(parsed);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('migra v3 completa: preserva mochila/flags e adiciona equipamento', () => {
+    const parsed = requireOk(SAVE_V3_FIXTURE);
+
+    expect(parsed.version).toBe(4);
+    expect(parsed.backpack).toEqual(SAVE_V3_FIXTURE.backpack);
+    // Cinto não existia antes da v0.3.2: nasce vazio.
+    expect(parsed.belt).toEqual({ width: 3, height: 1, items: [] });
+    expect(parsed.loadout.activeIndex).toBe(SAVE_V3_FIXTURE.loadout.activeIndex);
+    expect(parsed.stash.items).toHaveLength(SAVE_V3_FIXTURE.stash.items.length + 2);
+    expect(parsed.loadout.equipment.backpack?.defId).toBe('equip_backpack_basic');
+
+    const ids = collectSaveIds(parsed);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('não duplica armadura/cinto quando a stash já os contém', () => {
+    const withEquipment: SaveV3 = {
+      ...clonedFixture(),
+      stash: {
+        ...SAVE_V3_FIXTURE.stash,
+        items: [
+          ...SAVE_V3_FIXTURE.stash.items,
+          {
+            instance: {
+              instanceId: 'fixture-stash-armor',
+              defId: 'equip_body_armor_basic',
+              quantity: 1,
+            },
+            x: 3,
+            y: 0,
+          },
+          {
+            instance: {
+              instanceId: 'fixture-stash-belt',
+              defId: 'equip_belt_basic',
+              quantity: 1,
+            },
+            x: 5,
+            y: 0,
+          },
+        ],
+      },
+    };
+
+    const parsed = requireOk(withEquipment);
+    const defs = parsed.stash.items.map((entry) => entry.instance.defId);
+
+    expect(defs.filter((defId) => defId === 'equip_body_armor_basic')).toHaveLength(1);
+    expect(defs.filter((defId) => defId === 'equip_belt_basic')).toHaveLength(1);
   });
 });
 
@@ -328,8 +420,156 @@ describe('validação da mochila no save v3', () => {
   });
 });
 
-describe('compatibilidade de escrita (InventorySystem/SaveSystem pré-WP7)', () => {
-  it('serializeSave preenche mochila kit e raidWasActive quando o writer os omite', () => {
+describe('validação do equipamento no save v4', () => {
+  it('faz round-trip da fixture v4 sem perder equipamento nem conteúdo do cinto', () => {
+    const parsed = requireOk(serializeSave(SAVE_V4_FIXTURE));
+
+    expect(parsed).toEqual(SAVE_V4_FIXTURE);
+    expect(parsed.version).toBe(4);
+    expect(parsed.belt).toEqual(SAVE_V4_FIXTURE.belt);
+    expect(parsed.belt.items.map((entry) => entry.instance.defId).sort()).toEqual([
+      'ammo_9mm',
+      'loot_scrap',
+    ]);
+  });
+
+  it('preserva o cinto real no parse direto de v4 (sem serialize)', () => {
+    const parsed = requireOk(SAVE_V4_FIXTURE);
+
+    expect(parsed.belt).toEqual(SAVE_V4_FIXTURE.belt);
+  });
+
+  it('aceita v4 sem belt e aplica a grade vazia (tolerância de writer)', () => {
+    const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<string, unknown>;
+    delete raw['belt'];
+
+    const parsed = requireOk(raw);
+
+    expect(parsed.belt).toEqual({ width: 3, height: 1, items: [] });
+  });
+
+  it('rejeita item 2×1 na grade do cinto com erro claro', () => {
+    const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
+      belt: { items: unknown[] };
+    };
+    raw.belt.items = [
+      {
+        instance: { instanceId: 'belt-pistol', defId: 'weapon_pistol', quantity: 1 },
+        x: 0,
+        y: 0,
+      },
+    ];
+
+    const parsed = parseSave(raw);
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) {
+      expect(parsed.reason).toContain('apenas itens 1×1');
+    }
+  });
+
+  it('rejeita sobreposição na grade do cinto', () => {
+    const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
+      belt: { items: unknown[] };
+    };
+    raw.belt.items = [
+      {
+        instance: { instanceId: 'belt-a', defId: 'loot_scrap', quantity: 1 },
+        x: 0,
+        y: 0,
+      },
+      {
+        instance: { instanceId: 'belt-b', defId: 'loot_scrap', quantity: 1 },
+        x: 0,
+        y: 0,
+      },
+    ];
+
+    const parsed = parseSave(raw);
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) {
+      expect(parsed.reason).toContain('sobreposta');
+    }
+  });
+
+  it('rejeita dimensões divergentes da grade do cinto', () => {
+    const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
+      belt: { width: number; height: number };
+    };
+    raw.belt.width = 4;
+
+    const parsed = parseSave(raw);
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) {
+      expect(parsed.reason).toContain('dimensões inesperadas');
+    }
+  });
+
+  it('rejeita item sem EquipmentDef no slot de equipamento', () => {
+    const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
+      loadout: { equipment: Record<string, unknown> };
+    };
+    raw.loadout.equipment['armor'] = {
+      instanceId: 'bad-armor',
+      defId: 'loot_scrap',
+      quantity: 1,
+    };
+
+    const parsed = parseSave(raw);
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) {
+      expect(parsed.reason).toContain('não é equipamento');
+    }
+  });
+
+  it('rejeita equipamento no slot errado', () => {
+    const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
+      loadout: { equipment: Record<string, unknown> };
+    };
+    raw.loadout.equipment['armor'] = {
+      instanceId: 'belt-in-armor',
+      defId: 'equip_belt_basic',
+      quantity: 1,
+    };
+
+    const parsed = parseSave(raw);
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) {
+      expect(parsed.reason).toContain('loadout.equipment.armor');
+    }
+  });
+
+  it('rejeita instanceId de equipamento duplicado na stash', () => {
+    const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
+      loadout: { equipment: Record<string, unknown> };
+    };
+    raw.loadout.equipment['armor'] = {
+      instanceId: 'fixture-v4-stash-scrap',
+      defId: 'equip_body_armor_basic',
+      quantity: 1,
+    };
+
+    const parsed = parseSave(raw);
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) {
+      expect(parsed.reason).toContain('instanceId duplicado');
+    }
+  });
+
+  it('aceita v4 com equipamento ausente e aplica o default (mochila)', () => {
+    const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<string, unknown>;
+    const loadout = raw['loadout'] as Record<string, unknown>;
+    delete loadout['equipment'];
+
+    const parsed = requireOk(raw);
+
+    expect(parsed.loadout.equipment.armor).toBeNull();
+    expect(parsed.loadout.equipment.belt).toBeNull();
+    expect(parsed.loadout.equipment.backpack?.defId).toBe('equip_backpack_basic');
+  });
+});
+
+describe('compatibilidade de escrita (InventorySystem/SaveSystem pré-WP1)', () => {
+  it('serializeSave preenche mochila kit, equipamento e raidWasActive quando o writer os omite', () => {
     const partial: SaveData = {
       version: 3,
       savedAt: '2026-12-09T12:00:00.000Z',
@@ -339,14 +579,20 @@ describe('compatibilidade de escrita (InventorySystem/SaveSystem pré-WP7)', () 
 
     const parsed = requireOk(serializeSave(partial));
 
-    expect(parsed.version).toBe(3);
+    expect(parsed.version).toBe(4);
+    // serializeSave não mexe na stash: a migração aditiva é só do parse de
+    // saves antigos (o jogador pode ter descartado os itens equipáveis).
     expect(parsed.stash).toEqual(partial.stash);
-    expect(parsed.loadout).toEqual(partial.loadout);
+    expect(parsed.loadout.weapons).toEqual(partial.loadout.weapons);
+    expect(parsed.loadout.activeIndex).toBe(partial.loadout.activeIndex);
+    expect(parsed.loadout.equipment.backpack?.defId).toBe('equip_backpack_basic');
     expect(parsed.backpack.items.map((entry) => entry.instance.defId).sort()).toEqual([
       'ammo_9mm',
       'item_medkit',
       'loot_scrap',
     ]);
+    // Writer legado omite o cinto: serializeSave grava a grade vazia.
+    expect(parsed.belt).toEqual({ width: 3, height: 1, items: [] });
     expect(parsed.raidWasActive).toBe(false);
 
     const ids = collectSaveIds(parsed);

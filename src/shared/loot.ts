@@ -44,49 +44,69 @@ function entry(defId: ItemId, min: number, max: number, weight: number): LootEnt
  * Drops de inimigo usam 1–2 rolagens: sucateiro 1, corporativo 2.
  */
 export const LOOT_TABLES: Readonly<Record<LootTableId, LootTable>> = {
+  /**
+   * v0.3.2 (E3): cinto básico entra com peso 8. Pesos normalizados para somar
+   * 100 (os antigos foram escalados por 92/100 e arredondados).
+   */
   common_crate: {
     id: 'common_crate',
     rolls: 2,
     entries: [
-      entry('ammo_9mm', 12, 24, 35),
-      entry('loot_scrap', 1, 2, 30),
-      entry('loot_medsupplies', 1, 1, 20),
-      entry('item_medkit', 1, 1, 10),
+      entry('ammo_9mm', 12, 24, 32),
+      entry('loot_scrap', 1, 2, 28),
+      entry('loot_medsupplies', 1, 1, 18),
+      entry('item_medkit', 1, 1, 9),
       entry('mod_compensator', 1, 1, 5),
+      entry('equip_belt_basic', 1, 1, 8),
     ],
   },
+  /**
+   * v0.3.2 (E3): colete básico entra com peso 8. Pesos antigos escalados por
+   * 92/100 e arredondados para somar 100.
+   */
   rare_crate: {
     id: 'rare_crate',
     rolls: 3,
     entries: [
-      entry('loot_electronics', 1, 1, 30),
-      entry('ammo_12g', 4, 8, 20),
-      entry('item_medkit', 1, 1, 20),
-      entry('mod_optic', 1, 1, 15),
-      entry('mod_extended_mag', 1, 1, 10),
+      entry('loot_electronics', 1, 1, 28),
+      entry('ammo_12g', 4, 8, 18),
+      entry('item_medkit', 1, 1, 18),
+      entry('mod_optic', 1, 1, 14),
+      entry('mod_extended_mag', 1, 1, 9),
       entry('weapon_pistol', 1, 1, 5),
+      entry('equip_body_armor_basic', 1, 1, 8),
     ],
   },
+  /**
+   * v0.3.2 (E3): cinto básico entra com peso 6. Pesos antigos escalados por
+   * 94/100 e arredondados para somar 100.
+   */
   scavenger_loot: {
     id: 'scavenger_loot',
     rolls: 1,
     entries: [
-      entry('loot_scrap', 1, 2, 50),
-      entry('ammo_9mm', 8, 16, 30),
-      entry('loot_medsupplies', 1, 1, 15),
+      entry('loot_scrap', 1, 2, 47),
+      entry('ammo_9mm', 8, 16, 28),
+      entry('loot_medsupplies', 1, 1, 14),
       entry('mod_foregrip', 1, 1, 5),
+      entry('equip_belt_basic', 1, 1, 6),
     ],
   },
+  /**
+   * v0.3.2 (E3): colete básico entra com peso 7. Pesos antigos escalados por
+   * 93/100 (100 − 7) e arredondados para somar 100.
+   */
   corporate_loot: {
     id: 'corporate_loot',
     rolls: 2,
     entries: [
-      entry('loot_electronics', 1, 1, 40),
-      entry('ammo_9mm', 12, 24, 25),
-      entry('item_medkit', 1, 1, 15),
-      entry('mod_optic', 1, 1, 10),
+      entry('loot_electronics', 1, 1, 37),
+      entry('ammo_9mm', 12, 24, 23),
+      entry('item_medkit', 1, 1, 14),
+      entry('mod_optic', 1, 1, 9),
       entry('mod_extended_mag', 1, 1, 7),
       entry('weapon_shotgun', 1, 1, 3),
+      entry('equip_body_armor_basic', 1, 1, 7),
     ],
   },
   /** Cofre protegido da v0.3: loot superior + 2 eletrônicos garantidos. */

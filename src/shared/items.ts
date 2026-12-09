@@ -13,17 +13,42 @@ export type ItemCategory =
   | 'ammo'
   | 'consumable'
   | 'explosive'
+  | 'equipment'
   | 'loot';
 
 export type AmmoType = '9mm' | '12g';
 
 export type EquipSlot = 'muzzle' | 'optic' | 'underbarrel' | 'magazine';
 
-export type ContainerId = 'stash' | 'backpack';
+/**
+ * Slots de equipamento vestível (v0.3.2, E3): armadura, cinto e mochila.
+ *
+ * Diferente de `EquipSlot` (mods de arma), estes slots guardam o item
+ * equipado (`LoadoutState.equipment`), não um mod.
+ */
+export type EquipmentSlotId = 'armor' | 'belt' | 'backpack';
+
+/**
+ * Conteúdo do inventário: stash, mochila e cinto vestível (v0.3.2).
+ *
+ * O cinto é a terceira grade de armazenamento e só aceita itens 1×1 (E3).
+ */
+export type ContainerId = 'stash' | 'backpack' | 'belt';
 
 export interface GridSize {
   readonly w: number;
   readonly h: number;
+}
+
+/** Metadados de equipamento vestível anexados ao `ItemDef` (E3). */
+export interface EquipmentDef {
+  readonly slot: EquipmentSlotId;
+  /** Armadura: fração de redução de dano (0,25 = 25%). */
+  readonly damageReduction?: number;
+  /** Cinto: quantidade de slots 1×1 de armazenamento vestível. */
+  readonly beltSlots?: number;
+  /** Mochila: grade de armazenamento que ela fornece ao ser equipada. */
+  readonly backpackGrid?: GridSize;
 }
 
 /** Metadados visuais e de inventário de um item (sem atributos de gameplay). */
@@ -38,6 +63,8 @@ export interface ItemDef {
   readonly value: number;
   readonly assetKey?: string;
   readonly ammoType?: AmmoType;
+  /** Presente apenas em itens da categoria `equipment`. */
+  readonly equipment?: EquipmentDef;
 }
 
 /** Instância concreta de um item dentro de uma grade ou equipada. */
@@ -72,6 +99,20 @@ export const MAX_CARRY_WEIGHT_KG = 40;
 
 /** Ratio máximo aceito pelo WeightSystem (48 kg). */
 export const MAX_WEIGHT_RATIO = 1.2;
+
+/** Redução de dano do colete básico (E3): 25% fixo, sem durabilidade. */
+export const BODY_ARMOR_BASIC_REDUCTION = 0.25;
+
+/** Slots de armazenamento do cinto básico (E3). */
+export const BELT_SLOTS_BASIC = 3;
+
+/**
+ * Grade do cinto básico: uma linha de 3 células 1×1.
+ *
+ * O cinto é montado como grade por `slots` (WP1); a constante documenta a
+ * forma do cinto básico para fixtures e UI. Cintos futuros podem variar.
+ */
+export const BELT_GRID: GridSize = { w: BELT_SLOTS_BASIC, h: 1 };
 
 /**
  * Definições canônicas de todos os itens do v0.2 (plano, seção 7.1).
@@ -169,6 +210,45 @@ const ITEM_DEFINITIONS = {
     weightKg: 0.5,
     stackMax: 1,
     value: 80,
+  },
+  equip_body_armor_basic: {
+    id: 'equip_body_armor_basic',
+    name: 'Colete Balístico',
+    category: 'equipment',
+    grid: { w: 2, h: 2 },
+    weightKg: 4.0,
+    stackMax: 1,
+    value: 60,
+    equipment: {
+      slot: 'armor',
+      damageReduction: BODY_ARMOR_BASIC_REDUCTION,
+    },
+  },
+  equip_belt_basic: {
+    id: 'equip_belt_basic',
+    name: 'Cinto Tático',
+    category: 'equipment',
+    grid: { w: 2, h: 1 },
+    weightKg: 0.8,
+    stackMax: 1,
+    value: 25,
+    equipment: {
+      slot: 'belt',
+      beltSlots: BELT_SLOTS_BASIC,
+    },
+  },
+  equip_backpack_basic: {
+    id: 'equip_backpack_basic',
+    name: 'Mochila Padrão',
+    category: 'equipment',
+    grid: { w: 2, h: 2 },
+    weightKg: 1.0,
+    stackMax: 1,
+    value: 40,
+    equipment: {
+      slot: 'backpack',
+      backpackGrid: { w: 8, h: 6 },
+    },
   },
   ammo_9mm: {
     id: 'ammo_9mm',

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   angleDeltaDeg,
+  applyArmorReduction,
   canDamage,
   coneContains,
   ENEMY_ARCHETYPES,
@@ -213,6 +214,21 @@ describe('hasLineOfSight', () => {
 
     expect(hasLineOfSight({ x: 0, y: 50 }, { x: 100, y: 50 }, solids)).toBe(false);
     expect(hasLineOfSight({ x: 0, y: 120 }, { x: 300, y: 120 }, solids)).toBe(true);
+  });
+});
+
+describe('applyArmorReduction (v0.3.2)', () => {
+  it('reduz o dano pela fração do EquipmentDef', () => {
+    expect(applyArmorReduction(100, 0.25)).toBe(75);
+    expect(applyArmorReduction(10, 0.25)).toBe(7.5);
+    expect(applyArmorReduction(10, 0)).toBe(10);
+  });
+
+  it('faz clamp em 0 e tolera reduções fora de [0, 1]', () => {
+    expect(applyArmorReduction(10, 1)).toBe(0);
+    expect(applyArmorReduction(10, 2)).toBe(0);
+    expect(applyArmorReduction(0, 0.25)).toBe(0);
+    expect(applyArmorReduction(10, -0.5)).toBe(15);
   });
 });
 

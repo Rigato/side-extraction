@@ -9,6 +9,9 @@ import {
 const EXPECTED_IDS = [
   'ammo_12g',
   'ammo_9mm',
+  'equip_backpack_basic',
+  'equip_belt_basic',
+  'equip_body_armor_basic',
   'item_grenade',
   'item_medkit',
   'loot_electronics',
@@ -25,7 +28,7 @@ const EXPECTED_IDS = [
 ] as const;
 
 describe('ITEM_DEFS', () => {
-  it('contém exatamente os 15 itens da seção 7.1', () => {
+  it('contém exatamente os 18 itens (15 da v0.2 + 3 de equipamento)', () => {
     expect(Object.keys(ITEM_DEFS).sort()).toEqual([...EXPECTED_IDS]);
   });
 
@@ -119,6 +122,36 @@ describe('ITEM_DEFS', () => {
       weightKg: 0.04,
       stackMax: 40,
       ammoType: '12g',
+    });
+  });
+
+  it('define os três itens de equipamento vestível da v0.3.2', () => {
+    expect(requireItemDef('equip_body_armor_basic')).toMatchObject({
+      name: 'Colete Balístico',
+      category: 'equipment',
+      grid: { w: 2, h: 2 },
+      weightKg: 4.0,
+      stackMax: 1,
+      value: 60,
+      equipment: { slot: 'armor', damageReduction: 0.25 },
+    });
+    expect(requireItemDef('equip_belt_basic')).toMatchObject({
+      name: 'Cinto Tático',
+      category: 'equipment',
+      grid: { w: 2, h: 1 },
+      weightKg: 0.8,
+      stackMax: 1,
+      value: 25,
+      equipment: { slot: 'belt', beltSlots: 3 },
+    });
+    expect(requireItemDef('equip_backpack_basic')).toMatchObject({
+      name: 'Mochila Padrão',
+      category: 'equipment',
+      grid: { w: 2, h: 2 },
+      weightKg: 1.0,
+      stackMax: 1,
+      value: 40,
+      equipment: { slot: 'backpack', backpackGrid: { w: 8, h: 6 } },
     });
   });
 

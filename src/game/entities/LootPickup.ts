@@ -21,6 +21,8 @@ export const LOOT_CATEGORY_COLORS: Readonly<Record<ItemCategory, number>> = {
   ammo: 0xc8d0c4,
   consumable: 0x8fbf6a,
   explosive: 0xd96a4a,
+  // v0.3.2: armadura/cinto/mochila no chão usam um cinza-azulado neutro.
+  equipment: 0x8aa0c8,
   loot: 0xb9a26a,
 };
 

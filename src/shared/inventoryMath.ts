@@ -120,6 +120,27 @@ export function canPlace(
   return true;
 }
 
+/**
+ * Colocação no cinto vestível (v0.3.2, E3): só itens `grid 1×1`.
+ *
+ * É o guard puro usado pelo `InventorySystem` para toda movimentação que
+ * envolva o cinto (drag, autoPlace, transferências e restauração). Itens 2×1
+ * ou maiores são recusados pela própria definição, antes de checar células.
+ */
+export function canPlaceInBelt(
+  grid: InventoryGrid,
+  item: ItemInstance,
+  x: number,
+  y: number,
+): boolean {
+  const def = ITEM_DEFS[item.defId];
+  if (!def || def.grid.w !== 1 || def.grid.h !== 1) {
+    return false;
+  }
+
+  return canPlace(grid, item, x, y);
+}
+
 /** Coloca o item; retorna false sem efeitos colaterais se não couber. */
 export function placeItem(
   grid: InventoryGrid,
@@ -329,4 +350,20 @@ export function sumGridWeight(
   }
 
   return total;
+}
+
+/**
+ * Peso carregado (v0.3.2, E3): mochila + cinto vestível.
+ *
+ * Itens EQUIPADOS (armas, armadura, cinto, mochila) não entram no cálculo,
+ * como já acontecia com as armas; o conteúdo do cinto conta como o da
+ * mochila. `beltGrid` é `null` quando não há cinto equipado.
+ */
+export function carriedWeight(
+  backpackGrid: InventoryGrid,
+  beltGrid: InventoryGrid | null,
+): number {
+  const backpack = sumGridWeight(backpackGrid, ITEM_DEFS);
+  const belt = beltGrid ? sumGridWeight(beltGrid, ITEM_DEFS) : 0;
+  return backpack + belt;
 }

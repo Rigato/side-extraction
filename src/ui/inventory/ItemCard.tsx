@@ -13,6 +13,7 @@ export const ITEM_CATEGORY_LABEL: Record<ItemCategory, string> = {
   ammo: 'MUN',
   consumable: 'CONS',
   explosive: 'EXPL',
+  equipment: 'EQUIP',
   loot: 'LOOT',
 };
 
@@ -47,6 +48,11 @@ export const ITEM_CATEGORY_TONE: Record<ItemCategory, CategoryTone> = {
     border: 'border-rust/55',
     text: 'text-rust',
     background: 'bg-rust/[0.06]',
+  },
+  equipment: {
+    border: 'border-ink/45',
+    text: 'text-ink',
+    background: 'bg-ink/[0.04]',
   },
   loot: {
     border: 'border-line',

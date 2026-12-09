@@ -1,4 +1,9 @@
-import type { EquipSlot, InventoryGrid, ItemInstance } from './items';
+import type {
+  EquipSlot,
+  EquipmentSlotId,
+  InventoryGrid,
+  ItemInstance,
+} from './items';
 
 export interface Vec2 {
   x: number;
@@ -48,11 +53,34 @@ export interface WeaponHudState {
   slots: [WeaponSlotHud, WeaponSlotHud];
 }
 
+/** Itens vestíveis equipados; cada slot é o item equipado ou `null`. */
+export type EquipmentState = Record<EquipmentSlotId, ItemInstance | null>;
+
+/** Cria um conjunto de equipamento vazio (todos os slots `null`). */
+export function createEmptyEquipment(): EquipmentState {
+  return { armor: null, belt: null, backpack: null };
+}
+
 export interface LoadoutState {
   /** Arma ativa; espelho de `weapons[activeIndex]` para conveniência da UI. */
   weapon: ItemInstance | null;
   weapons: [ItemInstance | null, ItemInstance | null];
   activeIndex: WeaponSlotIndex;
+  /**
+   * Armadura/cinto/mochila equipados (v0.3.2, E3).
+   *
+   * Opcional no tipo apenas para os writers/leitores de `src/game` compilarem
+   * antes da integração (padrão do projeto, como `InventoryUiState.belt`).
+   * Contrato-alvo: obrigatório; o `InventorySystem` (WP1) sempre publica.
+   * Ausente deve ser lido como `createEmptyEquipment()`.
+   */
+  equipment?: EquipmentState;
+}
+
+/** Grade de armazenamento do cinto vestível (E3): uma linha de `slots` 1×1. */
+export interface BeltUiState {
+  grid: InventoryGrid;
+  slots: number;
 }
 
 /** Estado completo da UI de inventário, publicado sob demanda. */
@@ -61,6 +89,14 @@ export interface InventoryUiState {
   stash: InventoryGrid;
   backpack: InventoryGrid;
   loadout: LoadoutState;
+  /**
+   * Armazenamento do cinto equipado (v0.3.2, E6/E2).
+   *
+   * `null`/ausente = sem cinto equipado; a UI não mostra o bloco do cinto.
+   * Opcional no tipo para o `InventorySystem` pré-WP1 compilar; o WP1 publica
+   * sempre (default `null`).
+   */
+  belt?: BeltUiState | null;
   /**
    * `false` durante a incursão: a stash fica fora de alcance, a UI mostra a
    * grade como indisponível e o backend recusa qualquer comando que mova

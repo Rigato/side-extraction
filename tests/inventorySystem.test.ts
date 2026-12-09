@@ -868,7 +868,7 @@ describe('InventorySystem — uso, morte e comandos', () => {
 
     expect(sink.reset).toHaveBeenCalledTimes(1);
     expect(vi.mocked(sink.schedule).mock.calls).toHaveLength(scheduledBeforeReset);
-    expect(system.getStash().items).toHaveLength(18);
+    expect(system.getStash().items).toHaveLength(20);
     expect(system.getEquippedWeapon()?.defId).toBe('weapon_smg');
     expect(system.getActiveWeaponSlot()).toBe(0);
     expect(system.getWeaponSlots()[1]).toBeNull();
@@ -888,7 +888,7 @@ describe('InventorySystem — uso, morte e comandos', () => {
     expect(sink.flush).toHaveBeenCalledTimes(1);
 
     const save = vi.mocked(sink.schedule).mock.calls.at(-1)?.[0];
-    expect(save?.stash.items).toHaveLength(17);
+    expect(save?.stash.items).toHaveLength(19);
     expect(findEntry(system.getStash(), 'weapon_pistol')).toBeUndefined();
     expect(save?.loadout.weapons[0]?.defId).toBe('weapon_smg');
     expect(save?.loadout.weapons[1]?.defId).toBe('weapon_pistol');

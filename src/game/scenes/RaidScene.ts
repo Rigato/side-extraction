@@ -19,7 +19,7 @@
 import Phaser from 'phaser';
 import { gameBus } from '../../shared/gameBus';
 import type { SaveData, SaveV3 } from '../../shared/persistence';
-import { SAVE_VERSION, createDefaultBackpack } from '../../shared/persistence';
+import { createDefaultBackpack } from '../../shared/persistence';
 import {
   MAX_TICK_DELTA_MS,
   applyAbandonedRun,
@@ -170,7 +170,9 @@ function toCompleteSave(save: SaveData): SaveV3 {
   }
 
   return {
-    version: SAVE_VERSION,
+    // Shell v3 exigido por `applyAbandonedRun` (SaveV3) — só para a política de
+    // abandono; a gravação real (`SaveSystem`/`serializeSave`) usa SAVE_VERSION.
+    version: 3,
     savedAt: save.savedAt,
     stash: save.stash,
     backpack: save.backpack ?? createDefaultBackpack(),
