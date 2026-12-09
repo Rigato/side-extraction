@@ -16,6 +16,7 @@ import {
   CONTAINER_TRANSFER_MAX_WEIGHT_KG,
   CONTAINER_ZONE_LABEL,
   containerDirectionFor,
+  containerEffectiveMaxWeightKg,
   containerMoveCommand,
   containerMoveLabel,
   dropPreviewFor,
@@ -235,6 +236,100 @@ describe('containerViewMath — queda caixa → mochila', () => {
   });
 });
 
+describe('containerViewMath — cinto equipado consome o teto da mochila', () => {
+  it('desconta o cinto do teto e satura em zero', () => {
+    expect(containerEffectiveMaxWeightKg()).toBe(
+      CONTAINER_TRANSFER_MAX_WEIGHT_KG,
+    );
+    expect(containerEffectiveMaxWeightKg(48)).toBe(48);
+    expect(containerEffectiveMaxWeightKg(48, 0)).toBe(48);
+    expect(containerEffectiveMaxWeightKg(48, 1)).toBe(47);
+    expect(containerEffectiveMaxWeightKg(48, 50)).toBe(0);
+    expect(containerEffectiveMaxWeightKg(48, Number.NaN)).toBe(48);
+    expect(containerEffectiveMaxWeightKg(48, -2)).toBe(48);
+  });
+
+  it('recusa quando mochila + cinto passariam de 48 kg', () => {
+    // Mochila 47,5 + item 0,5 = 48, mas o cinto de 1 kg deixa o teto em 47.
+    const plan = resolveContainerDrop(
+      dropInput({
+        backpackWeightKg: 47.5,
+        beltWeightKg: 1,
+        pointerCell: { x: 2, y: 2 },
+      }),
+    );
+
+    expect(plan.kind).toBe('invalid');
+    expect(plan.reason).toBe('peso-excedido');
+  });
+
+  it('sem cinto (ausente ou 0) mantém o teto de 48 kg', () => {
+    const semCinto = resolveContainerDrop(
+      dropInput({ backpackWeightKg: 47.5, pointerCell: { x: 2, y: 2 } }),
+    );
+    const cintoZero = resolveContainerDrop(
+      dropInput({
+        backpackWeightKg: 47.5,
+        beltWeightKg: 0,
+        pointerCell: { x: 2, y: 2 },
+      }),
+    );
+
+    expect(semCinto.kind).toBe('move');
+    expect(cintoZero.kind).toBe('move');
+  });
+
+  it('aceita exatamente no teto reduzido pelo cinto (48 − 0,5 kg)', () => {
+    const noLimite = resolveContainerDrop(
+      dropInput({
+        backpackWeightKg: 47,
+        beltWeightKg: 0.5,
+        pointerCell: { x: 2, y: 2 },
+      }),
+    );
+    const acima = resolveContainerDrop(
+      dropInput({
+        backpackWeightKg: 47.1,
+        beltWeightKg: 0.5,
+        pointerCell: { x: 2, y: 2 },
+      }),
+    );
+
+    expect(noLimite.kind).toBe('move');
+    expect(acima.kind).toBe('invalid');
+    expect(acima.reason).toBe('peso-excedido');
+  });
+
+  it('auto com cinto antecipa o aviso de peso excedido', () => {
+    const plan = resolveContainerDrop(
+      dropInput({
+        pointerCell: null,
+        backpackWeightKg: 47.5,
+        beltWeightKg: 1,
+      }),
+    );
+
+    expect(plan.kind).toBe('auto');
+    expect(plan.reason).toBe('peso-excedido');
+  });
+
+  it('no swap o item que sai da mochila devolve espaço mesmo com cinto', () => {
+    const plan = resolveContainerDrop(
+      dropInput({
+        container: grid(8, 4, [item('box-scrap', 'loot_scrap', 0, 0)]),
+        backpack: grid(8, 6, [item('bag-shotgun', 'weapon_shotgun', 0, 0)]),
+        pointerCell: { x: 0, y: 0 },
+        backpackWeightKg: 47.6,
+        beltWeightKg: 1,
+      }),
+    );
+
+    // 47,6 + 0,5 − 4,4 = 43,7 kg, abaixo do teto efetivo de 47 kg.
+    expect(plan.kind).toBe('swap');
+    expect(plan.targetInstanceId).toBe('bag-shotgun');
+  });
+});
+
 describe('containerViewMath — queda mochila → caixa', () => {
   it('move para a célula apontada sem aplicar limite de peso', () => {
     const plan = resolveContainerDrop({
@@ -244,8 +339,9 @@ describe('containerViewMath — queda mochila → caixa', () => {
       backpack: grid(8, 6, [item('bag-medkit', 'item_medkit', 0, 0)]),
       pointerCell: { x: 3, y: 1 },
       grabOffset: { x: 0, y: 0 },
-      // Acima do limite: guardar na caixa não é limitado por peso.
+      // Acima do limite e com cinto pesado: guardar na caixa não é limitado.
       backpackWeightKg: 60,
+      beltWeightKg: 20,
       backpackMaxWeightKg: CONTAINER_TRANSFER_MAX_WEIGHT_KG,
       defs: DEFS,
     });

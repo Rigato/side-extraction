@@ -29,8 +29,13 @@ import {
 } from '../../shared/containerMath';
 import type { ToastPayload } from '../../shared/events';
 import { gameBus } from '../../shared/gameBus';
-import { autoPlace, placeItem } from '../../shared/inventoryMath';
 import {
+  autoPlace,
+  placeItem,
+  sumGridWeight,
+} from '../../shared/inventoryMath';
+import {
+  ITEM_DEFS,
   MAX_CARRY_WEIGHT_KG,
   MAX_WEIGHT_RATIO,
   type EquipSlot,
@@ -127,19 +132,24 @@ export const CONTAINER_DEFINITIONS = [
 /**
  * Porta estrutural para a mochila real (v0.3.2, E6).
  *
- * O WP1 implementa estes dois métodos no `InventorySystem`; o Container os
- * consome por esta interface local para não importar `src/game/systems/**
- * (o contrato é congelado e os WPs da Onda 1 são disjuntos). `publishInventory`
- * é opcional e só é chamado quando existe (o `swapBackpackGrid` do WP1 já
- * publica no commit normal).
+ * O WP1 implementa estes métodos no `InventorySystem`; o Container os consome
+ * por esta interface local para não importar `src/game/systems/**` (o contrato
+ * é congelado e os WPs da Onda 1 são disjuntos). O `swapBackpackGrid` publica
+ * `inventory:state` no commit normal; o handler só publica `container:state`.
  */
 export interface BackpackGridPort {
   /** Cópia da grade da mochila (o Container nunca muta esta referência). */
   getBackpackGrid(): InventoryGrid;
-  /** Substituição atômica validada; `false` mantém a grade anterior. */
+  /**
+   * Substituição atômica validada; `false` mantém a grade anterior. Em
+   * sucesso o WP1 publica `inventory:state` (o handler não republica).
+   */
   swapBackpackGrid(next: InventoryGrid): boolean;
-  /** Republica `inventory:state` (opcional, conveniência do handler). */
-  publishInventory?(): void;
+  /**
+   * Conteúdo do cinto equipado (v0.3.2), ou `null` sem cinto. Opcional para
+   * consumidores antigos; o `InventorySystem` do WP1 já o expõe.
+   */
+  getBeltGrid?(): InventoryGrid | null;
 }
 
 /** Detecta a porta de mochila em um `InventoryPort` (o InventorySystem real). */
@@ -561,7 +571,8 @@ export class Container implements Interactable {
    * A simulação roda em cópias das duas grades; só depois de o
    * `swapBackpackGrid` da mochila aceitar a grade final o conteúdo do
    * container é substituído. Em qualquer falha nenhuma das duas grades muda e
-   * um toast com o motivo traduzido é publicado.
+   * um toast com o motivo traduzido é publicado. O teto de peso de
+   * `toBackpack` desconta o conteúdo do cinto, espelhando a validação do WP1.
    */
   moveContainerItem(
     direction: 'toBackpack' | 'toContainer',
@@ -584,6 +595,16 @@ export class Container implements Interactable {
     const containerGrid = this.loot.gridSnapshot();
     const backpackGrid = cloneGrid(port.getBackpackGrid());
 
+    // O WP1 revalida com mochila + CINTO. Espelhamos o mesmo teto aqui
+    // descontando o peso do cinto para que a recusa chegue como
+    // 'peso-excedido' (toast preciso) em vez de 'mochila-recusou'.
+    const beltGrid = port.getBeltGrid?.() ?? null;
+    const beltWeightKg = beltGrid ? sumGridWeight(beltGrid, ITEM_DEFS) : 0;
+    const backpackWeightLimitKg = Math.max(
+      0,
+      MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO - beltWeightKg,
+    );
+
     const result =
       direction === 'toBackpack'
         ? moveOrSwapBetweenGrids({
@@ -592,7 +613,7 @@ export class Container implements Interactable {
             instanceId,
             x,
             y,
-            toMaxWeightKg: MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO,
+            toMaxWeightKg: backpackWeightLimitKg,
           })
         : moveOrSwapBetweenGrids({
             from: backpackGrid,
@@ -619,7 +640,6 @@ export class Container implements Interactable {
 
     this.loot.replaceContent(containerGrid);
     this.publish();
-    port.publishInventory?.();
 
     return { ok: true };
   }

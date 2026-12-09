@@ -205,9 +205,10 @@ export function ContainerOverlay({
       backpack: inventory.backpack,
       pointerCell,
       grabOffset,
-      // O backend valida o peso da GRADE da mochila; `weight.kg` pode incluir
-      // o cinto e não serve para esta conta.
+      // O backend valida o peso da GRADE da mochila + o peso do CINTO contra
+      // o teto de 48 kg; `weight.kg` é só para a barra do rodapé.
       backpackWeightKg: gridWeightKg(inventory.backpack, defs),
+      beltWeightKg: inventory.belt ? gridWeightKg(inventory.belt.grid, defs) : 0,
       backpackMaxWeightKg: CONTAINER_TRANSFER_MAX_WEIGHT_KG,
       defs,
     });

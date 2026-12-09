@@ -335,7 +335,7 @@ export class RaidScene extends Phaser.Scene {
       initialSave = recovered;
       gameBus.emit('ui:toast', {
         tone: 'warning',
-        message: 'INCURSÃO INTERROMPIDA — MOCHILA PADRÃO RESTAURADA',
+        message: 'INCURSÃO INTERROMPIDA — MOCHILA E CINTO PADRÃO RESTAURADOS',
       });
     }
 

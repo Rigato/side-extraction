@@ -129,7 +129,7 @@ const EMPTY_COPY: Record<EquipmentSlotId, string> = {
 };
 
 const EMPTY_HINT: Record<EquipmentSlotId, string> = {
-  armor: 'Selecione um colete na mochila ou na stash e clique em EQUIPAR.',
+  armor: 'Selecione um colete na mochila e clique em EQUIPAR.',
   belt: 'Equipe um cinto para ganhar 3 slots 1×1 de armazenamento vestível.',
   backpack: 'Sem mochila não há grade de carga: equipe uma para carregar itens.',
 };
@@ -929,15 +929,6 @@ function emptyStateCopy(
   }
 
   if (resolved.kind === 'equipment') {
-    if (resolved.slot === 'armor') {
-      return {
-        title: EMPTY_COPY.armor,
-        hint: stashAvailable
-          ? 'Selecione um colete na mochila ou na stash e clique em EQUIPAR.'
-          : 'Selecione um colete na mochila e clique em EQUIPAR.',
-      };
-    }
-
     return { title: EMPTY_COPY[resolved.slot], hint: EMPTY_HINT[resolved.slot] };
   }
 

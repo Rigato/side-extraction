@@ -18,10 +18,12 @@
  * - `kind: 'auto'` (sem célula) vira comando **sem** `x`/`y`: o backend usa
  *   `autoPlace`. `reason` pode vir preenchido apenas como aviso de prévia.
  *
- * O limite de peso acompanha o backend: `MAX_CARRY_WEIGHT_KG × 1,2` (48 kg) e
- * incide só quando o destino é a mochila; o item que sai da mochila em um swap
- * desconta do peso projetado. O peso usado é o da grade da mochila (não o
- * `weight.kg` publicado, que também pode incluir o cinto).
+ * O limite de peso acompanha o backend: `MAX_CARRY_WEIGHT_KG × 1,2` (48 kg)
+ * menos o peso do cinto equipado (mochila + cinto não podem passar de 48 kg),
+ * e incide só quando o destino é a mochila; o item que sai da mochila em um
+ * swap desconta do peso projetado. O peso usado é o da grade da mochila (não o
+ * `weight.kg` publicado, que também pode incluir o cinto) mais o da grade do
+ * cinto informado em `beltWeightKg`.
  */
 import type { GameEventMap } from '../../shared/events';
 import { MAX_CARRY_WEIGHT_KG, MAX_WEIGHT_RATIO } from '../../shared/items';
@@ -54,6 +56,24 @@ export const BACKPACK_DROP_GRID_ID = 'backpack';
  * `Container.moveContainerItem` (40 kg × 1,2 = 48 kg).
  */
 export const CONTAINER_TRANSFER_MAX_WEIGHT_KG = MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO;
+
+/**
+ * Capacidade efetiva da mochila descontando o peso do cinto equipado,
+ * **a mesma fórmula do backend**: `max(0, teto − pesoDoCinto)`.
+ *
+ * Sem cinto (`0`/ausente) o resultado é o teto (48 kg). Cinto inválido/NaN é
+ * tratado como ausente; cinto mais pesado que o teto zera a capacidade.
+ */
+export function containerEffectiveMaxWeightKg(
+  maxWeightKg: number = CONTAINER_TRANSFER_MAX_WEIGHT_KG,
+  beltWeightKg = 0,
+): number {
+  const max =
+    Number.isFinite(maxWeightKg) && maxWeightKg > 0 ? maxWeightKg : 0;
+  const belt =
+    Number.isFinite(beltWeightKg) && beltWeightKg > 0 ? beltWeightKg : 0;
+  return Math.max(0, max - belt);
+}
 
 /** Motivos estáveis, iguais aos de `containerMath.moveOrSwapBetweenGrids`. */
 export type ContainerDropReason =
@@ -94,6 +114,12 @@ export interface ContainerDropInput {
   readonly grabOffset: Cell;
   /** Peso atual da grade da mochila (não use o total que inclui o cinto). */
   readonly backpackWeightKg: number;
+  /**
+   * Peso da grade do cinto equipado. O backend valida mochila + cinto contra
+   * o teto de 48 kg, então o cinto reduz o espaço de peso da mochila. Ausente
+   * ou `0` = sem cinto (comportamento antigo, teto de 48 kg).
+   */
+  readonly beltWeightKg?: number;
   /** Limite absoluto do destino mochila (default: 48 kg). */
   readonly backpackMaxWeightKg?: number;
   readonly defs: ItemDefLookup | null | undefined;
@@ -191,8 +217,8 @@ function weightInGrid(
  * - Célula ocupada → `swap` se os dois itens couberem um no lugar do outro;
  *   senão `invalid` com motivo `destino-ocupado`.
  * - Célula inválida por limite/footprint → `invalid` com `sem-espaco`.
- * - Mochila acima do limite de peso → `invalid` com `peso-excedido` (no swap,
- *   descontando o item que sai da mochila).
+ * - Mochila (+ cinto equipado) acima do limite de peso → `invalid` com
+ *   `peso-excedido` (no swap, descontando o item que sai da mochila).
  * - Sem célula (ponteiro fora do destino) → `auto` sem coordenadas; `reason`
  *   só antecipa uma falha provável para a prévia.
  */
@@ -215,7 +241,12 @@ export function resolveContainerDrop(input: ContainerDropInput): ContainerDropPl
     Number.isFinite(input.backpackWeightKg) && input.backpackWeightKg > 0
       ? input.backpackWeightKg
       : 0;
-  const maxWeight = input.backpackMaxWeightKg ?? CONTAINER_TRANSFER_MAX_WEIGHT_KG;
+  // O backend valida mochila + cinto contra o teto: o cinto consome capacidade
+  // da mochila. Espelhar aqui evita prévia otimista e recusa divergente.
+  const maxWeight = containerEffectiveMaxWeightKg(
+    input.backpackMaxWeightKg ?? CONTAINER_TRANSFER_MAX_WEIGHT_KG,
+    input.beltWeightKg,
+  );
 
   // Sem célula: o backend decide a posição. O peso é a única falha previsível
   // (e a falta de espaço, que dá para sondar).

@@ -183,10 +183,10 @@ describe('resultViewMath — textos do resultado', () => {
       'SINAL CONFIRMADO — MOCHILA PRESERVADA',
     );
     expect(resultSubheadline('killed')).toBe(
-      'SINAL PERDIDO — MOCHILA EXTRAVIADA',
+      'SINAL PERDIDO — MOCHILA E CINTO EXTRAVIADOS',
     );
     expect(resultSubheadline('timeout')).toBe(
-      'TEMPO ESGOTADO — MOCHILA EXTRAVIADA',
+      'TEMPO ESGOTADO — MOCHILA E CINTO EXTRAVIADOS',
     );
   });
 

@@ -1150,4 +1150,3 @@ export function moveTargetsFor(
 
   return targets;
 }
-

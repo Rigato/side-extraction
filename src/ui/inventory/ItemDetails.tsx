@@ -113,7 +113,7 @@ export function ItemDetails({
   onUnequipEquipment,
   discardable = container !== null,
   emptyTitle = 'SELECIONE UM ITEM',
-  emptyHint = 'Clique em um item da mochila, do cinto ou da stash para inspecionar e agir.',
+  emptyHint = 'Clique em um item da mochila ou do cinto para inspecionar e agir.',
   className,
 }: ItemDetailsProps) {
   const defs = defsOverride ?? ITEM_DEFS;

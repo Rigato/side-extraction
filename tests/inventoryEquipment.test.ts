@@ -310,7 +310,7 @@ describe('InventorySystem — equipar armadura/cinto/mochila (E3)', () => {
     expect(system.getBackpack().items).toHaveLength(48);
   });
 
-  it('desequipar mochila com conteúdo é recusado; vazia devolve o item à grade', () => {
+  it('desequipar mochila com conteúdo é recusado; vazia vai para a STASH (nunca para a grade oculta)', () => {
     const { system, bus } = makeSystem(
       saveWith({ backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h) }),
     );
@@ -329,8 +329,103 @@ describe('InventorySystem — equipar armadura/cinto/mochila (E3)', () => {
 
     expect(system.unequipEquipment('backpack')).toBe(true);
     expect(system.getEquipment().backpack).toBeNull();
-    expect(findEntry(system.getBackpack(), 'equip_backpack_basic')).toBeDefined();
+    // F1: o item NUNCA fica na grade da mochila desequipada (invisível na UI).
+    expect(findEntry(system.getStash(), 'equip_backpack_basic')).toBeDefined();
+    expect(findEntry(system.getBackpack(), 'equip_backpack_basic')).toBeUndefined();
+    expect(system.getBackpack().items).toHaveLength(0);
     expect(system.getInventoryUiState().loadout.equipment?.backpack).toBeNull();
+  });
+
+  it('recusa desequipar a mochila na incursão (stash travada) sem mutação', () => {
+    const { system, bus } = makeSystem(
+      saveWith({ backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h) }),
+    );
+    const toasts = captureToasts(bus);
+    system.setStashAvailable(false);
+
+    expect(system.unequipEquipment('backpack')).toBe(false);
+
+    expect(toasts.at(-1)).toEqual({
+      tone: 'warning',
+      message:
+        'Só é possível desequipar a mochila no abrigo (stash indisponível durante a incursão).',
+    });
+    expect(system.getEquipment().backpack).not.toBeNull();
+    expect(system.getBackpack().items).toHaveLength(0);
+  });
+
+  it('armadura sem mochila equipada e stash travada: recusa sem escrever em grade oculta', () => {
+    const equippedArmor = item('armor-equipped', 'equip_body_armor_basic');
+    const { system, bus } = makeSystem(
+      saveWith({
+        backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h),
+        loadout: {
+          weapons: [null, null],
+          activeIndex: 0,
+          equipment: { armor: equippedArmor, belt: null, backpack: null },
+        },
+      }),
+    );
+    const toasts = captureToasts(bus);
+    system.setStashAvailable(false);
+
+    expect(system.unequipEquipment('armor')).toBe(false);
+
+    expect(toasts.at(-1)).toEqual({
+      tone: 'warning',
+      message:
+        'Sem espaço para guardar: mochila indisponível e stash bloqueada durante a incursão.',
+    });
+    expect(system.getEquipment().armor?.instanceId).toBe('armor-equipped');
+    expect(system.getBackpack().items).toHaveLength(0);
+  });
+
+  it('armadura sem mochila equipada e stash disponível: vai para a stash', () => {
+    const equippedArmor = item('armor-equipped', 'equip_body_armor_basic');
+    const { system } = makeSystem(
+      saveWith({
+        stash: grid(STASH_GRID.w, STASH_GRID.h),
+        backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h),
+        loadout: {
+          weapons: [null, null],
+          activeIndex: 0,
+          equipment: { armor: equippedArmor, belt: null, backpack: null },
+        },
+      }),
+    );
+
+    expect(system.unequipEquipment('armor')).toBe(true);
+
+    expect(system.getEquipment().armor).toBeNull();
+    expect(
+      findEntry(system.getStash(), 'equip_body_armor_basic')?.instance.instanceId,
+    ).toBe('armor-equipped');
+    expect(system.getBackpack().items).toHaveLength(0);
+  });
+
+  it('cinto sem mochila equipada e stash disponível: cinto vai para a stash', () => {
+    const equippedBelt = item('belt-equipped', 'equip_belt_basic');
+    const { system } = makeSystem(
+      saveWith({
+        stash: grid(STASH_GRID.w, STASH_GRID.h),
+        backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h),
+        belt: grid(3, 1),
+        loadout: {
+          weapons: [null, null],
+          activeIndex: 0,
+          equipment: { armor: null, belt: equippedBelt, backpack: null },
+        },
+      }),
+    );
+
+    expect(system.unequipEquipment('belt')).toBe(true);
+
+    expect(system.getBeltGrid()).toBeNull();
+    expect(system.getEquipment().belt).toBeNull();
+    expect(
+      findEntry(system.getStash(), 'equip_belt_basic')?.instance.instanceId,
+    ).toBe('belt-equipped');
+    expect(system.getBackpack().items).toHaveLength(0);
   });
 
   it('executa cmd:equipEquipment e cmd:unequipEquipment pelo GameBus', () => {

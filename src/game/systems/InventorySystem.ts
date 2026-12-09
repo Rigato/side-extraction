@@ -714,8 +714,17 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * Desequipa armadura/cinto/mochila (v0.3.2, E3) devolvendo o item à mochila
-   * (fallback para a stash destravada). Mochila e cinto só saem VAZIOS.
+   * Desequipa armadura/cinto/mochila (v0.3.2, E3). Mochila e cinto só saem
+   * VAZIOS.
+   *
+   * Destino do item (F1 — nunca cair numa grade invisível):
+   * 1. mochila — SOMENTE quando ela continua equipada (`slot !== 'backpack'`);
+   * 2. stash — somente quando `stashAvailable`;
+   * 3. nenhum destino ⇒ recusa com toast e sem mutação.
+   *
+   * Desequipar a própria mochila nunca escreve na grade dela (a UI a esconde
+   * sem mochila equipada): o item vai para a stash — na incursão, a troca é
+   * recusada (só no abrigo).
    */
   unequipEquipment(slot: EquipmentSlotId): boolean {
     if (!isEquipmentSlotId(slot)) {
@@ -742,45 +751,65 @@ export class InventorySystem implements InventoryPort {
     const def = getItemDef(item.defId);
     const name = def?.name ?? item.defId;
     const weightBefore = this.getCarriedWeightKg();
+    const canUseBackpack = slot !== 'backpack' && this.equipment.backpack !== null;
 
-    const backpackCandidate = this.storeInGrid('backpack', item, this.backpack);
-    if (backpackCandidate) {
-      this.backpack = backpackCandidate;
-      this.equipment[slot] = null;
-      if (slot === 'belt') {
-        this.beltGrid = null;
+    if (canUseBackpack) {
+      const backpackCandidate = this.storeInGrid('backpack', item, this.backpack);
+      if (backpackCandidate) {
+        this.backpack = backpackCandidate;
+        this.finishUnequip(slot, name, weightBefore);
+        return true;
       }
-      const weightChanged =
-        Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
-      this.commit(weightChanged, true);
-      this.toast('success', `Desequipado: ${name}.`);
-      return true;
     }
 
     if (this.stashAvailable) {
       const stashCandidate = this.storeInGrid('stash', item, this.stash);
       if (stashCandidate) {
         this.stash = stashCandidate;
-        this.equipment[slot] = null;
-        if (slot === 'belt') {
-          this.beltGrid = null;
-        }
-        const weightChanged =
-          Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
-        this.commit(weightChanged, true);
-        this.toast('success', `Desequipado: ${name}.`);
+        this.finishUnequip(slot, name, weightBefore);
         return true;
       }
-
-      this.toast(
-        'warning',
-        'Sem espaço na mochila ou na stash para guardar o equipamento.',
-      );
-      return false;
     }
 
-    this.toast('warning', 'Sem espaço na mochila para guardar o equipamento.');
+    this.toast('warning', this.unequipFailureMessage(slot, canUseBackpack));
     return false;
+  }
+
+  private finishUnequip(
+    slot: EquipmentSlotId,
+    name: string,
+    weightBefore: number,
+  ): void {
+    this.equipment[slot] = null;
+    if (slot === 'belt') {
+      this.beltGrid = null;
+    }
+    const weightChanged =
+      Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+    this.commit(weightChanged, true);
+    this.toast('success', `Desequipado: ${name}.`);
+  }
+
+  /** Motivo da recusa ao desequipar, por caso (F1). */
+  private unequipFailureMessage(
+    slot: EquipmentSlotId,
+    canUseBackpack: boolean,
+  ): string {
+    if (slot === 'backpack') {
+      return this.stashAvailable
+        ? 'Sem espaço na stash para guardar a mochila.'
+        : 'Só é possível desequipar a mochila no abrigo (stash indisponível durante a incursão).';
+    }
+
+    if (!canUseBackpack) {
+      return this.stashAvailable
+        ? 'Sem espaço na stash para guardar o equipamento.'
+        : 'Sem espaço para guardar: mochila indisponível e stash bloqueada durante a incursão.';
+    }
+
+    return this.stashAvailable
+      ? 'Sem espaço na mochila ou na stash para guardar o equipamento.'
+      : 'Sem espaço para guardar: mochila cheia e stash bloqueada durante a incursão.';
   }
 
   /**

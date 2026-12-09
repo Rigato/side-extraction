@@ -27,6 +27,7 @@ import type { InventoryPort } from '../src/shared/ports';
  */
 interface MockBackpack extends InventoryPort, BackpackGridPort {
   grid: InventoryGrid;
+  belt: InventoryGrid | null;
   swapCalls: number;
   publishCalls: number;
   addLootCalls: number;
@@ -37,9 +38,13 @@ function cloneGrid(grid: InventoryGrid): InventoryGrid {
   return structuredClone(grid);
 }
 
-function makeBackpack(initial: InventoryGrid): MockBackpack {
+function makeBackpack(
+  initial: InventoryGrid,
+  belt: InventoryGrid | null = null,
+): MockBackpack {
   const backpack: MockBackpack = {
     grid: cloneGrid(initial),
+    belt: belt ? cloneGrid(belt) : null,
     swapCalls: 0,
     publishCalls: 0,
     addLootCalls: 0,
@@ -66,11 +71,11 @@ function makeBackpack(initial: InventoryGrid): MockBackpack {
         return false;
       }
       backpack.grid = cloneGrid(next);
+      // Contrato do WP1: a substituição bem-sucedida publica inventory:state.
+      backpack.publishCalls += 1;
       return true;
     },
-    publishInventory: () => {
-      backpack.publishCalls += 1;
-    },
+    getBeltGrid: () => (backpack.belt ? cloneGrid(backpack.belt) : null),
   };
 
   return backpack;
@@ -398,6 +403,50 @@ describe('Container (comandos via Event Bus)', () => {
     expect(toasts).toHaveLength(1);
     expect(toasts[0]?.tone).toBe('warning');
     expect(toasts[0]?.message).toContain('Sem espaço na mochila');
+  });
+
+  it('desconta o peso do cinto do limite e devolve peso-excedido', () => {
+    const def = definition('crate_common_1');
+    const toasts: ToastPayload[] = [];
+    // Cinto 12×4 com 12 coletes 2×2 = 48 kg: o limite da mochila zera.
+    const beltItems: GridItem[] = [];
+    for (let row = 0; row < 2; row += 1) {
+      for (let col = 0; col < 6; col += 1) {
+        beltItems.push(
+          entry(
+            `belt-armor-${row}-${col}`,
+            'equip_body_armor_basic',
+            col * 2,
+            row * 2,
+          ),
+        );
+      }
+    }
+    const belt: InventoryGrid = { width: 12, height: 4, items: beltItems };
+    const backpack = makeBackpack(emptyBackpack(), belt);
+    const container = makeContainer(def, backpack, (payload) => {
+      toasts.push(payload);
+    });
+    container.open();
+    const before = itemIds(container.loot);
+    const first = container.loot.content[0];
+
+    expect(first).toBeDefined();
+    if (!first) {
+      return;
+    }
+
+    gameBus.emit('cmd:moveContainerItem', {
+      direction: 'toBackpack',
+      instanceId: first.instance.instanceId,
+    });
+
+    expect(backpack.swapCalls).toBe(0);
+    expect(backpack.publishCalls).toBe(0);
+    expect(itemIds(container.loot)).toEqual(before);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]?.tone).toBe('warning');
+    expect(toasts[0]?.message).toContain('Peso máximo da mochila excedido');
   });
 
   it('falha sem mutação quando swapBackpackGrid recusa a grade', () => {

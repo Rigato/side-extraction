@@ -156,9 +156,9 @@ export function resultSubheadline(cause: RunEndCause): string {
     case 'extraction':
       return 'SINAL CONFIRMADO — MOCHILA PRESERVADA';
     case 'killed':
-      return 'SINAL PERDIDO — MOCHILA EXTRAVIADA';
+      return 'SINAL PERDIDO — MOCHILA E CINTO EXTRAVIADOS';
     case 'timeout':
-      return 'TEMPO ESGOTADO — MOCHILA EXTRAVIADA';
+      return 'TEMPO ESGOTADO — MOCHILA E CINTO EXTRAVIADOS';
   }
 }
 

@@ -29,8 +29,9 @@ export interface ThinWeightBarProps {
 
 /**
  * Peso em barra fina de rodapé (E2): mantém carga, limite e faixa visíveis sem
- * disputar protagonismo com as grades. Substitui o bloco `WeightBar` grande na
- * lateral do inventário; o overlay de container decide o próprio rodapé.
+ * disputar protagonismo com as grades. Substitui o bloco de peso grande que
+ * ficava na lateral do inventário; o overlay de container decide o próprio
+ * rodapé.
  */
 export function ThinWeightBar({ weight, className }: ThinWeightBarProps) {
   const state = useInventory();
