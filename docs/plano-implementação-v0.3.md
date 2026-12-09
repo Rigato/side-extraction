@@ -745,4 +745,24 @@ Por dono de arquivo; paralelo máx. 2 disjuntos; contrato quebrado = orquestrado
 
 ## 17. Notas de implementação (v0.3) — apêndice de execução
 
-> Vazio. Registra divergências entre o plano aprovado e o código entregue, como nas etapas anteriores.
+> Registra divergências entre o plano aprovado e o código entregue. Não altera escopo, contratos nem decisões executivas. Data: 2026-12-09.
+
+- **Execução:** 6 ondas, 11 subagentes (`opencode-go/deepseek-v4.1-flash#max`), gates oficiais entre ondas (typecheck + suíte + build), checkpoints locais por onda, push único no final. Baseline 474/24 → **808/41** (+334 testes). QA de navegador (22 checks) + revisão adversarial (veredito INAPTO→APTO COM RESSALVAS após correções) + re-QA focado (13 checks PASS).
+- **Morte = kit restaurado:** o plano §5.5 dizia "limpa a mochila"; `handleDeath()` restaura o kit inicial (medkit/60×9mm/sucata), coerente com `applyAbandonedRun` e com a definição de sucesso §1. `lost[]` é capturado antes.
+- **`run:ended` retido:** o plano §6.2 dizia "não retido"; o WP0b (orquestrador) adicionou `publishRunEnded`/`getRunEnded` porque o `ResultOverlay` monta após o evento.
+- **`SaveData` visão compatível:** backpack/raidWasActive opcionais no writer legado para o WP0 compilar sem tocar `src/game`; `parseSave` devolve `SaveV3` estrito; leniência de parse v3-sem-campos é transitória (removível pós-integração).
+- **`RunState` campos opcionais:** `raidSeed`/`raidClockMs`/`extractionChannelMs` ficaram `?` (não obrigatórios) pela mesma razão de compilação do WP0; consumidores usam `?? null`.
+- **Costuras `stitch-*`:** o array `rooms` tem 15–23 entradas (8–12 principais + costuras que exprimem portas); a regra 8–12 vale para salas principais; `validateLayout` usa o mesmo critério.
+- **Cofre com 3 eletrônicos garantidos** (2 da tabela `vault_crate` + 1 do layout); ajuste a 1 linha (`LAYOUT_GUARANTEED_QUANTITY`) se o playtest quiser ×2.
+- **Beacon `interactionKind 'pickup'`** (interface congelada só admite `container|pickup`); prompt a 72 px dos pés, canal a 64 px do centro (prompt aparece antes, como feedback).
+- **`localeCompare` → binário** nos `stitches` (WP10c): verificado em 40 seeds que a ordem não muda em en-US; a garantia agora é independente de ICU.
+- **`kills` = baixas de inimigos no setor** (inclui facções se matando entre si); label "BAIXAS NO SETOR" no resultado.
+- **Blocker corrigido (WP10a):** `RaidScene.cleanup` guard null-safe (`this.physics?.world`, `this.time`) — o `scene.restart` destrói o plugin Arcade antes do listener de SHUTDOWN; sem o guard, ENTRAR NA INCURSÃO/RESET GERAL congelavam o jogo. Guard latente equivalente permanece em `TestRoomScene.cleanup` (caminho nunca exercido; arquivo intocado por decisão de escopo).
+- **Kit básico (WP10b):** gate pelo grant real (`buildBasicKitGrant` importado na UI); convenção "primeira arma válida na ordem dos slots" acoplada UI↔backend, documentada em teste; munição considerada = reserva da mochila (`countAmmo`).
+- **Sala de teste herda a mochila persistente** do personagem (efeito colateral aceito da regra Tarkov; `/?test=1` é sandbox).
+- **`Math.random`** apenas na escolha de seed de run (boot sem `?seed`, `cmd:startRun` sem seed); procgen 100% determinístico.
+- **Fixture `BASIC_KIT_GRANT_FULL`** corrigida pela própria sessão do WP0 (dono), dentro da onda 1, antes do checkpoint (o commit da onda agrupou a edição; não houve violação de posse).
+- **Renome `agents.md` → `AGENTS.md`:** feito pelo usuário durante a etapa; verificado diff idêntico contra o HEAD; preservado e commitado com mensagem própria.
+- **GDD §3 editado** (Extração → regra Tarkov) com a autorização explícita dada na aprovação; única edição em documento protegido da etapa. Especificação intocada.
+- **QA com atalhos de debug:** extração/elite/timeout validados com teleporte ao beacon, remoção de guardas e `RaidClockSystem.reset(6000)`; o canal, o resultado e o save foram reais. A validação completa "a pé" fica para o playtest.
+- **Validação final:** 808 testes / 41 arquivos; typecheck/build verdes; bundle ~1,71 MB bruto / ~480 kB gzip (aviso conhecido de chunk persistente).

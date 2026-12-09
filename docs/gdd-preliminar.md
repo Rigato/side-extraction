@@ -27,7 +27,7 @@
 2. **Incursão (Raid):** Jogador entra em 1 setor procedural subterrâneo com 2 pontos de extração ocultos.
 3. **Ação & Decisão:** Explora salas altas/irregulares, combate inimigos, coleta loot/sucata, monitora peso da mochila e o "Relógio da Raid".
 4. **Extração ou Morte:**
-   * **Extração:** Todo o loot da mochila vai para o *Stash*.
+   * **Extração:** A run termina com o loot **no personagem** (nada é depositado automaticamente). No Abrigo, o jogador decide o que guardar no *Stash*, o que descartar e o que levar na próxima incursão. *(Regra Tarkov-like, definida pelo usuário em 2026-12-09; substitui o depósito automático da versão anterior deste documento — edição autorizada.)*
    * **Morte (Regra Inicial para Teste):** Perde o loot coletado na mochila; mantém a arma equipada base (ou salva itens críticos no slot seguro do Pet, a ser testado).
 
 ---
