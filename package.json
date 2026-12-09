@@ -12,7 +12,8 @@
     "preview": "vite preview",
     "typecheck": "tsc -b --pretty false",
     "test": "vitest",
-    "test:run": "vitest run"
+    "test:run": "vitest run",
+    "smoke:run": "node scripts/smoke/run-smoke.mjs"
   },
   "dependencies": {
     "phaser": "3.90.0",
@@ -28,6 +29,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "5.2.0",
     "jsdom": "26.1.0",
+    "playwright": "1.65.2",
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "vite": "7.3.8",
