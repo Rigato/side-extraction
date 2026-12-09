@@ -16,28 +16,47 @@ function grid(items: InventoryGrid['items']): InventoryGrid {
 }
 
 describe('integração v0.4 — interação com a porta do cofre', () => {
-  it('publica o prompt e roteia E para cmd:openVaultDoor', () => {
-    let enabled = true;
-    let hasKeycard = false;
-    const door: Interactable = {
+  // AABB real da seed 42: 48×96 em (2016, 1008), piso em y=1104.
+  const doorRect = { x: 2016, y: 1008, width: 48, height: 96 } as const;
+  const floorY = doorRect.y + doorRect.height;
+  const playerHalfWidth = 10;
+  /** Pés no piso, colados à face esquerda da porta (sem pular). */
+  const adjacentFeet = { x: doorRect.x - playerHalfWidth, y: floorY };
+  /** Mesmo cálculo de `RaidScene.createVaultDoorInteractable`. */
+  const doorPoint = {
+    x: doorRect.x + doorRect.width / 2,
+    y: doorRect.y + doorRect.height - 24,
+  };
+
+  function makeDoor(
+    hasKeycard: () => boolean,
+    enabled: () => boolean,
+  ): Interactable {
+    return {
       interactionId: 'vault-door:vault-door',
       interactionKind: 'vaultDoor',
-      interactionPoint: { x: 40, y: 0 },
+      interactionPoint: doorPoint,
       get interactionPrompt() {
-        return hasKeycard
+        return hasKeycard()
           ? 'E // ABRIR COFRE (KEYCARD)'
           : 'E // COFRE TRAVADO — KEYCARD NECESSÁRIO';
       },
       get interactionEnabled() {
-        return enabled;
+        return enabled();
       },
       interact() {
         gameBus.emit('cmd:openVaultDoor', { doorId: 'vault-door' });
       },
     };
+  }
+
+  it('publica o prompt e roteia E para cmd:openVaultDoor com a AABB real da porta', () => {
+    let enabled = true;
+    let hasKeycard = false;
+    const door = makeDoor(() => hasKeycard, () => enabled);
 
     const system = new InteractionSystem({
-      getPlayerPosition: () => ({ x: 0, y: 0 }),
+      getPlayerPosition: () => adjacentFeet,
       isGameplayActive: () => true,
     });
     system.register(door);
@@ -46,7 +65,10 @@ describe('integração v0.4 — interação com a porta do cofre', () => {
     const unsubscribe = gameBus.on('cmd:openVaultDoor', ({ doorId }) => received.push(doorId));
 
     try {
+      // 34 px horizontais + 24 px verticais ≈ 41,6 px: dentro dos 72 px,
+      // sem a necessidade de pulo que o ponto antigo (y=1032) impunha.
       system.update();
+      expect(system.hasTarget()).toBe(true);
       expect(system.getPrompt()).toContain('KEYCARD NECESSÁRIO');
       expect(system.interact()).toBe(true);
       expect(received).toEqual(['vault-door']);
@@ -63,6 +85,24 @@ describe('integração v0.4 — interação com a porta do cofre', () => {
       expect(received).toEqual(['vault-door']);
     } finally {
       unsubscribe();
+      system.destroy();
+    }
+  });
+
+  it('não publica prompt quando o operador está fora do alcance da porta real', () => {
+    const farFeet = { x: adjacentFeet.x - 72, y: floorY };
+    const system = new InteractionSystem({
+      getPlayerPosition: () => farFeet,
+      isGameplayActive: () => true,
+    });
+    system.register(makeDoor(() => true, () => true));
+
+    try {
+      system.update();
+      expect(system.hasTarget()).toBe(false);
+      expect(system.getPrompt()).toBeNull();
+      expect(system.interact()).toBe(false);
+    } finally {
       system.destroy();
     }
   });

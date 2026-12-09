@@ -196,24 +196,23 @@ export class Player extends Phaser.Physics.Arcade.Sprite implements Damageable {
    * outra plataforma se `S` continuar pressionado após aterrissar.
    */
   setCrouching(crouching: boolean): void {
-    if (crouching) {
-      const platform = this.standingPlatform();
-      if (platform) {
-        if (this.scene.time.now >= this.dropUntil) {
-          this.requestDropThrough();
-        }
-        return;
-      }
+    const platform = crouching ? this.standingPlatform() : null;
+    if (platform && this.scene.time.now >= this.dropUntil) {
+      this.requestDropThrough();
     }
 
-    if (this.crouching === crouching) {
+    // D1: sobre plataforma não existe agachar. Mesmo quem já estava agachado
+    // ao pisar a laje (ou durante a janela de drop) volta ao collider de 78 px;
+    // só o `requestDropThrough` acima permanece como efeito da tecla `S`.
+    const desiredCrouching = crouching && platform === null;
+    if (this.crouching === desiredCrouching) {
       return;
     }
 
-    this.crouching = crouching;
+    this.crouching = desiredCrouching;
     const body = this.arcadeBody;
 
-    if (crouching) {
+    if (desiredCrouching) {
       body.setSize(PLAYER_PHYSICS.width, PLAYER_PHYSICS.crouchHeight, false);
       body.setOffset(0, PLAYER_PHYSICS.height - PLAYER_PHYSICS.crouchHeight);
     } else {

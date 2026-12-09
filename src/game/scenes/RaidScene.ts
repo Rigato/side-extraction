@@ -1243,7 +1243,9 @@ export class RaidScene extends Phaser.Scene {
 
     const point = {
       x: door.x + door.width / 2,
-      y: door.y + door.height / 2 - 24,
+      // Base do vão: um operador em pé no piso, colado à face da porta, fica
+      // a ~42 px daqui (dentro do alcance de 72 px) sem precisar pular.
+      y: door.y + door.height - 24,
     };
     const scene = this;
 

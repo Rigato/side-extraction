@@ -1,4 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// O projeto node não tem `window`: Player usa Phaser só como classe base/tipo.
+// O rig é Phaser puro e não participa da regra do collider testada aqui.
+vi.mock('phaser', () => ({
+  default: { Physics: { Arcade: { Sprite: class {} } } },
+}));
+vi.mock('../src/game/entities/PlayerRig', () => ({ PlayerRig: class {} }));
+
+import { Player } from '../src/game/entities/Player';
 import {
   DROP_THROUGH_MS,
   PLATFORM_VISUAL_HEIGHT,
@@ -119,5 +128,117 @@ describe('findPlatformUnderFeet', () => {
     expect(
       findPlatformUnderFeet([{ ...platform, kind: 'wall' }], 600, 240, 10),
     ).toBeNull();
+  });
+});
+
+/** Corpo Arcade mínimo: altura/offset e pés são o que `setCrouching` manipula. */
+function createFakeBody(feetY: number) {
+  return {
+    width: PLAYER_PHYSICS.width as number,
+    height: PLAYER_PHYSICS.height as number,
+    offsetY: 0,
+    position: { x: 600, y: feetY },
+    prev: { copy: (_point: unknown) => undefined },
+    prevFrame: { copy: (_point: unknown) => undefined },
+    velocity: { x: 0, y: 0 },
+    blocked: { down: true },
+    touching: { down: false },
+    setSize(width: number, height: number): void {
+      this.width = width;
+      this.height = height;
+    },
+    setOffset(_x: number, y: number): void {
+      this.offsetY = y;
+    },
+    updateFromGameObject(): void {},
+    setVelocityY(y: number): void {
+      this.velocity.y = y;
+    },
+    get center() {
+      return { x: this.position.x, y: this.position.y - this.height / 2 };
+    },
+    get bottom(): number {
+      return this.position.y;
+    },
+  };
+}
+
+type FakeBody = ReturnType<typeof createFakeBody>;
+
+function createFakePlayer(body: FakeBody, platforms: readonly OneWayPlatform[]) {
+  const scene = { time: { now: 1000 } };
+  registerOneWayPlatforms(scene, platforms);
+  // Protótipo real: `setCrouching` chama os métodos privados `standingPlatform`
+  // e `requestDropThrough`, que não existiriam num objeto literal comum.
+  const player = Object.create(Player.prototype) as {
+    crouching: boolean;
+    scene: typeof scene;
+    body: FakeBody;
+    dropPlatform: OneWayPlatform | null;
+    dropUntil: number;
+  };
+  player.crouching = false;
+  player.scene = scene;
+  // `arcadeBody` é getter de `this.body` na classe real.
+  player.body = body;
+  player.dropPlatform = null;
+  player.dropUntil = 0;
+  return player;
+}
+
+function setCrouching(player: unknown, value: boolean): void {
+  Player.prototype.setCrouching.call(player as unknown as Player, value);
+}
+
+function platformWithSpy() {
+  const calls: boolean[] = [];
+  const platform: OneWayPlatform = {
+    ...platformFixture(),
+    setTopCollision: (enabled: boolean) => {
+      calls.push(enabled);
+    },
+  };
+  return { platform, calls };
+}
+
+describe('setCrouching (D1) — agachado sobre bloco plataforma', () => {
+  it('já agachado ao pisar a plataforma volta ao collider de 78 px e derruba', () => {
+    const body = createFakeBody(240);
+    body.setSize(PLAYER_PHYSICS.width, PLAYER_PHYSICS.crouchHeight);
+    body.setOffset(0, PLAYER_PHYSICS.height - PLAYER_PHYSICS.crouchHeight);
+    const { platform, calls } = platformWithSpy();
+    const player = createFakePlayer(body, [platform]);
+    player.crouching = true;
+
+    setCrouching(player, true);
+
+    expect(player.crouching).toBe(false);
+    expect(body.height).toBe(78);
+    expect(body.offsetY).toBe(0);
+    expect(calls).toEqual([false]);
+    expect(body.velocity.y).toBeGreaterThanOrEqual(40);
+
+    // Dentro da janela de 260 ms continua em pé, sem re-disparar o drop.
+    setCrouching(player, true);
+    expect(player.crouching).toBe(false);
+    expect(body.height).toBe(78);
+    expect(calls).toEqual([false]);
+  });
+
+  it('sem plataforma sob os pés mantém o crouch de 44 px (regra v0.3.1)', () => {
+    const body = createFakeBody(300);
+    const { platform, calls } = platformWithSpy();
+    const player = createFakePlayer(body, [platform]);
+
+    setCrouching(player, true);
+    expect(player.crouching).toBe(true);
+    expect(body.height).toBe(44);
+    expect(body.offsetY).toBe(PLAYER_PHYSICS.height - PLAYER_PHYSICS.crouchHeight);
+    expect(calls).toEqual([]);
+
+    setCrouching(player, false);
+    expect(player.crouching).toBe(false);
+    expect(body.height).toBe(78);
+    expect(body.offsetY).toBe(0);
   });
 });
