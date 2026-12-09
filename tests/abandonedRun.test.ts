@@ -1,0 +1,237 @@
+import { describe, expect, it } from 'vitest';
+import type { ItemInstance } from '../src/shared/items';
+import type {
+  SaveV3,
+  SerializedGridItem,
+} from '../src/shared/persistence';
+import { applyAbandonedRun } from '../src/shared/raid';
+import { SAVE_V3_FIXTURE } from './fixtures/etapa3';
+
+const NOW = new Date('2026-12-10T08:30:00.000Z');
+const OLD_SAVED_AT = SAVE_V3_FIXTURE.savedAt;
+
+const KIT_CONTENTS = [
+  { defId: 'item_medkit', quantity: 1 },
+  { defId: 'ammo_9mm', quantity: 60 },
+  { defId: 'loot_scrap', quantity: 1 },
+];
+
+function cloneFixture(): SaveV3 {
+  return JSON.parse(JSON.stringify(SAVE_V3_FIXTURE)) as SaveV3;
+}
+
+function activeSave(): SaveV3 {
+  return { ...cloneFixture(), raidWasActive: true };
+}
+
+function firstStashEntry(save: SaveV3): SerializedGridItem {
+  const entry = save.stash.items[0];
+  if (!entry) {
+    throw new Error('fixture sem item no stash');
+  }
+  return entry;
+}
+
+function firstLoadoutWeapon(save: SaveV3): ItemInstance {
+  const weapon = save.loadout.weapons[0];
+  if (!weapon) {
+    throw new Error('fixture sem arma no loadout');
+  }
+  return weapon;
+}
+
+function collectInstanceIds(instance: ItemInstance, into: Set<string>): void {
+  into.add(instance.instanceId);
+
+  if (instance.mods) {
+    for (const mod of Object.values(instance.mods)) {
+      if (mod) {
+        collectInstanceIds(mod, into);
+      }
+    }
+  }
+}
+
+function backpackContents(save: SaveV3): { defId: string; quantity: number }[] {
+  return save.backpack.items.map((entry) => ({
+    defId: entry.instance.defId,
+    quantity: entry.instance.quantity,
+  }));
+}
+
+function backpackIds(save: SaveV3): string[] {
+  return save.backpack.items.map((entry) => entry.instance.instanceId);
+}
+
+function stashAndLoadoutIds(save: SaveV3): Set<string> {
+  const ids = new Set<string>();
+
+  for (const entry of save.stash.items) {
+    collectInstanceIds(entry.instance, ids);
+  }
+  for (const weapon of save.loadout.weapons) {
+    if (weapon) {
+      collectInstanceIds(weapon, ids);
+    }
+  }
+
+  return ids;
+}
+
+describe('applyAbandonedRun — run abandonada por reload', () => {
+  it('zera raidWasActive e versão permanece 3', () => {
+    const result = applyAbandonedRun(activeSave(), NOW);
+
+    expect(result.version).toBe(3);
+    expect(result.raidWasActive).toBe(false);
+  });
+
+  it('renova savedAt com o relógio injetado', () => {
+    const result = applyAbandonedRun(activeSave(), NOW);
+
+    expect(result.savedAt).toBe(NOW.toISOString());
+    expect(result.savedAt).not.toBe(OLD_SAVED_AT);
+  });
+
+  it('reseta a mochila para o kit inicial (medkit, 60× 9mm, sucata)', () => {
+    const result = applyAbandonedRun(activeSave(), NOW);
+
+    expect(backpackContents(result)).toEqual(KIT_CONTENTS);
+  });
+
+  it('mantém a mochila 8×6', () => {
+    const result = applyAbandonedRun(activeSave(), NOW);
+
+    expect(result.backpack.width).toBe(8);
+    expect(result.backpack.height).toBe(6);
+  });
+
+  it('descarta o conteúdo antigo da mochila', () => {
+    const result = applyAbandonedRun(activeSave(), NOW);
+
+    expect(backpackIds(result)).not.toContain('fixture-bag-medkit');
+    expect(backpackIds(result)).not.toContain('fixture-bag-ammo');
+    expect(backpackIds(result)).not.toContain('fixture-bag-scrap');
+  });
+
+  it('preserva stash e loadout por referência (sem clonar nem mutar)', () => {
+    const save = activeSave();
+    const result = applyAbandonedRun(save, NOW);
+
+    expect(result.stash).toBe(save.stash);
+    expect(result.loadout).toBe(save.loadout);
+  });
+
+  it('preserva o conteúdo do stash e do loadout', () => {
+    const save = activeSave();
+    const stashSnapshot = JSON.stringify(save.stash);
+    const loadoutSnapshot = JSON.stringify(save.loadout);
+
+    const result = applyAbandonedRun(save, NOW);
+
+    expect(JSON.stringify(result.stash)).toBe(stashSnapshot);
+    expect(JSON.stringify(result.loadout)).toBe(loadoutSnapshot);
+    expect(result.loadout.weapons[0]?.instanceId).toBe('fixture-weapon-smg');
+  });
+});
+
+describe('applyAbandonedRun — sem flag de run ativa', () => {
+  it('devolve o mesmo save, sem trocar savedAt nem mochila', () => {
+    const save = cloneFixture();
+    const result = applyAbandonedRun(save, NOW);
+
+    expect(save.raidWasActive).toBe(false);
+    expect(result).toBe(save);
+    expect(result.savedAt).toBe(OLD_SAVED_AT);
+    expect(backpackContents(result)).toEqual([
+      { defId: 'item_medkit', quantity: 1 },
+      { defId: 'ammo_9mm', quantity: 30 },
+      { defId: 'loot_scrap', quantity: 1 },
+    ]);
+  });
+});
+
+describe('applyAbandonedRun — imutabilidade', () => {
+  it('não muta o save de entrada', () => {
+    const save = activeSave();
+    const snapshot = JSON.stringify(save);
+
+    const result = applyAbandonedRun(save, NOW);
+
+    expect(JSON.stringify(save)).toBe(snapshot);
+    expect(save.raidWasActive).toBe(true);
+    expect(save.savedAt).toBe(OLD_SAVED_AT);
+    expect(result).not.toBe(save);
+    expect(result.backpack).not.toBe(save.backpack);
+  });
+
+  it('não reutiliza a lista de itens da mochila antiga', () => {
+    const save = activeSave();
+    const result = applyAbandonedRun(save, NOW);
+
+    expect(result.backpack.items).not.toBe(save.backpack.items);
+  });
+});
+
+describe('applyAbandonedRun — instanceIds sem colisão', () => {
+  it('evita ids do stash', () => {
+    const save = activeSave();
+    firstStashEntry(save).instance.instanceId = 'kit-0001';
+
+    const result = applyAbandonedRun(save, NOW);
+    const ids = backpackIds(result);
+
+    expect(ids).toHaveLength(3);
+    expect(ids).not.toContain('kit-0001');
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  it('evita ids do loadout e dos mods aninhados', () => {
+    const save = activeSave();
+    firstLoadoutWeapon(save).instanceId = 'kit-0001';
+    firstLoadoutWeapon(save).mods = {
+      optic: { instanceId: 'kit-0002', defId: 'mod_optic', quantity: 1 },
+    };
+
+    const result = applyAbandonedRun(save, NOW);
+    const ids = backpackIds(result);
+
+    expect(ids).not.toContain('kit-0001');
+    expect(ids).not.toContain('kit-0002');
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  it('não colide com nenhuma instância existente do stash/loadout', () => {
+    const save = activeSave();
+    const taken = stashAndLoadoutIds(save);
+
+    const result = applyAbandonedRun(save, NOW);
+
+    for (const id of backpackIds(result)) {
+      expect(taken.has(id)).toBe(false);
+    }
+  });
+});
+
+describe('applyAbandonedRun — casos de borda', () => {
+  it('funciona com stash vazio e loadout sem armas', () => {
+    const save: SaveV3 = {
+      ...activeSave(),
+      stash: { width: 12, height: 8, items: [] },
+      loadout: { weapons: [null, null], activeIndex: 0 },
+    };
+
+    const result = applyAbandonedRun(save, NOW);
+
+    expect(backpackContents(result)).toEqual(KIT_CONTENTS);
+    expect(result.loadout.weapons).toEqual([null, null]);
+  });
+
+  it('usa new Date() como default documentado quando now não é passado', () => {
+    const result = applyAbandonedRun(activeSave());
+
+    expect(result.raidWasActive).toBe(false);
+    expect(Number.isFinite(Date.parse(result.savedAt))).toBe(true);
+    expect(backpackContents(result)).toEqual(KIT_CONTENTS);
+  });
+});

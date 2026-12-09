@@ -21,11 +21,18 @@ import {
   EQUIP_SLOT_ORDER,
   EQUIP_SLOT_SHORT,
 } from './LoadoutPanel';
+import { DiscardAction } from '../components/DiscardAction';
 
 export interface ItemDetailsProps {
   item: GridItem | null;
   def?: ItemDef | null;
   container?: ContainerId | null;
+  /**
+   * Origem usada pelo `DiscardAction`. O padrão é o `container` exibido e,
+   * sem ele, `'backpack'` (contrato do WP3). Passe explicitamente quando o
+   * painel mostrar um item fora das grades (ex.: arma equipada no futuro).
+   */
+  from?: ContainerId;
   defs?: ItemDefLookup;
   equippedWeapon?: ItemInstance | null;
   equipped?: boolean;
@@ -66,6 +73,7 @@ export function ItemDetails({
   item,
   def,
   container,
+  from,
   defs: defsOverride,
   equippedWeapon,
   equipped = false,
@@ -85,6 +93,8 @@ export function ItemDetails({
   const footprint = itemFootprint(def);
   const targetContainer: ContainerId | null =
     container === 'backpack' ? 'stash' : container === 'stash' ? 'backpack' : null;
+  /** O descarte sempre precisa de uma origem concreta; ver prop `from`. */
+  const discardFrom: ContainerId = from ?? container ?? 'backpack';
   const canMove = Boolean(item && targetContainer && onMove);
   const canEquip = Boolean(item && category === 'weapon' && onEquip && !equipped);
   const canUse = Boolean(
@@ -293,6 +303,18 @@ export function ItemDetails({
                 )}
               </div>
             )}
+
+            <div className="border-t border-line pt-2">
+              <p className="text-[8px] tracking-[0.16em] text-muted">
+                DESCARTE // PERMANENTE
+              </p>
+              <DiscardAction
+                className="mt-1"
+                from={discardFrom}
+                instanceId={item.instance.instanceId}
+                itemLabel={name}
+              />
+            </div>
           </div>
         </>
       )}

@@ -230,13 +230,23 @@ export const SAVE_V3_FIXTURE: SaveV3 = {
 /* Kit básico                                                                 */
 /* -------------------------------------------------------------------------- */
 
+/** Jogador desarmado: pistola + munição 9mm + medkit (D17). */
 export const BASIC_KIT_GRANT_FULL: BasicKitGrant = {
   equipPistol: true,
   ammo9mm: 45,
-  ammo12g: 16,
+  ammo12g: 0,
   medkits: 1,
 };
 
+/** Armado com shotgun e sem munição 12g: só munição do tipo da arma (D17). */
+export const BASIC_KIT_GRANT_SHOTGUN_AMMO: BasicKitGrant = {
+  equipPistol: false,
+  ammo9mm: 0,
+  ammo12g: 16,
+  medkits: 0,
+};
+
+/** Nada a conceder: jogador armado e com munição. */
 export const BASIC_KIT_GRANT_EMPTY: BasicKitGrant = {
   equipPistol: false,
   ammo9mm: 0,
