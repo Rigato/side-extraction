@@ -121,3 +121,19 @@ Três pedidos do usuário para viabilitar o playtest do procgen, entregues na se
 O QA flagou uma "quina" da seed 42 que se revelou, após diagnóstico com dump de AABBs, uma parede selada da câmara de extração lida erroneamente como degrau — o mecanismo de pulo agachado está validado em geometria real e sintética. Detalhes e evidências em `docs/plano-implementação-v0.3.md` §17.1 e `/tmp/opencode/wp8c-|wp8d-|wp8e-*`.
 
 **Validação final da v0.3.1: 839 testes / 44 arquivos** (baseline v0.3: 808/41); typecheck/build verdes.
+
+---
+
+## 9. Apêndice — v0.3.2 (fechamento da v0.3.x, 2026-12-09)
+
+Última rodada funcional da v0.3.x (rework de UI + equipamento), antes do handoff v0.4:
+
+1. **UI de inventário reworkada (Layout B):** faixa de equipamento (ARMA1·ARMA2·ARMADURA·CINTO·MOCHILA), "MOCHILA // ARMAZENAMENTO" e "CINTO // ARMAZENAMENTO" (compacto, logo abaixo, indicadores sutis coerentes, só quando equipados), painel de detalhes com **altura fixa** (fim do resize ao selecionar), **mods só com arma selecionada**, ThinWeightBar, e **zero stash na raid** (a coluna só existe no abrigo/sala de teste).
+2. **Slots de equipamento:** Body Armor (Colete Balístico, **25% de redução de dano**, sem durabilidade) e Cinto Tático (**3 slots 1×1**); **mochila virou item equipável** (Mochila Padrão 8×6; tamanhos variados ficam para a v0.4). Equipar/desequipar com recusas atômicas; morte mantém equipamentos e perde os conteúdos (mochila → kit, cinto → vazio).
+3. **UI de loot de caixa repensada:** duas grades (CAIXA ⟷ MOCHILA) com drag bidirecional e swap atômico, sem lista, sem pegar-tudo, um único FECHAR âmbar, peso fino; limite de 48 kg contando o cinto (UI e backend com a mesma fórmula).
+4. **Save v4** (mochila E cinto persistidos, `loadout.equipment`, migrações v1→v4 aditivas com armadura+cinto na stash e mochila equipada); eventos `cmd:takeLoot/takeAllLoot` removidos; `cmd:equipEquipment/unequipEquipment/moveContainerItem` novos.
+5. **QA/revisão:** 34 checks de navegador (tudo PASS exceto 1 major corrigido — desequipar mochila deixava o item invisível; dois revisores independentes convergiram) + revisão adversarial APTO COM RESSALVAS (majors/minors corrigidos na rodada WP8).
+
+Detalhes e divergências em `docs/plano-implementação-v0.3.2.md` §8; evidências em `/tmp/opencode/wp6v032/`.
+
+**Validação final da v0.3.x: 968 testes / 48 arquivos**; typecheck/build verdes. Handoff da próxima rodada: `docs/handoff v0.4.md`.

@@ -194,4 +194,17 @@ Roteiro §7; revisão: contratos, fronteiras, determinismo, save v4/migrações 
 
 ## 8. Notas de execução (apêndice)
 
-> Vazio. Registra divergências, como nas rodadas anteriores.
+> Registra divergências entre o plano aprovado e o código entregue. Data: 2026-12-09.
+
+- **Execução:** 5 ondas; subagentes `opencode-go/deepseek-v4.1-flash#high` (E7, mudança solicitada pelo usuário); gates entre ondas; checkpoints locais; push único no final. Baseline 839 → **968 testes / 48 arquivos** (+129). QA de navegador (34 checks, tudo PASS exceto 1 major corrigido) + revisão adversarial (APTO COM RESSALVAS: 1 major + 2 minors corrigidos; nits de UI corrigidos).
+- **WP0b (emenda do orquestrador):** `SaveV4.belt` persiste o CONTEÚDO do cinto (o plano §3.2 não previa; sem isso, reload no abrigo perderia o conteúdo). `save.belt` = conteúdo; `loadout.equipment.belt` = item equipado — distinção documentada em `persistence.ts`.
+- **Edições mínimas fora do pacote no WP0:** 5 arquivos de game/ui (maps de categoria/cor e guardas temporárias) para o typecheck fechar — padrão da v0.3, listadas no relatório do WP0.
+- **`LoadoutState.equipment`/`InventoryUiState.belt` opcionais no tipo** (drift deliberado e aceito, igual ao v0.3: backend SEMPRE publica; UI trata ausência como vazio defensivamente).
+- **`cmd:takeLoot`/`cmd:takeAllLoot`:** ficaram `@deprecated` entre as ondas 1–2 (remoção imediata quebraria UI ainda não reworkada); o WP5 os removeu do `GameEventMap` após o WP4 parar de emitir.
+- **`getBackpackGrid`/`swapBackpackGrid`** implementados como métodos públicos do `InventorySystem` (a porta `ports.ts` congelada não foi editada; o `Container` os detecta estruturalmente via `BackpackGridPort` local). Formalização na porta fica para rodada futura se valedor.
+- **Armadura:** aplicada no `CombatSystem` (só player, antes dos i-frames, `debugKill` imune), lendo `gameBus.getInventory()` retido — as duas cenas publicam antes do primeiro combate, sem wiring extra.
+- **Major F1 (QA + revisão convergiram):** desequipar mochila devolvia o item à própria grade que a UI esconde (invisível; perdia na morte). Corrigido no WP8a: mochila → só stash (abrigo); mid-raid recusa com toast ("troca de mochila é coisa do abrigo"); armor/cinto sem mochila idem. O teste que codificava o bug virou 5 testes do comportamento correto.
+- **Minors corrigidos (WP8b/c):** preview/limite de peso da caixa agora contam o cinto (UI e backend com a mesma fórmula `max(0, 48 − pesoCinto)`; toast 'peso-excedido' preciso); publicação dupla de `inventory:state` removida.
+- **Copy (WP8d/e):** resultado "MOCHILA E CINTO EXTRAVIADOS" em morte/timeout; toast de reload idem; `WeightBar.tsx` órfão removido; strings de stash latentes limpas.
+- **Aceitos sem mudança (registrados):** `swapBackpackGrid` não registra instanceIds movidos em `usedIds` (risco latente com ids custom); `moveItem` cross-container sem swap quando as duas grades estão lotadas; magia `version: 3` no shell de abandono (`SaveV3` tipado); comentário do `INITIAL_BACKPACK_KIT` invertido em `persistence.ts`.
+- **Lacunas de teste para follow-up:** sem teste de componente para `InventoryWorkspace` (teria pego o F1); integração `Container→InventorySystem` com cinto pesado; `lost[]` com cinto só por inspeção; provider do CombatSystem sem inventário na integração.
