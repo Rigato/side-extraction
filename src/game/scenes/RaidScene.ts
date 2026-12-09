@@ -232,7 +232,6 @@ export class RaidScene extends Phaser.Scene {
   private restartQueued = false;
 
   private containers: Container[] = [];
-  private containerObjects: Phaser.GameObjects.GameObject[] = [];
 
   private keyTab!: Phaser.Input.Keyboard.Key;
   private keyE!: Phaser.Input.Keyboard.Key;
@@ -244,6 +243,12 @@ export class RaidScene extends Phaser.Scene {
   private uiPausedAt: number | null = null;
 
   private solids: Phaser.Geom.Rectangle[] = [];
+  /**
+   * Sólidos que a IA enxerga (sonda de patrulha e corpos de colisão): o
+   * terreno do setor SEM os containers. Caixas são passáveis para personagens
+   * (v0.3.1); se entrassem aqui, a sonda trataria a caixa como parede/borda.
+   */
+  private aiSolids: Phaser.Geom.Rectangle[] = [];
   private platformObjects: Phaser.GameObjects.TileSprite[] = [];
   private unsubscribers: Array<() => void> = [];
   private cleanedUp = false;
@@ -261,9 +266,9 @@ export class RaidScene extends Phaser.Scene {
     const { data } = getGameBootContext(this);
     this.catalog = data.catalog;
     this.solids = [];
+    this.aiSolids = [];
     this.platformObjects = [];
     this.containers = [];
-    this.containerObjects = [];
     this.unsubscribers = [];
     this.cleanedUp = false;
     this.runEndHandled = false;
@@ -287,12 +292,14 @@ export class RaidScene extends Phaser.Scene {
     this.plan = planLevelAssembly(this.layout);
     this.drawBackdrop();
 
-    // Sólidos/tiles ANTES de qualquer sistema: o array abaixo é o mesmo que
-    // Grapple/Locomotion/Projectile/EnemyAi consomem (e os containers do WP7
-    // receberão push depois).
+    // Sólidos/tiles ANTES de qualquer sistema: `this.solids` é o array
+    // compartilhado que Grapple/Locomotion/Projectile consomem (e os
+    // containers recebem push depois). A IA leva um snapshot do terreno SEM
+    // os containers — caixas são passáveis (ver `createContainers`).
     const level = assembleLevel(this, this.layout, this.catalog);
     this.platformObjects = level.platformObjects;
     this.solids = level.solids;
+    this.aiSolids = [...level.solids];
 
     this.player = new Player(this, this.catalog, level.spawn.x, level.spawn.y);
     this.physics.add.collider(this.player, this.platformObjects);
@@ -387,11 +394,14 @@ export class RaidScene extends Phaser.Scene {
     this.createContainers(population.containers);
 
     this.enemyAi = new EnemyAiSystem(this, {
-      solids: this.solids,
+      // `aiSolids` = terreno sem caixas; `platforms` = só os TileSprites do
+      // setor. Inimigos atravessam corredores com caixas e não ganham collider
+      // com containers (v0.3.1) — a passagem vale para todo personagem.
+      solids: this.aiSolids,
       projectileSpawner: this.projectiles,
       getPlayerTarget: () => this.player,
       combat: this.combat,
-      platforms: [...this.platformObjects, ...this.containerObjects],
+      platforms: [...this.platformObjects],
       spawns: population.enemySpawns,
     });
 
@@ -512,7 +522,12 @@ export class RaidScene extends Phaser.Scene {
           return;
         }
 
-        this.inventory.publishInventory();
+        // v0.3.1: libera a stash ANTES de publicar o modo — o BaseOverlay
+        // monta lendo `inventory:state` e o backend precisa aceitar os
+        // movimentos de stash já no primeiro render. `setStashAvailable`
+        // publica o snapshot completo quando o valor muda (a run travou a
+        // stash no início, então o abrigo sempre chega com `false` → `true`).
+        this.inventory.setStashAvailable(true);
         this.setUiMode('base');
       }),
       // Abrigo → nova incursão: reinicia a cena (create re-monta o setor).
@@ -667,6 +682,12 @@ export class RaidScene extends Phaser.Scene {
     this.runElapsedMs = 0;
     this.kills = 0;
     this.extractionChannelMs = null;
+
+    // v0.3.1: incursão = stash travada. Cobre todos os caminhos de início de
+    // run (boot, `cmd:startRun` após o abrigo e `debug:resetRoom`), pois o
+    // restart recria a cena e passa por aqui. Publica `inventory:state` só na
+    // transição (o método ignora chamadas redundantes).
+    this.inventory.setStashAvailable(false);
 
     this.inventory.setRaidWasActive(true);
     this.inventory.saveNow();
@@ -961,6 +982,10 @@ export class RaidScene extends Phaser.Scene {
 
   private createContainers(definitions: readonly ContainerDefinition[]): void {
     for (const definition of definitions) {
+      // v0.3.1: caixa passável — sem corpo Arcade e sem collider com o player
+      // (corredor de 2 blocos com caixa precisa manter a passagem). O AABB
+      // abaixo fica em `solids` APENAS para projéteis pararem na caixa e para
+      // o grapple poder ancorar nela; a IA não vê containers (`aiSolids`).
       const container = new Container(definition, {
         scene: this,
         inventory: this.inventory,
@@ -969,14 +994,8 @@ export class RaidScene extends Phaser.Scene {
 
       this.containers.push(container);
 
-      const physical = container.physicalObject;
-      if (physical) {
-        this.containerObjects.push(physical);
-        this.physics.add.collider(this.player, physical);
-      }
-
       // Push no MESMO array compartilhado; fica imediatamente visível para
-      // Grapple/Locomotion/Projectile/EnemyAi.
+      // Grapple/Locomotion/Projectile.
       this.solids.push(
         new Phaser.Geom.Rectangle(
           container.bounds.x,
@@ -1070,7 +1089,6 @@ export class RaidScene extends Phaser.Scene {
       container.destroy();
     }
     this.containers = [];
-    this.containerObjects = [];
 
     this.grapple?.destroy();
 

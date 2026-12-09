@@ -109,7 +109,6 @@ export class TestRoomScene extends Phaser.Scene {
   private interaction!: InteractionSystem;
   private loot!: LootSystem;
   private containers: Container[] = [];
-  private containerObjects: Phaser.GameObjects.GameObject[] = [];
 
   private keyTab!: Phaser.Input.Keyboard.Key;
   private keyE!: Phaser.Input.Keyboard.Key;
@@ -122,8 +121,13 @@ export class TestRoomScene extends Phaser.Scene {
   private uiPausedAt: number | null = null;
 
   private solids: Phaser.Geom.Rectangle[] = [];
+  /**
+   * Sólidos vistos pela IA (sonda/colisão): só as plataformas do cenário.
+   * Caixas (containers e o caixote) são passáveis para personagens (v0.3.1)
+   * e não devem virar parede/borda falsa na patrulha dos inimigos.
+   */
+  private aiSolids: Phaser.Geom.Rectangle[] = [];
   private platformObjects: Phaser.GameObjects.TileSprite[] = [];
-  private crate: Phaser.GameObjects.Image | null = null;
   private unsubscribers: Array<() => void> = [];
   private cleanedUp = false;
   private deathHandled = false;
@@ -136,10 +140,9 @@ export class TestRoomScene extends Phaser.Scene {
     const { data } = getGameBootContext(this);
     this.catalog = data.catalog;
     this.solids = [];
+    this.aiSolids = [];
     this.platformObjects = [];
-    this.crate = null;
     this.containers = [];
-    this.containerObjects = [];
     this.unsubscribers = [];
     this.cleanedUp = false;
     this.deathHandled = false;
@@ -152,13 +155,13 @@ export class TestRoomScene extends Phaser.Scene {
 
     this.drawBackdrop();
     this.createPlatforms();
+    // Snapshot do terreno ANTES do caixote/containers: a sonda da IA não
+    // deve enxergar caixas como parede ou borda (v0.3.1).
+    this.aiSolids = [...this.solids];
     this.createCrate();
 
     this.player = new Player(this, this.catalog, SPAWN.x, SPAWN.y);
     this.physics.add.collider(this.player, this.platformObjects);
-    if (this.crate) {
-      this.physics.add.collider(this.player, this.crate);
-    }
 
     this.setupCamera();
 
@@ -232,17 +235,13 @@ export class TestRoomScene extends Phaser.Scene {
     this.createContainers();
 
     this.enemyAi = new EnemyAiSystem(this, {
-      solids: this.solids,
+      // v0.3.1: a IA usa só o terreno (`aiSolids`) e as plataformas; os
+      // caixotes/containers são passáveis e não têm collider com inimigos.
+      solids: this.aiSolids,
       projectileSpawner: this.projectiles,
       getPlayerTarget: () => this.player,
       combat: this.combat,
-      // Correção N2: o caixote da Etapa 1 também é degrau/cobertura; sem ele
-      // aqui os inimigos atravessavam o corpo estático.
-      platforms: [
-        ...this.platformObjects,
-        ...this.containerObjects,
-        ...(this.crate ? [this.crate] : []),
-      ],
+      platforms: [...this.platformObjects],
     });
 
     this.weapon = new WeaponSystem(
@@ -555,6 +554,8 @@ export class TestRoomScene extends Phaser.Scene {
 
   private createContainers(): void {
     for (const definition of CONTAINER_DEFINITIONS) {
+      // v0.3.1: caixa passável — sem corpo/collider de movimento. O AABB em
+      // `solids` serve só a projéteis e grapple (mesma decisão da raid).
       const container = new Container(definition, {
         scene: this,
         inventory: this.inventory,
@@ -562,12 +563,6 @@ export class TestRoomScene extends Phaser.Scene {
       });
 
       this.containers.push(container);
-
-      const physical = container.physicalObject;
-      if (physical) {
-        this.containerObjects.push(physical);
-        this.physics.add.collider(this.player, physical);
-      }
 
       this.solids.push(
         new Phaser.Geom.Rectangle(
@@ -720,19 +715,15 @@ export class TestRoomScene extends Phaser.Scene {
     const x = 600 + entry.pivot.x;
     const y = 1632 + entry.pivot.y;
 
-    const crate = this.add
+    this.add
       .image(x, y, key)
       .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
       .setDepth(1);
 
-    // O caixote é decorativo, mas serve de degrau: com o peso real da mochila
-    // o pulo pode não alcançar a plataforma 2 diretamente. O corpo estático
-    // mantém a rota "correr e pular" do aceite jogável.
-    this.physics.add.existing(crate, true);
-    const body = crate.body as Phaser.Physics.Arcade.StaticBody;
-    body.updateFromGameObject();
+    // v0.3.1: caixote passável — sem corpo estático e sem collider com o
+    // player. O AABB em `solids` mantém projéteis parando nele e o grapple
+    // ancorando; corredores com caixa continuam com a passagem livre.
     this.solids.push(new Phaser.Geom.Rectangle(600, 1632, 48, 48));
-    this.crate = crate;
   }
 
   private ensureTileTexture(kind: TileKind): string {
@@ -819,7 +810,6 @@ export class TestRoomScene extends Phaser.Scene {
       container.destroy();
     }
     this.containers = [];
-    this.containerObjects = [];
 
     this.grapple?.destroy();
     this.physics.world.resume();

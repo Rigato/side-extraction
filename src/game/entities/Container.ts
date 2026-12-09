@@ -4,7 +4,13 @@
  * O núcleo (`ContainerLoot`) é puro e testável em Node: gera o conteúdo com a
  * tabela de loot + seed própria, controla aberto/fechado e move itens para a
  * mochila via `InventoryPort`. A entidade `Container` adiciona o visual, o
- * corpo estático 48×48 e o tratamento dos comandos do React no Event Bus.
+ * AABB 48×48 e o tratamento dos comandos do React no Event Bus.
+ *
+ * v0.3.1: a caixa é **passável** por padrão — não cria corpo Arcade e não
+ * bloqueia o movimento de personagens (um corredor de 2 blocos com caixa
+ * precisa manter a passagem). O AABB (`bounds`) continua valendo para as
+ * listas de sólidos da cena (projéteis/grapple) e para a interação `E`.
+ * `passable: false` restaura o corpo estático para usos futuros de cobertura.
  *
  * O visual usa a textura `prop_crate` quando ela existe na cena; caso
  * contrário, desenha um retângulo procedural (sem PNG novo).
@@ -39,7 +45,10 @@ import { mulberry32 } from '../../shared/rng';
 import type { ContainerUiState, Vec2 } from '../../shared/state';
 import type { Interactable } from '../systems/InteractionSystem';
 
-/** Corpo estático do container no mundo, em px. */
+/**
+ * AABB do container no mundo, em px. Independe do corpo Arcade: é a fonte de
+ * `bounds`/interação e o retângulo que as cenas empilham em `solids`.
+ */
 export const CONTAINER_SIZE = 48;
 
 /** Grade do painel de conteúdo: comporta até quatro itens grandes. */
@@ -341,6 +350,12 @@ export interface ContainerOptions {
    */
   readonly scene?: Phaser.Scene;
   readonly crateTextureKey?: string;
+  /**
+   * Caixa passável por personagens (default `true`): não cria corpo Arcade,
+   * então nada colide com ela. `false` cria o corpo estático 48×48 para quem
+   * precisar de cobertura física no futuro — as cenas atuais não usam.
+   */
+  readonly passable?: boolean;
   /** Override de toast (testes); padrão publica `ui:toast` no GameBus. */
   readonly onToast?: (payload: ToastPayload) => void;
 }
@@ -348,8 +363,9 @@ export interface ContainerOptions {
 type ContainerVisual = Phaser.GameObjects.Image | Phaser.GameObjects.Rectangle;
 
 /**
- * Container interativo: 48×48 estático, conteúdo determinístico e comandos
- * `cmd:takeLoot`, `cmd:takeAllLoot` e `cmd:closeContainer`.
+ * Container interativo: AABB 48×48, conteúdo determinístico e comandos
+ * `cmd:takeLoot`, `cmd:takeAllLoot` e `cmd:closeContainer`. Passável por
+ * personagens por padrão (sem corpo Arcade).
  */
 export class Container implements Interactable {
   readonly definition: ContainerDefinition;
@@ -362,6 +378,7 @@ export class Container implements Interactable {
   };
 
   private readonly inventory: InventoryPort;
+  private readonly passable: boolean;
   private readonly unsubscribers: Array<() => void> = [];
   private visual: ContainerVisual | null = null;
   private decoration: Phaser.GameObjects.Graphics | null = null;
@@ -384,9 +401,14 @@ export class Container implements Interactable {
       });
 
     this.loot = new ContainerLoot(definition, { onToast: toast });
+    this.passable = options.passable ?? true;
 
     if (options.scene) {
-      this.createView(options.scene, options.crateTextureKey ?? 'prop_crate');
+      this.createView(
+        options.scene,
+        options.crateTextureKey ?? 'prop_crate',
+        this.passable,
+      );
     }
 
     this.unsubscribers.push(
@@ -451,9 +473,13 @@ export class Container implements Interactable {
     return !this.destroyed;
   }
 
-  /** Objeto com o corpo estático; o WP9 usa no collider com o player. */
+  /**
+   * Objeto com o corpo estático, ou `null` na caixa passável (default).
+   * Nenhuma cena atual registra collider com containers; o AABB para
+   * projéteis/grapple vem de `bounds`, não do corpo.
+   */
   get physicalObject(): Phaser.GameObjects.GameObject | null {
-    return this.visual;
+    return this.passable ? null : this.visual;
   }
 
   interact(): void {
@@ -554,7 +580,11 @@ export class Container implements Interactable {
     gameBus.publishContainer(this.loot.toUiState());
   }
 
-  private createView(scene: Phaser.Scene, textureKey: string): void {
+  private createView(
+    scene: Phaser.Scene,
+    textureKey: string,
+    passable: boolean,
+  ): void {
     const centerX = this.bounds.x + CONTAINER_SIZE / 2;
     const centerY = this.bounds.y + CONTAINER_SIZE / 2;
 
@@ -577,11 +607,16 @@ export class Container implements Interactable {
     }
 
     visual.setDepth(2);
-    scene.physics.add.existing(visual, true);
 
-    const body = visual.body as Phaser.Physics.Arcade.StaticBody;
-    body.setSize(CONTAINER_SIZE, CONTAINER_SIZE);
-    body.updateFromGameObject();
+    // Corpo estático só no opt-in `passable: false`. Sem corpo, o container
+    // não colide com nada; o AABB de `bounds` continua nos `solids` da cena.
+    if (!passable) {
+      scene.physics.add.existing(visual, true);
+
+      const body = visual.body as Phaser.Physics.Arcade.StaticBody;
+      body.setSize(CONTAINER_SIZE, CONTAINER_SIZE);
+      body.updateFromGameObject();
+    }
 
     this.visual = visual;
 
