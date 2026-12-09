@@ -1,6 +1,7 @@
 import type { CatalogReport, CatalogStatus } from './assets';
 import type { FactionId } from './combat';
 import type { ContainerId, EquipSlot } from './items';
+import type { RunEndCause, RunOutcome, RunStats } from './raid';
 import type {
   ContainerUiState,
   GameState,
@@ -49,21 +50,29 @@ export interface GameEventMap {
   'cmd:closeContainer': undefined;
   'cmd:resetSave': undefined;
   'cmd:simulateDeath': undefined;
+  'cmd:startRun': { seed?: number };
+  'cmd:discardItem': { from: ContainerId; instanceId: string };
+  'cmd:requestBasicKit': undefined;
+  'cmd:goToBase': undefined;
 
   // Estado publicado pelo Phaser para a UI.
   'inventory:state': InventoryUiState;
   'container:state': ContainerUiState | null;
   'ui:mode': { mode: UiMode };
   'ui:toast': ToastPayload;
+  'run:started': { seed: number };
+  'run:ended': { outcome: RunOutcome; cause: RunEndCause; stats: RunStats };
+  'extraction:state': {
+    extractionId: string;
+    heldMs: number;
+    totalMs: number;
+  } | null;
 
   // Eventos internos de gameplay.
   'noise:emitted': { x: number; y: number; radius: number; faction: FactionId };
   'combat:shot': { x: number; y: number; faction: FactionId };
   'combat:hit': { targetId: string; damage: number; x: number; y: number };
   'enemy:died': { archetypeId: string; x: number; y: number; seed: number };
-
-  // Reservado para etapa futura (raid/extracão).
-  'cmd:startRun': undefined;
 }
 
 export type GameEventName = keyof GameEventMap & string;

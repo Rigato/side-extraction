@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CatalogReport, CatalogStatus } from '../src/shared/assets';
 import { TypedEventBus } from '../src/shared/eventBus';
+import type { GameEventMap } from '../src/shared/events';
 import { GameBus } from '../src/shared/gameBus';
+import type { RunStats } from '../src/shared/raid';
 import type { GameState } from '../src/shared/state';
 
 interface TestEvents {
@@ -33,6 +35,9 @@ function makeState(tick: number): GameState {
       backpackWeightKg: 20,
       maxBackpackWeightKg: 40,
       extractionProximity: null,
+      raidSeed: 4242,
+      raidClockMs: 840_000,
+      extractionChannelMs: null,
       status: 'active',
       inventory: {
         weightKg: 20,
@@ -156,6 +161,36 @@ describe('TypedEventBus', () => {
     bus.emit('ping', { value: 2 });
 
     expect(calls).toEqual(['first', 'second']);
+  });
+
+  it('aceita os payloads de raid do contrato v0.3', () => {
+    const bus = new TypedEventBus<GameEventMap>();
+    const started = vi.fn();
+    const ended = vi.fn();
+    const stats: RunStats = {
+      outcome: 'dead',
+      cause: 'killed',
+      seed: 4242,
+      elapsedMs: 120_000,
+      kills: 1,
+      carried: null,
+      lost: [{ defId: 'loot_scrap', name: 'Sucata', quantity: 2 }],
+    };
+
+    bus.on('run:started', started);
+    bus.on('run:ended', ended);
+
+    bus.emit('cmd:startRun', { seed: 42 });
+    bus.emit('run:started', { seed: 4242 });
+    bus.emit('run:ended', { outcome: 'dead', cause: 'killed', stats });
+    bus.emit('extraction:state', null);
+
+    expect(started).toHaveBeenCalledWith({ seed: 4242 });
+    expect(ended).toHaveBeenCalledWith({
+      outcome: 'dead',
+      cause: 'killed',
+      stats,
+    });
   });
 });
 

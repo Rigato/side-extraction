@@ -80,9 +80,11 @@ describe('GameBus — retenção de inventário, container e modo de UI', () => 
 
     bus.publishUiMode('inventory');
     bus.publishUiMode('container');
+    bus.publishUiMode('result');
+    bus.publishUiMode('base');
 
-    expect(bus.getUiMode()).toBe('container');
-    expect(modes).toEqual(['inventory', 'container']);
+    expect(bus.getUiMode()).toBe('base');
+    expect(modes).toEqual(['inventory', 'container', 'result', 'base']);
   });
 
   it('mantém inventário/container/ui:mode independentes entre si', () => {

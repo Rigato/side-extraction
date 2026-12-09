@@ -15,7 +15,7 @@ export type RunStatus = 'idle' | 'active' | 'extracted' | 'dead';
 export type WeightBand = 'light' | 'nominal' | 'heavy' | 'overloaded';
 
 /** Modo de UI ativo; gameplay só é processado em `game`. */
-export type UiMode = 'game' | 'inventory' | 'container' | 'dead';
+export type UiMode = 'game' | 'inventory' | 'container' | 'dead' | 'result' | 'base';
 
 export interface InventorySummary {
   weightKg: number;
@@ -98,6 +98,24 @@ export interface RunState {
   backpackWeightKg: number;
   maxBackpackWeightKg: number;
   extractionProximity: number | null;
+  /**
+   * Seed da raid em andamento. Ausente/`null` fora de uma raid.
+   *
+   * Opcional no tipo para manter o `StatePublisher` (src/game, WP7) compilando
+   * enquanto ele ainda não publica os campos da v0.3; a leitura deve tratar
+   * ausência como `null`. Contrato-alvo: `raidSeed: number | null`.
+   */
+  raidSeed?: number | null;
+  /**
+   * Tempo restante do relógio da raid em ms. Ausente/`null` fora de uma raid.
+   * Contrato-alvo: `raidClockMs: number | null`.
+   */
+  raidClockMs?: number | null;
+  /**
+   * Progresso do canal de extração em ms, quando houver. Ausente/`null` fora de
+   * uma extração. Contrato-alvo: `extractionChannelMs: number | null`.
+   */
+  extractionChannelMs?: number | null;
   status: RunStatus;
   inventory: InventorySummary;
   weapon: WeaponHudState | null;

@@ -107,13 +107,15 @@ function makeFullStashSave(stashWeapon: 'weapon_pistol' | null): SaveData {
   }
 
   return {
-    version: 2,
+    version: 3,
     savedAt: '2026-12-07T12:00:00.000Z',
     stash: { width: STASH_GRID.w, height: STASH_GRID.h, items },
+    backpack: { width: BACKPACK_GRID.w, height: BACKPACK_GRID.h, items: [] },
     loadout: {
       weapons: [{ instanceId: 'stash-smg', defId: 'weapon_smg', quantity: 1 }, null],
       activeIndex: 0,
     },
+    raidWasActive: false,
   };
 }
 
@@ -122,10 +124,12 @@ function makeGridSave(
   items: Array<{ instance: ItemInstance; x: number; y: number }>,
 ): SaveData {
   return {
-    version: 2,
+    version: 3,
     savedAt: '2026-12-07T12:00:00.000Z',
     stash: { width: STASH_GRID.w, height: STASH_GRID.h, items },
+    backpack: { width: BACKPACK_GRID.w, height: BACKPACK_GRID.h, items: [] },
     loadout: { weapons: [null, null], activeIndex: 0 },
+    raidWasActive: false,
   };
 }
 

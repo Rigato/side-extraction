@@ -24,7 +24,12 @@ export interface LootRoll {
   readonly quantity: number;
 }
 
-export type LootTableId = 'common_crate' | 'rare_crate' | 'scavenger_loot' | 'corporate_loot';
+export type LootTableId =
+  | 'common_crate'
+  | 'rare_crate'
+  | 'scavenger_loot'
+  | 'corporate_loot'
+  | 'vault_crate';
 
 function entry(defId: ItemId, min: number, max: number, weight: number): LootEntry {
   return { defId, min, max, weight };
@@ -84,6 +89,20 @@ export const LOOT_TABLES: Readonly<Record<LootTableId, LootTable>> = {
       entry('weapon_shotgun', 1, 1, 3),
     ],
   },
+  /** Cofre protegido da v0.3: loot superior + 2 eletrônicos garantidos. */
+  vault_crate: {
+    id: 'vault_crate',
+    rolls: 3,
+    entries: [
+      entry('loot_electronics', 1, 1, 35),
+      entry('weapon_shotgun', 1, 1, 15),
+      entry('mod_optic', 1, 1, 15),
+      entry('ammo_12g', 4, 8, 15),
+      entry('item_medkit', 1, 1, 10),
+      entry('mod_extended_mag', 1, 1, 10),
+    ],
+    guaranteed: [entry('loot_electronics', 2, 2, 1)],
+  },
 };
 
 /** Busca por id sem cast; devolve null para tabelas desconhecidas. */
@@ -92,7 +111,8 @@ export function getLootTable(id: string): LootTable | null {
     id === 'common_crate' ||
     id === 'rare_crate' ||
     id === 'scavenger_loot' ||
-    id === 'corporate_loot'
+    id === 'corporate_loot' ||
+    id === 'vault_crate'
   ) {
     return LOOT_TABLES[id];
   }

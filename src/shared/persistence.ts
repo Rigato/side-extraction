@@ -1,22 +1,27 @@
 /**
- * Contratos de persistência do stash/loadout.
+ * Contratos de persistência do stash/loadout/mochila.
  *
  * Os tipos e as chaves são congelados pelo WP0. Este módulo implementa a
- * validação defensiva, a (de)serialização e o save padrão do v0.2. Nenhuma
+ * validação defensiva, a (de)serialização e o save padrão da v0.3. Nenhuma
  * dependência de `localStorage`: o armazenamento concreto é responsabilidade
  * do `SaveSystem` (Phaser/game).
+ *
+ * v3 adiciona a mochila persistente (`backpack`) e a flag `raidWasActive`. A
+ * chave física continua `...:v1` de propósito: saves v1/v2 são lidos, migrados
+ * em memória e regravados como v3.
  */
-import { ITEM_DEFS, STASH_GRID, getItemDef } from './items';
-import type { EquipSlot, InventoryGrid, ItemId, ItemInstance } from './items';
-import { autoPlace, canPlace, placeItem } from './inventoryMath';
+import {
+  BACKPACK_GRID,
+  ITEM_DEFS,
+  STASH_GRID,
+  getItemDef,
+} from './items';
+import type { EquipSlot, GridItem, InventoryGrid, ItemId, ItemInstance } from './items';
+import { addItem, autoPlace, canPlace, placeItem } from './inventoryMath';
 import type { WeaponSlotIndex } from './state';
 import { getModDef, getWeaponDef } from './weapons';
 
-/**
- * Versão lógica do save. A chave física continua `...:v1` de propósito: saves
- * existentes na v1 são lidos, migrados em memória e regravados como v2.
- */
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 export const SAVE_STORAGE_KEY = 'side-extraction:save:v1';
 export const SAVE_BACKUP_KEY = 'side-extraction:save:v1:backup';
 export const SAVE_CORRUPT_KEY = 'side-extraction:save:v1:corrupt';
@@ -61,11 +66,110 @@ export interface SaveV2 {
   readonly loadout: SerializedLoadoutV2;
 }
 
-export type SaveData = SaveV2;
+export interface SaveV3 {
+  readonly version: 3;
+  readonly savedAt: string;
+  readonly stash: SerializedGrid;
+  /** Mochila persistente (8×6). */
+  readonly backpack: SerializedGrid;
+  readonly loadout: SerializedLoadoutV2;
+  /** `true` enquanto uma run está ativa; no boot, indica run abandonada. */
+  readonly raidWasActive: boolean;
+}
+
+/**
+ * Visão pública de leitura/escrita do save.
+ *
+ * `backpack`/`raidWasActive` são opcionais apenas no tipo para que o
+ * `InventorySystem`/`SaveSystem` atuais (src/game, WP7) continuem compilando
+ * antes da integração. `parseSave` sempre devolve os campos (v3 completo) e
+ * `serializeSave` preenche os ausentes com os defaults, de modo que nenhum save
+ * gravado por este módulo fica estruturalmente incompleto.
+ */
+export type SaveData = Omit<SaveV3, 'backpack' | 'raidWasActive'> &
+  Partial<Pick<SaveV3, 'backpack' | 'raidWasActive'>>;
 
 export type SaveParseResult =
-  | { readonly ok: true; readonly save: SaveData }
+  | { readonly ok: true; readonly save: SaveV3 }
   | { readonly ok: false; readonly reason: string };
+
+/* -------------------------------------------------------------------------- */
+/* Mochila inicial (kit padrão)                                               */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Kit inicial da mochila, replicado puro a partir de `INITIAL_BACKPACK_KIT`
+ * privado do `InventorySystem` (src/game): medkit ×1, 9mm ×60, sucata ×1.
+ * Assim a migração v1/v2→v3 e o save padrão não dependem de src/game.
+ */
+export const INITIAL_BACKPACK_KIT: readonly {
+  readonly defId: ItemId;
+  readonly quantity: number;
+}[] = [
+  { defId: 'item_medkit', quantity: 1 },
+  { defId: 'ammo_9mm', quantity: 60 },
+  { defId: 'loot_scrap', quantity: 1 },
+];
+
+export interface DefaultBackpackOptions {
+  /** Gerador de instanceIds; recebe um contador 1..n. */
+  readonly nextInstanceId?: (index: number) => string;
+  /** IDs já usados em outras grades/loadout; a mochila nunca os repete. */
+  readonly takenIds?: ReadonlySet<string>;
+}
+
+function buildDefaultBackpackGrid(nextId: () => string): SerializedGrid {
+  const grid: InventoryGrid = {
+    width: BACKPACK_GRID.w,
+    height: BACKPACK_GRID.h,
+    items: [],
+  };
+
+  for (const kit of INITIAL_BACKPACK_KIT) {
+    const instance: ItemInstance = {
+      instanceId: nextId(),
+      defId: kit.defId,
+      quantity: kit.quantity,
+    };
+    const result = addItem(grid, instance);
+
+    if (result.remainingQuantity > 0) {
+      throw new Error(
+        `Mochila padrão não comporta ${String(kit.quantity)}× ${kit.defId}`,
+      );
+    }
+  }
+
+  return { width: grid.width, height: grid.height, items: grid.items };
+}
+
+/**
+ * Cria uma mochila 8×6 com o kit inicial, determinística.
+ *
+ * `takenIds` permite migrar sem colidir com instanceIds do stash/loadout.
+ */
+export function createDefaultBackpack(
+  options: DefaultBackpackOptions = {},
+): SerializedGrid {
+  const makeId =
+    options.nextInstanceId ??
+    ((index: number): string => `kit-${index.toString().padStart(4, '0')}`);
+  const taken = new Set<string>(options.takenIds ?? []);
+  let counter = 0;
+
+  const nextId = (): string => {
+    for (;;) {
+      counter += 1;
+      const id = makeId(counter);
+      if (!taken.has(id)) {
+        taken.add(id);
+        return id;
+      }
+    }
+  };
+
+  return buildDefaultBackpackGrid(nextId);
+}
 
 /* -------------------------------------------------------------------------- */
 /* Utilitários internos de validação                                          */
@@ -326,13 +430,26 @@ function parseLoadoutV2(
   return { ok: true, value: { weapons, activeIndex } };
 }
 
-function parseSaveValue(raw: unknown): Parsed<SaveData> {
+function parseRaidWasActive(raw: unknown): Parsed<boolean> {
+  if (raw === undefined) {
+    // Compatibilidade com um writer v3 incompleto (InventorySystem pré-WP7).
+    return { ok: true, value: false };
+  }
+
+  if (typeof raw !== 'boolean') {
+    return fail(`save.raidWasActive: booleano esperado (${String(raw)})`);
+  }
+
+  return { ok: true, value: raw };
+}
+
+function parseSaveValue(raw: unknown): Parsed<SaveV3> {
   if (!isRecord(raw)) {
     return fail('save: estrutura inválida');
   }
 
   const version = raw['version'];
-  if (version !== 1 && version !== 2) {
+  if (version !== 1 && version !== 2 && version !== 3) {
     if (version === undefined) {
       return fail('save: versão ausente');
     }
@@ -363,10 +480,31 @@ function parseSaveValue(raw: unknown): Parsed<SaveData> {
         version: SAVE_VERSION,
         savedAt,
         stash: stashResult.value,
+        backpack: createDefaultBackpack({ takenIds: seenIds }),
         loadout: {
           weapons: [legacyLoadout.value.weapon, null],
           activeIndex: 0,
         },
+        raidWasActive: false,
+      },
+    };
+  }
+
+  if (version === 2) {
+    const legacyLoadout = parseLoadoutV2(raw['loadout'], seenIds);
+    if (!legacyLoadout.ok) {
+      return legacyLoadout;
+    }
+
+    return {
+      ok: true,
+      value: {
+        version: SAVE_VERSION,
+        savedAt,
+        stash: stashResult.value,
+        backpack: createDefaultBackpack({ takenIds: seenIds }),
+        loadout: legacyLoadout.value,
+        raidWasActive: false,
       },
     };
   }
@@ -376,13 +514,40 @@ function parseSaveValue(raw: unknown): Parsed<SaveData> {
     return loadoutResult;
   }
 
+  const rawBackpack = raw['backpack'];
+  let backpack: SerializedGrid;
+
+  if (rawBackpack === undefined) {
+    // Compatibilidade com um writer v3 incompleto (InventorySystem pré-WP7).
+    backpack = createDefaultBackpack({ takenIds: seenIds });
+  } else {
+    const backpackResult = parseGrid(
+      rawBackpack,
+      BACKPACK_GRID.w,
+      BACKPACK_GRID.h,
+      'save.backpack',
+      seenIds,
+    );
+    if (!backpackResult.ok) {
+      return backpackResult;
+    }
+    backpack = backpackResult.value;
+  }
+
+  const raidWasActiveResult = parseRaidWasActive(raw['raidWasActive']);
+  if (!raidWasActiveResult.ok) {
+    return raidWasActiveResult;
+  }
+
   return {
     ok: true,
     value: {
       version: SAVE_VERSION,
       savedAt,
       stash: stashResult.value,
+      backpack,
       loadout: loadoutResult.value,
+      raidWasActive: raidWasActiveResult.value,
     },
   };
 }
@@ -407,9 +572,52 @@ export function parseSave(raw: unknown): SaveParseResult {
   }
 }
 
-/** Serializa um save validado. O chamador é dono de garantir a validade. */
+function collectInstance(instance: ItemInstance, into: Set<string>): void {
+  into.add(instance.instanceId);
+
+  if (instance.mods) {
+    for (const mod of Object.values(instance.mods)) {
+      if (mod) {
+        collectInstance(mod, into);
+      }
+    }
+  }
+}
+
+function collectGridIds(grid: SerializedGrid, into: Set<string>): void {
+  for (const entry of grid.items) {
+    collectInstance(entry.instance, into);
+  }
+}
+
+/**
+ * Serializa um save validado. O chamador é dono de garantir a validade.
+ *
+ * Writers ainda não migrados (InventorySystem/SaveSystem pré-WP7) podem omitir
+ * `backpack`/`raidWasActive`; aqui os campos são preenchidos com os defaults
+ * (mochila kit, `raidWasActive: false`) para que todo JSON gravado seja um v3
+ * estruturalmente completo.
+ */
 export function serializeSave(save: SaveData): string {
-  return JSON.stringify(save);
+  if (save.backpack !== undefined && save.raidWasActive !== undefined) {
+    return JSON.stringify(save);
+  }
+
+  const takenIds = new Set<string>();
+  collectGridIds(save.stash, takenIds);
+  for (const weapon of save.loadout.weapons) {
+    if (weapon) {
+      collectInstance(weapon, takenIds);
+    }
+  }
+  if (save.backpack) {
+    collectGridIds(save.backpack, takenIds);
+  }
+
+  const backpack = save.backpack ?? createDefaultBackpack({ takenIds });
+  const raidWasActive = save.raidWasActive ?? false;
+
+  return JSON.stringify({ ...save, backpack, raidWasActive });
 }
 
 export interface DefaultSaveOptions {
@@ -420,21 +628,25 @@ export interface DefaultSaveOptions {
 }
 
 /**
- * Save padrão da seção 7.2 do plano: stash completo e SMG equipada sem mods.
- *
- * A mochila inicial não entra no save (regra D8); quem a monta é o
- * `InventorySystem`.
+ * Save padrão da v0.3: stash completo, SMG equipada e mochila com o kit inicial.
  */
-export function createDefaultSave(options: DefaultSaveOptions = {}): SaveData {
+export function createDefaultSave(options: DefaultSaveOptions = {}): SaveV3 {
   const grid: InventoryGrid = { width: STASH_GRID.w, height: STASH_GRID.h, items: [] };
   const makeId =
     options.nextInstanceId ??
     ((index: number): string => `save-${index.toString().padStart(4, '0')}`);
-
+  const usedIds = new Set<string>();
   let counter = 0;
+
   const nextId = (): string => {
-    counter += 1;
-    return makeId(counter);
+    for (;;) {
+      counter += 1;
+      const id = makeId(counter);
+      if (!usedIds.has(id)) {
+        usedIds.add(id);
+        return id;
+      }
+    }
   };
 
   const add = (defId: ItemId, quantity: number): void => {
@@ -474,12 +686,18 @@ export function createDefaultSave(options: DefaultSaveOptions = {}): SaveData {
   add('loot_electronics', 1);
 
   const weapon: ItemInstance = { instanceId: nextId(), defId: 'weapon_smg', quantity: 1 };
+  const backpack = createDefaultBackpack({
+    nextInstanceId: makeId,
+    takenIds: usedIds,
+  });
   const now = options.now ? options.now() : new Date();
 
   return {
     version: SAVE_VERSION,
     savedAt: now.toISOString(),
     stash: { width: grid.width, height: grid.height, items: grid.items },
+    backpack,
     loadout: { weapons: [weapon, null], activeIndex: 0 },
+    raidWasActive: false,
   };
 }
