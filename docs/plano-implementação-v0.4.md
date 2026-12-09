@@ -134,8 +134,8 @@ Sistemas/entidades com API própria; a integração na cena fica toda na Onda 3 
 
 | Onda | Estado |
 | :-- | :-- |
-| 1 — Contratos congelados | pendente |
-| 2A/2B/2C — Features paralelas | pendente |
+| 1 — Contratos congelados | **concluída** — commit `ad9a95c`; +48 testes (1022/52); divergência `SectorSolid.kind`/`vaultDoor` registrada em §7 |
+| 2A/2B/2C — Features paralelas | em execução (worktrees isolados) |
 | 3 — Integração na raid | pendente |
 | 4E/4F — React a11y+testes · code splitting | pendente |
 | 4G — Smoke automatizado | pendente |
@@ -148,3 +148,4 @@ Sistemas/entidades com API própria; a integração na cena fica toda na Onda 3 
 - **Divergência registrada (arquivo proibido):** `SectorTile` **não** foi ampliado literalmente com `'fragile'`/`'vault_door'` porque `src/game/scenes/raidLevelAssembly.ts` (fora da posição desta onda) declara `TILE_TEXTURE_KEYS: Readonly<Record<SectorTile, string>>`; ampliar o union quebraria o typecheck. A v0.4 usa `SectorSolidKindV04`/`SectorTileKind` e o campo opcional `SectorSolid.kind` (`{ tile: 'wall', kind: 'fragile' }`), com helpers puros; a Onda 2C/3 migra para `SectorTile` quando atualizar o mapa de texturas.
 - **Decisão de barramento:** `cmd:throwGrenade` existe em `GameEventMap` (não fica só na cena) com o ponto de mira em px, para teclado/UI/smoke usarem o mesmo caminho; `combat:explosion` carrega o clarão âmbar e o ruído permanece em `noise:emitted`.
 - **Testes:** baseline 974/48 → **1022 testes / 52 arquivos** (4 arquivos novos; extensões dos existentes); `npm run typecheck` 0 erros, `npm run test:run` verde, `npm run build` verde (aviso de chunk conhecido). Sem alteração em `src/game/**`, `src/ui/**`, arte, docs protegidos ou no algoritmo do procgen.
+- **Onda 2 (decisão do orquestrador):** as três sub-ondas rodam em **worktrees git isolados** (sessões aninhadas), cada uma com branch próprio a partir do `main` pós-Onda 1 — elimina corrida de índice/lockfile e interferência de gates simultâneos na mesma árvore. Merge no `main` pelo orquestrador conforme cada agente entrega seu gate; conflito só é possível se um agente violar a posse de arquivos.
