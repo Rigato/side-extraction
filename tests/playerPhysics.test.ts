@@ -26,7 +26,8 @@ describe('PLAYER_PHYSICS', () => {
   it('mantém faixa de travessia de pelo menos 4 px sobre o degrau', () => {
     // A faixa de pés que atravessa sem encostar no teto nem no degrau é
     // [teto + crouchHeight, topo do degrau]; em altura, a largura é
-    // `gap - crouchHeight`. Com 1 px o Arcade trava na quina do teto.
+    // `gap - crouchHeight`. Os 4 px são a margem de projeto contra posições
+    // fracionárias — validada em navegador com um degrau sintético.
     const traversalBand = GAP_ABOVE_STEP_PX - PLAYER_PHYSICS.crouchHeight;
 
     expect(traversalBand).toBeGreaterThanOrEqual(4);
