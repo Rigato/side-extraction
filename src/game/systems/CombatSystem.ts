@@ -97,6 +97,16 @@ function readDeathInfo(target: Damageable): CombatDeathInfo | null {
   return { archetypeId, seed };
 }
 
+/**
+ * Facção usada SOMENTE para atravessar a guarda `canDamage` dentro de
+ * `takeDamage` de Player/Enemy. A explosão é dano ambiental: o operador se
+ * fere com a própria granada e inimigos são atingidos pelo mesmo raio.
+ * Nenhuma outra decisão de combate usa este valor.
+ */
+function hostileSourceFor(faction: FactionId): FactionId {
+  return faction === 'player' ? 'scavenger' : 'player';
+}
+
 export class CombatSystem {
   private readonly targets = new Map<string, Damageable>();
   private readonly deathEmitted = new Set<string>();
@@ -188,6 +198,50 @@ export class CombatSystem {
     }
 
     return this.applyDamage(target, amount, sourceFaction);
+  }
+
+  /**
+   * Dano de ÁREA (v0.4/D3): uma explosão atinge a todos no raio,
+   * **inclusive o operador que arremessou a granada** (auto-dano com queda
+   * radial é o que impede a granada de ser um win-button).
+   *
+   * Diferenças em relação a `applyDamage`:
+   *
+   * - não há checagem `canDamage`: dano ambiental não respeita facções;
+   * - `Player.takeDamage` e `Enemy.takeDamage` repetem a checagem de facção
+   *   internamente, então o receptor recebe uma facção hostil apenas para
+   *   passar por essa guarda (a granada é do jogador, mas o dano é do mundo);
+   * - a armadura do operador **reduz também** — colete é proteção contra
+   *   estilhaços e o dano é "dano recebido", coerente com a regra v0.3.2.
+   *   A queda radial em si vem de `explosionMath`, não daqui.
+   *
+   * O `combat:hit` publicado é o dano efetivo (já reduzido), pelo mesmo
+   * contrato de `applyDamage`.
+   */
+  applyExplosionDamage(target: Damageable, amount: number): boolean {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return false;
+    }
+    if (!target.isAlive()) {
+      return false;
+    }
+
+    const damage = this.applyTargetReduction(target, amount);
+    target.takeDamage(damage, hostileSourceFor(target.faction));
+
+    const center = target.center;
+    gameBus.emit('combat:hit', {
+      targetId: target.id,
+      damage,
+      x: center.x,
+      y: center.y,
+    });
+
+    if (!target.isAlive()) {
+      this.emitDeath(target);
+    }
+
+    return true;
   }
 
   /**
