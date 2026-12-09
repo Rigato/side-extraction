@@ -5,13 +5,12 @@ import { normalizeAngle } from '../../shared/math';
 import type { Damageable } from '../../shared/ports';
 import type { Facing, Vec2 } from '../../shared/state';
 import { clampWeightRatio } from '../systems/WeightSystem';
+import { PLAYER_PHYSICS } from './playerPhysics';
 import { PlayerRig } from './PlayerRig';
 
-export const PLAYER_PHYSICS = {
-  width: 20,
-  height: 78,
-  crouchHeight: 52,
-} as const;
+// Reexportado para manter a API histórica de `Player.ts`; a definição pura
+// fica em `playerPhysics.ts` para ser testada sem Phaser.
+export { PLAYER_PHYSICS } from './playerPhysics';
 
 /** HP e janela de invulnerabilidade do operador (plano, seção 5.4). */
 export const PLAYER_COMBAT = {
@@ -48,9 +47,9 @@ function ensureBodyTexture(scene: Phaser.Scene): string {
 }
 
 /**
- * Player da sala de teste: corpo Arcade 20×78 (52 agachado) com origem nos
- * pés, rig modular de 80 px pendurado na mesma posição e estado de
- * locomoção/mira.
+ * Player da sala de teste: corpo Arcade 20×78 (47 agachado, 1 bloco com 1 px
+ * de folga) com origem nos pés, rig modular de 80 px pendurado na mesma
+ * posição e estado de locomoção/mira.
  *
  * Implementa `Damageable` para o `CombatSystem`: HP real, i-frames de 400 ms,
  * flash visual, cura, revive e morte por debug.

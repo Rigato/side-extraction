@@ -61,6 +61,13 @@ export interface InventoryUiState {
   stash: InventoryGrid;
   backpack: InventoryGrid;
   loadout: LoadoutState;
+  /**
+   * `false` durante a incursão: a stash fica fora de alcance, a UI mostra a
+   * grade como indisponível e o backend recusa qualquer comando que mova
+   * itens de/para ela. Default do `InventorySystem`: `true` (abrigo, sala de
+   * teste e lab).
+   */
+  stashAvailable: boolean;
   weight: {
     kg: number;
     maxKg: number;

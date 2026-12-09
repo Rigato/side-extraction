@@ -95,6 +95,7 @@ export function fixtureInventoryState(): InventoryUiState {
     revision: 1,
     stash: fixtureStash(),
     backpack: fixtureBackpack(),
+    stashAvailable: true,
     loadout: { weapon, weapons: [weapon, null], activeIndex: 0 },
     weight: { kg: 4.2, maxKg: 40, ratio: 0.105, band: 'light' },
   };

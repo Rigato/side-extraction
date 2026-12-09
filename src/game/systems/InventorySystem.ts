@@ -10,6 +10,8 @@
  *   na matemática pura.
  * - Morte perde a mochila e restaura o kit inicial; stash, armas e mods ficam.
  * - Save v3 persiste stash, loadout, mochila e `raidWasActive` (D14).
+ * - v0.3.1: `setStashAvailable(false)` trava a stash durante a incursão;
+ *   todo comando que moveria itens de/para ela é recusado sem mutação.
  *
  * Não importa Phaser: o `GameBus` é a única ponte de I/O.
  */
@@ -183,6 +185,12 @@ export class InventorySystem implements InventoryPort {
   private nextId = 0;
   /** `true` enquanto a run está ativa; persiste no save v3 (D14). */
   private raidWasActive = false;
+  /**
+   * v0.3.1: `false` durante a incursão (e ao voltar ao jogo), `true` no
+   * abrigo e na sala de teste. Com a stash travada, todo comando que moveria
+   * itens de/para ela é recusado antes de qualquer mutação.
+   */
+  private stashAvailable = true;
 
   constructor(options: InventorySystemOptions = {}) {
     this.bus = options.bus ?? gameBus;
@@ -399,6 +407,13 @@ export class InventorySystem implements InventoryPort {
     x?: number,
     y?: number,
   ): boolean {
+    // v0.3.1: com a stash travada, qualquer movimento que a envolva é
+    // recusado — inclusive reorganizar dentro dela — sem tocar nas grades.
+    if (!this.stashAvailable && (from === 'stash' || to === 'stash')) {
+      this.stashLockedToast();
+      return false;
+    }
+
     if (from === to) {
       const grid = from === 'stash' ? this.stash : this.backpack;
 
@@ -495,6 +510,12 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
+    // v0.3.1: equipar puxando da stash é mover a arma para fora dela.
+    if (!fromBackpack && !this.stashAvailable) {
+      this.stashLockedToast();
+      return false;
+    }
+
     const def = getItemDef(entry.instance.defId);
     if (!def || def.category !== 'weapon' || !getWeaponDef(entry.instance.defId)) {
       this.toast('error', 'O item selecionado não é uma arma.');
@@ -542,6 +563,16 @@ export class InventorySystem implements InventoryPort {
         const fallbackContainer: 'backpack' | 'stash' = fromBackpack
           ? 'stash'
           : 'backpack';
+
+        // Stash travada não é destino válido para a arma substituída.
+        if (fallbackContainer === 'stash' && !this.stashAvailable) {
+          this.toast(
+            'warning',
+            'Sem espaço na mochila para guardar a arma substituída.',
+          );
+          return false;
+        }
+
         const fallbackGrid = fromBackpack ? this.stash : this.backpack;
         const stored = this.storeWeaponIfPossible(
           fallbackContainer,
@@ -621,21 +652,31 @@ export class InventorySystem implements InventoryPort {
       return true;
     }
 
-    const stashCandidate = this.storeWeaponIfPossible('stash', weapon, this.stash);
-    if (stashCandidate) {
-      this.stash = stashCandidate;
-      this.weapons[target] = null;
-      if (this.activeIndex === target) {
-        this.activeIndex = resolveActiveIndex(this.weapons, this.activeIndex);
+    // v0.3.1: com a stash travada, o desequipamento só pode ir para a mochila.
+    if (this.stashAvailable) {
+      const stashCandidate = this.storeWeaponIfPossible(
+        'stash',
+        weapon,
+        this.stash,
+      );
+      if (stashCandidate) {
+        this.stash = stashCandidate;
+        this.weapons[target] = null;
+        if (this.activeIndex === target) {
+          this.activeIndex = resolveActiveIndex(this.weapons, this.activeIndex);
+        }
+        this.commit(false, true);
+        return true;
       }
-      this.commit(false, true);
-      return true;
+
+      this.toast(
+        'warning',
+        'Sem espaço na mochila ou na stash para guardar a arma.',
+      );
+      return false;
     }
 
-    this.toast(
-      'warning',
-      'Sem espaço na mochila ou na stash para guardar a arma.',
-    );
+    this.toast('warning', 'Sem espaço na mochila para guardar a arma.');
     return false;
   }
 
@@ -677,6 +718,12 @@ export class InventorySystem implements InventoryPort {
     const entry = backpackEntry ?? stashEntry;
     if (!entry) {
       this.toast('error', 'Mod não encontrado no inventário.');
+      return false;
+    }
+
+    // v0.3.1: acoplar um mod que está na stash o move para a arma — recusado.
+    if (!backpackEntry && !this.stashAvailable) {
+      this.stashLockedToast();
       return false;
     }
 
@@ -790,6 +837,12 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
+    // v0.3.1: consumir da stash a retira de lá — recusado na incursão.
+    if (!backpackEntry && !this.stashAvailable) {
+      this.stashLockedToast();
+      return false;
+    }
+
     const def = getItemDef(entry.instance.defId);
     if (!def || (def.category !== 'consumable' && def.category !== 'explosive')) {
       this.toast('error', 'Este item não pode ser usado.');
@@ -820,6 +873,12 @@ export class InventorySystem implements InventoryPort {
   discardItem(from: 'stash' | 'backpack', instanceId: string): boolean {
     if (from !== 'stash' && from !== 'backpack') {
       this.toast('error', 'Origem de descarte inválida.');
+      return false;
+    }
+
+    // v0.3.1: descartar item da stash exige acesso a ela.
+    if (from === 'stash' && !this.stashAvailable) {
+      this.stashLockedToast();
       return false;
     }
 
@@ -932,7 +991,9 @@ export class InventorySystem implements InventoryPort {
     if (granted.length === 0) {
       this.toast(
         'warning',
-        'Sem espaço na mochila ou na stash para o equipamento básico.',
+        this.stashAvailable
+          ? 'Sem espaço na mochila ou na stash para o equipamento básico.'
+          : 'Sem espaço na mochila para o equipamento básico.',
       );
       return;
     }
@@ -959,6 +1020,27 @@ export class InventorySystem implements InventoryPort {
 
   getRaidWasActive(): boolean {
     return this.raidWasActive;
+  }
+
+  /**
+   * v0.3.1: liga/desliga o acesso à stash. A cena chama `false` ao iniciar a
+   * incursão (e ao voltar do abrigo para o jogo) e `true` ao entrar no abrigo.
+   * Sala de teste e lab nunca chamam: permanece `true`, o default.
+   *
+   * Publica `inventory:state` quando o valor muda para a UI reagir na hora
+   * (esconder a grade da stash e os movimentos que a envolvem).
+   */
+  setStashAvailable(available: boolean): void {
+    if (this.stashAvailable === available) {
+      return;
+    }
+
+    this.stashAvailable = available;
+    this.publishInventory();
+  }
+
+  getStashAvailable(): boolean {
+    return this.stashAvailable;
   }
 
   /**
@@ -1067,6 +1149,7 @@ export class InventorySystem implements InventoryPort {
       revision: this.revision,
       stash: cloneGrid(this.stash),
       backpack: cloneGrid(this.backpack),
+      stashAvailable: this.stashAvailable,
       loadout: {
         weapon: weapons[this.activeIndex],
         weapons,
@@ -1401,7 +1484,8 @@ export class InventorySystem implements InventoryPort {
       remaining = this.addQuantityToGrid(this.backpack, defId, remaining);
     }
 
-    if (remaining > 0) {
+    // v0.3.1: a stash travada não recebe excedente de grant.
+    if (remaining > 0 && this.stashAvailable) {
       remaining = this.addQuantityToGrid(this.stash, defId, remaining);
     }
 
@@ -1466,6 +1550,10 @@ export class InventorySystem implements InventoryPort {
 
     this.usedIds.add(candidate);
     return candidate;
+  }
+
+  private stashLockedToast(): void {
+    this.toast('warning', 'Stash indisponível durante a incursão.');
   }
 
   private toast(tone: ToastPayload['tone'], message: string): void {

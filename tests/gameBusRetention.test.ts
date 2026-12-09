@@ -12,6 +12,7 @@ function inventoryState(revision: number): InventoryUiState {
     revision,
     stash: { width: 12, height: 8, items: [] },
     backpack: { width: 8, height: 6, items: [] },
+    stashAvailable: true,
     loadout: { weapon: null, weapons: [null, null], activeIndex: 0 },
     weight: {
       kg: revision,

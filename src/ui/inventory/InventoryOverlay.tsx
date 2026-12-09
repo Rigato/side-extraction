@@ -141,6 +141,8 @@ export function InventoryOverlay({
   const rejectionId = useRef(0);
   const size =
     Number.isFinite(cellSize) && cellSize > 0 ? cellSize : DEFAULT_CELL_SIZE;
+  /** v0.3.1: sem stash na incursão; o ausente/legado cai no comportamento antigo. */
+  const stashAvailable = state?.stashAvailable ?? true;
 
   const reject = (message: string) => {
     rejectionId.current += 1;
@@ -156,6 +158,16 @@ export function InventoryOverlay({
 
     const target = findGridAtPoint(session.x, session.y, state, size);
     if (!target) {
+      return;
+    }
+
+    // Defesa extra: a grade da stash não é renderizada na incursão, mas um
+    // arraste iniciado antes do travamento não pode completar o movimento.
+    if (
+      !stashAvailable &&
+      (session.meta.source === 'stash' || target.container === 'stash')
+    ) {
+      reject('Stash indisponível durante a incursão.');
       return;
     }
 
@@ -249,6 +261,13 @@ export function InventoryOverlay({
     return () => window.clearTimeout(timer);
   }, [rejection]);
 
+  // Travar a stash esconde o RESET SAVE; desarma uma confirmação pendente.
+  useEffect(() => {
+    if (!stashAvailable) {
+      setConfirmReset(false);
+    }
+  }, [stashAvailable]);
+
   useEffect(() => {
     const session = pointerDrag.session;
     if (!state || !session || !session.active) {
@@ -295,7 +314,7 @@ export function InventoryOverlay({
     const inBackpack = findGridItem(state.backpack, selectedId);
     if (inBackpack) {
       selection = { item: inBackpack, container: 'backpack' };
-    } else {
+    } else if (stashAvailable) {
       const inStash = findGridItem(state.stash, selectedId);
       if (inStash) {
         selection = { item: inStash, container: 'stash' };
@@ -388,6 +407,13 @@ export function InventoryOverlay({
     if (!selection) {
       return;
     }
+    if (
+      !stashAvailable &&
+      (selection.container === 'stash' || to === 'stash')
+    ) {
+      reject('Stash indisponível durante a incursão.');
+      return;
+    }
     inventoryCommands.moveItem(
       selection.container,
       to,
@@ -397,6 +423,13 @@ export function InventoryOverlay({
 
   const handleCellClick = (target: ContainerId, cell: Cell) => {
     if (!selection) {
+      return;
+    }
+    if (
+      !stashAvailable &&
+      (selection.container === 'stash' || target === 'stash')
+    ) {
+      reject('Stash indisponível durante a incursão.');
       return;
     }
 
@@ -478,15 +511,27 @@ export function InventoryOverlay({
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
           <div>
             <p className="text-[10px] tracking-[0.26em] text-muted">
-              SIDE EXTRACTION // INVENTORY
+              {stashAvailable
+                ? 'SIDE EXTRACTION // INVENTORY'
+                : 'SIDE EXTRACTION // INCURSÃO'}
             </p>
-            <h2 className="mt-1 text-sm tracking-[0.18em] text-ink">STASH E LOADOUT</h2>
+            <h2 className="mt-1 text-sm tracking-[0.18em] text-ink">
+              {stashAvailable ? 'STASH E LOADOUT' : 'MOCHILA // INCURSÃO'}
+            </h2>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="border border-line px-2 py-1 text-[9px] tracking-[0.14em] text-muted">
               REV {state.revision.toString().padStart(3, '0')}
             </span>
+            {!stashAvailable && (
+              <span
+                className="border border-rust/50 px-2 py-1 text-[9px] tracking-[0.14em] text-rust"
+                title="A stash fica no abrigo. Durante a incursão só a mochila e o loadout estão acessíveis."
+              >
+                STASH BLOQUEADA
+              </span>
+            )}
             <span
               className={`max-w-[14rem] truncate border px-2 py-1 text-[9px] tracking-[0.14em] ${
                 activeWeapon
@@ -522,28 +567,65 @@ export function InventoryOverlay({
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
             <div className="grid content-start gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-              <InventoryGrid
-                grid={state.stash}
-                defs={defs}
-                cellSize={size}
-                label="STASH"
-                hint="PERSISTENTE · ARRASTE OU CLIQUE"
-                selectedInstanceId={selectedId}
-                draggingInstanceId={
-                  dragSession?.meta.source === 'stash'
-                    ? dragSession.meta.instanceId
-                    : null
-                }
-                dropGridId="stash"
-                preview={previewFor('stash')}
-                onSelectItem={handleSelectItem}
-                onItemDoubleClick={handleItemDoubleClick}
-                onItemPointerDown={(item, event) =>
-                  handleItemPointerDown(item, 'stash', event)
-                }
-                onCellClick={(cell) => handleCellClick('stash', cell)}
-                emptyMessage="STASH VAZIA"
-              />
+              {stashAvailable ? (
+                <InventoryGrid
+                  grid={state.stash}
+                  defs={defs}
+                  cellSize={size}
+                  label="STASH"
+                  hint="PERSISTENTE · ARRASTE OU CLIQUE"
+                  selectedInstanceId={selectedId}
+                  draggingInstanceId={
+                    dragSession?.meta.source === 'stash'
+                      ? dragSession.meta.instanceId
+                      : null
+                  }
+                  dropGridId="stash"
+                  preview={previewFor('stash')}
+                  onSelectItem={handleSelectItem}
+                  onItemDoubleClick={handleItemDoubleClick}
+                  onItemPointerDown={(item, event) =>
+                    handleItemPointerDown(item, 'stash', event)
+                  }
+                  onCellClick={(cell) => handleCellClick('stash', cell)}
+                  emptyMessage="STASH VAZIA"
+                />
+              ) : (
+                // v0.3.1: sem stash na incursão. O placeholder ocupa o lugar da
+                // grade para manter o layout; não tem `data-drop-grid`, então é
+                // zona morta para arraste.
+                <section
+                  className="min-w-0"
+                  aria-disabled="true"
+                  aria-label="Stash indisponível durante a incursão"
+                >
+                  <div className="mb-2 flex items-end justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-[10px] tracking-[0.22em] text-muted">
+                        STASH
+                      </p>
+                      <p className="mt-0.5 truncate text-[9px] tracking-[0.12em] text-muted/85">
+                        FORA DE ALCANCE
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right text-[9px] leading-relaxed tracking-[0.12em] text-muted">
+                      <p>
+                        {state.stash.width}×{state.stash.height} · BLOQUEADA
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex min-h-[12rem] flex-col items-center justify-center gap-2 border border-dashed border-line bg-void/40 px-4 py-10 text-center">
+                    <p className="text-[10px] tracking-[0.22em] text-rust">
+                      STASH INDISPONÍVEL NA INCURSÃO
+                    </p>
+                    <p className="max-w-[22rem] text-[9px] leading-relaxed tracking-[0.08em] text-muted/85">
+                      A stash fica no abrigo. Extraia para reorganizar o
+                      inventário — aqui só a mochila e o loadout viajam com
+                      você.
+                    </p>
+                  </div>
+                </section>
+              )}
 
               <InventoryGrid
                 grid={state.backpack}
@@ -600,7 +682,7 @@ export function InventoryOverlay({
                 equipped={selectedEquipped}
                 equippedSlot={selectedSlot}
                 activeWeaponSlot={state.loadout.activeIndex}
-                onMove={handleMoveTo}
+                onMove={stashAvailable ? handleMoveTo : undefined}
                 onEquip={(slot) => {
                   if (selection) {
                     inventoryCommands.equipWeapon(
@@ -640,11 +722,14 @@ export function InventoryOverlay({
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-2.5">
           <div className="min-w-0">
             <p className="text-[9px] leading-relaxed tracking-[0.12em] text-muted">
-              ARRASTE PARA MOVER · SOLTE EM CÉLULA OCUPADA PARA TROCAR · CLIQUE
-              NO ITEM E NA CÉLULA COMO ALTERNATIVA
+              {stashAvailable
+                ? 'ARRASTE PARA MOVER · SOLTE EM CÉLULA OCUPADA PARA TROCAR · CLIQUE NO ITEM E NA CÉLULA COMO ALTERNATIVA'
+                : 'ARRASTE PARA ORGANIZAR A MOCHILA · CLIQUE NO ITEM E NA CÉLULA COMO ALTERNATIVA'}
             </p>
             <p className="mt-0.5 text-[9px] leading-relaxed tracking-[0.12em] text-muted/85">
-              DUPLO CLIQUE EM MOD ACOPLA NA ARMA ATIVA
+              {stashAvailable
+                ? 'DUPLO CLIQUE EM MOD ACOPLA NA ARMA ATIVA'
+                : 'STASH FORA DE ALCANCE · DUPLO CLIQUE EM MOD ACOPLA NA ARMA ATIVA'}
             </p>
             {rejection && (
               <p
@@ -657,35 +742,37 @@ export function InventoryOverlay({
           </div>
 
           <div className="flex items-center gap-2">
-            {confirmReset ? (
-              <>
-                <span className="text-[8px] tracking-[0.12em] text-rust">
-                  APAGAR STASH E LOADOUT?
-                </span>
+            {/* O reset apaga a stash: só faz sentido com ela acessível. */}
+            {stashAvailable &&
+              (confirmReset ? (
+                <>
+                  <span className="text-[8px] tracking-[0.12em] text-rust">
+                    APAGAR STASH E LOADOUT?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleReset}
+                    className={`border border-rust/60 px-2 py-1.5 text-[9px] tracking-[0.16em] text-rust transition-colors hover:bg-rust/10 ${FOCUS_RING}`}
+                  >
+                    CONFIRMAR
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(false)}
+                    className={`border border-line px-2 py-1.5 text-[9px] tracking-[0.16em] text-muted transition-colors hover:border-ink/50 hover:text-ink ${FOCUS_RING}`}
+                  >
+                    CANCELAR
+                  </button>
+                </>
+              ) : (
                 <button
                   type="button"
-                  onClick={handleReset}
-                  className={`border border-rust/60 px-2 py-1.5 text-[9px] tracking-[0.16em] text-rust transition-colors hover:bg-rust/10 ${FOCUS_RING}`}
+                  onClick={() => setConfirmReset(true)}
+                  className={`border border-line px-2 py-1.5 text-[9px] tracking-[0.16em] text-muted transition-colors hover:border-rust/60 hover:text-rust ${FOCUS_RING}`}
                 >
-                  CONFIRMAR
+                  RESET SAVE
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmReset(false)}
-                  className={`border border-line px-2 py-1.5 text-[9px] tracking-[0.16em] text-muted transition-colors hover:border-ink/50 hover:text-ink ${FOCUS_RING}`}
-                >
-                  CANCELAR
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmReset(true)}
-                className={`border border-line px-2 py-1.5 text-[9px] tracking-[0.16em] text-muted transition-colors hover:border-rust/60 hover:text-rust ${FOCUS_RING}`}
-              >
-                RESET SAVE
-              </button>
-            )}
+              ))}
 
             <button
               type="button"

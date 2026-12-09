@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { PLAYER_PHYSICS, type Player } from '../entities/Player';
+import { resolveCrouchState } from './locomotionMath';
 import { getWeightProfile, type WeightProfile } from './WeightSystem';
 
 /**
@@ -50,8 +51,9 @@ function approach(value: number, target: number, maxDelta: number): number {
 }
 
 /**
- * Locomoção Arcade: corrida, pulo com coyote/buffer/corte, agachamento com
- * checagem de teto. O corpo físico é a fonte de verdade; o rig só acompanha.
+ * Locomoção Arcade: corrida, pulo com coyote/buffer/corte (inclusive agachado),
+ * agachamento com checagem de teto. O corpo físico é a fonte de verdade; o rig
+ * só acompanha.
  */
 export class LocomotionSystem {
   private readonly player: Player;
@@ -124,21 +126,22 @@ export class LocomotionSystem {
     }
 
     const anchored = this.isAnchored?.() ?? false;
-    const crouchHeld = !anchored && this.keys.crouch.isDown;
+    const crouchHeld = this.keys.crouch.isDown;
+    const wasCrouching = this.player.crouching;
 
-    // Ancorado não pode agachar: o pêndulo usa o collider em pé. Se já estava
-    // agachado, levanta forçado antes de integrar o movimento.
-    if (anchored && this.player.crouching) {
-      this.player.setCrouching(false);
-    } else if (crouchHeld && !this.player.crouching) {
-      this.player.setCrouching(true);
-    } else if (
-      !crouchHeld &&
-      this.player.crouching &&
-      this.canStand()
-    ) {
-      this.player.setCrouching(false);
-    }
+    // Agachar é um estado do collider (20×78 ↔ 20×47). Ancorado nunca agacha
+    // (o pêndulo usa o collider em pé); S segurado mantém o agachamento no ar
+    // e na aterrissagem; soltar S só levanta se houver espaço.
+    const canStand =
+      !anchored && !crouchHeld && wasCrouching ? this.canStand() : true;
+    this.player.setCrouching(
+      resolveCrouchState({
+        anchored,
+        crouching: wasCrouching,
+        crouchHeld,
+        canStand,
+      }),
+    );
 
     const jumpPressed =
       Phaser.Input.Keyboard.JustDown(this.keys.jumpW) ||
@@ -161,7 +164,11 @@ export class LocomotionSystem {
         this.coyoteMs = 0;
         this.jumpCutAvailable = true;
       }
-    } else if (this.jumpBufferMs > 0 && this.coyoteMs > 0 && !this.player.crouching) {
+    } else if (this.jumpBufferMs > 0 && this.coyoteMs > 0) {
+      // Pulo agachado é permitido: o collider de 1 bloco é mantido na subida e
+      // na aterrissagem enquanto S estiver segurado (ver `resolveCrouchState`).
+      // Mesma velocidade do perfil de peso atual — sem multiplicador próprio
+      // por enquanto; um ajuste fica para o playtest.
       body.setVelocityY(LOCOMOTION.jumpVelocity * this.profile.jumpMultiplier);
       this.jumpBufferMs = 0;
       this.coyoteMs = 0;
