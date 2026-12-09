@@ -1,0 +1,190 @@
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { CONTAINER_DEFINITIONS, Container } from '../../src/game/entities/Container';
+import { InventorySystem } from '../../src/game/systems/InventorySystem';
+import type { GameEventMap } from '../../src/shared/events';
+import { gameBus } from '../../src/shared/gameBus';
+import type { ContainerUiState } from '../../src/shared/state';
+import { ContainerOverlay } from '../../src/ui/container/ContainerOverlay';
+import {
+  fixedNow,
+  makeGrid,
+  makeInventoryState,
+  makeItem,
+  makeSave,
+  OverlayHarness,
+} from './helpers';
+
+const box: ContainerUiState = {
+  id: 'crate_test',
+  title: 'Caixa de Suprimentos',
+  grid: makeGrid(8, 4, [
+    { instance: makeItem('box-scrap', 'loot_scrap'), x: 0, y: 0 },
+  ]),
+};
+
+describe('ContainerOverlay — caixa (T1/T3)', () => {
+  it('entra no dialog, cicla com Tab e devolve o foco ao fechar', async () => {
+    const user = userEvent.setup();
+    render(
+      <OverlayHarness
+        render={(close) => (
+          <ContainerOverlay
+            state={box}
+            inventory={makeInventoryState()}
+            onClose={close}
+          />
+        )}
+      />,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Abrir overlay' });
+    await user.click(trigger);
+
+    const dialog = screen.getByRole('dialog', {
+      name: 'Caixa Caixa de Suprimentos',
+    });
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    for (let index = 0; index < 10; index += 1) {
+      await user.tab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+    await user.tab({ shift: true });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: 'FECHAR' }));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('FECHAR sem onClose publica cmd:closeContainer', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:closeContainer'][] = [];
+    gameBus.on('cmd:closeContainer', (payload) => {
+      commands.push(payload);
+    });
+
+    render(<ContainerOverlay state={box} inventory={makeInventoryState()} />);
+    await user.click(screen.getByRole('button', { name: 'FECHAR' }));
+
+    expect(commands).toEqual([undefined]);
+  });
+
+  it('seleção por clique pede a transferência toBackpack pelo barramento', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:moveContainerItem'][] = [];
+    gameBus.on('cmd:moveContainerItem', (payload) => {
+      commands.push(payload);
+    });
+
+    render(<ContainerOverlay state={box} inventory={makeInventoryState()} />);
+
+    const boxGrid = screen.getByRole('group', { name: /^CAIXA, grade 8 por 4$/ });
+    await user.click(
+      within(boxGrid).getByRole('button', { name: /linha 1, coluna 1/ }),
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'MOVER PARA MOCHILA' }),
+    );
+
+    expect(commands).toEqual([
+      { direction: 'toBackpack', instanceId: 'box-scrap' },
+    ]);
+  });
+
+  it('arraste para célula ocupada faz swap atômico caixa ↔ mochila', () => {
+    // Integração real pela ponte tipada: UI emite cmd:moveContainerItem e o
+    // Container + InventorySystem validam e commits nas duas grades juntas.
+    const system = new InventorySystem({
+      bus: gameBus,
+      initialSave: makeSave({
+        backpack: makeGrid(8, 6, [
+          { instance: makeItem('bag-scrap', 'loot_scrap'), x: 0, y: 0 },
+        ]),
+      }),
+      saveSink: null,
+      now: fixedNow,
+    });
+    const definition = CONTAINER_DEFINITIONS.find(
+      (entry) => entry.id === 'crate_common_1',
+    );
+    if (!definition) {
+      throw new Error('Definição de container ausente');
+    }
+    const container = new Container(definition, { inventory: system });
+    expect(container.open()).toBe(true);
+
+    render(<ContainerOverlay />);
+
+    const opened = gameBus.getContainer();
+    const first = opened?.grid.items.find(
+      (entry) => entry.x === 0 && entry.y === 0,
+    );
+    if (!opened || !first) {
+      throw new Error('Container aberto sem item em (0,0)');
+    }
+
+    const boxGrid = document.querySelector<HTMLElement>(
+      '[data-drop-grid="container"]',
+    );
+    const bagGrid = document.querySelector<HTMLElement>(
+      '[data-drop-grid="backpack"]',
+    );
+    const card = boxGrid?.querySelector<HTMLButtonElement>(
+      `button[title*="${first.instance.instanceId}"]`,
+    );
+    if (!boxGrid || !bagGrid || !card) {
+      throw new Error('Grade/card do container não renderizado');
+    }
+
+    // jsdom não implementa hit-testing de layout: o.drop usa
+    // document.elementFromPoint, que apontamos para a grade da mochila.
+    // jsdom não constrói PointerEvent com clientX/pointerId: usamos um
+    // MouseEvent com `pointerId` definido para exercitar o pointer drag real.
+    const pointer = (type: string, clientX: number, clientY: number): Event => {
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX,
+        clientY,
+        button: 0,
+      });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      return event;
+    };
+    const originalElementFromPoint = document.elementFromPoint;
+    document.elementFromPoint = () => bagGrid;
+    try {
+      fireEvent(card, pointer('pointerdown', 100, 100));
+      fireEvent(window, pointer('pointermove', 5, 5));
+      fireEvent(window, pointer('pointerup', 5, 5));
+    } finally {
+      document.elementFromPoint = originalElementFromPoint;
+    }
+
+    const containerAfter = gameBus.getContainer()?.grid;
+    const backpackAfter = gameBus.getInventory()?.backpack;
+    const boxId = first.instance.instanceId;
+
+    expect(containerAfter?.items.some((entry) => entry.instance.instanceId === boxId)).toBe(
+      false,
+    );
+    expect(
+      backpackAfter?.items.some((entry) => entry.instance.instanceId === boxId),
+    ).toBe(true);
+    expect(
+      containerAfter?.items.some(
+        (entry) => entry.instance.instanceId === 'bag-scrap',
+      ),
+    ).toBe(true);
+    expect(
+      backpackAfter?.items.some(
+        (entry) => entry.instance.instanceId === 'bag-scrap',
+      ),
+    ).toBe(false);
+  });
+});

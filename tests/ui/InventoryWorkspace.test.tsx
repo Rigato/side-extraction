@@ -1,0 +1,220 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { InventorySystem } from '../../src/game/systems/InventorySystem';
+import type { GameEventMap, ToastPayload } from '../../src/shared/events';
+import { gameBus } from '../../src/shared/gameBus';
+import { InventoryOverlay } from '../../src/ui/inventory/InventoryOverlay';
+import { fixedNow, makeGrid, makeItem, makeSave } from './helpers';
+
+function setup(overrides: Parameters<typeof makeSave>[0] = {}) {
+  const toasts: ToastPayload[] = [];
+  gameBus.on('ui:toast', (payload) => {
+    toasts.push(payload);
+  });
+
+  const system = new InventorySystem({
+    bus: gameBus,
+    initialSave: makeSave(overrides),
+    saveSink: null,
+    now: fixedNow,
+  });
+
+  return { system, toasts };
+}
+
+function itemCard(namePattern: RegExp): HTMLElement {
+  return screen.getByRole('button', { name: namePattern });
+}
+
+/** Card de item dentro de uma grade específica (evita nomes repetidos). */
+function cardIn(gridLabel: RegExp, namePattern: RegExp): HTMLElement {
+  const grid = screen.getByRole('group', { name: gridLabel });
+  return within(grid).getByRole('button', { name: namePattern });
+}
+
+describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
+  it('desequipar mochila com conteúdo é recusado; vazia volta à stash', async () => {
+    const user = userEvent.setup();
+    const { system, toasts } = setup({
+      backpack: makeGrid(8, 6, [
+        { instance: makeItem('bag-only-scrap', 'loot_scrap'), x: 0, y: 0 },
+      ]),
+    });
+    render(<InventoryOverlay />);
+
+    await user.click(itemCard(/^MOCHILA:/));
+    await user.click(screen.getByRole('button', { name: 'DESEQUIPAR MOCHILA' }));
+
+    expect(toasts.at(-1)?.message).toBe('Esvazie a mochila antes de desequipar.');
+    expect(system.getEquipment().backpack).not.toBeNull();
+
+    // A recusa muda a seleção para o equipamento: reseleciona a sucata.
+    await user.click(cardIn(/^MOCHILA,/, /^Sucata, LOOT/));
+
+    // Descarta a sucata com confirmação de 2 cliques e tenta de novo.
+    const discard = screen.getByRole('button', {
+      name: /Descartar Sucata da mochila/i,
+    });
+    await user.click(discard);
+    expect(
+      screen.getByRole('button', { name: /Confirmar descarte de Sucata/i }),
+    ).toBeTruthy();
+    await user.click(
+      screen.getByRole('button', { name: /Confirmar descarte de Sucata/i }),
+    );
+
+    expect(system.getBackpack().items).toHaveLength(0);
+
+    await user.click(itemCard(/^MOCHILA:/));
+    await user.click(
+      screen.getByRole('button', { name: 'DESEQUIPAR MOCHILA' }),
+    );
+
+    expect(system.getEquipment().backpack).toBeNull();
+    expect(
+      system.getStash().items.some(
+        (entry) => entry.instance.defId === 'equip_backpack_basic',
+      ),
+    ).toBe(true);
+  });
+
+  it('equipar mochila da stash preserva o conteúdo da mochila atual', async () => {
+    const user = userEvent.setup();
+    const { system } = setup({
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('stash-new-bag', 'equip_backpack_basic'), x: 0, y: 0 },
+      ]),
+      backpack: makeGrid(8, 6, [
+        { instance: makeItem('bag-keep-scrap', 'loot_scrap'), x: 0, y: 0 },
+      ]),
+    });
+    const previousId = system.getEquipment().backpack?.instanceId;
+    render(<InventoryOverlay />);
+
+    await user.click(itemCard(/^Mochila Padrão, EQUIP, quantidade 1/));
+    await user.click(screen.getByRole('button', { name: /^Equipar MOCHILA$/i }));
+
+    expect(system.getEquipment().backpack?.instanceId).toBe('stash-new-bag');
+    expect(
+      system.getBackpack().items.some(
+        (entry) => entry.instance.instanceId === 'bag-keep-scrap',
+      ),
+    ).toBe(true);
+    expect(
+      system.getBackpack().items.some(
+        (entry) => entry.instance.instanceId === previousId,
+      ),
+    ).toBe(true);
+  });
+
+  it('mid-raid: stash some, desequipar mochila recusado e sem MOVER PARA STASH', async () => {
+    const user = userEvent.setup();
+    const { system, toasts } = setup({
+      backpack: makeGrid(8, 6, []),
+    });
+    system.setStashAvailable(false);
+    render(<InventoryOverlay />);
+
+    expect(screen.queryByText('STASH')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'MOVER PARA STASH' })).toBeNull();
+
+    await user.click(itemCard(/^MOCHILA:/));
+    await user.click(screen.getByRole('button', { name: 'DESEQUIPAR MOCHILA' }));
+
+    expect(toasts.at(-1)).toEqual({
+      tone: 'warning',
+      message:
+        'Só é possível desequipar a mochila no abrigo (stash indisponível durante a incursão).',
+    });
+    expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_basic');
+    expect(system.getBackpack().items).toHaveLength(0);
+  });
+
+  it('cinto só aceita 1×1: recusa medkit 2×1 e move sucata por clique', async () => {
+    const user = userEvent.setup();
+    const { system } = setup({
+      loadout: {
+        weapons: [makeItem('workspace-weapon', 'weapon_smg'), null],
+        activeIndex: 0,
+        equipment: {
+          armor: null,
+          belt: makeItem('workspace-belt', 'equip_belt_basic'),
+          backpack: makeItem('workspace-backpack', 'equip_backpack_basic'),
+        },
+      },
+      belt: makeGrid(3, 1, []),
+      backpack: makeGrid(8, 6, [
+        { instance: makeItem('workspace-medkit', 'item_medkit'), x: 0, y: 0 },
+        { instance: makeItem('workspace-scrap', 'loot_scrap'), x: 2, y: 0 },
+      ]),
+    });
+    const commands: GameEventMap['cmd:moveItem'][] = [];
+    gameBus.on('cmd:moveItem', (payload) => {
+      commands.push(payload);
+    });
+    render(<InventoryOverlay />);
+
+    // 2×1: sem destino CINTO no painel; clique na célula vazia recusa.
+    await user.click(cardIn(/^MOCHILA,/, /^Medkit, CONS/));
+    expect(
+      screen.queryByRole('button', { name: 'MOVER PARA CINTO' }),
+    ).toBeNull();
+
+    const beltGrid = screen.getByRole('group', { name: /^CINTO, grade 3 por 1$/ });
+    await user.click(
+      within(beltGrid).getByRole('button', { name: /CINTO linha 1, coluna 1/ }),
+    );
+    expect(screen.getByRole('alert').textContent).toContain(
+      'O cinto só aceita itens 1×1.',
+    );
+    expect(system.getBeltGrid()?.items).toHaveLength(0);
+
+    // 1×1: botão disponível; o comando chega ao backend e a grade muda.
+    await user.click(cardIn(/^MOCHILA,/, /^Sucata, LOOT/));
+    await user.click(screen.getByRole('button', { name: 'MOVER PARA CINTO' }));
+
+    expect(commands.at(-1)).toEqual({
+      from: 'backpack',
+      to: 'belt',
+      instanceId: 'workspace-scrap',
+    });
+    expect(
+      system.getBeltGrid()?.items.some(
+        (entry) => entry.instance.instanceId === 'workspace-scrap',
+      ),
+    ).toBe(true);
+  });
+
+  it('clique numa célula da mochila emite moveItem com coordenadas', async () => {
+    const user = userEvent.setup();
+    setup({
+      backpack: makeGrid(8, 6, [
+        { instance: makeItem('move-scrap', 'loot_scrap'), x: 0, y: 0 },
+      ]),
+    });
+    const commands: GameEventMap['cmd:moveItem'][] = [];
+    gameBus.on('cmd:moveItem', (payload) => {
+      commands.push(payload);
+    });
+    render(<InventoryOverlay />);
+
+    await user.click(cardIn(/^MOCHILA,/, /^Sucata, LOOT/));
+    const bagGrid = screen.getByRole('group', {
+      name: /^MOCHILA, grade 8 por 6$/,
+    });
+    await user.click(
+      within(bagGrid).getByRole('button', {
+        name: /MOCHILA linha 1, coluna 3/,
+      }),
+    );
+
+    expect(commands.at(-1)).toEqual({
+      from: 'backpack',
+      to: 'backpack',
+      instanceId: 'move-scrap',
+      x: 2,
+      y: 0,
+    });
+  });
+});

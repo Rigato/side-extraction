@@ -1,4 +1,5 @@
 import { gameBus } from '../../shared/gameBus';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 
 export interface DeathOverlayProps {
   className?: string;
@@ -10,8 +11,11 @@ export interface DeathOverlayProps {
  * continuam intactos.
  */
 export function DeathOverlay({ className }: DeathOverlayProps) {
+  const dialogRef = useFocusTrap<HTMLElement>();
+
   return (
     <div
+      ref={dialogRef}
       className={`pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-void/90 p-4 ${
         className ?? ''
       }`}
