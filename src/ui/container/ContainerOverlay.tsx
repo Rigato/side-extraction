@@ -17,6 +17,7 @@ import type {
   WeightBand,
 } from '../../shared/state';
 import { containerCommands, useContainerView } from '../hooks/useContainer';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 import { DragGhost } from '../inventory/DragGhost';
 import { InventoryGrid } from '../inventory/InventoryGrid';
 import {
@@ -182,6 +183,7 @@ export function ContainerOverlay({
   const rejectionId = useRef(0);
   const size =
     Number.isFinite(cellSize) && cellSize > 0 ? cellSize : DEFAULT_CELL_SIZE;
+  const dialogRef = useFocusTrap<HTMLElement>();
 
   const reject = (message: string) => {
     rejectionId.current += 1;
@@ -490,6 +492,7 @@ export function ContainerOverlay({
       } ${className ?? ''}`}
     >
       <section
+        ref={dialogRef}
         className="flex max-h-full w-full max-w-[54rem] flex-col border border-line bg-panel/95 shadow-[0_0_0_1px_rgba(8,10,9,0.7),0_24px_80px_rgba(0,0,0,0.55)]"
         role="dialog"
         aria-modal="true"

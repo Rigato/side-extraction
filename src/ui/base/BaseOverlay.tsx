@@ -1,6 +1,7 @@
 import { gameBus } from '../../shared/gameBus';
 import { ITEM_DEFS } from '../../shared/items';
 import type { InventoryUiState } from '../../shared/state';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useGameState } from '../hooks/useGameState';
 import { useInventory } from '../hooks/useInventory';
 import { InventoryWorkspace } from '../inventory/InventoryWorkspace';
@@ -57,6 +58,7 @@ export function BaseOverlay({
   const state = stateOverride === undefined ? hookState : stateOverride;
   const snapshot = useGameState();
   const defs = defsOverride ?? ITEM_DEFS;
+  const dialogRef = useFocusTrap<HTMLElement>();
 
   const seed =
     seedOverride !== undefined
@@ -78,6 +80,7 @@ export function BaseOverlay({
       }`}
     >
       <section
+        ref={dialogRef}
         className="pointer-events-auto flex max-h-full w-full max-w-[78rem] flex-col border border-line bg-panel/95 shadow-[0_0_0_1px_rgba(8,10,9,0.75),0_24px_80px_rgba(0,0,0,0.6)]"
         role="dialog"
         aria-modal="true"

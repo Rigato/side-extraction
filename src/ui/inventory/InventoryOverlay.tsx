@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { InventoryUiState } from '../../shared/state';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 import { inventoryCommands, useInventory } from '../hooks/useInventory';
 import { InventoryWorkspace } from './InventoryWorkspace';
 import { ThinWeightBar } from './ThinWeightBar';
@@ -43,6 +44,7 @@ export function InventoryOverlay({
 }: InventoryOverlayProps) {
   const hookState = useInventory();
   const state = stateOverride === undefined ? hookState : stateOverride;
+  const dialogRef = useFocusTrap<HTMLElement>();
   const [confirmReset, setConfirmReset] = useState(false);
   const stashAvailable = state?.stashAvailable ?? true;
   const beltGrid = state ? beltStorageGrid(state) : null;
@@ -82,6 +84,7 @@ export function InventoryOverlay({
       }`}
     >
       <section
+        ref={dialogRef}
         className="flex max-h-full w-full max-w-[78rem] flex-col border border-line bg-panel/95 shadow-[0_0_0_1px_rgba(8,10,9,0.7),0_24px_80px_rgba(0,0,0,0.55)]"
         role="dialog"
         aria-modal="true"

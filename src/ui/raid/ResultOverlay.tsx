@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { GameEventMap } from '../../shared/events';
 import { gameBus } from '../../shared/gameBus';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 import {
   RESULT_KILLS_LABEL,
   formatElapsedMs,
@@ -70,6 +71,7 @@ export function ResultOverlay({ result, className }: ResultOverlayProps) {
     getRunEndedSnapshot,
   );
   const payload = result === undefined ? retained : result;
+  const dialogRef = useFocusTrap<HTMLElement>();
 
   if (!payload) {
     return (
@@ -79,6 +81,7 @@ export function ResultOverlay({ result, className }: ResultOverlayProps) {
         }`}
       >
         <section
+          ref={dialogRef}
           className="pointer-events-auto w-full max-w-[30rem] border border-line bg-panel/95 p-6 text-center shadow-[0_0_0_1px_rgba(8,10,9,0.8),0_24px_80px_rgba(0,0,0,0.65)]"
           role="dialog"
           aria-modal="true"
@@ -118,6 +121,7 @@ export function ResultOverlay({ result, className }: ResultOverlayProps) {
       }`}
     >
       <section
+        ref={dialogRef}
         className="pointer-events-auto flex max-h-full w-full max-w-[38rem] flex-col border border-line bg-panel/95 shadow-[0_0_0_1px_rgba(8,10,9,0.8),0_24px_80px_rgba(0,0,0,0.65)]"
         role="dialog"
         aria-modal="true"
