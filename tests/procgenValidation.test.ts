@@ -15,7 +15,7 @@ import {
   type ValidationViolation,
 } from '../src/shared/procgen/validation';
 import { TILE_SIZE } from '../src/shared/procgen/roomTemplates';
-import type { SectorLayout, SectorRoom } from '../src/shared/sector';
+import { solidTileKind, type SectorLayout, type SectorRoom } from '../src/shared/sector';
 import { SECTOR_FIXTURE } from './fixtures/etapa3';
 
 const TILE = TILE_SIZE;
@@ -93,10 +93,24 @@ describe('validateLayout — sobreposição', () => {
       return;
     }
 
+    // Este teste é sobre BOUNDS de salas: as barricadas frágeis v0.4 ficam
+    // exatamente na AABB das portas e, ao encostar as salas, seus sólidos se
+    // cruzam. Remove-as só aqui para isolar a tolerância de bounds.
+    for (const room of [first, second]) {
+      room.solids = room.solids.filter((solid) => solidTileKind(solid) !== 'fragile');
+    }
+    layout.solids = layout.rooms.flatMap((room) => room.solids);
     second.bounds.x = first.bounds.x + first.bounds.width;
     second.bounds.y = first.bounds.y;
 
-    expect(codesOf(layout)).not.toContain('overlap');
+    // O setor v0.4 pode ter outras salas ao lado; o que este teste afirma é
+    // que ESTE par de bounds (encostando) não conta como sobreposição.
+    const pairOverlap = checkOverlap(layout).some(
+      (violation) =>
+        violation.roomIds?.includes(first.id) === true &&
+        violation.roomIds?.includes(second.id) === true,
+    );
+    expect(pairOverlap).toBe(false);
   });
 });
 

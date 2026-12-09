@@ -311,6 +311,11 @@ function Vitals({ state, mode }: { state: GameState | null; mode: GameMode }) {
             <span className="block">
               <span className="text-ink">1/2</span> armas ·{' '}
               <span className="text-ink">E</span> interagir ·{' '}
+              {mode === 'raid' && (
+                <>
+                  <span className="text-ink">G</span> granada ·{' '}
+                </>
+              )}
               <span className="text-ink">TAB inv.</span>
               {mode !== 'raid' && (
                 <>

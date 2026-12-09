@@ -82,6 +82,15 @@ describe('determinismo do layout', () => {
     expect(b.containers).toEqual(a.containers);
   });
 
+  it('?seed=42 ×2 reproduz frágeis, keycard e porta do cofre', () => {
+    const first = buildSector(42);
+    const second = buildSector(42);
+    expect(second.vaultDoor).toEqual(first.vaultDoor);
+    expect(second.containers).toEqual(first.containers);
+    expect(second.solids).toEqual(first.solids);
+    expect(JSON.stringify(second)).toBe(JSON.stringify(first));
+  });
+
   it('monta uma tentativa única (sem retentativa) de forma estável', () => {
     const first = buildSectorAttempt(42);
     const second = buildSectorAttempt(42);

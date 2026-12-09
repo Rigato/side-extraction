@@ -16,7 +16,8 @@ import {
   type InteractionCandidate,
 } from './interactionMath';
 
-export type InteractionKind = 'container' | 'pickup';
+/** v0.4/D5: a porta do cofre é um alvo de proximidade como os demais. */
+export type InteractionKind = 'container' | 'pickup' | 'vaultDoor';
 
 /**
  * Alvo interativo implementado por `Container` e `LootPickup`.

@@ -28,11 +28,12 @@
  */
 import { getLootTable } from '../loot';
 import { RAID_CONFIG } from '../raid';
-import type {
-  RoomKind,
-  SectorEnemySpawn,
-  SectorLayout,
-  SectorRoom,
+import {
+  solidTileKind,
+  type RoomKind,
+  type SectorEnemySpawn,
+  type SectorLayout,
+  type SectorRoom,
 } from '../sector';
 import {
   ENEMY_BOUNDS,
@@ -63,6 +64,14 @@ export const DOOR_GAP_MAX_PX = 2 * TILE;
 export const DOOR_FLOOR_TOLERANCE_PX = TILE;
 export const STITCH_ID_PREFIX = 'stitch-';
 
+/**
+ * v0.4/D4–D5: faixa de paredes frágeis por setor e distância mínima (no grafo
+ * de salas contraído) entre o container do keycard e o cofre.
+ */
+export const MIN_FRAGILE_WALLS = 2;
+export const MAX_FRAGILE_WALLS = 4;
+export const KEYCARD_MIN_GRAPH_DISTANCE = 3;
+
 /* -------------------------------------------------------------------------- */
 /* Tipos públicos                                                             */
 /* -------------------------------------------------------------------------- */
@@ -86,7 +95,9 @@ export type ValidationCode =
   | 'shaft-depth'
   | 'population'
   | 'container-content'
-  | 'membership';
+  | 'membership'
+  | 'vault-door'
+  | 'v04-guarantee';
 
 export interface ValidationViolation {
   readonly code: ValidationCode;
@@ -421,6 +432,43 @@ function bfsDistances(adjacency: Map<string, string[]>, fromId: string): Map<str
 /** Distâncias lógicas (costuras contraídas) a partir de uma sala principal. */
 export function mainDistances(graph: RoomGraph, fromId: string): Map<string, number> {
   return bfsDistances(graph.main, fromId);
+}
+
+/**
+ * v0.4/D4: uma sala principal é **opcional** quando removê-la do grafo
+ * contraído mantém todas as extrações alcançáveis a partir do spawn. É a
+ * mesma regra de `checkVaultOptional`, reaproveitada pelo procgen para garantir
+ * que nenhuma parede frágil feche o único caminho entre spawn e extrações.
+ */
+export function isOptionalMainRoom(
+  layout: SectorLayout,
+  graph: RoomGraph,
+  roomId: string,
+): boolean {
+  const room = roomById(layout, roomId);
+  if (!room || isStitchRoom(room) || !graph.main.has(roomId)) {
+    return false;
+  }
+
+  const adjacency = new Map<string, string[]>();
+  for (const [id, neighbors] of graph.main) {
+    if (id === roomId) {
+      continue;
+    }
+    adjacency.set(
+      id,
+      neighbors.filter((neighbor) => neighbor !== roomId),
+    );
+  }
+
+  const distances = bfsDistances(adjacency, graph.spawnRoomId);
+  for (const extraction of extractRooms(layout)) {
+    if (extraction.id !== roomId && (distances.get(extraction.id) ?? -1) < 0) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1129,6 +1177,156 @@ export function checkVaultOptional(layout: SectorLayout): ValidationViolation[] 
   return violations;
 }
 
+/**
+ * v0.4/D5: a porta do cofre é um campo dedicado do layout (não um tile em
+ * `solids`). Enquanto fechada ela sela a entrada da sala do cofre; a chave é
+ * garantida em outro ramo, então o cofre PODE ficar atrás dela. Exigimos que a
+ * AABB coincida com uma porta real da sala e esteja dentro dos bounds.
+ */
+export function checkVaultDoor(layout: SectorLayout): ValidationViolation[] {
+  const door = layout.vaultDoor;
+  if (!door) {
+    return [violation('vault-door', 'Setor v0.4 sem porta do cofre (vaultDoor).')];
+  }
+
+  const violations: ValidationViolation[] = [];
+  const vault = roomById(layout, layout.vaultRoomId);
+  if (!vault || vault.kind !== 'vault' || door.roomId !== vault.id) {
+    violations.push(
+      violation(
+        'vault-door',
+        `Porta "${door.id}" não sela a sala do cofre "${layout.vaultRoomId}".`,
+        [layout.vaultRoomId],
+      ),
+    );
+  }
+
+  if (
+    !isTileAligned(door.x) ||
+    !isTileAligned(door.y) ||
+    !isTileAligned(door.width) ||
+    !isTileAligned(door.height) ||
+    door.width <= 0 ||
+    door.height <= 0
+  ) {
+    violations.push(
+      violation('vault-door', `Porta "${door.id}" fora do grid de ${TILE} px.`),
+    );
+  }
+
+  if (vault && !rectInside(door, vault.bounds, 0)) {
+    violations.push(
+      violation('vault-door', `Porta "${door.id}" fora dos bounds da sala "${vault.id}".`, [
+        vault.id,
+      ]),
+    );
+  }
+
+  if (
+    vault &&
+    !vault.doorways.some(
+      (doorway) =>
+        doorway.x === door.x &&
+        doorway.y === door.y &&
+        doorway.width === door.width &&
+        doorway.height === door.height,
+    )
+  ) {
+    violations.push(
+      violation(
+        'vault-door',
+        `Porta "${door.id}" não coincide com nenhuma entrada da sala "${vault.id}".`,
+        [vault.id],
+      ),
+    );
+  }
+
+  return violations;
+}
+
+/**
+ * v0.4/D4–D5: garantias do conteúdo. Frágeis só em ramos opcionais e em
+ * quantidade limitada; o keycard fica numa tabela própria, fora do cofre e a
+ * pelo menos `KEYCARD_MIN_GRAPH_DISTANCE` arestas dele no grafo de salas.
+ */
+export function checkV04Guarantees(layout: SectorLayout): ValidationViolation[] {
+  const violations: ValidationViolation[] = [];
+  const graph = buildRoomGraph(layout);
+  const vault = roomById(layout, layout.vaultRoomId);
+
+  const fragile = layout.solids.filter((solid) => solidTileKind(solid) === 'fragile');
+  if (fragile.length < MIN_FRAGILE_WALLS || fragile.length > MAX_FRAGILE_WALLS) {
+    violations.push(
+      violation(
+        'v04-guarantee',
+        `${fragile.length} paredes frágeis fora da faixa ${MIN_FRAGILE_WALLS}..${MAX_FRAGILE_WALLS}.`,
+      ),
+    );
+  }
+
+  for (const solid of fragile) {
+    // Correspondência geométrica: um `JSON.parse(JSON.stringify(layout))`
+    // clona `solids` e `room.solids` em objetos distintos, então identidade
+    // não sobrevive ao clone (teste de determinismo/deep-equal).
+    const room = layout.rooms.find((candidate) =>
+      candidate.solids.some(
+        (entry) =>
+          solidTileKind(entry) === 'fragile' &&
+          entry.x === solid.x &&
+          entry.y === solid.y &&
+          entry.width === solid.width &&
+          entry.height === solid.height,
+      ),
+    );
+    if (!room || !isOptionalMainRoom(layout, graph, room.id)) {
+      violations.push(
+        violation(
+          'v04-guarantee',
+          `Parede frágil em ${solid.x},${solid.y} não está num ramo opcional.`,
+          room ? [room.id] : undefined,
+        ),
+      );
+    }
+  }
+
+  const keycards = layout.containers.filter((container) => container.tableId === 'keycard_crate');
+  if (keycards.length !== 1) {
+    violations.push(
+      violation(
+        'v04-guarantee',
+        `Esperava exatamente 1 container 'keycard_crate', encontrei ${keycards.length}.`,
+      ),
+    );
+    return violations;
+  }
+
+  const keycard = keycards[0];
+  if (!keycard) {
+    return violations;
+  }
+
+  if (!vault || keycard.roomId === vault.id) {
+    violations.push(
+      violation('v04-guarantee', `Container do keycard está dentro do cofre "${keycard.roomId}".`, [
+        keycard.roomId,
+      ]),
+    );
+  }
+
+  const distance = vault ? mainDistances(graph, vault.id).get(keycard.roomId) ?? -1 : -1;
+  if (distance < KEYCARD_MIN_GRAPH_DISTANCE) {
+    violations.push(
+      violation(
+        'v04-guarantee',
+        `Container do keycard em "${keycard.roomId}" está a ${distance} aresta(s) do cofre; mínimo ${KEYCARD_MIN_GRAPH_DISTANCE}.`,
+        [keycard.roomId],
+      ),
+    );
+  }
+
+  return violations;
+}
+
 function enemyBoundsFor(kind: RoomKind): { min: number; max: number } {
   return ENEMY_BOUNDS[kind];
 }
@@ -1290,6 +1488,8 @@ export function validateLayout(layout: SectorLayout): ValidationResult {
     ...checkNavigability(layout),
     ...checkExtractionBranches(layout),
     ...checkVaultOptional(layout),
+    ...checkVaultDoor(layout),
+    ...checkV04Guarantees(layout),
     ...checkPopulation(layout),
   ];
 

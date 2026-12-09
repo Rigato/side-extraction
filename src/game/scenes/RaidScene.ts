@@ -18,6 +18,12 @@
  */
 import Phaser from 'phaser';
 import { gameBus } from '../../shared/gameBus';
+import {
+  KEYCARD_ITEM_ID,
+  type ContainerId,
+  type ItemInstance,
+} from '../../shared/items';
+import type { Damageable } from '../../shared/ports';
 import type { SaveData, SaveV3 } from '../../shared/persistence';
 import { createDefaultBackpack } from '../../shared/persistence';
 import {
@@ -27,11 +33,11 @@ import {
   computeLost,
   type RunStats,
 } from '../../shared/raid';
-import type { SectorLayout } from '../../shared/sector';
+import { solidTileKind, type SectorLayout } from '../../shared/sector';
 import { buildSector } from '../../shared/procgen/sectorBuilder';
 import { SceneKeys } from '../../shared/routes';
 import type { RunStatus, UiMode, Vec2 } from '../../shared/state';
-import { MEDKIT_HEAL_AMOUNT } from '../../shared/weapons';
+import { GRENADE_DEF, MEDKIT_HEAL_AMOUNT } from '../../shared/weapons';
 import type { AssetCatalog } from '../../shared/assets';
 import { getGameBootContext } from '../assets/bootstrap';
 import { Container } from '../entities/Container';
@@ -41,10 +47,22 @@ import { Player } from '../entities/Player';
 import { AimSystem } from '../systems/AimSystem';
 import { CombatSystem } from '../systems/CombatSystem';
 import { EnemyAiSystem } from '../systems/EnemyAiSystem';
+import {
+  ExplosionSystem,
+  publishTacticalHud,
+  type ExplosionRenderObject,
+} from '../systems/ExplosionSystem';
 import { ExtractionSystem } from '../systems/ExtractionSystem';
+import {
+  FogOfWarSystem,
+  visionBlockersFromSector,
+  type FogBlocker,
+  type FogTarget,
+} from '../systems/FogOfWarSystem';
 import { GrappleSystem } from '../systems/GrappleSystem';
 import { InteractionSystem, type Interactable } from '../systems/InteractionSystem';
 import { InventorySystem } from '../systems/InventorySystem';
+import { LightingSystem, type LightingPoint } from '../systems/LightingSystem';
 import { LocomotionSystem } from '../systems/LocomotionSystem';
 import { LootSystem } from '../systems/LootSystem';
 import { NoiseSystem } from '../systems/NoiseSystem';
@@ -63,6 +81,7 @@ import {
   CAMERA_LERP,
   assembleLevel,
   planLevelAssembly,
+  type AssembledLevel,
   type PlannedLevel,
 } from './raidLevelAssembly';
 
@@ -217,6 +236,36 @@ export class RaidScene extends Phaser.Scene {
   private interaction!: InteractionSystem;
   private loot!: LootSystem;
 
+  /** v0.4/D2: luz, escuridão e névoa de visão (FoW). */
+  private lighting: LightingSystem | null = null;
+  private fog: FogOfWarSystem | null = null;
+  /** Array mutável e com referência ESTÁVEL: luz, FoW e IA leem o mesmo. */
+  private visionBlockers: FogBlocker[] = [];
+  private beaconPoints: LightingPoint[] = [];
+  private visorPoints: Array<{ id: string; x: number; y: number }> = [];
+  private fogTargets: FogTarget[] = [];
+
+  /** v0.4/D3: granadas + explosões; `world` aponta os arrays compartilhados. */
+  private explosions: ExplosionSystem | null = null;
+  private fragileEntries: Array<{
+    readonly id: string;
+    readonly index: number;
+    readonly rect: Phaser.Geom.Rectangle;
+    readonly render: ExplosionRenderObject;
+  }> = [];
+  private destroyedFragileIndexes = new Set<number>();
+  private fragileRenderObjects: ExplosionRenderObject[] = [];
+  /** Preenchido só durante `useItem` (o callback decide se a granada é gasta). */
+  private pendingGrenadeThrow: { x: number; y: number } | null = null;
+
+  /** v0.4/D5: porta do cofre volátil da run. */
+  private vaultDoorOpen = false;
+  private vaultDoorSprite: Phaser.GameObjects.Rectangle | null = null;
+  private vaultDoorRect: Phaser.Geom.Rectangle | null = null;
+  private vaultDoorLabel: Phaser.GameObjects.Text | null = null;
+  private vaultDoorCollider: Phaser.Physics.Arcade.Collider | null = null;
+  private vaultDoorInteractable: Interactable | null = null;
+
   private extraction: RaidExtractionHandle | null = null;
   private raidClock: RaidClockHandle | null = null;
   /** Distância ao ponto de extração mais próximo (WP5 → WP7 publica no HUD). */
@@ -237,6 +286,7 @@ export class RaidScene extends Phaser.Scene {
 
   private keyTab!: Phaser.Input.Keyboard.Key;
   private keyE!: Phaser.Input.Keyboard.Key;
+  private keyG!: Phaser.Input.Keyboard.Key;
   private keyEscape!: Phaser.Input.Keyboard.Key;
   private keySlot1!: Phaser.Input.Keyboard.Key;
   private keySlot2!: Phaser.Input.Keyboard.Key;
@@ -279,6 +329,23 @@ export class RaidScene extends Phaser.Scene {
     this.raidClock = null;
     this.extractionProximityPx = null;
     this.extractionChannelMs = null;
+    this.lighting = null;
+    this.fog = null;
+    this.visionBlockers = [];
+    this.beaconPoints = [];
+    this.visorPoints = [];
+    this.fogTargets = [];
+    this.explosions = null;
+    this.fragileEntries = [];
+    this.destroyedFragileIndexes = new Set<number>();
+    this.fragileRenderObjects = [];
+    this.pendingGrenadeThrow = null;
+    this.vaultDoorOpen = false;
+    this.vaultDoorSprite = null;
+    this.vaultDoorRect = null;
+    this.vaultDoorLabel = null;
+    this.vaultDoorCollider = null;
+    this.vaultDoorInteractable = null;
     this.runStatus = 'idle';
     this.runElapsedMs = 0;
     this.kills = 0;
@@ -305,6 +372,18 @@ export class RaidScene extends Phaser.Scene {
 
     this.player = new Player(this, this.catalog, level.spawn.x, level.spawn.y);
     this.physics.add.collider(this.player, this.platformObjects);
+
+    // v0.4: a porta do cofre e as barricadas entram nos MESMOS arrays de
+    // colisão/IA usados por Grapple/Locomotion/Projectile. A porta também é
+    // opaca para luz/FoW/IA enquanto fechada.
+    this.createVaultDoor();
+    this.registerFragileVisuals(level);
+    this.rebuildVisionBlockers();
+    this.beaconPoints = this.layout.extractionPoints.map((point) => ({
+      id: point.id,
+      x: point.x,
+      y: point.y,
+    }));
 
     this.setupCamera();
 
@@ -366,10 +445,16 @@ export class RaidScene extends Phaser.Scene {
           return true;
         }
 
-        if (def.category === 'explosive') {
+        if (def.id === GRENADE_DEF.id) {
+          // Consumo autorizado SOMENTE pelo caminho do arremesso (`G` /
+          // `cmd:throwGrenade`), que prepara `pendingGrenadeThrow` antes de
+          // chamar `useItem`. O uso direto no inventário continua recusado.
+          if (this.pendingGrenadeThrow !== null) {
+            return true;
+          }
           gameBus.emit('ui:toast', {
             tone: 'info',
-            message: 'Granada ainda não implementada nesta etapa.',
+            message: 'Use G para arremessar a granada.',
           });
           return false;
         }
@@ -405,6 +490,12 @@ export class RaidScene extends Phaser.Scene {
       combat: this.combat,
       platforms: [...this.platformObjects],
       spawns: population.enemySpawns,
+      // v0.4/D2: a IA reage à luz da lanterna (visão, não ruído). O array de
+      // blockers é o MESMO mutável de Lighting/FoW: ao abrir a porta ou
+      // destruir uma frágil ele é regenerado in-place e a IA vê a mudança.
+      getLanternOrigin: () => this.player.center,
+      getLanternAimDeg: () => this.player.aimAngle,
+      lanternBlockers: this.visionBlockers,
     });
 
     this.weapon = new WeaponSystem(
@@ -437,6 +528,15 @@ export class RaidScene extends Phaser.Scene {
       inventory: this.inventory,
       interaction: this.interaction,
     });
+
+    // v0.4/D5: a porta é um alvo de `E` como os containers/pickups.
+    this.vaultDoorInteractable = this.createVaultDoorInteractable();
+    if (this.vaultDoorInteractable) {
+      this.interaction.register(this.vaultDoorInteractable);
+    }
+
+    this.createExplosions();
+    this.createLightingAndFog();
 
     // PLUG WP7: ExtractionSystem (WP5) e RaidClockSystem (WP5).
     this.extraction = this.createExtractionSystem(this.layout, {
@@ -552,6 +652,18 @@ export class RaidScene extends Phaser.Scene {
       gameBus.on('enemy:died', () => {
         this.kills += 1;
       }),
+      // v0.4: teclado/UI/smoke usam o MESMO caminho de arremesso.
+      gameBus.on('cmd:throwGrenade', (point) => {
+        this.handleThrowGrenade(point.x, point.y);
+      }),
+      gameBus.on('cmd:openVaultDoor', ({ doorId }) => {
+        this.handleOpenVaultDoor(doorId);
+      }),
+      // Toda mutação de mochila/cinto (loot, caixa, granada, keycard) já
+      // publica `inventory:state`; o HUD tático acompanha sem polling.
+      gameBus.on('inventory:state', () => {
+        this.publishTactical();
+      }),
     );
 
     this.onPageHide = () => {
@@ -575,6 +687,8 @@ export class RaidScene extends Phaser.Scene {
       this.locomotion.update(delta);
       this.player.rig.root.setPosition(this.player.x, this.player.y);
       this.aim.update();
+      this.fog?.update(delta, this.player.center, this.player.aimAngle);
+      this.lighting?.update(delta);
       this.weapon.update(delta);
       // Interação antes do grapple para o guard do `E` enxergar o alvo do
       // frame corrente (mesma correção F4 da sala de teste).
@@ -582,6 +696,7 @@ export class RaidScene extends Phaser.Scene {
       this.grapple.update(time, delta);
       this.enemyAi.update(delta);
       this.projectiles.update(delta);
+      this.updateExplosions(delta);
       this.handleInteractionInput();
 
       // Tempo de run: só gameplay acumula (pausa de UI congela o relógio).
@@ -696,6 +811,7 @@ export class RaidScene extends Phaser.Scene {
 
     gameBus.emit('run:started', { seed: this.runSeed });
     this.statePublisher.publish();
+    this.publishTactical();
   }
 
   /**
@@ -812,10 +928,12 @@ export class RaidScene extends Phaser.Scene {
       Phaser.Input.Keyboard.KeyCodes.TAB,
       Phaser.Input.Keyboard.KeyCodes.ESC,
       Phaser.Input.Keyboard.KeyCodes.E,
+      Phaser.Input.Keyboard.KeyCodes.G,
     ]);
 
     this.keyTab = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.TAB);
     this.keyE = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.E);
+    this.keyG = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.G);
     this.keyEscape = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
     this.keySlot1 = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ONE);
     this.keySlot2 = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.TWO);
@@ -837,6 +955,11 @@ export class RaidScene extends Phaser.Scene {
       }
       if (Phaser.Input.Keyboard.JustDown(this.keySlot2)) {
         gameBus.emit('cmd:switchWeapon', { index: 1 });
+      }
+      if (Phaser.Input.Keyboard.JustDown(this.keyG)) {
+        const pointer = this.input.activePointer;
+        pointer.updateWorldPoint(this.cameras.main);
+        gameBus.emit('cmd:throwGrenade', { x: pointer.worldX, y: pointer.worldY });
       }
     }
 
@@ -1015,6 +1138,414 @@ export class RaidScene extends Phaser.Scene {
     }
   }
 
+  /* ------------------------------------------------------------------------ */
+  /* v0.4: porta do cofre, explosivos, luz e FoW                              */
+  /* ------------------------------------------------------------------------ */
+
+  /** Corpo físico + visual da porta; a AABB entra em `solids`/`aiSolids`. */
+  private createVaultDoor(): void {
+    const door = this.layout.vaultDoor;
+    if (!door) {
+      return;
+    }
+
+    const sprite = this.add
+      .rectangle(
+        door.x + door.width / 2,
+        door.y + door.height / 2,
+        door.width,
+        door.height,
+        0x4a4033,
+        0.98,
+      )
+      .setStrokeStyle(2, 0xd9a441, 0.95)
+      .setDepth(1);
+    this.physics.add.existing(sprite, true);
+    (sprite.body as Phaser.Physics.Arcade.StaticBody).updateFromGameObject();
+
+    this.vaultDoorSprite = sprite;
+    this.vaultDoorCollider = this.physics.add.collider(this.player, sprite);
+    this.vaultDoorLabel = this.add
+      .text(door.x + door.width / 2, door.y + door.height / 2, 'COFRE // TRAVADO', {
+        fontFamily: 'monospace',
+        fontSize: '10px',
+        color: '#d9a441',
+        align: 'center',
+      })
+      .setOrigin(0.5)
+      .setDepth(2);
+
+    const rect = new Phaser.Geom.Rectangle(door.x, door.y, door.width, door.height);
+    this.vaultDoorRect = rect;
+    this.solids.push(rect);
+    // A IA también precisa enxergar a porta como obstáculo (sonda de patrulha).
+    this.aiSolids.push(rect);
+  }
+
+  /**
+   * Registra cada barricada com a referência exata do retângulo que vive em
+   * `solids`/`aiSolids`. O wrapper de render esconde o sprite e o marcador; o
+   * GameObject não é destruído para não invalidar os colliders da IA.
+   */
+  private registerFragileVisuals(level: AssembledLevel): void {
+    this.layout.solids.forEach((solid, index) => {
+      if (solidTileKind(solid) !== 'fragile') {
+        return;
+      }
+      const rect = level.solids[index];
+      if (!rect) {
+        return;
+      }
+      const marker = level.fragileMarkerBySolid.get(rect) ?? null;
+      const sprite = level.platformObjects[index] ?? null;
+      const render: ExplosionRenderObject = {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+        destroy: () => {
+          marker?.destroy();
+          if (sprite?.body) {
+            (sprite.body as Phaser.Physics.Arcade.StaticBody).enable = false;
+          }
+          sprite?.setVisible(false);
+        },
+      };
+      const id = `fragile-${index}`;
+      this.fragileEntries.push({ id, index, rect, render });
+      this.fragileRenderObjects.push(render);
+    });
+  }
+
+  /**
+   * Reconstrói os retângulos opacos preservando a REFERÊNCIA do array: Light,
+   * FoW e IA leem o mesmo objeto. A porta aberta e as frágeis abatidas saem.
+   */
+  private rebuildVisionBlockers(): void {
+    const aliveSolids = this.layout.solids.filter(
+      (_solid, index) => !this.destroyedFragileIndexes.has(index),
+    );
+    const blockers = visionBlockersFromSector(
+      aliveSolids,
+      this.vaultDoorOpen ? null : this.layout.vaultDoor ?? null,
+    );
+    this.visionBlockers.length = 0;
+    this.visionBlockers.push(...blockers);
+    this.fog?.setBlockers(this.visionBlockers);
+  }
+
+  /** Alvo `E` da porta; prompt muda conforme o keycard está na mochila/cinto. */
+  private createVaultDoorInteractable(): Interactable | null {
+    const door = this.layout.vaultDoor;
+    if (!door) {
+      return null;
+    }
+
+    const point = {
+      x: door.x + door.width / 2,
+      y: door.y + door.height / 2 - 24,
+    };
+    const scene = this;
+
+    return {
+      interactionId: `vault-door:${door.id}`,
+      interactionKind: 'vaultDoor',
+      interactionPoint: point,
+      get interactionPrompt() {
+        return scene.hasKeycard()
+          ? 'E // ABRIR COFRE (KEYCARD)'
+          : 'E // COFRE TRAVADO — KEYCARD NECESSÁRIO';
+      },
+      get interactionEnabled() {
+        return !scene.vaultDoorOpen && scene.isGameplayActive();
+      },
+      interact() {
+        gameBus.emit('cmd:openVaultDoor', { doorId: door.id });
+      },
+    };
+  }
+
+  private createExplosions(): void {
+    this.explosions = new ExplosionSystem({
+      combat: this.combat,
+      noise: this.noise,
+      getTargets: () => this.getExplosionTargets(),
+      getSolids: () => this.solids,
+      world: {
+        solids: this.solids,
+        aiSolids: this.aiSolids,
+        renderObjects: this.fragileRenderObjects,
+      },
+      createVisual: () =>
+        this.add.circle(0, 0, 7, 0xb9c2b4, 1).setStrokeStyle(1, 0xd9a441, 0.95).setDepth(6),
+    });
+    for (const entry of this.fragileEntries) {
+      this.explosions.registerFragile(entry.rect, entry.id);
+    }
+  }
+
+  private createLightingAndFog(): void {
+    this.fog = new FogOfWarSystem();
+    this.fog.setBlockers(this.visionBlockers);
+
+    this.fogTargets = [
+      ...this.enemyAi.getEnemies().map(
+        (enemy): FogTarget => ({
+          id: enemy.id,
+          get x() {
+            return enemy.center.x;
+          },
+          get y() {
+            return enemy.center.y;
+          },
+          radiusPx: 22,
+          isActive: () => enemy.isAlive(),
+          setVisible: (visible) => enemy.setVisible(visible),
+        }),
+      ),
+      ...this.containers.map(
+        (container): FogTarget => {
+          const visual = this.findContainerVisual(container);
+          return {
+            id: container.definition.id,
+            x: container.bounds.x + container.bounds.width / 2,
+            y: container.bounds.y + container.bounds.height / 2,
+            radiusPx: 24,
+            setVisible: (visible) => visual?.setVisible(visible),
+          };
+        },
+      ),
+    ];
+    this.fog.setTargets(this.fogTargets);
+
+    this.lighting = new LightingSystem(this, {
+      getOrigin: () => this.player.center,
+      getAimAngleDeg: () => this.player.aimAngle,
+      getBlockers: () => this.visionBlockers,
+      getBeaconPoints: () => this.beaconPoints,
+      getVisorPoints: () => this.updateVisorPoints(),
+    });
+    this.lighting.init();
+  }
+
+  /** O `Container` não expõe setter de visual; localizamos o GameObject pela AABB. */
+  private findContainerVisual(container: Container): Phaser.GameObjects.Image | Phaser.GameObjects.Rectangle | null {
+    const centerX = container.bounds.x + container.bounds.width / 2;
+    const centerY = container.bounds.y + container.bounds.height / 2;
+    for (const object of this.children.list) {
+      if ((object as { depth?: number }).depth !== 2) {
+        continue;
+      }
+      if (
+        object instanceof Phaser.GameObjects.Image ||
+        object instanceof Phaser.GameObjects.Rectangle
+      ) {
+        if (object.x === centerX && object.y === centerY) {
+          return object;
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Pool mutável de visores; nenhum objeto novo é alocado por frame. */
+  private updateVisorPoints(): readonly LightingPoint[] {
+    let count = 0;
+    for (const enemy of this.enemyAi.getEnemies()) {
+      if (!enemy.isAlive() || !this.fog?.isVisible(enemy.id)) {
+        continue;
+      }
+      let point = this.visorPoints[count];
+      if (!point) {
+        point = { id: '', x: 0, y: 0 };
+        this.visorPoints.push(point);
+      }
+      const center = enemy.center;
+      point.id = enemy.id;
+      point.x = center.x;
+      point.y = center.y - 28;
+      count += 1;
+    }
+    this.visorPoints.length = count;
+    return this.visorPoints;
+  }
+
+  private getExplosionTargets(): readonly Damageable[] {
+    const targets: Damageable[] = [];
+    if (this.player.isAlive()) {
+      targets.push(this.player);
+    }
+    for (const enemy of this.enemyAi.getEnemies()) {
+      if (enemy.isAlive()) {
+        targets.push(enemy);
+      }
+    }
+    return targets;
+  }
+
+  private updateExplosions(deltaMs: number): void {
+    if (!this.explosions) {
+      return;
+    }
+    const detonations = this.explosions.update(deltaMs);
+    let changed = false;
+    for (const detonation of detonations) {
+      for (const id of detonation.destroyedSolidIds) {
+        const entry = this.fragileEntries.find((candidate) => candidate.id === id);
+        if (entry && !this.destroyedFragileIndexes.has(entry.index)) {
+          this.destroyedFragileIndexes.add(entry.index);
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      this.rebuildVisionBlockers();
+    }
+  }
+
+  private publishTactical(): void {
+    if (!this.inventory) {
+      return;
+    }
+    publishTacticalHud(
+      this.inventory.getBackpack(),
+      this.inventory.getBeltGrid(),
+      this.vaultDoorOpen,
+    );
+  }
+
+  private findCarried(
+    defId: typeof GRENADE_DEF.id | typeof KEYCARD_ITEM_ID,
+  ): { container: ContainerId; instance: ItemInstance } | null {
+    const inBackpack = this.inventory
+      .getBackpack()
+      .items.find((cell) => cell.instance.defId === defId);
+    if (inBackpack) {
+      return { container: 'backpack', instance: inBackpack.instance };
+    }
+
+    const inBelt = this.inventory
+      .getBeltGrid()
+      ?.items.find((cell) => cell.instance.defId === defId);
+    if (inBelt) {
+      return { container: 'belt', instance: inBelt.instance };
+    }
+    return null;
+  }
+
+  private hasKeycard(): boolean {
+    return this.inventory !== undefined && this.findCarried(KEYCARD_ITEM_ID) !== null;
+  }
+
+  /** `G` / `cmd:throwGrenade`: consome 1 unidade e cria a granada em voo. */
+  private handleThrowGrenade(x: number, y: number): void {
+    if (!this.isGameplayActive() || this.runEndHandled || !this.explosions) {
+      return;
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      return;
+    }
+
+    const found = this.findCarried(GRENADE_DEF.id);
+    let instanceId: string | null = null;
+
+    if (found?.container === 'belt') {
+      // `useItem` lê mochila/stash; trazer o item do cinto não altera o peso
+      // carregado (mochila + cinto, mesma fórmula do handoff).
+      if (!this.inventory.moveItem('belt', 'backpack', found.instance.instanceId)) {
+        gameBus.emit('ui:toast', {
+          tone: 'warning',
+          message: 'MOCHILA CHEIA — SEM ESPAÇO PARA A GRANADA DO CINTO.',
+        });
+        return;
+      }
+      instanceId = found.instance.instanceId;
+    } else if (found) {
+      instanceId = found.instance.instanceId;
+    }
+
+    if (instanceId === null) {
+      gameBus.emit('ui:toast', {
+        tone: 'warning',
+        message: 'SEM GRANADAS — PROCURE UMA CAIXA DE SUPRIMENTOS.',
+      });
+      return;
+    }
+
+    this.pendingGrenadeThrow = { x, y };
+    const consumed = this.inventory.useItem(instanceId);
+    this.pendingGrenadeThrow = null;
+    if (!consumed) {
+      return;
+    }
+
+    const origin = this.player.center;
+    this.explosions.throwGrenade({
+      x: origin.x,
+      y: origin.y,
+      aimX: x,
+      aimY: y,
+      faction: this.player.faction,
+      ownerId: this.player.id,
+    });
+    this.publishTactical();
+  }
+
+  /** `E` perto da porta com keycard: consome a chave, abre e libera a visão. */
+  private handleOpenVaultDoor(doorId: string): void {
+    const door = this.layout.vaultDoor;
+    if (!door || doorId !== door.id || this.vaultDoorOpen) {
+      return;
+    }
+    if (!this.isGameplayActive() || this.runEndHandled) {
+      return;
+    }
+
+    const keycard = this.findCarried(KEYCARD_ITEM_ID);
+    if (!keycard) {
+      gameBus.emit('ui:toast', {
+        tone: 'warning',
+        message: 'COFRE TRAVADO — KEYCARD NECESSÁRIO.',
+      });
+      return;
+    }
+
+    if (!this.inventory.discardItem(keycard.container, keycard.instance.instanceId)) {
+      return;
+    }
+
+    this.vaultDoorOpen = true;
+    if (this.vaultDoorRect) {
+      for (const list of [this.solids, this.aiSolids]) {
+        const index = list.indexOf(this.vaultDoorRect);
+        if (index >= 0) {
+          list.splice(index, 1);
+        }
+      }
+    }
+    this.vaultDoorCollider?.destroy();
+    this.vaultDoorCollider = null;
+    const body = this.vaultDoorSprite?.body as Phaser.Physics.Arcade.StaticBody | undefined;
+    if (body) {
+      body.enable = false;
+    }
+    this.vaultDoorSprite?.destroy();
+    this.vaultDoorSprite = null;
+    this.vaultDoorRect = null;
+    this.vaultDoorLabel?.destroy();
+    this.vaultDoorLabel = null;
+
+    if (this.vaultDoorInteractable) {
+      this.interaction.unregister(this.vaultDoorInteractable.interactionId);
+      this.vaultDoorInteractable = null;
+    }
+
+    // Novo array de blockers (mesma referência) para luz, FoW e IA.
+    this.rebuildVisionBlockers();
+    gameBus.emit('ui:toast', { tone: 'success', message: 'COFRE ABERTO — KEYCARD CONSUMIDO.' });
+    this.publishTactical();
+  }
+
   private setupCamera(): void {
     // Bounds/deadzone/centro inicial já foram aplicados por `assembleLevel`;
     // aqui só liga o follow no player, como a TestRoomScene.
@@ -1085,6 +1616,31 @@ export class RaidScene extends Phaser.Scene {
     this.extraction = null;
     this.raidClock?.destroy?.();
     this.raidClock = null;
+
+    // v0.4: tudo nullable/idempotente — no SHUTDOWN de restart o plugin
+    // Arcade já pode ter descartado o world e os objetos de cena.
+    this.lighting?.shutdown();
+    this.lighting = null;
+    this.fog?.shutdown();
+    this.fog = null;
+    this.explosions?.destroy();
+    this.explosions = null;
+    this.vaultDoorCollider?.destroy();
+    this.vaultDoorCollider = null;
+    this.vaultDoorSprite?.destroy();
+    this.vaultDoorSprite = null;
+    this.vaultDoorRect = null;
+    this.vaultDoorLabel?.destroy();
+    this.vaultDoorLabel = null;
+    this.vaultDoorInteractable = null;
+    this.visionBlockers = [];
+    this.beaconPoints = [];
+    this.visorPoints = [];
+    this.fogTargets = [];
+    this.fragileEntries = [];
+    this.destroyedFragileIndexes = new Set<number>();
+    this.fragileRenderObjects = [];
+    this.pendingGrenadeThrow = null;
 
     this.weapon?.destroy();
     this.reticle?.destroy();

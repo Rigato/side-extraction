@@ -1,5 +1,7 @@
+import { useSyncExternalStore } from 'react';
+import { gameBus } from '../../shared/gameBus';
 import { RAID_CONFIG } from '../../shared/raid';
-import type { RunState } from '../../shared/state';
+import type { RunState, TacticalHudState } from '../../shared/state';
 import { useGameState } from '../hooks/useGameState';
 import {
   clockTone,
@@ -36,6 +38,19 @@ const CLOCK_TONE_STYLE: Record<ClockTone, ClockToneStyle> = {
     label: 'ALERTA 0:30',
   },
 };
+
+const subscribeTactical = (onStoreChange: () => void) =>
+  gameBus.on('hud:tactical', onStoreChange);
+const getTacticalSnapshot = (): TacticalHudState | null => gameBus.getTacticalHud();
+
+/** Estado tático retido no barramento (o React pode montar depois do Phaser). */
+function useTacticalHud(): TacticalHudState | null {
+  return useSyncExternalStore(
+    subscribeTactical,
+    getTacticalSnapshot,
+    getTacticalSnapshot,
+  );
+}
 
 export interface RaidStatusProps {
   /**
@@ -78,6 +93,7 @@ function Row({
  */
 export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
   const snapshot = useGameState();
+  const tactical = useTacticalHud();
   const run =
     runOverride === undefined ? (snapshot?.run ?? null) : runOverride;
   const seed = run?.raidSeed ?? null;
@@ -199,6 +215,32 @@ export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
               className="h-full bg-amber transition-[width] duration-150 ease-out"
               style={{ width: `${channelPercent}%` }}
             />
+          </div>
+        )}
+
+        {tactical && (
+          <div className="mt-2 border-t border-line pt-2">
+            <p className="text-[9px] tracking-[0.2em] text-muted">KIT TÁTICO // COFRE</p>
+            <dl className="mt-1 space-y-1 text-[10px] tracking-[0.04em]">
+              <Row
+                label="GRANADAS"
+                value={tactical.grenadeCount.toString().padStart(2, '0')}
+                tone={tactical.grenadeCount > 0 ? 'text-amber' : 'text-muted'}
+                title="Granadas na mochila e no cinto (G para arremessar)"
+              />
+              <Row
+                label="KEYCARD"
+                value={tactical.hasKeycard ? 'PRESENTE' : 'AUSENTE'}
+                tone={tactical.hasKeycard ? 'text-olive' : 'text-muted'}
+                title="Cartão de acesso ao cofre; consumido ao abrir a porta"
+              />
+              <Row
+                label="PORTA"
+                value={tactical.vaultDoorOpen ? 'ABERTA' : 'TRAVADA'}
+                tone={tactical.vaultDoorOpen ? 'text-cyan' : 'text-amber'}
+                title="Estado da porta do cofre nesta incursão"
+              />
+            </dl>
           </div>
         )}
       </div>

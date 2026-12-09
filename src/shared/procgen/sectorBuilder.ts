@@ -27,7 +27,7 @@
  * - `extractionPoints[].x/y` = base do beacon no piso da câmara.
  * - Toda posição e todo sólido são múltiplos de 48 px.
  */
-import type { LootTableId } from '../loot';
+import { KEYCARD_LOOT_TABLE_ID, type LootTableId } from '../loot';
 import type {
   RoomKind,
   SectorContainer,
@@ -70,7 +70,16 @@ import {
   seedForRoom,
   type Rng,
 } from './seedMath';
-import { validateLayout } from './validation';
+import {
+  buildRoomGraph,
+  isOptionalMainRoom,
+  KEYCARD_MIN_GRAPH_DISTANCE,
+  MAX_FRAGILE_WALLS,
+  MIN_FRAGILE_WALLS,
+  STITCH_ID_PREFIX,
+  mainDistances,
+  validateLayout,
+} from './validation';
 
 /* -------------------------------------------------------------------------- */
 /* Constantes                                                                 */
@@ -990,6 +999,199 @@ function buildPopulation(
   return { enemies, containers };
 }
 
+/* -------------------------------------------------------------------------- */
+/* Conteúdo v0.4: frágeis, keycard e porta do cofre                            */
+/* -------------------------------------------------------------------------- */
+
+/** Id estável da porta do cofre (volátil: o estado de aberta vive na cena). */
+export const VAULT_DOOR_ID = 'vault-door';
+
+function isFloorDoorway(
+  room: SectorRoom,
+  doorway: SectorRoom['doorways'][number],
+): boolean {
+  return doorway.y + doorway.height === room.bounds.y + room.bounds.height - TILE;
+}
+
+/**
+ * Escolhe, pela seed, um container comum num ramo distante do cofre. A ordem
+ * dos candidatos é binária e estável; só o índice sorteado vem da seed.
+ */
+function chooseKeycardContainer(
+  layout: SectorLayout,
+  seed: number,
+): SectorContainer | null {
+  const graph = buildRoomGraph(layout);
+  const vault = layout.rooms.find((room) => room.id === layout.vaultRoomId);
+  const spawn = layout.rooms.find((room) => room.kind === 'spawn');
+  if (!vault) {
+    return null;
+  }
+
+  const distances = mainDistances(graph, vault.id);
+  const sorted = layout.containers
+    .filter((container) => container.tableId === 'common_crate')
+    .filter((container) => {
+      const room = layout.rooms.find((candidate) => candidate.id === container.roomId);
+      return (
+        room !== undefined &&
+        room.kind !== 'vault' &&
+        room.kind !== 'extraction' &&
+        room.kind !== 'spawn' &&
+        !container.roomId.startsWith(STITCH_ID_PREFIX) &&
+        (distances.get(container.roomId) ?? -1) >= KEYCARD_MIN_GRAPH_DISTANCE
+      );
+    })
+    .sort((a, b) => compareIdsBinary(a.id, b.id));
+
+  // Fallback determinístico: nenhum comum no ramo distante desta seed. Ainda
+  // assim o keycard fica fora do cofre e da sala de spawn, na caixa comum mais
+  // distante do cofre (a validação rejeita a tentativa se a distância for curta).
+  const pool =
+    sorted.length > 0
+      ? sorted
+      : layout.containers
+          .filter(
+            (container) =>
+              container.tableId === 'common_crate' &&
+              container.roomId !== vault.id &&
+              container.roomId !== spawn?.id,
+          )
+          .sort((a, b) => {
+            const byDistance = (distances.get(b.roomId) ?? -1) - (distances.get(a.roomId) ?? -1);
+            return byDistance || compareIdsBinary(a.id, b.id);
+          });
+
+  if (pool.length === 0) {
+    return null;
+  }
+
+  const rng = mulberry32(seedForRoom(seed, 'v04:keycard'));
+  const index = randomInt(0, pool.length - 1, rng);
+  return pool[index] ?? null;
+}
+
+/**
+ * Frágeis (D4) em ramos opcionais: a sala pode ser removida do grafo sem
+ * desconectar spawn das extrações. A barricada ocupa exatamente a AABB de uma
+ * porta de piso — geometria já livre no template — e nunca entra no caminho
+ * obrigatório. Nenhuma parede é posta na sala do keycard (a chave não pode
+ * depender de granada).
+ */
+function addFragileWalls(
+  layout: SectorLayout,
+  seed: number,
+  keycardRoomId: string,
+): void {
+  const graph = buildRoomGraph(layout);
+  const rng = mulberry32(seedForRoom(seed, 'v04:fragile'));
+
+  const eligible = layout.rooms.filter((room): room is SectorRoom => {
+    if (
+      room.id.startsWith(STITCH_ID_PREFIX) ||
+      room.id === keycardRoomId ||
+      room.kind === 'spawn' ||
+      room.kind === 'vault' ||
+      room.kind === 'extraction'
+    ) {
+      return false;
+    }
+    if (!room.doorways.some((doorway) => isFloorDoorway(room, doorway))) {
+      return false;
+    }
+    return isOptionalMainRoom(layout, graph, room.id);
+  });
+
+  // `buildSectorAttempt` é uma tentativa crua (sem retentativa): se esta seed
+  // não tem ramos suficientes, devolve o que existe e a validação do
+  // `buildSector` tenta a próxima seed derivada. O setor PUBLICADO sempre tem
+  // 2–4 barricadas porque `checkV04Guarantees` exige essa faixa.
+  if (eligible.length === 0) {
+    return;
+  }
+
+  const pool = [...eligible];
+  for (let index = pool.length - 1; index > 0; index -= 1) {
+    const swap = randomInt(0, index, rng);
+    const current = pool[index];
+    const other = pool[swap];
+    if (current && other) {
+      pool[index] = other;
+      pool[swap] = current;
+    }
+  }
+
+  const max = Math.min(MAX_FRAGILE_WALLS, pool.length);
+  const count = randomInt(Math.min(MIN_FRAGILE_WALLS, max), max, rng);
+  const chosen = pool
+    .slice(0, count)
+    .sort((a, b) => compareIdsBinary(a.id, b.id));
+
+  for (const room of chosen) {
+    const doorway = [...room.doorways]
+      .filter((entry) => isFloorDoorway(room, entry))
+      .sort((a, b) => a.y - b.y || a.x - b.x)[0];
+    if (!doorway) {
+      throw new PlacementFailure(`addFragileWalls: sala "${room.id}" sem porta de piso.`);
+    }
+
+    room.solids.push({
+      x: doorway.x,
+      y: doorway.y,
+      width: doorway.width,
+      height: doorway.height,
+      tile: 'wall',
+      kind: 'fragile',
+    });
+  }
+}
+
+/** Porta do cofre: AABB dedicada, coincidindo com a entrada da sala. */
+function setVaultDoor(layout: SectorLayout): void {
+  const vault = layout.rooms.find((room) => room.id === layout.vaultRoomId);
+  if (!vault || vault.kind !== 'vault') {
+    throw new PlacementFailure('setVaultDoor: sala do cofre ausente.');
+  }
+
+  const doorway =
+    [...vault.doorways]
+      .filter((entry) => isFloorDoorway(vault, entry))
+      .sort((a, b) => a.y - b.y || a.x - b.x)[0] ?? vault.doorways[0];
+  if (!doorway) {
+    throw new PlacementFailure('setVaultDoor: cofre sem entrada.');
+  }
+
+  layout.vaultDoor = {
+    id: VAULT_DOOR_ID,
+    roomId: vault.id,
+    x: doorway.x,
+    y: doorway.y,
+    width: doorway.width,
+    height: doorway.height,
+  };
+}
+
+/**
+ * Aplica as garantias v0.4 depois de montada a população: o keycard substitui
+ * uma caixa comum distante (sem mudar contagens/posições), as barricadas entram
+ * só em ramos opcionais e a porta do cofre vem de uma entrada existente. Tudo
+ * derivado da seed, com ordens estáveis — `?seed=42` ×2 permanece idêntico.
+ */
+function placeV04Content(layout: SectorLayout, seed: number): void {
+  const keycard = chooseKeycardContainer(layout, seed);
+  if (!keycard) {
+    throw new PlacementFailure('placeV04Content: nenhum container elegível para o keycard.');
+  }
+
+  keycard.tableId = KEYCARD_LOOT_TABLE_ID;
+  keycard.title = 'Caixa de Acesso';
+  delete keycard.guaranteed; // A tabela keycard_crate já garante 1 item_keycard.
+
+  addFragileWalls(layout, seed, keycard.roomId);
+  layout.solids = layout.rooms.flatMap((room) => room.solids);
+  setVaultDoor(layout);
+}
+
 /**
  * Comparação binária de strings (code unit), como nos demais sorts do projeto
  * (`computeLost`, `graphAdjacency`, `validation`). `localeCompare` depende do
@@ -1056,7 +1258,7 @@ function buildLayoutFromSketch(sketch: Sketch, seed: number): SectorLayout {
 
   const population = buildPopulation(sketch.graph, roomsById, seed);
 
-  return {
+  const layout: SectorLayout = {
     seed,
     world: { width: worldWidth, height: worldHeight },
     spawn,
@@ -1067,6 +1269,8 @@ function buildLayoutFromSketch(sketch: Sketch, seed: number): SectorLayout {
     enemySpawns: population.enemies,
     containers: population.containers,
   };
+  placeV04Content(layout, seed);
+  return layout;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1110,3 +1314,4 @@ export function buildSectorAttempt(seed: number): SectorLayout {
   const sketch = sketchSector(buildSectorGraph(attemptSeed), attemptSeed);
   return buildLayoutFromSketch(sketch, attemptSeed);
 }
+
