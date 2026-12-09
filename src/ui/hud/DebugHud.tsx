@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import type { CatalogStatus } from '../../shared/assets';
 import { gameBus } from '../../shared/gameBus';
+import { resolveMode, type GameMode } from '../../shared/routes';
 import type { GameState, GrapplePhase } from '../../shared/state';
 import { useCatalog } from '../hooks/useCatalog';
 import { useGameState } from '../hooks/useGameState';
@@ -195,7 +196,7 @@ function Telemetry({ state }: { state: GameState | null }) {
   );
 }
 
-function Vitals({ state }: { state: GameState | null }) {
+function Vitals({ state, mode }: { state: GameState | null; mode: GameMode }) {
   // Em viewports baixos (< 800 px) o painel começa recolhido e, se expandido,
   // limita a altura com scroll para não sobrepor o header. O limite desconta o
   // rodapé fixo de ações de debug (sempre visível fora do corpo rolável).
@@ -310,8 +311,13 @@ function Vitals({ state }: { state: GameState | null }) {
             <span className="block">
               <span className="text-ink">1/2</span> armas ·{' '}
               <span className="text-ink">E</span> interagir ·{' '}
-              <span className="text-ink">TAB inv.</span> ·{' '}
-              <span className="text-ink">BACKSPACE</span> reset
+              <span className="text-ink">TAB inv.</span>
+              {mode !== 'raid' && (
+                <>
+                  {' · '}
+                  <span className="text-ink">BACKSPACE</span> reset
+                </>
+              )}
             </span>
           </p>
         </div>
@@ -358,11 +364,17 @@ function Vitals({ state }: { state: GameState | null }) {
 }
 
 /**
- * HUD de debug da sala de teste. Sem imports do Phaser: todo o estado chega
- * pelo snapshot de 10 Hz do GameBus. O painel de arma usa `run.weapon`.
- * Telemetria e Vitals são colapsáveis via estado local.
+ * HUD de debug dos modos de jogo (`test` e `raid`). Sem imports do Phaser:
+ * todo o estado chega pelo snapshot de 10 Hz do GameBus. O painel de arma usa
+ * `run.weapon`. Telemetria e Vitals são colapsáveis via estado local.
+ *
+ * O modo é resolvido uma única vez da URL (mesma fonte do `App`) para
+ * condicionar rótulos/hints: a sala de teste mantém os textos históricos;
+ * a raid mostra o setor procedural (sem dimensões fixas — o mundo varia por
+ * seed e o RaidStatus já exibe seed/relógio).
  */
 export function DebugHud() {
+  const [mode] = useState<GameMode>(() => resolveMode(window.location.search));
   const state = useGameState();
   const prompt = state?.run.interactPrompt ?? null;
 
@@ -373,14 +385,16 @@ export function DebugHud() {
         <header className="border border-line bg-panel/95 px-3 py-1.5">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[9px] leading-none tracking-[0.22em] text-muted">
-              SIDE EXTRACTION // TEST ROOM
+              {mode === 'raid'
+                ? 'SIDE EXTRACTION // RAID SECTOR'
+                : 'SIDE EXTRACTION // TEST ROOM'}
             </p>
             <span className="shrink-0 border border-cyan/40 px-1.5 py-0.5 text-[9px] leading-none tracking-[0.16em] text-cyan">
               LIVE
             </span>
           </div>
           <p className="mt-1 text-[11px] leading-none tracking-[0.12em] text-ink">
-            OPERATOR // TEST RIG
+            {mode === 'raid' ? 'OPERATOR // OPERADOR' : 'OPERATOR // TEST RIG'}
           </p>
         </header>
       </div>
@@ -390,7 +404,7 @@ export function DebugHud() {
         <Telemetry state={state} />
       </div>
 
-      <Vitals state={state} />
+      <Vitals state={state} mode={mode} />
 
       {prompt && (
         <div className="absolute bottom-24 left-1/2 -translate-x-1/2 border border-amber/60 bg-panel/95 px-4 py-2 text-[11px] tracking-[0.16em] text-amber shadow-[0_8px_28px_rgba(0,0,0,0.45)]">
@@ -399,9 +413,19 @@ export function DebugHud() {
       )}
 
       <p className="absolute bottom-6 right-6 border border-line bg-panel/80 px-3 py-2 text-right text-[9px] leading-relaxed tracking-[0.12em] text-muted">
-        SALA ASSIMÉTRICA // 3840×2160
-        <br />
-        SPAWN 480,1680 · TILE 48 · ETAPA 2
+        {mode === 'raid' ? (
+          <>
+            SETOR PROCEDURAL · SEED NA TELEMETRIA
+            <br />
+            RELÓGIO E EXTRAÇÃO NA TELEMETRIA DA RAID
+          </>
+        ) : (
+          <>
+            SALA ASSIMÉTRICA // 3840×2160
+            <br />
+            SPAWN 480,1680 · TILE 48 · ETAPA 2
+          </>
+        )}
       </p>
     </div>
   );
