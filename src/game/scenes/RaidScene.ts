@@ -1,35 +1,36 @@
 /**
- * Cena da raid procedural (v0.3, WP4).
+ * Cena da raid procedural (v0.3, WP4 + wiring WP7).
  *
  * Segue o **padrão** da `TestRoomScene` (mesma ordem de criação/update, mesma
  * pausa de UI e mesmo cleanup), mas é orientada a dados: o cenário vem de
  * `buildSector(seed)` e é montado por `raidLevelAssembly`.
  *
- * A cena ainda **não** é registrada no `config.ts` nem iniciada pelo
- * `BootScene`: a rota é ligada no WP7. Até lá, a montagem é verificável por
- * chamada direta (registrar a cena e `scene.start('RaidScene', { seed: 42 })`).
+ * O ciclo real de run vive aqui (WP7):
+ * - população via `derivePopulation` (WP6), extração/relógio via WP5;
+ * - `run:started` + `raidWasActive=true` no boot de cada run;
+ * - extração preserva a mochila; morte/timeout capturam `lost[]`, restauram o
+ *   kit e publicam `run:ended`;
+ * - `result` → `base` (`cmd:goToBase`), `base` → nova run (`cmd:startRun`);
+ * - boot com `raidWasActive=true` aplica a política de abandono (D14).
  *
- * ## Plugs para o WP7 (cada um com guarda `null` no `update`)
- *
- * - `createPopulation(layout)` → hoje `{ enemySpawns: [], containers: [] }`.
- *   O WP7 troca pelo `derivePopulation(layout)` do WP6.
- * - `createExtractionSystem(layout, deps)` → hoje `null`. O WP7 instancia o
- *   `ExtractionSystem` do WP5 (contrato estrutural abaixo).
- * - `createRaidClock()` → hoje `null`. O WP7 instancia o `RaidClockSystem` do
- *   WP5 (contrato estrutural abaixo).
- * - `handleRunEnd()` / `handleExtractionComplete()` → hoje pausam/ignoram.
- *   O ciclo real (stats, `run:ended`, `handleDeath`, `ui:mode 'result'`,
- *   `raidWasActive`) é do WP7.
- *
- * A seed exibida/publicada deve ser sempre a DA RUN (`getRunSeed()`), nunca
+ * A seed exibida/publicada é sempre a DA RUN (`getRunSeed()`), nunca
  * `layout.seed`: após retry o gerador devolve uma seed derivada diferente.
  */
 import Phaser from 'phaser';
 import { gameBus } from '../../shared/gameBus';
+import type { SaveData, SaveV3 } from '../../shared/persistence';
+import { SAVE_VERSION, createDefaultBackpack } from '../../shared/persistence';
+import {
+  MAX_TICK_DELTA_MS,
+  applyAbandonedRun,
+  computeCarried,
+  computeLost,
+  type RunStats,
+} from '../../shared/raid';
 import type { SectorLayout } from '../../shared/sector';
 import { buildSector } from '../../shared/procgen/sectorBuilder';
 import { SceneKeys } from '../../shared/routes';
-import type { UiMode, Vec2 } from '../../shared/state';
+import type { RunStatus, UiMode, Vec2 } from '../../shared/state';
 import { MEDKIT_HEAL_AMOUNT } from '../../shared/weapons';
 import type { AssetCatalog } from '../../shared/assets';
 import { getGameBootContext } from '../assets/bootstrap';
@@ -40,6 +41,7 @@ import { Player } from '../entities/Player';
 import { AimSystem } from '../systems/AimSystem';
 import { CombatSystem } from '../systems/CombatSystem';
 import { EnemyAiSystem } from '../systems/EnemyAiSystem';
+import { ExtractionSystem } from '../systems/ExtractionSystem';
 import { GrappleSystem } from '../systems/GrappleSystem';
 import { InteractionSystem, type Interactable } from '../systems/InteractionSystem';
 import { InventorySystem } from '../systems/InventorySystem';
@@ -51,6 +53,8 @@ import {
   makeProjectileTarget,
   type ProjectileTarget,
 } from '../systems/ProjectileSystem';
+import { RaidClockSystem } from '../systems/RaidClockSystem';
+import { derivePopulation } from '../systems/raidPopulation';
 import { ReticleSystem } from '../systems/ReticleSystem';
 import { SaveSystem } from '../systems/SaveSystem';
 import { StatePublisher } from '../systems/StatePublisher';
@@ -140,6 +144,50 @@ function normalizeSeed(seed: number | undefined): number {
 }
 
 /**
+ * Seed de uma nova run quando `cmd:startRun` não informa uma.
+ *
+ * `Math.random` restrito à borda de UI/boot; o procgen em si só recebe a seed
+ * e é determinístico (mesma seed ⇒ mesmo setor).
+ */
+function randomRunSeed(): number {
+  return Math.floor(Math.random() * 0x1_0000_0000) >>> 0;
+}
+
+/** `SaveSystem.load()` devolve `SaveData`; o save v3 completo tem os campos. */
+function isCompleteSave(save: SaveData): save is SaveV3 {
+  return save.backpack !== undefined && save.raidWasActive !== undefined;
+}
+
+/**
+ * Completa um `SaveData` legado para a política de abandono (`applyAbandonedRun`
+ * exige `SaveV3`). Só é usado quando `raidWasActive === true`; nesse caminho a
+ * mochila de entrada é descartada e recriada como kit, então o fallback não
+ * importa além de satisfazer o tipo.
+ */
+function toCompleteSave(save: SaveData): SaveV3 {
+  if (isCompleteSave(save)) {
+    return save;
+  }
+
+  return {
+    version: SAVE_VERSION,
+    savedAt: save.savedAt,
+    stash: save.stash,
+    backpack: save.backpack ?? createDefaultBackpack(),
+    loadout: save.loadout,
+    raidWasActive: save.raidWasActive ?? false,
+  };
+}
+
+/** Formata um marco do relógio (ex.: 180000 → "3:00") para o toast. */
+function formatClockMark(markMs: number): string {
+  const totalSeconds = Math.max(0, Math.round(markMs / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+}
+
+/**
  * Raid de um setor procedural. A cena é dona da composição: monta o nível,
  * cria os sistemas na ordem validada da Etapa 2, pausa com a UI e expõe os
  * plugs do WP5/WP6/WP7.
@@ -171,6 +219,17 @@ export class RaidScene extends Phaser.Scene {
   private raidClock: RaidClockHandle | null = null;
   /** Distância ao ponto de extração mais próximo (WP5 → WP7 publica no HUD). */
   private extractionProximityPx: number | null = null;
+  /** `heldMs` do último `extraction:state`; `null` quando o canal está inativo. */
+  private extractionChannelMs: number | null = null;
+
+  /** FSM de run: `active` durante o gameplay, `extracted`/`dead` após `run:ended`. */
+  private runStatus: RunStatus = 'idle';
+  /** Tempo jogado (soma de `delta` apenas em `uiMode === 'game'`). */
+  private runElapsedMs = 0;
+  /** Baixas confirmadas na run (contador de `enemy:died`). */
+  private kills = 0;
+  /** Evita `scene.restart` duplicado por clique duplo no abrigo. */
+  private restartQueued = false;
 
   private containers: Container[] = [];
   private containerObjects: Phaser.GameObjects.GameObject[] = [];
@@ -212,6 +271,11 @@ export class RaidScene extends Phaser.Scene {
     this.extraction = null;
     this.raidClock = null;
     this.extractionProximityPx = null;
+    this.extractionChannelMs = null;
+    this.runStatus = 'idle';
+    this.runElapsedMs = 0;
+    this.kills = 0;
+    this.restartQueued = false;
     this.time.paused = false;
 
     this.cameras.main.setBackgroundColor('#0b100e');
@@ -250,7 +314,20 @@ export class RaidScene extends Phaser.Scene {
     this.aim = new AimSystem(this, this.player);
 
     this.saveSystem = new SaveSystem({ bus: gameBus });
-    const initialSave = this.saveSystem.load();
+    let initialSave = this.saveSystem.load();
+
+    // Política D14: reload no meio de uma raid = run abandonada. A mochila
+    // volta ao kit inicial (stash/loadout preservados), o save corrigido é
+    // gravado imediatamente e o jogador é avisado.
+    if (initialSave.raidWasActive === true) {
+      const recovered = applyAbandonedRun(toCompleteSave(initialSave));
+      this.saveSystem.saveNow(recovered);
+      initialSave = recovered;
+      gameBus.emit('ui:toast', {
+        tone: 'warning',
+        message: 'INCURSÃO INTERROMPIDA — MOCHILA PADRÃO RESTAURADA',
+      });
+    }
 
     this.inventory = new InventorySystem({
       bus: gameBus,
@@ -373,7 +450,7 @@ export class RaidScene extends Phaser.Scene {
       {
         hp: () => this.player.hp,
         maxHp: () => this.player.maxHp,
-        status: () => (this.player.isAlive() ? 'active' : 'dead'),
+        status: () => this.runStatus,
         inventory: () => this.inventory.getInventorySummary(),
         weapon: () => {
           if (!this.inventory.getEquippedWeapon()) {
@@ -383,6 +460,10 @@ export class RaidScene extends Phaser.Scene {
         },
         interactPrompt: () => this.interaction.getPrompt(),
         enemiesAlive: () => this.enemyAi.getAliveCount(),
+        raidSeed: () => this.runSeed,
+        raidClockMs: () => this.getRaidClockRemainingMs(),
+        extractionProximity: () => this.extractionProximityPx,
+        extractionChannelMs: () => this.extractionChannelMs,
       },
     );
 
@@ -400,7 +481,8 @@ export class RaidScene extends Phaser.Scene {
       }),
       // Mesmo cuidado da sala de teste: `createDefaultSave` repete os
       // instanceIds ao resetar o save; descartar o runtime antigo evita
-      // descompasso no HUD. O WP7 liga o RESET GERAL à nova raid.
+      // descompasso no HUD. O RESET GERAL também emite `debug:resetRoom`,
+      // que reinicia a cena com a MESMA seed.
       gameBus.on('cmd:resetSave', () => {
         this.weapon.resetRuntimeStates();
         this.statePublisher.publish();
@@ -423,8 +505,35 @@ export class RaidScene extends Phaser.Scene {
           this.setUiMode('game');
         }
       }),
-      // WP7: `cmd:goToBase` (resultado → abrigo) e `cmd:startRun` (nova seed)
-      // ficam fora deste pacote; a cena já pausa em 'base'/'result'.
+      // Resultado → abrigo. Só vale depois de uma run encerrada.
+      gameBus.on('cmd:goToBase', () => {
+        if (!this.runEndHandled) {
+          return;
+        }
+
+        this.inventory.publishInventory();
+        this.setUiMode('base');
+      }),
+      // Abrigo → nova incursão: reinicia a cena (create re-monta o setor).
+      gameBus.on('cmd:startRun', (payload) => {
+        const seed =
+          typeof payload?.seed === 'number' && Number.isFinite(payload.seed)
+            ? normalizeSeed(payload.seed)
+            : randomRunSeed();
+        this.restartRun(seed);
+      }),
+      // `debug:resetRoom` em raid regenera o setor com a MESMA seed.
+      gameBus.on('debug:resetRoom', () => {
+        this.restartRun(this.runSeed);
+      }),
+      // Canal de extração (WP5) → snapshot `extractionChannelMs`.
+      gameBus.on('extraction:state', (state) => {
+        this.extractionChannelMs = state ? state.heldMs : null;
+      }),
+      // Baixas da run; o contador é zerado no início de cada run.
+      gameBus.on('enemy:died', () => {
+        this.kills += 1;
+      }),
     );
 
     this.onPageHide = () => {
@@ -436,7 +545,7 @@ export class RaidScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.DESTROY, this.cleanup, this);
 
     gameBus.publishUiMode('game');
-    this.statePublisher.publish();
+    this.startRun();
   }
 
   override update(time: number, delta: number): void {
@@ -457,12 +566,16 @@ export class RaidScene extends Phaser.Scene {
       this.projectiles.update(delta);
       this.handleInteractionInput();
 
-      // Ordem 4.4: extração antes do relógio. Ambos são plugs do WP5 e
-      // continuam com guarda `null` até o WP7.
+      // Tempo de run: só gameplay acumula (pausa de UI congela o relógio).
+      this.runElapsedMs += Math.min(Math.max(0, delta), MAX_TICK_DELTA_MS);
+
+      // Ordem 4.4: extração antes do relógio.
       if (this.extraction) {
         this.extraction.update(delta);
       }
-      if (this.raidClock) {
+      // A extração pode ter encerrado a run neste frame; nesse caso o clock
+      // não deve dar um último tick (o relógio já está pausado no resultado).
+      if (this.raidClock && !this.runEndHandled) {
         this.raidClock.update(delta);
       }
     } else if (uiMode === 'container') {
@@ -477,7 +590,7 @@ export class RaidScene extends Phaser.Scene {
     this.grapple.render();
 
     if (!this.player.isAlive() && !this.runEndHandled) {
-      this.handleRunEnd();
+      this.handleRunEnd('killed');
     }
 
     this.statePublisher.update(delta);
@@ -498,75 +611,157 @@ export class RaidScene extends Phaser.Scene {
     return this.extractionProximityPx;
   }
 
-  /** Restante do relógio em ms (null enquanto o plug do WP5 estiver vazio). */
+  /** Restante do relógio em ms (0 após expirar; `null` sem relógio). */
   getRaidClockRemainingMs(): number | null {
     return this.raidClock?.getRemainingMs?.() ?? null;
   }
 
   /* ------------------------------------------------------------------------ */
-  /* Plugs do WP7 (sobrescrever/editar aqui)                                  */
+  /* Ciclo de run e plugs                                                     */
   /* ------------------------------------------------------------------------ */
 
-  /**
-   * População do setor (inimigos/containers).
-   *
-   * // PLUG WP7: substituir por derivePopulation(layout) (WP6)
-   */
-  protected createPopulation(_layout: SectorLayout): RaidPopulationData {
-    return { enemySpawns: [], containers: [] };
+  /** População do setor: tradução pura do layout para spawns/containers (WP6). */
+  protected createPopulation(layout: SectorLayout): RaidPopulationData {
+    return derivePopulation(layout);
   }
 
   /**
    * Sistema de extração (beacons, canal de 3 s, `extraction:state`).
-   *
-   * // PLUG WP7: ExtractionSystem (WP5)
-   * // return new ExtractionSystem({ ...deps, extractionPoints: layout.extractionPoints });
+   * As `deps` da cena já batem com as options do WP5; os pontos vêm do layout.
    */
   protected createExtractionSystem(
-    _layout: SectorLayout,
-    _deps: RaidExtractionDeps,
+    layout: SectorLayout,
+    deps: RaidExtractionDeps,
   ): RaidExtractionHandle | null {
-    return null;
+    return new ExtractionSystem({
+      ...deps,
+      extractionPoints: layout.extractionPoints,
+    });
   }
 
   /**
    * Relógio da raid (countdown por delta; imune ao Clock do Phaser 3.90).
-   *
-   * // PLUG WP7: RaidClockSystem (WP5)
-   * // return new RaidClockSystem({ onExpire: () => this.handleRunEnd(), onWarn });
+   * Expiração = fim de run como morte (`timeout`), regra D10.
    */
   protected createRaidClock(): RaidClockHandle | null {
-    return null;
+    return new RaidClockSystem({
+      onExpire: () => this.handleRunEnd('timeout'),
+      onWarn: (markMs) => {
+        gameBus.emit('ui:toast', {
+          tone: 'warning',
+          message: `TEMPO DE INCURSÃO RESTANTE: ${formatClockMark(markMs)}`,
+        });
+      },
+    });
   }
 
   /**
-   * Fim de run por morte (ou expiração, quando o relógio do WP5 existir).
-   *
-   * Morte em raid NÃO abre respawn: a cena pausa em 'result' e mantém o
-   * estado consistente. O ciclo completo é do WP7.
-   *
-   * // PLUG WP7: run:ended + handleDeath + ui:mode 'result'
+   * Início de run: FSM `active`, contadores zerados, `raidWasActive = true` no
+   * save v3 (gravação imediata) e `run:started` (não retido, só emit).
+   * Extração/relógio nascem zerados junto com a cena; num restart o `create`
+   * inteiro é re-executado.
    */
-  protected handleRunEnd(): void {
-    if (this.runEndHandled) {
-      return;
-    }
-    this.runEndHandled = true;
+  private startRun(): void {
+    this.runStatus = 'active';
+    this.runElapsedMs = 0;
+    this.kills = 0;
+    this.extractionChannelMs = null;
 
-    // Sem respawn e sem limpar a mochila aqui: o WP7 captura `lost[]` antes
-    // do `handleDeath`, publica `run:ended` e decide a navegação.
-    this.player.arcadeBody.setVelocity(0, 0);
-    this.setUiMode('result');
+    this.inventory.setRaidWasActive(true);
+    this.inventory.saveNow();
+
+    gameBus.emit('run:started', { seed: this.runSeed });
     this.statePublisher.publish();
   }
 
   /**
-   * Porta de conclusão do canal de extração.
+   * Reinicia a cena (nova seed em `cmd:startRun`, mesma em `debug:resetRoom`).
    *
-   * // PLUG WP7: encerrar a run como `extracted` (mochila intacta, run:ended)
+   * Se a run ainda estiver ativa, fecha a bookkeeping antes do restart: o
+   * `cleanup` do shutdown grava o save e um `raidWasActive=true` remanescente
+   * faria a política de abandono disparar no `create` seguinte.
+   */
+  private restartRun(seed: number): void {
+    if (this.restartQueued) {
+      return;
+    }
+    this.restartQueued = true;
+
+    if (!this.runEndHandled) {
+      this.runEndHandled = true;
+      this.runStatus = 'dead';
+      this.inventory.setRaidWasActive(false);
+      this.inventory.saveNow();
+    }
+
+    this.scene.restart({ seed });
+  }
+
+  /**
+   * Fim de run por morte (`killed`) ou expiração do relógio (`timeout`).
+   *
+   * Morte em raid NÃO abre respawn: captura `lost[]` ANTES de `handleDeath`,
+   * publica `run:ended`, zera `raidWasActive` no save e pausa em 'result'.
+   */
+  protected handleRunEnd(cause: 'killed' | 'timeout'): void {
+    if (this.runEndHandled) {
+      return;
+    }
+    this.runEndHandled = true;
+    this.runStatus = 'dead';
+    this.extractionChannelMs = null;
+    this.player.arcadeBody.setVelocity(0, 0);
+
+    // Regra do WP2: o que foi perdido é capturado antes de a mochila voltar
+    // ao kit inicial no `handleDeath`.
+    const lost = computeLost(this.inventory.getBackpack().items);
+    this.inventory.handleDeath();
+
+    const stats: RunStats = {
+      outcome: 'dead',
+      cause,
+      seed: this.runSeed,
+      elapsedMs: Math.round(this.runElapsedMs),
+      kills: this.kills,
+      carried: null,
+      lost,
+    };
+
+    gameBus.publishRunEnded({ outcome: 'dead', cause, stats });
+    this.inventory.setRaidWasActive(false);
+    this.inventory.saveNow();
+    this.setUiMode('result');
+  }
+
+  /**
+   * Porta de conclusão do canal de extração: mochila INTACTA, stats `carried`,
+   * `run:ended` e pausa em 'result' (sem `handleDeath`).
    */
   protected handleExtractionComplete(extractionId: string): void {
     void extractionId;
+
+    if (this.runEndHandled) {
+      return;
+    }
+    this.runEndHandled = true;
+    this.runStatus = 'extracted';
+    this.extractionChannelMs = null;
+    this.player.arcadeBody.setVelocity(0, 0);
+
+    const stats: RunStats = {
+      outcome: 'extracted',
+      cause: 'extraction',
+      seed: this.runSeed,
+      elapsedMs: Math.round(this.runElapsedMs),
+      kills: this.kills,
+      carried: computeCarried(this.inventory.getBackpack().items),
+      lost: null,
+    };
+
+    gameBus.publishRunEnded({ outcome: 'extracted', cause: 'extraction', stats });
+    this.inventory.setRaidWasActive(false);
+    this.inventory.saveNow();
+    this.setUiMode('result');
   }
 
   /* ------------------------------------------------------------------------ */

@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { resolveMode, type GameMode } from '../shared/routes';
 import { AssetLabOverlay } from './lab/AssetLabOverlay';
+import { BaseOverlay } from './base/BaseOverlay';
 import { DebugHud } from './hud/DebugHud';
 import { DeathOverlay } from './hud/DeathOverlay';
 import { PhaserCanvas } from './components/PhaserCanvas';
+import { ResultOverlay } from './raid/ResultOverlay';
 import { ToastStack } from './components/ToastStack';
 import { ContainerOverlay } from './container/ContainerOverlay';
 import { InventoryOverlay } from './inventory/InventoryOverlay';
@@ -30,6 +32,8 @@ export function App() {
             {uiMode === 'inventory' && <InventoryOverlay />}
             {uiMode === 'container' && <ContainerOverlay />}
             {uiMode === 'dead' && <DeathOverlay />}
+            {uiMode === 'result' && <ResultOverlay />}
+            {uiMode === 'base' && <BaseOverlay />}
           </>
         )}
       </div>

@@ -3,6 +3,7 @@ import type { GameBootContext } from './assets/bootstrap';
 import { REGISTRY_KEYS } from './assets/bootstrap';
 import { BootScene } from './scenes/BootScene';
 import { LabScene } from './scenes/LabScene';
+import { RaidScene } from './scenes/RaidScene';
 import { TestRoomScene } from './scenes/TestRoomScene';
 
 /**
@@ -40,7 +41,7 @@ export function createGameConfig(
       antialias: true,
       roundPixels: false,
     },
-    scene: [BootScene, TestRoomScene, LabScene],
+    scene: [BootScene, TestRoomScene, LabScene, RaidScene],
     callbacks: {
       preBoot: (game) => {
         game.registry.set(REGISTRY_KEYS.mode, mode);

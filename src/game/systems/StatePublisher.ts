@@ -43,6 +43,14 @@ export interface StatePublisherOptions {
   readonly weapon?: () => WeaponHudState | null;
   readonly interactPrompt?: () => string | null;
   readonly enemiesAlive?: () => number;
+  /** Seed da raid; `null` fora de uma raid (sala de teste). */
+  readonly raidSeed?: () => number | null;
+  /** Tempo restante do relógio da raid; `null` fora de uma raid. */
+  readonly raidClockMs?: () => number | null;
+  /** Distância ao ponto de extração mais próximo; `null` sem raid/sem alvo. */
+  readonly extractionProximity?: () => number | null;
+  /** `heldMs` do canal de extração, ou `null` quando inativo. */
+  readonly extractionChannelMs?: () => number | null;
 }
 
 const DEFAULT_HP = 100;
@@ -120,7 +128,10 @@ export class StatePublisher {
       reserveAmmo: weapon?.reserveAmmo ?? 0,
       backpackWeightKg: summary.weightKg,
       maxBackpackWeightKg: summary.maxWeightKg,
-      extractionProximity: null,
+      extractionProximity: this.options.extractionProximity?.() ?? null,
+      raidSeed: this.options.raidSeed?.() ?? null,
+      raidClockMs: this.options.raidClockMs?.() ?? null,
+      extractionChannelMs: this.options.extractionChannelMs?.() ?? null,
       status: this.options.status?.() ?? 'idle',
       inventory: {
         weightKg: summary.weightKg,

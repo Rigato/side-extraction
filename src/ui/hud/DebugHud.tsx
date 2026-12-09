@@ -5,6 +5,7 @@ import type { GameState, GrapplePhase } from '../../shared/state';
 import { useCatalog } from '../hooks/useCatalog';
 import { useGameState } from '../hooks/useGameState';
 import { Meter, type MeterTone } from './Meter';
+import { RaidStatus } from './RaidStatus';
 import { WeaponPanel } from './WeaponPanel';
 
 const FALLBACK_MAX_HP = 100;
@@ -384,7 +385,8 @@ export function DebugHud() {
         </header>
       </div>
 
-      <div className="absolute right-6 top-6 w-[19rem]">
+      <div className="absolute right-6 top-6 flex w-[19rem] flex-col gap-2">
+        <RaidStatus />
         <Telemetry state={state} />
       </div>
 

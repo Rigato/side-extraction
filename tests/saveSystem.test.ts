@@ -697,7 +697,7 @@ describe('SaveSystem — debounce, backup e reset', () => {  it('agenda com debo
 });
 
 describe('Integração InventorySystem + SaveSystem', () => {
-  it('preserva stash/loadout entre sessões e mantém o kit quando o writer não persiste a mochila', () => {
+  it('preserva stash/loadout/mochila entre sessões (save v3)', () => {
     const storage = new MemoryStorage();
     const busA = new GameBus();
     const savesA = new SaveSystem({ storage, bus: busA, now: FIXED_NOW });
@@ -744,7 +744,12 @@ describe('Integração InventorySystem + SaveSystem', () => {
     const backpackDefs = inventoryB
       .getBackpack()
       .items.map((entry) => entry.instance.defId);
-    expect(backpackDefs).toEqual(['item_medkit', 'ammo_9mm', 'loot_scrap']);
+    expect(backpackDefs).toEqual([
+      'item_medkit',
+      'ammo_9mm',
+      'loot_scrap',
+      'weapon_shotgun',
+    ]);
   });
 
   it('persiste o slot ativo entre sessões', () => {

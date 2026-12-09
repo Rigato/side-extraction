@@ -239,7 +239,7 @@ describe('InventorySystem — loot, pilhas e peso', () => {
     expect(countBackpack(system, 'loot_scrap')).toBe(before);
   });
 
-  it('notifica o ratio em cada mudança de conteúdo e zera na morte', () => {
+  it('notifica o ratio em cada mudança de conteúdo e restaura o kit na morte', () => {
     const { system, ratios } = makeSystem();
 
     expect(ratios.at(-1)).toBeCloseTo(0.05);
@@ -247,9 +247,12 @@ describe('InventorySystem — loot, pilhas e peso', () => {
     expect(ratios.at(-1)).toBeCloseTo(0.0625);
 
     system.handleDeath();
-    expect(ratios.at(-1)).toBe(0);
-    expect(system.getBackpack().items).toHaveLength(0);
-    expect(system.getInventorySummary().weightKg).toBe(0);
+    expect(ratios.at(-1)).toBeCloseTo(0.05);
+    expect(system.getBackpack().items).toHaveLength(3);
+    expect(countBackpack(system, 'item_medkit')).toBe(1);
+    expect(countBackpack(system, 'ammo_9mm')).toBe(60);
+    expect(countBackpack(system, 'loot_scrap')).toBe(1);
+    expect(system.getInventorySummary().weightKg).toBeCloseTo(2);
   });
 });
 
@@ -781,7 +784,7 @@ describe('InventorySystem — uso, morte e comandos', () => {
     });
   });
 
-  it('morte limpa a mochila e preserva stash, arma e mods', () => {
+  it('morte restaura o kit inicial e preserva stash, arma e mods', () => {
     const { system } = makeSystem();
     const pistolId = stashId(system, 'weapon_pistol');
     const opticId = stashId(system, 'mod_optic');
@@ -793,8 +796,11 @@ describe('InventorySystem — uso, morte e comandos', () => {
     const stashCount = system.getStash().items.length;
     system.handleDeath();
 
-    expect(system.getBackpack().items).toHaveLength(0);
-    expect(system.getWeightRatio()).toBe(0);
+    expect(system.getBackpack().items).toHaveLength(3);
+    expect(countBackpack(system, 'item_medkit')).toBe(1);
+    expect(countBackpack(system, 'ammo_9mm')).toBe(60);
+    expect(countBackpack(system, 'loot_scrap')).toBe(1);
+    expect(system.getWeightRatio()).toBeCloseTo(0.05);
     expect(system.getStash().items).toHaveLength(stashCount);
     expect(system.getEquippedWeapon()?.defId).toBe('weapon_pistol');
     expect(system.getAttachedMods().optic?.defId).toBe('mod_optic');

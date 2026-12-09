@@ -8,8 +8,8 @@
  * - A mochila aceita até 40 kg (ratio 1,0) e rejeita acima de 48 kg (ratio 1,2).
  * - Loot/pickup entra por `addLoot` (funde pilhas); dividir usa `splitStack`
  *   na matemática pura.
- * - Morte limpa a mochila e mantém stash, armas e mods.
- * - Apenas stash/loadout persistem; a mochila é de sessão (regra D8).
+ * - Morte perde a mochila e restaura o kit inicial; stash, armas e mods ficam.
+ * - Save v3 persiste stash, loadout, mochila e `raidWasActive` (D14).
  *
  * Não importa Phaser: o `GameBus` é a única ponte de I/O.
  */
@@ -45,6 +45,11 @@ import {
 import type { SaveData } from '../../shared/persistence';
 import { SAVE_VERSION, createDefaultSave } from '../../shared/persistence';
 import type { InventoryPort } from '../../shared/ports';
+import {
+  BASIC_KIT,
+  buildBasicKitGrant,
+  type BasicKitGrant,
+} from '../../shared/raid';
 import type {
   InventorySummary,
   InventoryUiState,
@@ -178,6 +183,8 @@ export class InventorySystem implements InventoryPort {
   private activeIndex: WeaponSlotIndex;
   private revision = 0;
   private nextId = 0;
+  /** `true` enquanto a run está ativa; persiste no save v3 (D14). */
+  private raidWasActive = false;
 
   constructor(options: InventorySystemOptions = {}) {
     this.bus = options.bus ?? gameBus;
@@ -219,7 +226,24 @@ export class InventorySystem implements InventoryPort {
       }
     }
 
-    this.backpack = this.createInitialBackpack();
+    // v0.3: a mochila é persistente. Boot carrega a grade do save (v3);
+    // um `SaveData` legado sem `backpack` cai no kit inicial de sessão.
+    this.backpack = initialSave.backpack
+      ? {
+          width: initialSave.backpack.width,
+          height: initialSave.backpack.height,
+          items: initialSave.backpack.items.map((entry): GridItem => ({
+            instance: cloneInstance(entry.instance),
+            x: entry.x,
+            y: entry.y,
+          })),
+        }
+      : this.createInitialBackpack();
+    this.raidWasActive = initialSave.raidWasActive ?? false;
+
+    for (const entry of this.backpack.items) {
+      this.collectInstanceIds(entry.instance);
+    }
 
     this.unsubscribers.push(
       this.bus.on('cmd:moveItem', (payload) => {
@@ -242,6 +266,12 @@ export class InventorySystem implements InventoryPort {
       }),
       this.bus.on('cmd:useItem', (payload) => {
         this.useItem(payload.instanceId);
+      }),
+      this.bus.on('cmd:discardItem', (payload) => {
+        this.discardItem(payload.from, payload.instanceId);
+      }),
+      this.bus.on('cmd:requestBasicKit', () => {
+        this.requestBasicKit();
       }),
       this.bus.on('cmd:resetSave', () => {
         this.resetSave();
@@ -786,15 +816,160 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * Regra de morte: perde a mochila inteira, mantém stash, arma e mods.
-   * O WP9 chama este método no fluxo de morte do player.
+   * Descarte (D18): remove a INSTÂNCIA inteira (a pilha completa) da grade de
+   * origem, publica, persiste e confirma por toast. Vale para mochila e stash.
    */
-  handleDeath(): void {
-    if (this.backpack.items.length === 0) {
+  discardItem(from: 'stash' | 'backpack', instanceId: string): boolean {
+    if (from !== 'stash' && from !== 'backpack') {
+      this.toast('error', 'Origem de descarte inválida.');
+      return false;
+    }
+
+    const grid = from === 'stash' ? this.stash : this.backpack;
+    const entry = findItem(grid, instanceId);
+    if (!entry) {
+      this.toast('error', 'Item não encontrado para descarte.');
+      return false;
+    }
+
+    const def = getItemDef(entry.instance.defId);
+    const name = def?.name ?? entry.instance.defId;
+    const quantity = entry.instance.quantity;
+
+    if (!removeItem(grid, instanceId)) {
+      this.toast('error', 'Item não encontrado para descarte.');
+      return false;
+    }
+
+    this.commit(from === 'backpack', true);
+    this.toast('success', `Descartado: ${name} ×${quantity}.`);
+    return true;
+  }
+
+  /**
+   * EQUIPAMENTO BÁSICO (D17). O grant é decidido por `buildBasicKitGrant`:
+   * desarmado ⇒ pistola + 45× 9mm + 1 medkit; armado sem munição do tipo ⇒ só
+   * munição; armado e com munição ⇒ grant vazio (toast informativo, nada muda).
+   *
+   * Fonte de munição: `countAmmo` (reserva real da mochila, a mesma que o
+   * `WeaponSystem` consome). Munição parada na stash não conta — não é
+   * utilizável durante a raid.
+   */
+  requestBasicKit(): boolean {
+    const grant = buildBasicKitGrant(this.weapons, {
+      '9mm': this.countAmmo('9mm'),
+      '12g': this.countAmmo('12g'),
+    });
+
+    const empty =
+      !grant.equipPistol &&
+      grant.ammo9mm <= 0 &&
+      grant.ammo12g <= 0 &&
+      grant.medkits <= 0;
+
+    if (empty) {
+      this.toast('info', 'Equipamento básico não necessário.');
+      return false;
+    }
+
+    this.applyBasicKit(grant);
+    return true;
+  }
+
+  /**
+   * Aplica um grant já decidido: pistola no primeiro slot vazio (equipamento
+   * lógico direto, sem comando de UI) e munição/medkits via `addQuantityToGrid`
+   * na mochila, com fallback para a stash quando a mochila não comporta.
+   */
+  applyBasicKit(grant: BasicKitGrant): void {
+    const granted: string[] = [];
+    let partial = false;
+    const weightBefore = sumGridWeight(this.backpack, ITEM_DEFS);
+
+    if (grant.equipPistol) {
+      const emptySlot: WeaponSlotIndex | null =
+        this.weapons[0] === null ? 0 : this.weapons[1] === null ? 1 : null;
+
+      if (emptySlot !== null) {
+        this.weapons[emptySlot] = {
+          instanceId: this.createInstanceId(),
+          defId: BASIC_KIT.pistolDefId,
+          quantity: 1,
+        };
+        this.activeIndex = emptySlot;
+        granted.push('pistola');
+      } else {
+        partial = true;
+      }
+    }
+
+    if (grant.ammo9mm > 0) {
+      const added = this.grantQuantity('ammo_9mm', grant.ammo9mm);
+      if (added > 0) {
+        granted.push(`${added}× 9mm`);
+      }
+      partial = partial || added < grant.ammo9mm;
+    }
+
+    if (grant.ammo12g > 0) {
+      const added = this.grantQuantity('ammo_12g', grant.ammo12g);
+      if (added > 0) {
+        granted.push(`${added}× 12g`);
+      }
+      partial = partial || added < grant.ammo12g;
+    }
+
+    if (grant.medkits > 0) {
+      const added = this.grantQuantity('item_medkit', grant.medkits);
+      if (added > 0) {
+        granted.push(`${added}× medkit`);
+      }
+      partial = partial || added < grant.medkits;
+    }
+
+    const weightChanged =
+      sumGridWeight(this.backpack, ITEM_DEFS) > weightBefore + WEIGHT_EPSILON;
+    this.commit(weightChanged, true);
+
+    if (granted.length === 0) {
+      this.toast(
+        'warning',
+        'Sem espaço na mochila ou na stash para o equipamento básico.',
+      );
       return;
     }
 
-    this.backpack.items = [];
+    const suffix = partial ? ' (parcial — sem espaço)' : '';
+    this.toast(
+      partial ? 'warning' : 'success',
+      `Equipamento básico: ${granted.join(' · ')}${suffix}.`,
+    );
+  }
+
+  /**
+   * Marca/desmarca a run ativa no save v3 (D14) e agenda a gravação.
+   * Chamado pela cena no início e no fim de cada run.
+   */
+  setRaidWasActive(flag: boolean): void {
+    if (this.raidWasActive === flag) {
+      return;
+    }
+
+    this.raidWasActive = flag;
+    this.saveSink?.schedule(this.createSaveData());
+  }
+
+  getRaidWasActive(): boolean {
+    return this.raidWasActive;
+  }
+
+  /**
+   * Regra de morte da v0.3: a mochila perdida volta ao kit inicial (D14);
+   * stash, armas e mods são preservados. O `lost[]` do resultado é capturado
+   * pela cena ANTES desta chamada.
+   */
+  handleDeath(): void {
+    this.backpack = this.createInitialBackpack();
     this.commit(true, false);
   }
 
@@ -981,7 +1156,7 @@ export class InventorySystem implements InventoryPort {
   /* Save                                                                    */
   /* ---------------------------------------------------------------------- */
 
-  /** Save apenas com stash + loadout; a mochila não persiste. */
+  /** Save v3: stash + loadout + mochila persistente + flag de run ativa. */
   createSaveData(): SaveData {
     return {
       version: SAVE_VERSION,
@@ -995,6 +1170,16 @@ export class InventorySystem implements InventoryPort {
           y: entry.y,
         })),
       },
+      backpack: {
+        width: this.backpack.width,
+        height: this.backpack.height,
+        items: this.backpack.items.map((entry) => ({
+          instance: cloneInstance(entry.instance),
+          x: entry.x,
+          y: entry.y,
+        })),
+      },
+      raidWasActive: this.raidWasActive,
       loadout: {
         weapons: [
           this.weapons[0] ? cloneInstance(this.weapons[0]) : null,
@@ -1194,6 +1379,32 @@ export class InventorySystem implements InventoryPort {
     }
 
     return 0;
+  }
+
+  /**
+   * Concede `quantity` na mochila (se o peso permitir) e o restante na stash.
+   * Devolve quanto foi efetivamente concedido. Usa o mesmo `addItem` do loot,
+   * então pilhas existentes são fundidas até `stackMax`.
+   */
+  private grantQuantity(defId: ItemId, quantity: number): number {
+    const def = getItemDef(defId);
+    if (!def || quantity <= 0) {
+      return 0;
+    }
+
+    let remaining = quantity;
+    const projected =
+      sumGridWeight(this.backpack, ITEM_DEFS) + def.weightKg * quantity;
+
+    if (!this.exceedsWeightLimit(projected)) {
+      remaining = this.addQuantityToGrid(this.backpack, defId, remaining);
+    }
+
+    if (remaining > 0) {
+      remaining = this.addQuantityToGrid(this.stash, defId, remaining);
+    }
+
+    return quantity - remaining;
   }
 
   private exceedsWeightLimit(weightKg: number): boolean {
