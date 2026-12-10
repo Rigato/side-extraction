@@ -157,18 +157,23 @@ describe('proporções do rig (catálogo)', () => {
   const legUpperBone = boneLengthY(legUpper, 'hip', 'knee');
   const legLowerBone = boneLengthY(legLower, 'knee', 'foot');
 
-  it('soma 80 px em 3 cabeças', () => {
+  it('soma a altura de referência em ~3 cabeças (tolerância GDD 74–84 px)', () => {
     const total = headBone + torsoBone + legUpperBone + legLowerBone;
 
+    // GDD §5 flexibilizado (2026-12-10, autorizado pelo usuário): pixels por
+    // peça são referência, não restrição; sobreposições de junta consumem
+    // alguns px do total montado. Rígido: pés em y=0, ~3 cabeças, collider.
     expect(head.width).toBe(26);
-    expect(head.height).toBe(26);
+    expect(head.height).toBeGreaterThanOrEqual(24);
+    expect(head.height).toBeLessThanOrEqual(30);
     expect(torsoBone).toBe(28);
     expect(legUpperBone).toBe(13);
     expect(legLowerBone).toBe(13);
-    expect(total).toBe(80);
+    expect(total).toBeGreaterThanOrEqual(74);
+    expect(total).toBeLessThanOrEqual(84);
     expect(catalog.grid.characterHeight).toBe(80);
-    expect(total / head.height).toBeGreaterThan(2.9);
-    expect(total / head.height).toBeLessThan(3.1);
+    expect(total / head.height).toBeGreaterThan(2.7);
+    expect(total / head.height).toBeLessThan(3.3);
   });
 
   it('fecha a corrente do quadril aos pés e do pescoço ao topo', () => {
@@ -178,9 +183,12 @@ describe('proporções do rig (catálogo)', () => {
 
     expect(RIG_PROPORTIONS.hipY).toBe(-26);
     expect(RIG_PROPORTIONS.legStanceX).toBe(4);
+    // Pés na linha de base: rígido (GDD §5).
     expect(footY).toBe(0);
-    expect(headTopY).toBe(-80);
-    expect(0 - headTopY).toBe(80);
+    // Topo da cabeça: tolerância GDD 74–84 px montado (referência 80; o
+    // pescoço da arte pode mergulhar alguns px na gola do tronco).
+    expect(headTopY).toBeLessThanOrEqual(-74);
+    expect(headTopY).toBeGreaterThanOrEqual(-84);
 
     // Cadeia modular com as âncoras reais da arte: cada pivot filho cai no
     // socket do pai, e o deslocamento lateral das pernas se cancela no pé.
@@ -225,10 +233,13 @@ describe('proporções do rig (catálogo)', () => {
     // O rig humanoide saiu do placeholder: as 7 peças agora são PNGs reais.
     // O contrato durável é geometria (dimensões + pivots + sockets), não
     // disponibilidade. Âncoras recalibradas por QA de visão na arte real.
+    // GDD §5 flexibilizado (2026-12-10): a CABEÇA tem tolerância de quadro
+    // (26 de largura; altura 24–30) para acomodar pescoço com sobreposição —
+    // pivots/sockets exatos dela são atualizados junto com a arte entregue.
     const canonicalRig: ReadonlyArray<
-      readonly [string, number, number, Point, Readonly<Record<string, Point>>]
+      readonly [string, number, number | 'head-height-tolerance', Point, Readonly<Record<string, Point>>]
     > = [
-      ['char_operator_head', 26, 26, { x: 14.5, y: 26 }, { neck: { x: 14.5, y: 26 } }],
+      ['char_operator_head', 26, 'head-height-tolerance', { x: 14.5, y: 26 }, { neck: { x: 14.5, y: 26 } }],
       [
         'char_operator_torso',
         30,
@@ -283,7 +294,14 @@ describe('proporções do rig (catálogo)', () => {
       const entry = requireEntry(key);
       expect(entry.key).toBe(key);
       expect(entry.width, `${key}.width`).toBe(width);
-      expect(entry.height, `${key}.height`).toBe(height);
+      if (height === 'head-height-tolerance') {
+        // GDD §5 (2026-12-10): quadro da cabeça flexível para o pescoço com
+        // sobreposição; atualizar pivot/sockets acima junto com a arte nova.
+        expect(entry.height, `${key}.height`).toBeGreaterThanOrEqual(24);
+        expect(entry.height, `${key}.height`).toBeLessThanOrEqual(30);
+      } else {
+        expect(entry.height, `${key}.height`).toBe(height);
+      }
       expect(entry.pivot, `${key}.pivot`).toEqual(pivot);
       expect(entry.sockets, `${key}.sockets`).toEqual(sockets);
       expect(entry.available, `${key}.available`).toBe(true);

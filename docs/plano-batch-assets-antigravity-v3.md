@@ -16,14 +16,13 @@
 
 ## 1) ETAPA 1 — Reintegração estrutural do rig (PRIORIDADE MÁXIMA; faça antes de qualquer produção nova)
 
-### 1.1 — `head.png`: regenerar com pescoço/trapézio real (26×26, available, mesmos limites)
+### 1.1 — `head.png`: regenerar com pescoço/trapézio real (26×26 de referência, tolerância GDD)
 **Problema medido (base para a spec):** gola em cunha que afunila de 9 px para 6 px na base (y=21..25) e encosta numa gola de tronco de 7 px — contato efetivo de 6–7 px sob um capacete de 26 px, com duas cunhas de fundo escuro (V) sob a nuca e sob a máscara/respirador.
-**Requisitos da arte nova:**
+**Requisitos da arte nova (GDD §5 flexibilizado em 2026-12-10 — leia antes):**
 1. **Largura de conexão ≥ 60% da largura do capacete** (≥16 px na região de contato): a base da peça deve ter pescoço + trapézio ocupando a extensão, não uma ponta.
-2. **Sobreposição desenhada:** o pescoço mergulha **≥4 px PARA DENTRO** da gola do colete (oculto atrás do tronco, que renderiza na frente — mesma técnica da mochila resolvida). SEM recortes em V de fundo visível.
-3. **Altura total 80 px preservada** (GDD §5: 26 cabeça + 28 tronco + pernas 26): a sobreposição sai do desenho INTERNO da peça (cúpula do capacete levemente menor na parte de cima do quadro), não de quadro maior.
-4. **Âncoras medidas no PNG final** e atualizadas no catálogo NO MESMO COMMIT (regra 7 do v2): `neck` na base real do pescoço (largura de contato), pivot acompanhando.
-5. Estilo: mesma âncora SMG; capacete/máscara mantendo identidade ("Noir Industrial", paleta 70/25/5).
+2. **Sobreposição desenhada e agora LIBERADA pela tolerância:** o pescoço mergulha **4–8 px PARA DENTRO** da gola do colete (oculto atrás do tronco, que renderiza na frente — mesma técnica da mochila resolvida). SEM recortes em V de fundo visível. A cúpula do capacete **não precisa encolher** para compensar: altura montada 74–84 px é aceitável (referência 80); pernas/quadril/pés continuam intocados (pés em y=0 é fixo).
+3. **Quadro:** mantenha 26×26 se couber; se o pescoço pedir, quadros até 26×30 são aceitáveis (catalog `width/height` + âncoras medidas no PNG final, atualizadas NO MESMO COMMIT — regra 7 do v2).
+4. Estilo: mesma âncora SMG; capacete/máscara mantendo identidade ("Noir Industrial", paleta 70/25/5).
 
 ### 1.2 — `torso.png`: quadril que sobrepõe as coxas (30×28)
 Base do tronco com **cintura/quadril preenchido** sobrepondo o topo das coxas (as pernas de trás renderizam ATRÁS do tronco — a sobreposição é oculta; a da frente fica sob o tronco até a linha do quadril). Eliminar os recortes escuros laterais na junção (estava ~25 px de estreitamento central com notches). Manter `hip` socket medido no PNG final.
