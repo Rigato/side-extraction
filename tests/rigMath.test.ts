@@ -188,15 +188,28 @@ describe('proporções do rig (catálogo)', () => {
     expect(backpack.height).toBe(24);
   });
 
-  it('mantém tileSize e as entradas de rig como placeholder', () => {
+  it('mantém tileSize e as 7 entradas de rig com dims/pivots canônicos (arte real)', () => {
     expect(catalog.grid.tileSize).toBe(48);
-    // A v0.1 mantém o rig humanoide 100% fallback; armas/props podem ganhar PNG
-    // real (a SMG virou `available:true` na integração Antigravity de 2026-12-10).
-    expect(
-      Object.values(catalog.assets)
-        .filter((entry) => entry.category === 'characters')
-        .every((entry) => entry.available === false),
-    ).toBe(true);
+    // O rig humanoide saiu do placeholder: as 7 peças agora são PNGs reais.
+    // O contrato durável é geometria (dimensões + pivots), não disponibilidade.
+    const canonicalRig: ReadonlyArray<readonly [string, number, number, Point]> = [
+      ['char_operator_head', 26, 26, { x: 13, y: 26 }],
+      ['char_operator_torso', 30, 28, { x: 15, y: 28 }],
+      ['char_operator_backpack', 20, 24, { x: 10, y: 24 }],
+      ['char_operator_arm_upper', 12, 8, { x: 0, y: 4 }],
+      ['char_operator_arm_lower', 10, 8, { x: 0, y: 4 }],
+      ['char_operator_leg_upper', 10, 14, { x: 5, y: 1 }],
+      ['char_operator_leg_lower', 10, 14, { x: 5, y: 1 }],
+    ];
+
+    for (const [key, width, height, pivot] of canonicalRig) {
+      const entry = requireEntry(key);
+      expect(entry.key).toBe(key);
+      expect(entry.width, `${key}.width`).toBe(width);
+      expect(entry.height, `${key}.height`).toBe(height);
+      expect(entry.pivot, `${key}.pivot`).toEqual(pivot);
+      expect(entry.available, `${key}.available`).toBe(true);
+    }
   });
 });
 

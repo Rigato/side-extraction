@@ -5,32 +5,30 @@ import {
   MUZZLE_FLASH_DURATION_MS,
   drawMuzzleFlash,
   drawProceduralWeapon,
-  getProceduralWeaponSpec,
 } from './weaponVisual';
+import {
+  PROCEDURAL_STOCK_OFFSETS,
+  resolveWeaponMount,
+} from './weaponMountResolution';
+import type { WeaponGripPose } from './weaponMountResolution';
 
-/** Chave do catálogo usada pela SMG; as outras armas são placeholders. */
+/** Chave do catálogo reservada aos marcadores do Asset Lab. */
 export const SMG_CATALOG_KEY = 'weapon_smg';
 
-export type WeaponGripPose = 'long' | 'pistol';
-
-/**
- * Coronha dos placeholders procedurais, relativa ao grip (origem local).
- * A pistola não tem coronha; a shotgun apoia a coronha no ombro como a SMG.
- * Quando esses desenhos virarem PNGs, o socket `stock` passa a vir do catálogo.
- */
-const PROCEDURAL_STOCK_OFFSETS: Readonly<Record<string, Point | null>> = {
-  weapon_pistol: null,
-  weapon_shotgun: { x: -13, y: -7 },
-};
+export type { WeaponGripPose } from './weaponMountResolution';
 
 /**
  * Encaixe visual da arma no socket `hand` do rig.
  *
  * Responsabilidades:
- * - montar a SMG a partir do catálogo (`weapon_smg`), com `grip` na mão;
- * - desenhar pistola/shotgun como placeholders procedurais documentados;
+ * - montar QUALQUER arma do catálogo (`weapon_smg`, `weapon_pistol`,
+ *   `weapon_shotgun`), com `grip` na mão e sockets relativos ao grip;
+ * - desenhar armas sem entrada de catálogo como placeholders procedurais;
  * - guardar o ponto local do muzzle e convertê-lo para mundo;
  * - exibir um muzzle flash curto no socket `muzzle`.
+ *
+ * A resolução pura (`resolveWeaponMount`) vive em `weaponMountResolution.ts`
+ * para ser testável em Node sem Phaser; aqui só se aplica o resultado.
  *
  * O container fica na origem do `handPivot`; a arma é desenhada com a
  * empunhadura em `(0, 0)`. O `PlayerRig` resolve a IK e informa a rotação do
@@ -39,12 +37,18 @@ const PROCEDURAL_STOCK_OFFSETS: Readonly<Record<string, Point | null>> = {
 export class WeaponMount {
   readonly container: Phaser.GameObjects.Container;
 
-  private readonly catalogImage: Phaser.GameObjects.Image;
+  /**
+   * Imagem SMG dedicada, mantida viva para os marcadores do Asset Lab.
+   * Nunca troca de textura/transform, mesmo quando outra arma está ativa.
+   */
+  private readonly smgImage: Phaser.GameObjects.Image;
+  /** Imagem da arma de catálogo ativa (qualquer chave de arma). */
+  private readonly weaponImage: Phaser.GameObjects.Image;
   private readonly proceduralGraphics: Phaser.GameObjects.Graphics;
   private readonly flashGraphics: Phaser.GameObjects.Graphics;
   private readonly smgEntry: AssetEntry;
-  private readonly smgMuzzleLocal: Point;
-  private readonly smgStockLocal: Point;
+  private readonly catalog: AssetCatalog;
+  private readonly scene: Phaser.Scene;
 
   private activeDefId: string | null | undefined = undefined;
   private muzzleLocal: Point = { x: 0, y: 0 };
@@ -76,20 +80,23 @@ export class WeaponMount {
       createFallbackTexture(scene, entry);
     }
 
+    this.catalog = catalog;
+    this.scene = scene;
     this.smgEntry = entry;
-    this.smgMuzzleLocal = {
-      x: muzzle.x - grip.x,
-      y: muzzle.y - grip.y,
-    };
-    this.smgStockLocal = {
-      x: stock.x - grip.x,
-      y: stock.y - grip.y,
-    };
 
-    this.catalogImage = scene.add
-      .image(0, 0, entry.key)
-      .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
-      .setPosition(entry.pivot.x - grip.x, entry.pivot.y - grip.y);
+    // Origem da imagem = pivot; posição = pivot − grip (a empunhadura na mão).
+    const originX = entry.pivot.x / entry.width;
+    const originY = entry.pivot.y / entry.height;
+    const originPositionX = entry.pivot.x - grip.x;
+    const originPositionY = entry.pivot.y - grip.y;
+
+    this.smgImage = scene.add
+      .image(originPositionX, originPositionY, entry.key)
+      .setOrigin(originX, originY);
+    this.weaponImage = scene.add
+      .image(originPositionX, originPositionY, entry.key)
+      .setOrigin(originX, originY)
+      .setVisible(false);
 
     this.proceduralGraphics = scene.add.graphics();
     this.proceduralGraphics.setVisible(false);
@@ -99,7 +106,8 @@ export class WeaponMount {
 
     this.container = scene.add.container(0, 0);
     this.container.add([
-      this.catalogImage,
+      this.smgImage,
+      this.weaponImage,
       this.proceduralGraphics,
       this.flashGraphics,
     ]);
@@ -110,11 +118,12 @@ export class WeaponMount {
   /**
    * Definição do catálogo exposta para os marcadores do Asset Lab.
    *
-   * A imagem da SMG é mantida viva mesmo quando outra arma está ativa, para
-   * que os marcadores de pivot/sockets do lab continuem válidos.
+   * A imagem da SMG é mantida viva (e com transform estável) mesmo quando
+   * outra arma está ativa, para que os marcadores de pivot/sockets do lab
+   * continuem válidos.
    */
   getCatalogPart(): { entry: AssetEntry; image: Phaser.GameObjects.Image } {
-    return { entry: this.smgEntry, image: this.catalogImage };
+    return { entry: this.smgEntry, image: this.smgImage };
   }
 
   /** Troca a arma exibida; `null` esconde o visual (arma desequipada). */
@@ -127,21 +136,48 @@ export class WeaponMount {
     this.flashRemainingMs = 0;
     this.flashGraphics.setVisible(false);
 
-    if (defId === SMG_CATALOG_KEY) {
-      this.catalogImage.setVisible(true);
+    const resolution = resolveWeaponMount(defId, this.catalog);
+
+    if (resolution.kind === 'catalog') {
+      const { entry } = resolution;
+      const grip = entry.sockets.grip;
+      if (!grip) {
+        // Resolver garante o grip; guarda defensiva para não quebrar o mount.
+        this.hideAllVisuals();
+        return;
+      }
+
+      if (!this.scene.textures.exists(entry.key)) {
+        createFallbackTexture(this.scene, entry);
+      }
+
+      const useSmgImage = entry.key === SMG_CATALOG_KEY;
+      const image = useSmgImage ? this.smgImage : this.weaponImage;
+      const other = useSmgImage ? this.weaponImage : this.smgImage;
+      other.setVisible(false);
+
+      image
+        .setTexture(entry.key)
+        .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
+        .setPosition(entry.pivot.x - grip.x, entry.pivot.y - grip.y)
+        .setVisible(true);
+
       this.proceduralGraphics.clear();
       this.proceduralGraphics.setVisible(false);
-      this.muzzleLocal = { ...this.smgMuzzleLocal };
-      this.stockLocal = { ...this.smgStockLocal };
-      this.gripPose = 'long';
+      this.muzzleLocal = { ...resolution.muzzleLocal };
+      this.stockLocal = resolution.stockLocal
+        ? { ...resolution.stockLocal }
+        : null;
+      this.gripPose = resolution.gripPose;
       this.hasVisual = true;
       return;
     }
 
-    const spec = defId === null ? null : getProceduralWeaponSpec(defId);
+    this.smgImage.setVisible(false);
+    this.weaponImage.setVisible(false);
 
-    if (spec) {
-      this.catalogImage.setVisible(false);
+    if (resolution.kind === 'procedural') {
+      const spec = resolution.spec;
       this.proceduralGraphics.setVisible(true);
       drawProceduralWeapon(this.proceduralGraphics, spec);
       this.muzzleLocal = { x: spec.muzzle.x, y: spec.muzzle.y };
@@ -152,7 +188,13 @@ export class WeaponMount {
       return;
     }
 
-    this.catalogImage.setVisible(false);
+    this.hideAllVisuals();
+  }
+
+  /** Esconde todos os visuais e zera o estado de arma equipada. */
+  private hideAllVisuals(): void {
+    this.smgImage.setVisible(false);
+    this.weaponImage.setVisible(false);
     this.proceduralGraphics.clear();
     this.proceduralGraphics.setVisible(false);
     this.muzzleLocal = { x: 0, y: 0 };
@@ -168,8 +210,7 @@ export class WeaponMount {
 
   /**
    * Offset local da coronha em relação ao grip; `null` para armas curtas.
-   * A SMG lê o socket `stock` do catálogo; os placeholders procedurais usam
-   * a tabela local acima até virarem PNGs.
+   * Vem do socket `stock` do catálogo ou da tabela procedural de fallback.
    */
   getStockLocalPoint(): Point | null {
     return this.stockLocal ? { ...this.stockLocal } : null;

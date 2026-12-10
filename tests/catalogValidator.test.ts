@@ -84,7 +84,31 @@ describe('validateCatalog', () => {
     );
     const catalog = validateCatalog(raw);
 
-    expect(Object.keys(catalog.assets)).toHaveLength(12);
+    // Contrato durável: as 12 chaves canônicas permanecem presentes mesmo com
+    // lotes novos de arte (o catálogo cresce; não se troca o total por um número).
+    const canonicalKeys = [
+      'char_operator_head',
+      'char_operator_torso',
+      'char_operator_backpack',
+      'char_operator_arm_upper',
+      'char_operator_arm_lower',
+      'char_operator_leg_upper',
+      'char_operator_leg_lower',
+      'weapon_smg',
+      'tile_industrial_floor',
+      'tile_industrial_wall',
+      'tile_metal_platform',
+      'prop_crate',
+    ] as const;
+    for (const key of canonicalKeys) {
+      expect(catalog.assets[key], `entrada canônica "${key}"`).toBeDefined();
+    }
+    expect(Object.keys(catalog.assets).length).toBeGreaterThanOrEqual(12);
+    // As armas do lote 1 também precisam estar integradas para o mount consumir.
+    for (const key of ['weapon_pistol', 'weapon_shotgun'] as const) {
+      expect(catalog.assets[key], `entrada de arma "${key}"`).toBeDefined();
+      expect(catalog.assets[key]?.available).toBe(true);
+    }
     // Contrato do AGENTS.md (fronteira Antigravity): `available:true` só quando
     // o PNG final existe no `path` declarado (relativo a `public/`).
     for (const entry of Object.values(catalog.assets)) {

@@ -18,7 +18,7 @@
       },
       "fallback": { "shape": "capsule", "color": "#a0a688", "label": "HEAD" },
       "tags": ["player", "rig:head"],
-      "available": false
+      "available": true
     },
     "char_operator_torso": {
       "key": "char_operator_torso",
@@ -36,7 +36,7 @@
       },
       "fallback": { "shape": "rect", "color": "#6b7761", "label": "TORSO" },
       "tags": ["player", "rig:torso"],
-      "available": false
+      "available": true
     },
     "char_operator_backpack": {
       "key": "char_operator_backpack",
@@ -50,7 +50,7 @@
       },
       "fallback": { "shape": "rect", "color": "#555d49", "label": "PACK" },
       "tags": ["player", "rig:backpack"],
-      "available": false
+      "available": true
     },
     "char_operator_arm_upper": {
       "key": "char_operator_arm_upper",
@@ -65,7 +65,7 @@
       },
       "fallback": { "shape": "capsule", "color": "#87907a", "label": "ARM U" },
       "tags": ["player", "rig:arm_upper", "axis:horizontal"],
-      "available": false
+      "available": true
     },
     "char_operator_arm_lower": {
       "key": "char_operator_arm_lower",
@@ -80,7 +80,7 @@
       },
       "fallback": { "shape": "capsule", "color": "#7d8770", "label": "ARM L" },
       "tags": ["player", "rig:arm_lower", "axis:horizontal"],
-      "available": false
+      "available": true
     },
     "char_operator_leg_upper": {
       "key": "char_operator_leg_upper",
@@ -95,7 +95,7 @@
       },
       "fallback": { "shape": "capsule", "color": "#59644f", "label": "LEG U" },
       "tags": ["player", "rig:leg_upper", "axis:vertical"],
-      "available": false
+      "available": true
     },
     "char_operator_leg_lower": {
       "key": "char_operator_leg_lower",
@@ -110,7 +110,7 @@
       },
       "fallback": { "shape": "capsule", "color": "#48523e", "label": "LEG L" },
       "tags": ["player", "rig:leg_lower", "axis:vertical"],
-      "available": false
+      "available": true
     },
     "weapon_smg": {
       "key": "weapon_smg",
@@ -131,6 +131,41 @@
       "tags": ["weapon", "weapon:smg"],
       "available": true
     },
+    "weapon_pistol": {
+      "key": "weapon_pistol",
+      "category": "weapons",
+      "path": "assets/weapons/pistol.png",
+      "width": 30,
+      "height": 21,
+      "pivot": { "x": 6.5, "y": 13.5 },
+      "sockets": {
+        "grip": { "x": 6.5, "y": 13.5 },
+        "muzzle": { "x": 29.5, "y": 3.5 },
+        "optic": { "x": 15, "y": 1 },
+        "magazine": { "x": 5, "y": 19 }
+      },
+      "fallback": { "shape": "weapon", "color": "#787d70", "label": "PISTOL" },
+      "tags": ["weapon", "weapon:pistol"],
+      "available": true
+    },
+    "weapon_shotgun": {
+      "key": "weapon_shotgun",
+      "category": "weapons",
+      "path": "assets/weapons/shotgun.png",
+      "width": 64,
+      "height": 14,
+      "pivot": { "x": 18.5, "y": 11 },
+      "sockets": {
+        "grip": { "x": 18.5, "y": 11 },
+        "stock": { "x": 1.5, "y": 7 },
+        "muzzle": { "x": 63.5, "y": 2.5 },
+        "optic": { "x": 28, "y": 1 },
+        "underbarrel": { "x": 47, "y": 6.5 }
+      },
+      "fallback": { "shape": "weapon", "color": "#787d70", "label": "SHOTGUN" },
+      "tags": ["weapon", "weapon:shotgun"],
+      "available": true
+    },
     "tile_industrial_floor": {
       "key": "tile_industrial_floor",
       "category": "world/tiles",
@@ -141,7 +176,7 @@
       "sockets": {},
       "fallback": { "shape": "rect", "color": "#343b34", "label": "FLOOR" },
       "tags": ["world", "tile"],
-      "available": false
+      "available": true
     },
     "tile_industrial_wall": {
       "key": "tile_industrial_wall",
@@ -153,7 +188,7 @@
       "sockets": {},
       "fallback": { "shape": "rect", "color": "#2a312a", "label": "WALL" },
       "tags": ["world", "tile"],
-      "available": false
+      "available": true
     },
     "tile_metal_platform": {
       "key": "tile_metal_platform",
@@ -165,7 +200,7 @@
       "sockets": {},
       "fallback": { "shape": "rect", "color": "#46504a", "label": "GRATE" },
       "tags": ["world", "tile"],
-      "available": false
+      "available": true
     },
     "prop_crate": {
       "key": "prop_crate",
@@ -177,7 +212,7 @@
       "sockets": {},
       "fallback": { "shape": "rect", "color": "#6b583c", "label": "CRATE" },
       "tags": ["world", "prop"],
-      "available": false
+      "available": true
     }
   }
 }
