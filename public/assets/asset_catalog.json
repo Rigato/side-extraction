@@ -46,7 +46,7 @@
       "height": 24,
       "pivot": { "x": 18.5, "y": 11 },
       "sockets": {
-        "back": { "x": 18.5, "y": 11 }
+        "back": { "x": 5.5, "y": 11 }
       },
       "fallback": { "shape": "rect", "color": "#555d49", "label": "PACK" },
       "tags": ["player", "rig:backpack"],
@@ -212,6 +212,458 @@
       "sockets": {},
       "fallback": { "shape": "rect", "color": "#6b583c", "label": "CRATE" },
       "tags": ["world", "prop"],
+      "available": true
+    },
+    "char_scavenger_head": {
+      "key": "char_scavenger_head",
+      "category": "characters",
+      "path": "assets/characters/scavenger/head.png",
+      "width": 26,
+      "height": 26,
+      "pivot": { "x": 16.5, "y": 26 },
+      "sockets": {
+        "neck": { "x": 16.5, "y": 26 }
+      },
+      "fallback": { "shape": "capsule", "color": "#7b6d54", "label": "SCAV HEAD" },
+      "tags": ["enemy", "faction:scavenger", "rig:head"],
+      "available": true
+    },
+    "char_scavenger_torso": {
+      "key": "char_scavenger_torso",
+      "category": "characters",
+      "path": "assets/characters/scavenger/torso.png",
+      "width": 30,
+      "height": 28,
+      "pivot": { "x": 15.5, "y": 28 },
+      "sockets": {
+        "neck": { "x": 12.5, "y": 0 },
+        "shoulder": { "x": 20.5, "y": 6 },
+        "stock": { "x": 20.5, "y": 6 },
+        "back": { "x": 2.5, "y": 13 },
+        "hip": { "x": 15.5, "y": 28 }
+      },
+      "fallback": { "shape": "rect", "color": "#6a5f46", "label": "SCAV TORSO" },
+      "tags": ["enemy", "faction:scavenger", "rig:torso"],
+      "available": true
+    },
+    "char_scavenger_backpack": {
+      "key": "char_scavenger_backpack",
+      "category": "characters",
+      "path": "assets/characters/scavenger/backpack.png",
+      "width": 20,
+      "height": 24,
+      "pivot": { "x": 18.5, "y": 11 },
+      "sockets": {
+        "back": { "x": 18.5, "y": 11 }
+      },
+      "fallback": { "shape": "rect", "color": "#5d503a", "label": "SCAV PACK" },
+      "tags": ["enemy", "faction:scavenger", "rig:backpack"],
+      "available": true
+    },
+    "char_scavenger_arm_upper": {
+      "key": "char_scavenger_arm_upper",
+      "category": "characters",
+      "path": "assets/characters/scavenger/arm_upper.png",
+      "width": 12,
+      "height": 8,
+      "pivot": { "x": 0.5, "y": 3.5 },
+      "sockets": {
+        "shoulder": { "x": 0.5, "y": 3.5 },
+        "elbow": { "x": 11.5, "y": 3.5 }
+      },
+      "fallback": { "shape": "capsule", "color": "#7b6d54", "label": "SCAV ARM U" },
+      "tags": ["enemy", "faction:scavenger", "rig:arm_upper", "axis:horizontal"],
+      "available": true
+    },
+    "char_scavenger_arm_lower": {
+      "key": "char_scavenger_arm_lower",
+      "category": "characters",
+      "path": "assets/characters/scavenger/arm_lower.png",
+      "width": 10,
+      "height": 8,
+      "pivot": { "x": 0.5, "y": 3.5 },
+      "sockets": {
+        "elbow": { "x": 0.5, "y": 3.5 },
+        "hand": { "x": 9.5, "y": 3.5 }
+      },
+      "fallback": { "shape": "capsule", "color": "#6f6249", "label": "SCAV ARM L" },
+      "tags": ["enemy", "faction:scavenger", "rig:arm_lower", "axis:horizontal"],
+      "available": true
+    },
+    "char_scavenger_leg_upper": {
+      "key": "char_scavenger_leg_upper",
+      "category": "characters",
+      "path": "assets/characters/scavenger/leg_upper.png",
+      "width": 10,
+      "height": 14,
+      "pivot": { "x": 4.5, "y": 1 },
+      "sockets": {
+        "hip": { "x": 4.5, "y": 1 },
+        "knee": { "x": 4, "y": 14 }
+      },
+      "fallback": { "shape": "capsule", "color": "#5d503a", "label": "SCAV LEG U" },
+      "tags": ["enemy", "faction:scavenger", "rig:leg_upper", "axis:vertical"],
+      "available": true
+    },
+    "char_scavenger_leg_lower": {
+      "key": "char_scavenger_leg_lower",
+      "category": "characters",
+      "path": "assets/characters/scavenger/leg_lower.png",
+      "width": 10,
+      "height": 14,
+      "pivot": { "x": 3.5, "y": 1 },
+      "sockets": {
+        "knee": { "x": 3.5, "y": 1 },
+        "foot": { "x": 4, "y": 14 }
+      },
+      "fallback": { "shape": "capsule", "color": "#4f4432", "label": "SCAV LEG L" },
+      "tags": ["enemy", "faction:scavenger", "rig:leg_lower", "axis:vertical"],
+      "available": true
+    },
+    "char_corporate_head": {
+      "key": "char_corporate_head",
+      "category": "characters",
+      "path": "assets/characters/corporate/head.png",
+      "width": 26,
+      "height": 26,
+      "pivot": { "x": 14, "y": 26 },
+      "sockets": {
+        "neck": { "x": 14, "y": 26 }
+      },
+      "fallback": { "shape": "capsule", "color": "#4c5a67", "label": "CORP HEAD" },
+      "tags": ["enemy", "faction:corporate", "rig:head"],
+      "available": true
+    },
+    "char_corporate_torso": {
+      "key": "char_corporate_torso",
+      "category": "characters",
+      "path": "assets/characters/corporate/torso.png",
+      "width": 30,
+      "height": 28,
+      "pivot": { "x": 16, "y": 28 },
+      "sockets": {
+        "neck": { "x": 11.5, "y": 0 },
+        "shoulder": { "x": 21, "y": 6 },
+        "stock": { "x": 21, "y": 6 },
+        "back": { "x": 3, "y": 13 },
+        "hip": { "x": 16, "y": 28 }
+      },
+      "fallback": { "shape": "rect", "color": "#3d4a56", "label": "CORP TORSO" },
+      "tags": ["enemy", "faction:corporate", "rig:torso"],
+      "available": true
+    },
+    "char_corporate_backpack": {
+      "key": "char_corporate_backpack",
+      "category": "characters",
+      "path": "assets/characters/corporate/backpack.png",
+      "width": 20,
+      "height": 24,
+      "pivot": { "x": 18.5, "y": 11 },
+      "sockets": {
+        "back": { "x": 18.5, "y": 11 }
+      },
+      "fallback": { "shape": "rect", "color": "#34404b", "label": "CORP PACK" },
+      "tags": ["enemy", "faction:corporate", "rig:backpack"],
+      "available": true
+    },
+    "char_corporate_arm_upper": {
+      "key": "char_corporate_arm_upper",
+      "category": "characters",
+      "path": "assets/characters/corporate/arm_upper.png",
+      "width": 12,
+      "height": 8,
+      "pivot": { "x": 0.5, "y": 3.5 },
+      "sockets": {
+        "shoulder": { "x": 0.5, "y": 3.5 },
+        "elbow": { "x": 11.5, "y": 3.5 }
+      },
+      "fallback": { "shape": "capsule", "color": "#4c5a67", "label": "CORP ARM U" },
+      "tags": ["enemy", "faction:corporate", "rig:arm_upper", "axis:horizontal"],
+      "available": true
+    },
+    "char_corporate_arm_lower": {
+      "key": "char_corporate_arm_lower",
+      "category": "characters",
+      "path": "assets/characters/corporate/arm_lower.png",
+      "width": 10,
+      "height": 8,
+      "pivot": { "x": 0.5, "y": 3.5 },
+      "sockets": {
+        "elbow": { "x": 0.5, "y": 3.5 },
+        "hand": { "x": 9.5, "y": 3.5 }
+      },
+      "fallback": { "shape": "capsule", "color": "#45525f", "label": "CORP ARM L" },
+      "tags": ["enemy", "faction:corporate", "rig:arm_lower", "axis:horizontal"],
+      "available": true
+    },
+    "char_corporate_leg_upper": {
+      "key": "char_corporate_leg_upper",
+      "category": "characters",
+      "path": "assets/characters/corporate/leg_upper.png",
+      "width": 10,
+      "height": 14,
+      "pivot": { "x": 4.5, "y": 1 },
+      "sockets": {
+        "hip": { "x": 4.5, "y": 1 },
+        "knee": { "x": 4, "y": 14 }
+      },
+      "fallback": { "shape": "capsule", "color": "#394551", "label": "CORP LEG U" },
+      "tags": ["enemy", "faction:corporate", "rig:leg_upper", "axis:vertical"],
+      "available": true
+    },
+    "char_corporate_leg_lower": {
+      "key": "char_corporate_leg_lower",
+      "category": "characters",
+      "path": "assets/characters/corporate/leg_lower.png",
+      "width": 10,
+      "height": 14,
+      "pivot": { "x": 3.5, "y": 1 },
+      "sockets": {
+        "knee": { "x": 3.5, "y": 1 },
+        "foot": { "x": 4, "y": 14 }
+      },
+      "fallback": { "shape": "capsule", "color": "#2f3a45", "label": "CORP LEG L" },
+      "tags": ["enemy", "faction:corporate", "rig:leg_lower", "axis:vertical"],
+      "available": true
+    },
+    "mod_silencer": {
+      "key": "mod_silencer",
+      "category": "weapons",
+      "path": "assets/weapons/mods/silencer.png",
+      "width": 14,
+      "height": 8,
+      "pivot": { "x": 0, "y": 4 },
+      "sockets": { "muzzle": { "x": 0, "y": 4 }, "tip": { "x": 14, "y": 4 } },
+      "fallback": { "shape": "rect", "color": "#505552", "label": "SILENCER" },
+      "tags": ["mod", "slot:muzzle"],
+      "available": true
+    },
+    "mod_compensator": {
+      "key": "mod_compensator",
+      "category": "weapons",
+      "path": "assets/weapons/mods/compensator.png",
+      "width": 10,
+      "height": 8,
+      "pivot": { "x": 0, "y": 4 },
+      "sockets": { "muzzle": { "x": 0, "y": 4 }, "tip": { "x": 10, "y": 4 } },
+      "fallback": { "shape": "rect", "color": "#5c625e", "label": "COMP" },
+      "tags": ["mod", "slot:muzzle"],
+      "available": true
+    },
+    "mod_optic_basic": {
+      "key": "mod_optic_basic",
+      "category": "weapons",
+      "path": "assets/weapons/mods/optic_basic.png",
+      "width": 12,
+      "height": 8,
+      "pivot": { "x": 6, "y": 8 },
+      "sockets": { "optic": { "x": 6, "y": 8 } },
+      "fallback": { "shape": "rect", "color": "#4f5651", "label": "OPTIC" },
+      "tags": ["mod", "slot:optic"],
+      "available": true
+    },
+    "mod_grip_tactical": {
+      "key": "mod_grip_tactical",
+      "category": "weapons",
+      "path": "assets/weapons/mods/grip_tactical.png",
+      "width": 8,
+      "height": 8,
+      "pivot": { "x": 3.5, "y": 0 },
+      "sockets": { "underbarrel": { "x": 3.5, "y": 0 } },
+      "fallback": { "shape": "rect", "color": "#5c6354", "label": "GRIP" },
+      "tags": ["mod", "slot:underbarrel"],
+      "available": true
+    },
+    "mod_mag_extended": {
+      "key": "mod_mag_extended",
+      "category": "weapons",
+      "path": "assets/weapons/mods/mag_extended.png",
+      "width": 8,
+      "height": 14,
+      "pivot": { "x": 3.5, "y": 0 },
+      "sockets": { "magazine": { "x": 3.5, "y": 0 } },
+      "fallback": { "shape": "rect", "color": "#535855", "label": "EXT MAG" },
+      "tags": ["mod", "slot:magazine"],
+      "available": true
+    },
+    "prop_barrel": {
+      "key": "prop_barrel",
+      "category": "world/props",
+      "path": "assets/world/props/barrel.png",
+      "width": 36,
+      "height": 48,
+      "pivot": { "x": 18, "y": 48 },
+      "sockets": {},
+      "fallback": { "shape": "rect", "color": "#7b4e2b", "label": "BARREL" },
+      "tags": ["world", "prop", "reactive"],
+      "available": true
+    },
+    "prop_pipes": {
+      "key": "prop_pipes",
+      "category": "world/props",
+      "path": "assets/world/props/pipes.png",
+      "width": 48,
+      "height": 24,
+      "pivot": { "x": 24, "y": 24 },
+      "sockets": {},
+      "fallback": { "shape": "rect", "color": "#4f433a", "label": "PIPES" },
+      "tags": ["world", "prop"],
+      "available": true
+    },
+    "prop_light_fixture": {
+      "key": "prop_light_fixture",
+      "category": "world/props",
+      "path": "assets/world/props/light_fixture.png",
+      "width": 48,
+      "height": 12,
+      "pivot": { "x": 24, "y": 0 },
+      "sockets": {},
+      "fallback": { "shape": "rect", "color": "#8eb4a6", "label": "LIGHT" },
+      "tags": ["world", "prop", "emissive"],
+      "available": true
+    },
+    "prop_vent_duct": {
+      "key": "prop_vent_duct",
+      "category": "world/props",
+      "path": "assets/world/props/vent_duct.png",
+      "width": 48,
+      "height": 24,
+      "pivot": { "x": 24, "y": 0 },
+      "sockets": {},
+      "fallback": { "shape": "rect", "color": "#49524e", "label": "VENT" },
+      "tags": ["world", "prop"],
+      "available": true
+    },
+    "fx_grenade": {
+      "key": "fx_grenade",
+      "category": "world/props",
+      "path": "assets/world/props/fx_grenade.png",
+      "width": 12,
+      "height": 16,
+      "pivot": { "x": 6, "y": 8 },
+      "sockets": {},
+      "fallback": { "shape": "circle", "color": "#5d684a", "label": "GRENADE" },
+      "tags": ["fx", "projectile"],
+      "available": true
+    },
+    "fx_extraction_beacon": {
+      "key": "fx_extraction_beacon",
+      "category": "world/props",
+      "path": "assets/world/props/fx_extraction_beacon.png",
+      "width": 24,
+      "height": 48,
+      "pivot": { "x": 12, "y": 48 },
+      "sockets": {},
+      "fallback": { "shape": "rect", "color": "#22d3ee", "label": "BEACON" },
+      "tags": ["fx", "extraction", "emissive"],
+      "available": true
+    },
+    "fx_explosion_flash": {
+      "key": "fx_explosion_flash",
+      "category": "world/props",
+      "path": "assets/world/props/fx_explosion_flash.png",
+      "width": 48,
+      "height": 48,
+      "pivot": { "x": 24, "y": 24 },
+      "sockets": {},
+      "fallback": { "shape": "circle", "color": "#f59e0b", "label": "FLASH" },
+      "tags": ["fx", "explosion", "emissive"],
+      "available": true
+    },
+    "icon_medkit": {
+      "key": "icon_medkit",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_medkit.png",
+      "width": 32,
+      "height": 32,
+      "pivot": { "x": 16, "y": 16 },
+      "sockets": {},
+      "fallback": { "shape": "rect", "color": "#647a57", "label": "MEDKIT" },
+      "tags": ["ui", "icon"],
+      "available": true
+    },
+    "icon_grenade": {
+      "key": "icon_grenade",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_grenade.png",
+      "width": 32,
+      "height": 32,
+      "pivot": { "x": 16, "y": 16 },
+      "sockets": {},
+      "fallback": { "shape": "circle", "color": "#6c734e", "label": "GRENADE" },
+      "tags": ["ui", "icon"],
+      "available": true
+    },
+    "icon_keycard": {
+      "key": "icon_keycard",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_keycard.png",
+      "width": 32,
+      "height": 32,
+      "pivot": { "x": 16, "y": 16 },
+      "sockets": {},
+      "fallback": { "shape": "rect", "color": "#556069", "label": "KEYCARD" },
+      "tags": ["ui", "icon"],
+      "available": true
+    },
+    "icon_ammo_9mm": {
+      "key": "icon_ammo_9mm",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_ammo_9mm.png",
+      "width": 32,
+      "height": 32,
+      "pivot": { "x": 16, "y": 16 },
+      "sockets": {},
+      "fallback": { "shape": "rect", "color": "#697156", "label": "9MM" },
+      "tags": ["ui", "icon"],
+      "available": true
+    },
+    "icon_ammo_12g": {
+      "key": "icon_ammo_12g",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_ammo_12g.png",
+      "width": 32,
+      "height": 32,
+      "pivot": { "x": 16, "y": 16 },
+      "sockets": {},
+      "fallback": { "shape": "rect", "color": "#8f4733", "label": "12G" },
+      "tags": ["ui", "icon"],
+      "available": true
+    },
+    "icon_scrap": {
+      "key": "icon_scrap",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_scrap.png",
+      "width": 32,
+      "height": 32,
+      "pivot": { "x": 16, "y": 16 },
+      "sockets": {},
+      "fallback": { "shape": "rect", "color": "#6e7377", "label": "SCRAP" },
+      "tags": ["ui", "icon"],
+      "available": true
+    },
+    "icon_electronics": {
+      "key": "icon_electronics",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_electronics.png",
+      "width": 32,
+      "height": 32,
+      "pivot": { "x": 16, "y": 16 },
+      "sockets": {},
+      "fallback": { "shape": "rect", "color": "#446e54", "label": "ELEC" },
+      "tags": ["ui", "icon"],
+      "available": true
+    },
+    "icon_body_armor": {
+      "key": "icon_body_armor",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_body_armor.png",
+      "width": 32,
+      "height": 32,
+      "pivot": { "x": 16, "y": 16 },
+      "sockets": {},
+      "fallback": { "shape": "rect", "color": "#666e59", "label": "ARMOR" },
+      "tags": ["ui", "icon"],
       "available": true
     }
   }

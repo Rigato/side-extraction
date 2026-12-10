@@ -214,7 +214,10 @@ describe('proporções do rig (catálogo)', () => {
     expect(socketRelative(armLower, 'hand')).toEqual({ x: 9, y: 0 });
     expect(backpack.width).toBe(20);
     expect(backpack.height).toBe(24);
-    expect(socketRelative(backpack, 'back')).toEqual({ x: 0, y: 0 });
+    // O corpo da mochila sobrepõe a linha das costas em 13 px (oculto atrás do
+    // tronco, que renderiza na frente) — correção estrutural do vão visível
+    // diagnosticado pelos QAs de visão (Gemini/GPT-6/Kimi, 2026-12-10).
+    expect(socketRelative(backpack, 'back')).toEqual({ x: -13, y: 0 });
   });
 
   it('mantém tileSize e as 7 entradas de rig com dims/pivots/sockets canônicos (arte real)', () => {
@@ -244,7 +247,7 @@ describe('proporções do rig (catálogo)', () => {
         20,
         24,
         { x: 18.5, y: 11 },
-        { back: { x: 18.5, y: 11 } },
+        { back: { x: 5.5, y: 11 } },
       ],
       [
         'char_operator_arm_upper',
