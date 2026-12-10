@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { validateCatalog } from '../src/game/assets/catalogValidator';
 
@@ -78,14 +78,21 @@ describe('validateCatalog', () => {
     expect(entry?.available).toBe(true);
   });
 
-  it('valida o JSON real do catálogo com 12 entradas e todas available:false', () => {
+  it('valida o JSON real: available:true implica PNG existente no path declarado', () => {
     const raw: unknown = JSON.parse(
       readFileSync(new URL('../public/assets/asset_catalog.json', import.meta.url), 'utf8'),
     );
     const catalog = validateCatalog(raw);
 
     expect(Object.keys(catalog.assets)).toHaveLength(12);
-    expect(Object.values(catalog.assets).every((entry) => entry.available === false)).toBe(true);
+    // Contrato do AGENTS.md (fronteira Antigravity): `available:true` só quando
+    // o PNG final existe no `path` declarado (relativo a `public/`).
+    for (const entry of Object.values(catalog.assets)) {
+      if (entry.available) {
+        const png = new URL(`../public/${entry.path}`, import.meta.url);
+        expect(existsSync(png)).toBe(true);
+      }
+    }
   });
 
   it('rejeita raiz que não é objeto', () => {

@@ -118,18 +118,18 @@
       "path": "assets/weapons/smg.png",
       "width": 58,
       "height": 26,
-      "pivot": { "x": 14.5, "y": 18 },
+      "pivot": { "x": 21.5, "y": 15.5 },
       "sockets": {
-        "grip": { "x": 14.5, "y": 18 },
-        "stock": { "x": 2, "y": 12 },
-        "muzzle": { "x": 56, "y": 8 },
-        "optic": { "x": 26, "y": 3 },
-        "underbarrel": { "x": 37, "y": 16 },
-        "magazine": { "x": 22, "y": 19 }
+        "grip": { "x": 21.5, "y": 15.5 },
+        "stock": { "x": 3, "y": 10 },
+        "muzzle": { "x": 57, "y": 7 },
+        "optic": { "x": 29, "y": 4 },
+        "underbarrel": { "x": 45, "y": 11 },
+        "magazine": { "x": 34.5, "y": 18 }
       },
       "fallback": { "shape": "weapon", "color": "#787d70", "label": "SMG" },
       "tags": ["weapon", "weapon:smg"],
-      "available": false
+      "available": true
     },
     "tile_industrial_floor": {
       "key": "tile_industrial_floor",

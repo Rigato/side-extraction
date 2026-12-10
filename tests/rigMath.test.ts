@@ -188,10 +188,14 @@ describe('proporções do rig (catálogo)', () => {
     expect(backpack.height).toBe(24);
   });
 
-  it('mantém tileSize e todas as entradas como placeholder', () => {
+  it('mantém tileSize e as entradas de rig como placeholder', () => {
     expect(catalog.grid.tileSize).toBe(48);
+    // A v0.1 mantém o rig humanoide 100% fallback; armas/props podem ganhar PNG
+    // real (a SMG virou `available:true` na integração Antigravity de 2026-12-10).
     expect(
-      Object.values(catalog.assets).every((entry) => entry.available === false),
+      Object.values(catalog.assets)
+        .filter((entry) => entry.category === 'characters')
+        .every((entry) => entry.available === false),
     ).toBe(true);
   });
 });
