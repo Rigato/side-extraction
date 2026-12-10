@@ -8,7 +8,15 @@ from pathlib import Path
 from PIL import Image
 
 from process_asset import remove_chroma_magenta
-from slice_batch import detect_bboxes, measure_anchors, place_in_canvas, save_png, trim_alpha
+from slice_batch import (
+    detect_bboxes,
+    measure_anchors,
+    place_in_canvas,
+    prepare_v3_head,
+    refine_torso_hip,
+    save_png,
+    trim_alpha,
+)
 
 
 def recolor_part(src_path: Path, dst_path: Path, mode: str, report: dict[str, object]) -> None:
@@ -56,17 +64,26 @@ def process_l2a_factions(report: dict[str, object]) -> None:
     op_dir = Path("public/assets/characters/operator")
     shared_parts = ["backpack.png", "arm_upper.png", "arm_lower.png", "leg_upper.png", "leg_lower.png"]
 
+    heads_v3_path = Path("art-raw/characters/heads_v3_raw.jpg")
+    v3_heads: list[Image.Image] | None = None
+    if heads_v3_path.exists():
+        h_raw = Image.open(heads_v3_path)
+        h_keyed = remove_chroma_magenta(h_raw)
+        h_boxes = detect_bboxes(h_keyed, min_pixels=2000)
+        if len(h_boxes) == 3:
+            v3_heads = [trim_alpha(h_keyed.crop(b)) for b in h_boxes]
+
     # Sucateiro (head + torso)
     scav_raw = Image.open("art-raw/characters/scavenger_head_torso_raw.jpg")
     scav_keyed = remove_chroma_magenta(scav_raw)
     scav_boxes = detect_bboxes(scav_keyed, min_pixels=2000)
     if len(scav_boxes) != 2:
         raise RuntimeError(f"Esperadas 2 peças Sucateiro, encontradas {len(scav_boxes)}: {scav_boxes}")
-    scav_head = trim_alpha(scav_keyed.crop(scav_boxes[0]))
+    scav_head = v3_heads[1] if v3_heads is not None else trim_alpha(scav_keyed.crop(scav_boxes[0]))
     scav_torso = trim_alpha(scav_keyed.crop(scav_boxes[1]))
     scav_dir = Path("public/assets/characters/scavenger")
-    save_png(taper_head_neck(place_in_canvas(scav_head, 26, 26, 24, 26, "center", "bottom")), scav_dir / "head.png", report)
-    save_png(place_in_canvas(scav_torso, 30, 28, 26, 28, "center", "bottom"), scav_dir / "torso.png", report)
+    save_png(prepare_v3_head(scav_head, 26, 28), scav_dir / "head.png", report)
+    save_png(refine_torso_hip(place_in_canvas(scav_torso, 30, 28, 26, 28, "center", "bottom")), scav_dir / "torso.png", report)
     for part in shared_parts:
         recolor_part(op_dir / part, scav_dir / part, "scavenger", report)
 
@@ -76,11 +93,11 @@ def process_l2a_factions(report: dict[str, object]) -> None:
     corp_boxes = detect_bboxes(corp_keyed, min_pixels=2000)
     if len(corp_boxes) != 2:
         raise RuntimeError(f"Esperadas 2 peças Corporativo, encontradas {len(corp_boxes)}: {corp_boxes}")
-    corp_head = trim_alpha(corp_keyed.crop(corp_boxes[0]))
+    corp_head = v3_heads[2] if v3_heads is not None else trim_alpha(corp_keyed.crop(corp_boxes[0]))
     corp_torso = trim_alpha(corp_keyed.crop(corp_boxes[1]))
     corp_dir = Path("public/assets/characters/corporate")
-    save_png(taper_head_neck(place_in_canvas(corp_head, 26, 26, 24, 26, "center", "bottom")), corp_dir / "head.png", report)
-    save_png(place_in_canvas(corp_torso, 30, 28, 26, 28, "center", "bottom"), corp_dir / "torso.png", report)
+    save_png(prepare_v3_head(corp_head, 26, 28), corp_dir / "head.png", report)
+    save_png(refine_torso_hip(place_in_canvas(corp_torso, 30, 28, 26, 28, "center", "bottom")), corp_dir / "torso.png", report)
     for part in shared_parts:
         recolor_part(op_dir / part, corp_dir / part, "corporate", report)
 

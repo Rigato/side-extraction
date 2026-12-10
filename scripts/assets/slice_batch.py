@@ -128,6 +128,66 @@ def refine_head_collar(head_26: Image.Image) -> Image.Image:
     return im
 
 
+def prepare_v3_head(raw_head: Image.Image, target_w: int = 26, target_h: int = 28) -> Image.Image:
+    """v3 (1.1): ajusta cabeça com pescoço/trapézio largo (>=60% largura) que encaixa dentro dos
+    ombros do tronco sem aba pendente à esquerda e sem prateleira horizontal reta sobre o colete.
+    """
+    # Mantém cabeça + pescoço/gola + topo do trapézio (remove a base reta larga dos ombros nos últimos 8%)
+    cropped = raw_head.crop((0, 0, raw_head.width, int(round(raw_head.height * 0.92))))
+    im = place_in_canvas(cropped, target_w, target_h, target_w - 2, target_h, "center", "bottom")
+    px = im.load()
+
+    # Garante que a base (y >= 20) fique contida dentro da largura do tronco (~x=4..20, 17 px = 65% de 26)
+    # e arredonda/suaviza a borda inferior (y=24..27) para evitar corte horizontal reto sobre o peito.
+    for y in range(20, target_h):
+        t = (y - 20) / max(1, target_h - 1 - 20)  # 0.0 -> 1.0
+        # Limites suaves esquerdo e direito dentro do ombro do tronco
+        min_x = 3.0 + t * 2.5   # 3.0 -> 5.5
+        max_x = 22.0 - t * 2.0  # 22.0 -> 20.0
+        bottom_alpha_scale = 1.0 if y < target_h - 3 else (0.78 if y == target_h - 3 else (0.50 if y == target_h - 2 else 0.22))
+        for x in range(target_w):
+            r, g, b, a = px[x, y]
+            if a == 0:
+                continue
+            if x < min_x - 1.0 or x > max_x + 1.0:
+                px[x, y] = (0, 0, 0, 0)
+            elif x < min_x or x > max_x:
+                edge_fade = 0.45 * bottom_alpha_scale
+                px[x, y] = (r, g, b, int(round(a * edge_fade)))
+            elif bottom_alpha_scale < 1.0:
+                px[x, y] = (r, g, b, int(round(a * bottom_alpha_scale)))
+    return im
+
+
+def refine_torso_hip(torso_30x28: Image.Image) -> Image.Image:
+    """Etapa 1.2 (v3): preenche a linha do quadril/cintura na base do tronco (y=24..27)
+    para eliminar recortes escuros laterais e sobrepor o topo das coxas sem vãos.
+    """
+    im = torso_30x28.copy().convert("RGBA")
+    px = im.load()
+    # A linha do cinto sólido fica em y=24..25 (x=5..24). Estende a base do cinto/quadril
+    # para y=26..27 com largura cheia (x=6..24), mantendo o contorno escuro inferior.
+    for x in range(6, 25):
+        sr, sg, sb, sa = px[x, 24]
+        if sa < 128:
+            sr, sg, sb, sa = px[min(max(x, 7), 23), 23]
+        if sa < 128:
+            continue
+        is_edge = x == 6 or x == 24
+        # y=25: cinto sólido
+        if px[x, 25][3] < 200:
+            px[x, 25] = (int(sr * (0.75 if is_edge else 0.92)), int(sg * (0.75 if is_edge else 0.92)), int(sb * (0.75 if is_edge else 0.92)), 255)
+        # y=26: quadril/saia do colete cobrindo o topo das coxas
+        if px[x, 26][3] < 220:
+            factor = 0.65 if is_edge else 0.84
+            px[x, 26] = (int(sr * factor), int(sg * factor), int(sb * factor), 255)
+        # y=27: borda inferior limpa (sem serrilhado nem degrau de 6 px)
+        if px[x, 27][3] < 220:
+            factor = 0.55 if is_edge else 0.70
+            px[x, 27] = (int(sr * factor), int(sg * factor), int(sb * factor), 245)
+    return im
+
+
 def refine_knee_joint(leg_u: Image.Image, leg_l: Image.Image) -> tuple[Image.Image, Image.Image]:
     """Etapa 1.1: alinha as larguras na junta do joelho (~1 px) removendo a costura escura."""
     u = leg_u.copy().convert("RGBA")
@@ -341,16 +401,25 @@ def process_operator_sheet(report: dict[str, object]) -> None:
         raise RuntimeError(f"Esperadas 7 partes do operador, encontradas {len(boxes)}: {boxes}")
 
     parts = [trim_alpha(keyed.crop(b)) for b in boxes]
-    head, torso, backpack, arm_u, arm_l, leg_u, leg_l = parts
+    _, torso, backpack, arm_u, arm_l, leg_u, leg_l = parts
 
-    head_26 = refine_head_collar(place_in_canvas(head, 26, 26, 24, 26, "center", "bottom"))
+    # v3 (1.1): usa a cabeça reintegrada (pescoço/trapézio largo) de heads_v3_raw.jpg quando existir.
+    heads_v3_path = Path("art-raw/characters/heads_v3_raw.jpg")
+    if heads_v3_path.exists():
+        h_raw = Image.open(heads_v3_path)
+        h_keyed = remove_chroma_magenta(h_raw)
+        h_boxes = detect_bboxes(h_keyed, min_pixels=2000)
+        head_28 = prepare_v3_head(trim_alpha(h_keyed.crop(h_boxes[0])), 26, 28)
+    else:
+        head_28 = refine_head_collar(place_in_canvas(parts[0], 26, 26, 24, 26, "center", "bottom"))
+
     leg_u_14 = place_in_canvas(leg_u, 10, 14, 8, 14, "center", "center")
     leg_l_14 = place_in_canvas(leg_l, 10, 14, 9, 14, "right", "bottom")
     leg_u_fixed, leg_l_fixed = refine_knee_joint(leg_u_14, leg_l_14)
 
     out_dir = Path("public/assets/characters/operator")
-    save_png(head_26, out_dir / "head.png", report)
-    save_png(place_in_canvas(torso, 30, 28, 26, 28, "center", "bottom"), out_dir / "torso.png", report)
+    save_png(head_28, out_dir / "head.png", report)
+    save_png(refine_torso_hip(place_in_canvas(torso, 30, 28, 26, 28, "center", "bottom")), out_dir / "torso.png", report)
     save_png(place_in_canvas(backpack, 20, 24, 20, 23, "right", "bottom"), out_dir / "backpack.png", report)
     save_png(place_in_canvas(arm_u, 12, 8, 12, 7, "center", "center"), out_dir / "arm_upper.png", report)
     save_png(place_in_canvas(arm_l, 10, 8, 10, 6, "center", "center"), out_dir / "arm_lower.png", report)

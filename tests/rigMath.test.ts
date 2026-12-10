@@ -239,7 +239,7 @@ describe('proporções do rig (catálogo)', () => {
     const canonicalRig: ReadonlyArray<
       readonly [string, number, number | 'head-height-tolerance', Point, Readonly<Record<string, Point>>]
     > = [
-      ['char_operator_head', 26, 'head-height-tolerance', { x: 14.5, y: 26 }, { neck: { x: 14.5, y: 26 } }],
+      ['char_operator_head', 26, 'head-height-tolerance', { x: 12.5, y: 22.5 }, { neck: { x: 12.5, y: 22.5 } }],
       [
         'char_operator_torso',
         30,

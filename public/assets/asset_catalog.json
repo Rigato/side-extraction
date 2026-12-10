@@ -11,10 +11,10 @@
       "category": "characters",
       "path": "assets/characters/operator/head.png",
       "width": 26,
-      "height": 26,
-      "pivot": { "x": 14.5, "y": 26 },
+      "height": 28,
+      "pivot": { "x": 12.5, "y": 22.5 },
       "sockets": {
-        "neck": { "x": 14.5, "y": 26 }
+        "neck": { "x": 12.5, "y": 22.5 }
       },
       "fallback": { "shape": "capsule", "color": "#a0a688", "label": "HEAD" },
       "tags": ["player", "rig:head"],
@@ -219,10 +219,10 @@
       "category": "characters",
       "path": "assets/characters/scavenger/head.png",
       "width": 26,
-      "height": 26,
-      "pivot": { "x": 16.5, "y": 26 },
+      "height": 28,
+      "pivot": { "x": 12.5, "y": 22.5 },
       "sockets": {
-        "neck": { "x": 16.5, "y": 26 }
+        "neck": { "x": 12.5, "y": 22.5 }
       },
       "fallback": { "shape": "capsule", "color": "#7b6d54", "label": "SCAV HEAD" },
       "tags": ["enemy", "faction:scavenger", "rig:head"],
@@ -325,10 +325,10 @@
       "category": "characters",
       "path": "assets/characters/corporate/head.png",
       "width": 26,
-      "height": 26,
-      "pivot": { "x": 14, "y": 26 },
+      "height": 28,
+      "pivot": { "x": 12.5, "y": 22.5 },
       "sockets": {
-        "neck": { "x": 14, "y": 26 }
+        "neck": { "x": 12.5, "y": 22.5 }
       },
       "fallback": { "shape": "capsule", "color": "#4c5a67", "label": "CORP HEAD" },
       "tags": ["enemy", "faction:corporate", "rig:head"],
