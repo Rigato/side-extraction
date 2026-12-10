@@ -57,7 +57,7 @@ O tile `metal` é plataforma: laje visual de 12 px no **topo** (superfície de c
 
 1. **Sem `any` público; `src/shared/**` sem Phaser/React**; `src/ui/**` sem `src/game/**` **exceto a ponte canônica** (`PhaserCanvas → '../../game/main'` + alias no `vite.config.ts` → `createGame` em `src/main.tsx`); sistemas não importam a cena.
 2. **Catálogo é a fonte visual** (`available:false` não faz requisição; zero PNGs por código; a v0.4 não criou nenhuma chave nova — frágil é textura de wall + marcador desenhado por código).
-3. **Humanoides 80 px**, collider 20×78 (44 agachado), pés em `y=0`.
+3. **Humanoides:** altura de referência ~80 px com **tolerância 74–84 px montado** (GDD §5 flexibilizado em 2026-12-10, autorizado pelo usuário — sobreposições de junta fazem parte do desenho), ~3 cabeças, **pés em y=0 e collider 20×78 (44 agachado) fixos**.
 4. **Determinismo:** toda aleatoriedade do setor deriva da seed (frágeis, keycard e porta incluídos); ordens estáveis; `Math.random` só na escolha de seed de run; `?seed=42` ×2 idêntico (coberto por teste e smoke).
 5. **Ciclo de run:** `raidWasActive`; `lost[]` capturado ANTES de limpar (mochila E cinto); extração nunca chama `handleDeath`; `run:ended` retido antes de `ui:mode 'result'`; abandono (reload) restaura kit e esvazia cinto com toast.
 6. **Save:** chave física `side-extraction:save:v1` NUNCA muda; migrações em cadeia aditivas; keycard é item comum (mochila/cinto; morte perde, extração preserva) — **sem bump de versão**.
