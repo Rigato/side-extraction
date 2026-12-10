@@ -18,10 +18,10 @@ from PIL import Image
 
 def remove_chroma_magenta(
     image: Image.Image,
-    low_excess: float = 28.0,
-    high_excess: float = 115.0,
+    low_excess: float = 24.0,
+    high_excess: float = 110.0,
 ) -> Image.Image:
-    """Remove fundo chroma-key #FF00FF com rampa suave de alpha e despill."""
+    """Remove fundo chroma-key #FF00FF com unmixing de cor para evitar halo nas bordas."""
     rgba = image.convert("RGBA")
     pixels = rgba.load()
     width, height = rgba.size
@@ -43,18 +43,23 @@ def remove_chroma_magenta(
                 pixels[x, y] = (0, 0, 0, 0)
                 continue
 
-            # Transição anti-aliased na borda: reduz alpha e remove contaminação magenta.
-            t = (excess - low_excess) / (high_excess - low_excess)
-            new_alpha = int(round(a * (1.0 - t)))
-            if new_alpha <= 4:
+            # Transição anti-aliased: calcula cobertura real e desfaz a mistura com #FF00FF.
+            bg_mix = (excess - low_excess) / (high_excess - low_excess)
+            fg_alpha = max(0.0, min(1.0, 1.0 - bg_mix))
+            new_alpha = int(round(a * fg_alpha))
+            if new_alpha <= 8 or fg_alpha <= 0.05:
                 pixels[x, y] = (0, 0, 0, 0)
                 continue
 
-            # Despill: limita R e B para não deixar halo rosa sobre fundos escuros.
-            cap = int(round(g + low_excess * 0.5))
-            clean_r = min(r, cap)
-            clean_b = min(b, cap)
-            pixels[x, y] = (clean_r, g, clean_b, new_alpha)
+            # Unmix linear contra fundo (255, 0, 255): fg = (obs - bg_mix * bg) / fg_alpha
+            clean_r = int(round(max(0.0, min(255.0, (r - bg_mix * 255.0) / fg_alpha))))
+            clean_g = int(round(max(0.0, min(255.0, g / fg_alpha))))
+            clean_b = int(round(max(0.0, min(255.0, (b - bg_mix * 255.0) / fg_alpha))))
+            # Despill de segurança: impede R/B de ultrapassarem G em pixels de borda neutra/escura
+            cap = int(round(clean_g + 10))
+            clean_r = min(clean_r, cap)
+            clean_b = min(clean_b, cap)
+            pixels[x, y] = (clean_r, clean_g, clean_b, new_alpha)
 
     return rgba
 
@@ -63,7 +68,7 @@ def trim_and_fit(
     rgba: Image.Image,
     target_width: int,
     target_height: int,
-    alpha_threshold: int = 12,
+    alpha_threshold: int = 16,
     padding: int = 0,
 ) -> Image.Image:
     """Recorta a caixa útil (alpha >= threshold) e centraliza no tamanho alvo."""
