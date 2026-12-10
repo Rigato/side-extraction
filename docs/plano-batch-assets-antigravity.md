@@ -15,6 +15,8 @@
 4. **Convenção:** ortográfico lateral, apontando para a DIREITA, iluminação neutra, **sem sombra no chão**, sem fundo (transparente), sem pixel art, sem gradiente fotográfico — 2D limpo e fosco, paleta escura/ferrugem (regra 70/25/5 do GDD).
 5. **Legibilidade na resolução final:** julgar a 100% (58×26 etc.), não ampliado — se o detalhe some na resolução final, simplificar o desenho, não reduzir uma arte complexa.
 6. Chaves de armas = id da arma no código (`weapon_pistol`, `weapon_shotgun`) — integração **sem mudança de código**.
+7. **ÂNCORAS MEDIDAS NA ARTE REAL (regra do bug de 2026-12-10):** peças de rig só são aprovadas se os pivots/sockets caírem DENTRO da arte nas juntas anatômicas reais. O fatiamento que redimensiona peças a partir de folhas em escalas relativas erradas DESLOCA as juntas dentro dos quadros — **meça as âncoras em cada PNG final** (base do pescoço, ombro, quadril, joelho, cotovelo, mão, contato da mochila) e atualize `pivot`/`sockets` do catálogo com os valores medidos, NUNCA reutilize os âncoras dos placeholders. Validação obrigatória em `/?lab=1` com o rig grande: marcador amarelo (pivot) e ciano (socket) dentro da arte, cadeia fechada (pés y=0, altura ~80 px, ~3 cabeças). **Screenshot de cena escura NÃO aprova rig.**
+8. Folhas brutas: desenhar as peças JÁ nas escalas relativas corretas (cabeça 26 / tronco 28 / pernas 26 na mesma escala) para o fatiamento não distorcer as âncoras relativas.
 
 ## 2. Lotes (ordem recomendada; cada lote = uma sessão de geração com a âncora anexada)
 
