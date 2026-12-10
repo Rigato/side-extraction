@@ -12,9 +12,9 @@
       "path": "assets/characters/operator/head.png",
       "width": 26,
       "height": 26,
-      "pivot": { "x": 13, "y": 26 },
+      "pivot": { "x": 14.5, "y": 26 },
       "sockets": {
-        "neck": { "x": 13, "y": 26 }
+        "neck": { "x": 14.5, "y": 26 }
       },
       "fallback": { "shape": "capsule", "color": "#a0a688", "label": "HEAD" },
       "tags": ["player", "rig:head"],
@@ -26,13 +26,13 @@
       "path": "assets/characters/operator/torso.png",
       "width": 30,
       "height": 28,
-      "pivot": { "x": 15, "y": 28 },
+      "pivot": { "x": 12.5, "y": 28 },
       "sockets": {
-        "neck": { "x": 15, "y": 0 },
-        "shoulder": { "x": 24, "y": 5 },
-        "stock": { "x": 21, "y": 6 },
-        "back": { "x": 3, "y": 28 },
-        "hip": { "x": 15, "y": 28 }
+        "neck": { "x": 12, "y": 0 },
+        "shoulder": { "x": 21.5, "y": 5.5 },
+        "stock": { "x": 21.5, "y": 5.5 },
+        "back": { "x": 2.5, "y": 13 },
+        "hip": { "x": 12.5, "y": 28 }
       },
       "fallback": { "shape": "rect", "color": "#6b7761", "label": "TORSO" },
       "tags": ["player", "rig:torso"],
@@ -44,9 +44,9 @@
       "path": "assets/characters/operator/backpack.png",
       "width": 20,
       "height": 24,
-      "pivot": { "x": 10, "y": 24 },
+      "pivot": { "x": 18.5, "y": 11 },
       "sockets": {
-        "back": { "x": 20, "y": 24 }
+        "back": { "x": 18.5, "y": 11 }
       },
       "fallback": { "shape": "rect", "color": "#555d49", "label": "PACK" },
       "tags": ["player", "rig:backpack"],
@@ -58,10 +58,10 @@
       "path": "assets/characters/operator/arm_upper.png",
       "width": 12,
       "height": 8,
-      "pivot": { "x": 0, "y": 4 },
+      "pivot": { "x": 0.5, "y": 3.5 },
       "sockets": {
-        "shoulder": { "x": 0, "y": 4 },
-        "elbow": { "x": 12, "y": 4 }
+        "shoulder": { "x": 0.5, "y": 3.5 },
+        "elbow": { "x": 11.5, "y": 3.5 }
       },
       "fallback": { "shape": "capsule", "color": "#87907a", "label": "ARM U" },
       "tags": ["player", "rig:arm_upper", "axis:horizontal"],
@@ -73,10 +73,10 @@
       "path": "assets/characters/operator/arm_lower.png",
       "width": 10,
       "height": 8,
-      "pivot": { "x": 0, "y": 4 },
+      "pivot": { "x": 0.5, "y": 3.5 },
       "sockets": {
-        "elbow": { "x": 0, "y": 4 },
-        "hand": { "x": 10, "y": 4 }
+        "elbow": { "x": 0.5, "y": 3.5 },
+        "hand": { "x": 9.5, "y": 3.5 }
       },
       "fallback": { "shape": "capsule", "color": "#7d8770", "label": "ARM L" },
       "tags": ["player", "rig:arm_lower", "axis:horizontal"],
@@ -88,10 +88,10 @@
       "path": "assets/characters/operator/leg_upper.png",
       "width": 10,
       "height": 14,
-      "pivot": { "x": 5, "y": 1 },
+      "pivot": { "x": 4.5, "y": 1 },
       "sockets": {
-        "hip": { "x": 5, "y": 1 },
-        "knee": { "x": 5, "y": 14 }
+        "hip": { "x": 4.5, "y": 1 },
+        "knee": { "x": 4, "y": 14 }
       },
       "fallback": { "shape": "capsule", "color": "#59644f", "label": "LEG U" },
       "tags": ["player", "rig:leg_upper", "axis:vertical"],
@@ -103,10 +103,10 @@
       "path": "assets/characters/operator/leg_lower.png",
       "width": 10,
       "height": 14,
-      "pivot": { "x": 5, "y": 1 },
+      "pivot": { "x": 3.5, "y": 1 },
       "sockets": {
-        "knee": { "x": 5, "y": 1 },
-        "foot": { "x": 5, "y": 14 }
+        "knee": { "x": 3.5, "y": 1 },
+        "foot": { "x": 4, "y": 14 }
       },
       "fallback": { "shape": "capsule", "color": "#48523e", "label": "LEG L" },
       "tags": ["player", "rig:leg_lower", "axis:vertical"],

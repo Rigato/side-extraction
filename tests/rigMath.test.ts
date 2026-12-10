@@ -47,6 +47,12 @@ function boneLengthX(entry: AssetEntry, from: string, to: string): number {
   return requireSocket(entry, to).x - requireSocket(entry, from).x;
 }
 
+/** Socket no espaço do pivot, exatamente como `PlayerRig.socketRelative`. */
+function socketRelative(entry: AssetEntry, name: string): Point {
+  const socket = requireSocket(entry, name);
+  return { x: socket.x - entry.pivot.x, y: socket.y - entry.pivot.y };
+}
+
 describe('worldAimToLocal', () => {
   it('normaliza o ângulo para o intervalo (-180, 180]', () => {
     expect(worldAimToLocal(0, 1)).toBe(0);
@@ -175,6 +181,23 @@ describe('proporções do rig (catálogo)', () => {
     expect(footY).toBe(0);
     expect(headTopY).toBe(-80);
     expect(0 - headTopY).toBe(80);
+
+    // Cadeia modular com as âncoras reais da arte: cada pivot filho cai no
+    // socket do pai, e o deslocamento lateral das pernas se cancela no pé.
+    expect(socketRelative(torso, 'hip')).toEqual({ x: 0, y: 0 });
+    expect(socketRelative(torso, 'neck')).toEqual({ x: -0.5, y: -28 });
+    expect(socketRelative(head, 'neck')).toEqual({ x: 0, y: 0 });
+    expect(socketRelative(legUpper, 'hip')).toEqual({ x: 0, y: 0 });
+    expect(socketRelative(legUpper, 'knee')).toEqual({ x: -0.5, y: 13 });
+    expect(socketRelative(legLower, 'knee')).toEqual({ x: 0, y: 0 });
+    expect(socketRelative(legLower, 'foot')).toEqual({ x: 0.5, y: 13 });
+
+    const footOffsetX =
+      socketRelative(legUpper, 'hip').x +
+      socketRelative(legUpper, 'knee').x +
+      socketRelative(legLower, 'foot').x;
+    expect(footOffsetX).toBe(0);
+    expect(RIG_PROPORTIONS.legStanceX + footOffsetX).toBe(4);
   });
 
   it('mantém braços e mochila compactos', () => {
@@ -182,34 +205,89 @@ describe('proporções do rig (catálogo)', () => {
     expect(armUpper.height).toBe(8);
     expect(armLower.width).toBe(10);
     expect(armLower.height).toBe(8);
-    expect(boneLengthX(armUpper, 'shoulder', 'elbow')).toBe(12);
-    expect(boneLengthX(armLower, 'elbow', 'hand')).toBe(10);
+    // A arte real encurta os ossos em 1 px: 12→11 e 10→9.
+    expect(boneLengthX(armUpper, 'shoulder', 'elbow')).toBe(11);
+    expect(boneLengthX(armLower, 'elbow', 'hand')).toBe(9);
+    expect(socketRelative(armUpper, 'shoulder')).toEqual({ x: 0, y: 0 });
+    expect(socketRelative(armUpper, 'elbow')).toEqual({ x: 11, y: 0 });
+    expect(socketRelative(armLower, 'elbow')).toEqual({ x: 0, y: 0 });
+    expect(socketRelative(armLower, 'hand')).toEqual({ x: 9, y: 0 });
     expect(backpack.width).toBe(20);
     expect(backpack.height).toBe(24);
+    expect(socketRelative(backpack, 'back')).toEqual({ x: 0, y: 0 });
   });
 
-  it('mantém tileSize e as 7 entradas de rig com dims/pivots canônicos (arte real)', () => {
+  it('mantém tileSize e as 7 entradas de rig com dims/pivots/sockets canônicos (arte real)', () => {
     expect(catalog.grid.tileSize).toBe(48);
     // O rig humanoide saiu do placeholder: as 7 peças agora são PNGs reais.
-    // O contrato durável é geometria (dimensões + pivots), não disponibilidade.
-    const canonicalRig: ReadonlyArray<readonly [string, number, number, Point]> = [
-      ['char_operator_head', 26, 26, { x: 13, y: 26 }],
-      ['char_operator_torso', 30, 28, { x: 15, y: 28 }],
-      ['char_operator_backpack', 20, 24, { x: 10, y: 24 }],
-      ['char_operator_arm_upper', 12, 8, { x: 0, y: 4 }],
-      ['char_operator_arm_lower', 10, 8, { x: 0, y: 4 }],
-      ['char_operator_leg_upper', 10, 14, { x: 5, y: 1 }],
-      ['char_operator_leg_lower', 10, 14, { x: 5, y: 1 }],
+    // O contrato durável é geometria (dimensões + pivots + sockets), não
+    // disponibilidade. Âncoras recalibradas por QA de visão na arte real.
+    const canonicalRig: ReadonlyArray<
+      readonly [string, number, number, Point, Readonly<Record<string, Point>>]
+    > = [
+      ['char_operator_head', 26, 26, { x: 14.5, y: 26 }, { neck: { x: 14.5, y: 26 } }],
+      [
+        'char_operator_torso',
+        30,
+        28,
+        { x: 12.5, y: 28 },
+        {
+          neck: { x: 12, y: 0 },
+          shoulder: { x: 21.5, y: 5.5 },
+          stock: { x: 21.5, y: 5.5 },
+          back: { x: 2.5, y: 13 },
+          hip: { x: 12.5, y: 28 },
+        },
+      ],
+      [
+        'char_operator_backpack',
+        20,
+        24,
+        { x: 18.5, y: 11 },
+        { back: { x: 18.5, y: 11 } },
+      ],
+      [
+        'char_operator_arm_upper',
+        12,
+        8,
+        { x: 0.5, y: 3.5 },
+        { shoulder: { x: 0.5, y: 3.5 }, elbow: { x: 11.5, y: 3.5 } },
+      ],
+      [
+        'char_operator_arm_lower',
+        10,
+        8,
+        { x: 0.5, y: 3.5 },
+        { elbow: { x: 0.5, y: 3.5 }, hand: { x: 9.5, y: 3.5 } },
+      ],
+      [
+        'char_operator_leg_upper',
+        10,
+        14,
+        { x: 4.5, y: 1 },
+        { hip: { x: 4.5, y: 1 }, knee: { x: 4, y: 14 } },
+      ],
+      [
+        'char_operator_leg_lower',
+        10,
+        14,
+        { x: 3.5, y: 1 },
+        { knee: { x: 3.5, y: 1 }, foot: { x: 4, y: 14 } },
+      ],
     ];
 
-    for (const [key, width, height, pivot] of canonicalRig) {
+    for (const [key, width, height, pivot, sockets] of canonicalRig) {
       const entry = requireEntry(key);
       expect(entry.key).toBe(key);
       expect(entry.width, `${key}.width`).toBe(width);
       expect(entry.height, `${key}.height`).toBe(height);
       expect(entry.pivot, `${key}.pivot`).toEqual(pivot);
+      expect(entry.sockets, `${key}.sockets`).toEqual(sockets);
       expect(entry.available, `${key}.available`).toBe(true);
     }
+
+    // Medida QA: a coronha encosta exatamente no apoio do ombro.
+    expect(requireSocket(torso, 'stock')).toEqual(requireSocket(torso, 'shoulder'));
   });
 });
 
@@ -250,6 +328,57 @@ describe('weaponHandTarget', () => {
 
       expect(visualStock.x).toBeCloseTo(support.x, 6);
       expect(visualStock.y).toBeCloseTo(support.y, 6);
+    }
+  });
+
+  it('usa as âncoras recalibradas do catálogo sem estourar o alcance do braço', () => {
+    // Testes acima usam inputs puramente matemáticos; este lê o catálogo e
+    // valida a consequência da recalibração: stock do torso == ombro, SMG
+    // encaixada na mão e alvo dentro do alcance dos ossos de 11 + 9 px.
+    const torso = requireEntry('char_operator_torso');
+    const smg = requireEntry('weapon_smg');
+    const armUpper = requireEntry('char_operator_arm_upper');
+    const armLower = requireEntry('char_operator_arm_lower');
+    const support = socketRelative(torso, 'stock');
+    const shoulder = socketRelative(torso, 'shoulder');
+    const grip = requireSocket(smg, 'grip');
+    const weaponStock = requireSocket(smg, 'stock');
+    const stockLocal: Point = {
+      x: weaponStock.x - grip.x,
+      y: weaponStock.y - grip.y,
+    };
+    const upper = boneLengthX(armUpper, 'shoulder', 'elbow');
+    const lower = boneLengthX(armLower, 'elbow', 'hand');
+
+    expect(support).toEqual(shoulder);
+    expect(support).toEqual({ x: 9, y: -22.5 });
+    expect(stockLocal).toEqual({ x: -18.5, y: -5.5 });
+    expect(upper + lower).toBe(20);
+
+    const forward = weaponHandTarget(support, stockLocal, 0, false);
+    expect(forward.x).toBeCloseTo(27.5, 6);
+    expect(forward.y).toBeCloseTo(-17, 6);
+    expect(forward.x).toBeGreaterThan(shoulder.x);
+    expect(forward.y).toBeGreaterThan(shoulder.y);
+
+    for (const aim of [-180, -135, -100, -90, -45, 0, 45, 90, 100, 135, 180]) {
+      const flipped = Math.abs(aim) > 90;
+      const hand = weaponHandTarget(support, stockLocal, aim, flipped);
+      const effectiveStock = flipped
+        ? { x: stockLocal.x, y: -stockLocal.y }
+        : stockLocal;
+      const rotated = rotatePoint(effectiveStock, aim);
+
+      expect(hand.x + rotated.x).toBeCloseTo(support.x, 6);
+      expect(hand.y + rotated.y).toBeCloseTo(support.y, 6);
+
+      const localTarget: Point = flipped
+        ? { x: shoulder.x - hand.x, y: hand.y - shoulder.y }
+        : { x: hand.x - shoulder.x, y: hand.y - shoulder.y };
+      const distance = Math.hypot(localTarget.x, localTarget.y);
+      expect(distance).toBeCloseTo(Math.hypot(stockLocal.x, stockLocal.y), 6);
+      expect(distance).toBeLessThan(upper + lower);
+      expect(distance).toBeGreaterThan(Math.abs(upper - lower));
     }
   });
 });
