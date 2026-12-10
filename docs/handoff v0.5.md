@@ -90,7 +90,7 @@ npm run smoke:run            # ciclo completo automatizado (Playwright)
 
 ## 6. Limitações conhecidas (não apresentar como prontas)
 
-- **Sem áudio** (adiado pelo usuário); **arte 100% fallback** (12/12), fluxo Antigravity suspenso por decisão do usuário (features primeiro).
+- **Sem áudio** (adiado pelo usuário); **arte: 14/14 entradas reais no catálogo** (rig do operador, 3 armas, 3 tiles, caixa — Antigravity, 2026-12-10; pipeline `slice_batch.py` + guardião de teste `available:true ⇒ PNG existe`); fluxo Antigravity ATIVO.
 - **Cenário reativo NÃO implementado** (óleo/fogo/DoT/fumaça — spec §4): frágeis e granada existem, barris inflamáveis não.
 - **Equipamentos variados não existem** (mecanismo `EquipmentDef` pronto; primeira frente natural da v0.5).
 - **Base Terraria-like e terreno escalável** continuam direção, não implementação.
@@ -128,10 +128,12 @@ npm run smoke:run            # ciclo completo automatizado (Playwright)
 
 ## 9. Pendências imediatas
 
-- QA visual do usuário na URL publicada (checklist §5).
+- QA visual do usuário na URL publicada (checklist §5) — rig/armas/tiles reais já validados por smoke + visão; falta o olhar final do dono.
 - Playtest das novas constantes (escuridão 0,92, cone, ruído 1200 px, colete vs explosão, densidade de frágeis).
 - Achados deferidos da revisão adversarial (§6): allocation-free em `visibilityMath`, granada direto do cinto, dedupe do `hud:tactical`, nits de focus trap e de validação.
-- Primeiro PNG real (Antigravity) quando o fluxo de arte reabrir.
+- **Notas do usuário no painel de conhecimento:** (1) munição no cinto deve contar como fonte de recarga igual à mochila; (2) botão RESET GERAL deve zerar o save.
+- **Fase 2 de arte (precisa wave OpenCode primeiro):** chaves de catálogo para granada/keycard/porta/beacon/ícones + rig dos INIMIGOS (`Enemy.ts` ainda procedural) para receber os recolors de facção do Antigravity.
+- Largada do Antigravity: variar a ferrugem por tile de piso; folhas brutas nas escalas relativas corretas.
 
 ---
 
