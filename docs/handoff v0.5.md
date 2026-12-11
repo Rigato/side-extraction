@@ -90,7 +90,8 @@ npm run smoke:run            # ciclo completo automatizado (Playwright)
 
 ## 6. Limitações conhecidas (não apresentar como prontas)
 
-- **Sem áudio** (adiado pelo usuário); **arte: 14/14 entradas reais no catálogo** (rig do operador, 3 armas, 3 tiles, caixa — Antigravity, 2026-12-10; pipeline `slice_batch.py` + guardião de teste `available:true ⇒ PNG existe`); fluxo Antigravity ATIVO.
+- **Sem áudio** (adiado pelo usuário); **arte: 80/80 entradas reais no catálogo** (Antigravity, 2026-12-10: rig do operador + 2 facções com pescoço v3, 3 armas, 3 tiles A + 3 B + endcaps, 9 props estruturais — incl. barricada frágil e porta do cofre —, 6 loot de chão, 6 FX, 8 ícones; pipeline `slice_batch.py`/`process_etapa2.py`/`process_v4.py` + guardião de teste `available:true ⇒ PNG existe`); fluxo Antigravity ATIVO.
+- **Arte entregue mas AINDA NÃO CONSUMIDA em gameplay** (chaves existem, código não lê): mochilas/acessórios de facção, `char_operator_head_b`, props de cenário (o procgen ainda usa só os tiles A + caixa), loot de chão (o pickup ainda é desenhado por código), FX (muzzle flash, explosão, dust, grapple, smoke), porta do cofre/barricada frágil com arte própria, tiles B. **Próxima wave OpenCode = consumir essas chaves** (uma família por pacote).
 - **Cenário reativo NÃO implementado** (óleo/fogo/DoT/fumaça — spec §4): frágeis e granada existem, barris inflamáveis não.
 - **Equipamentos variados não existem** (mecanismo `EquipmentDef` pronto; primeira frente natural da v0.5).
 - **Base Terraria-like e terreno escalável** continuam direção, não implementação.
@@ -132,7 +133,8 @@ npm run smoke:run            # ciclo completo automatizado (Playwright)
 - Playtest das novas constantes (escuridão 0,92, cone, ruído 1200 px, colete vs explosão, densidade de frágeis).
 - Achados deferidos da revisão adversarial (§6): allocation-free em `visibilityMath`, granada direto do cinto, dedupe do `hud:tactical`, nits de focus trap e de validação.
 - **Notas do usuário no painel de conhecimento:** (1) munição no cinto deve contar como fonte de recarga igual à mochila; (2) botão RESET GERAL deve zerar o save.
-- **Fase 2 de arte (precisa wave OpenCode primeiro):** chaves de catálogo para granada/keycard/porta/beacon/ícones + rig dos INIMIGOS (`Enemy.ts` ainda procedural) para receber os recolors de facção do Antigravity.
+- **Fase 2 de arte (precisa wave OpenCode primeiro):** rig dos INIMIGOS consumir catálogo (`Enemy.ts` ainda procedural — as 2 facções já têm 7 peças + mochila + acessório prontos no catálogo); props de cenário no procgen; loot de chão e FX por catálogo; barricada frágil/porta do cofre com arte própria; tiles B com variação por seed.
+- **Rig v3:** cabeças regeneradas (26×28, pescoço largo, sobreposição 5,5 px) e quadril preenchido entregues; **aceitação visual final pendente do dono** (print no Lab a 4×). Item 1.4 do v3 (cano da SMG cruzando o capacete em algumas poses) é do mount/pose em código — aberto.
 - Largada do Antigravity: variar a ferrugem por tile de piso; folhas brutas nas escalas relativas corretas.
 
 ---
