@@ -8,6 +8,7 @@ import { getGameBootContext } from '../assets/bootstrap';
 import { createFallbackTexture } from '../assets/fallbackFactory';
 import { Player } from '../entities/Player';
 import { Container, CONTAINER_DEFINITIONS } from '../entities/Container';
+import { spawnDustPuff } from '../entities/fx/fxSprites';
 import { AimSystem } from '../systems/AimSystem';
 import { CombatSystem } from '../systems/CombatSystem';
 import { EnemyAiSystem } from '../systems/EnemyAiSystem';
@@ -165,12 +166,20 @@ export class TestRoomScene extends Phaser.Scene {
 
     this.setupCamera();
 
-    this.grapple = new GrappleSystem(this, this.player, this.solids);
+    this.grapple = new GrappleSystem(this, this.player, this.solids, this.catalog);
 
     this.locomotion = new LocomotionSystem(this, this.player, {
       solids: this.solids,
       isAnchored: () => this.grapple.isAttached(),
       onAnchoredJump: () => this.grapple.release(),
+      onLand: (speed) =>
+        spawnDustPuff(
+          this,
+          this.catalog,
+          this.player.x,
+          this.player.y,
+          Math.min(1.6, 0.6 + speed / 1600),
+        ),
       onReset: () => {
         this.resetRoom();
       },
@@ -242,6 +251,7 @@ export class TestRoomScene extends Phaser.Scene {
       getPlayerTarget: () => this.player,
       combat: this.combat,
       platforms: [...this.platformObjects],
+      catalog: this.catalog,
     });
 
     this.weapon = new WeaponSystem(
@@ -273,6 +283,7 @@ export class TestRoomScene extends Phaser.Scene {
       scene: this,
       inventory: this.inventory,
       interaction: this.interaction,
+      catalog: this.catalog,
     });
 
     this.grapple.setInteractionGuard(

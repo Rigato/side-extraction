@@ -3,10 +3,11 @@
  *
  * O corpo físico é um Arcade Sprite invisível de 20×78 px com origem nos pés,
  * o mesmo collider do operador. A silhueta visual de 80 px segue o esquema
- * canônico de `enemyProportions.ts` (cabeça 26, tronco 28, pernas 26) e é um
- * placeholder procedural por facção, sem catálogo.
+ * canônico de `enemyProportions.ts` (cabeça 26, tronco 28, pernas 26) e é
+ * montada com as peças de facção do catálogo (lote v4).
  */
 import Phaser from 'phaser';
+import type { AssetCatalog } from '../../shared/assets';
 import {
   canDamage,
   type EnemyArchetype,
@@ -32,9 +33,6 @@ export const ENEMY_PHYSICS = {
 } as const;
 
 const BODY_TEXTURE_KEY = 'fx:enemy-body';
-const MUZZLE_LENGTH = ENEMY_RIG.muzzleReach;
-const SHOULDER_X = ENEMY_RIG.shoulderX;
-const SHOULDER_Y = ENEMY_RIG.shoulderY;
 
 function ensureBodyTexture(scene: Phaser.Scene): string {
   if (!scene.textures.exists(BODY_TEXTURE_KEY)) {
@@ -74,6 +72,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite implements Damageable {
     scene: Phaser.Scene,
     spawn: EnemySpawnConfig,
     archetype: EnemyArchetype,
+    catalog: AssetCatalog,
   ) {
     super(scene, spawn.x, spawn.y, ensureBodyTexture(scene));
 
@@ -103,7 +102,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite implements Damageable {
     body.setSize(ENEMY_PHYSICS.width, ENEMY_PHYSICS.height, false);
     body.setOffset(0, 0);
 
-    this.visual = new EnemyVisual(scene, archetype);
+    this.visual = new EnemyVisual(scene, archetype, catalog);
     this.visual.root.setPosition(spawn.x, spawn.y);
     this.visual.setFacing(spawn.facing);
     this.visual.setAim(0);
@@ -158,14 +157,9 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite implements Damageable {
     return this.aimAngle;
   }
 
-  /** Ponto aproximado da boca do cano, alinhado ao braço procedural. */
+  /** Boca do cano world, alinhada ao braço montado pelo catálogo. */
   getMuzzlePoint(): Vec2 {
-    const radians = (this.aimAngle * Math.PI) / 180;
-
-    return {
-      x: this.x + this.facing * SHOULDER_X + Math.cos(radians) * MUZZLE_LENGTH,
-      y: this.y + SHOULDER_Y + Math.sin(radians) * MUZZLE_LENGTH,
-    };
+    return this.visual.getMuzzleWorldPoint();
   }
 
   setAiState(state: EnemyAiState): void {

@@ -7,6 +7,7 @@
  * no chão e um toast warning é publicado.
  */
 import type Phaser from 'phaser';
+import type { AssetCatalog } from '../../shared/assets';
 import { getEnemyArchetype } from '../../shared/combat';
 import type { GameEventMap, ToastPayload } from '../../shared/events';
 import { gameBus } from '../../shared/gameBus';
@@ -37,6 +38,8 @@ export interface LootSystemOptions {
   readonly interaction: InteractionSystem;
   /** Override de toast (testes); padrão publica `ui:toast` no GameBus. */
   readonly onToast?: (payload: ToastPayload) => void;
+  /** Catálogo para os sprites de chão (`loot_*`). */
+  readonly catalog?: AssetCatalog;
 }
 
 function isLootTableId(id: string): id is LootTableId {
@@ -76,6 +79,7 @@ export class LootSystem {
   private readonly inventory: InventoryPort;
   private readonly interaction: InteractionSystem;
   private readonly onToast: (payload: ToastPayload) => void;
+  private readonly catalog: AssetCatalog | undefined;
   private readonly pickups = new Map<string, LootPickup>();
   private readonly unsubscribe: () => void;
 
@@ -86,6 +90,7 @@ export class LootSystem {
     this.scene = options.scene;
     this.inventory = options.inventory;
     this.interaction = options.interaction;
+    this.catalog = options.catalog;
     this.onToast =
       options.onToast ??
       ((payload: ToastPayload): void => {
@@ -203,6 +208,7 @@ export class LootSystem {
       x,
       y,
       roll,
+      catalog: this.catalog,
       onCollect: (collected) => {
         this.collect(collected);
       },

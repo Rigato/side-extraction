@@ -12,6 +12,7 @@
  * `ProjectileSystem`, resolvendo o hit com `CombatSystem.applyDamageById`.
  */
 import Phaser from 'phaser';
+import type { AssetCatalog } from '../../shared/assets';
 import {
   getEnemyArchetype,
   type EnemyArchetype,
@@ -62,6 +63,8 @@ export interface EnemyAiSystemOptions {
    * a partir de `solids` (funciona sem fiação extra da cena).
    */
   readonly platforms?: readonly Phaser.GameObjects.GameObject[];
+  /** Catálogo de assets: de onde vêm as peças de facção do visual. */
+  readonly catalog: AssetCatalog;
   /** Override de QA/teste; default são os seis spawns da seção 7.3. */
   readonly spawns?: readonly EnemySpawnConfig[];
 
@@ -117,6 +120,7 @@ export class EnemyAiSystem {
   private readonly platforms: readonly Phaser.GameObjects.GameObject[];
   private readonly collisionTargets: readonly Phaser.GameObjects.GameObject[];
   private readonly spawns: readonly EnemySpawnConfig[];
+  private readonly catalog: AssetCatalog;
   private readonly getLanternOrigin: (() => Vec2 | null) | null;
   private readonly getLanternAimDeg: (() => number) | null;
   private readonly lanternBlockers: readonly VisionRect[];
@@ -135,6 +139,7 @@ export class EnemyAiSystem {
     this.combat = options.combat;
     this.platforms = [...(options.platforms ?? [])];
     this.spawns = options.spawns ?? ENEMY_SPAWNS;
+    this.catalog = options.catalog;
     this.getLanternOrigin = options.getLanternOrigin ?? null;
     this.getLanternAimDeg = options.getLanternAimDeg ?? null;
     this.lanternBlockers =
@@ -322,7 +327,7 @@ export class EnemyAiSystem {
         );
       }
 
-      const enemy = new Enemy(this.scene, spawn, archetype);
+      const enemy = new Enemy(this.scene, spawn, archetype, this.catalog);
       this.combat.register(enemy);
 
       if (this.collisionTargets.length > 0) {

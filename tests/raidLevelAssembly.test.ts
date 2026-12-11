@@ -18,6 +18,7 @@ import {
   FRAGILE_TEXTURE_KEY,
   TILE_SIZE,
   TILE_TEXTURE_KEYS,
+  TILE_VARIANT_KEYS,
   assembleLevel,
   planLevelAssembly,
 } from '../src/game/scenes/raidLevelAssembly';
@@ -114,6 +115,10 @@ function fakeCatalog(): CatalogLike {
   for (const key of Object.values(TILE_TEXTURE_KEYS)) {
     assets[key] = { key };
   }
+  for (const key of Object.values(TILE_VARIANT_KEYS)) {
+    assets[key] = { key };
+  }
+  assets[FRAGILE_TEXTURE_KEY] = { key: FRAGILE_TEXTURE_KEY };
 
   return { assets } as unknown as CatalogLike;
 }
@@ -300,12 +305,24 @@ describe('planLevelAssembly — layout real do buildSector', () => {
     });
   });
 
-  it('resolve a textura de cada sólido pelo tipo de tile', () => {
+  it('resolve a textura de cada sólido pelo tipo de tile (com variações v4)', () => {
     const plan = planLevelAssembly(buildSector(42));
 
     for (const tile of plan.tiles) {
       expect(TILE_KINDS).toContain(tile.tile);
-      expect(tile.textureKey).toBe(TILE_TEXTURE_KEYS[tile.tile]);
+
+      const allowed = new Set<string>([TILE_TEXTURE_KEYS[tile.tile]]);
+      if (tile.tile === 'floor') {
+        allowed.add(TILE_VARIANT_KEYS.floorB);
+        allowed.add(TILE_VARIANT_KEYS.grate);
+      }
+      if (tile.kind === 'fragile') {
+        allowed.add(FRAGILE_TEXTURE_KEY);
+      }
+      if (tile.tile === 'wall') {
+        allowed.add(TILE_VARIANT_KEYS.wallB);
+      }
+      expect(allowed).toContain(tile.textureKey);
     }
   });
 
@@ -363,8 +380,13 @@ describe('planLevelAssembly — layout real do buildSector', () => {
       expect(plan.cameraBounds.height).toBe(plan.world.height);
 
       const keys = new Set(plan.tiles.map((tile) => tile.textureKey));
+      const allowed = new Set([
+        ...Object.values(TILE_TEXTURE_KEYS),
+        ...Object.values(TILE_VARIANT_KEYS),
+        FRAGILE_TEXTURE_KEY,
+      ]);
       for (const key of keys) {
-        expect(Object.values(TILE_TEXTURE_KEYS)).toContain(key);
+        expect(allowed).toContain(key);
       }
     }
   });
@@ -467,6 +489,8 @@ describe('assembleLevel — montagem na cena (dublê, sem Phaser)', () => {
     ]);
     expect(result.spawn).toEqual(layout.spawn);
 
+    const plan = planLevelAssembly(layout);
+
     layout.solids.forEach((solid, index) => {
       const sprite = fake.sprites[index];
       expect(sprite, `sprite ${index}`).toBeDefined();
@@ -475,7 +499,7 @@ describe('assembleLevel — montagem na cena (dublê, sem Phaser)', () => {
         y: solid.y,
         width: solid.width,
         height: solid.height,
-        textureKey: TILE_TEXTURE_KEYS[solid.tile],
+        textureKey: plan.tiles[index]?.textureKey,
       });
       expect(sprite?.origin).toEqual([0, 0]);
       expect(sprite?.depth).toBe(0);
@@ -534,7 +558,7 @@ describe('planLevelAssembly — tipos efetivos v0.4', () => {
     });
   });
 
-  it('resolve sólido frágil com a textura de parede, sem nova chave', () => {
+  it('resolve sólido frágil com a arte própria da barricada (lote v4)', () => {
     const layout = layoutFixture([
       { x: 96, y: 240, width: 96, height: 96, tile: 'wall', kind: 'fragile' },
     ]);
@@ -546,8 +570,8 @@ describe('planLevelAssembly — tipos efetivos v0.4', () => {
       oneWay: false,
       textureKey: FRAGILE_TEXTURE_KEY,
     });
-    expect(FRAGILE_TEXTURE_KEY).toBe(TILE_TEXTURE_KEYS.wall);
-    expect(Object.values(TILE_TEXTURE_KEYS)).toContain(plan.tiles[0]?.textureKey);
+    expect(FRAGILE_TEXTURE_KEY).toBe('prop_barricade_fragile');
+    expect(FRAGILE_TEXTURE_KEY).not.toBe(TILE_TEXTURE_KEYS.wall);
   });
 });
 
@@ -605,27 +629,55 @@ describe('assembleLevel — bloco plataforma e barricada frágil (D1/D4)', () =>
     expect(PLATFORM_VISUAL_HEIGHT).toBeLessThan(TILE_SIZE);
   });
 
-  it('desenha marcador âmbar no frágil, sem criar chave de catálogo', () => {
+  it('usa a arte da barricada frágil, sem tint nem marcador desenhado', () => {
     const layout = layoutFixture([
       { x: 96, y: 240, width: 96, height: 96, tile: 'wall', kind: 'fragile' },
     ]);
     const fake = createFakeScene();
     const result = assembleLevel(fake.scene, layout, fakeCatalog());
 
-    expect(fake.sprites[0]?.textureKey).toBe(TILE_TEXTURE_KEYS.wall);
-    expect(fake.sprites[0]?.tint).toBe(FRAGILE_TILE_TINT);
+    expect(fake.sprites[0]?.textureKey).toBe(FRAGILE_TEXTURE_KEY);
+    expect(fake.sprites[0]?.tint).toBeNull();
     expect(fake.staticBodies[0]?.sprite.body.checkCollision).toEqual({
       up: true,
       down: true,
       left: true,
       right: true,
     });
-    expect(result.fragileMarkers).toHaveLength(1);
-    expect(result.fragileMarkers[0]).toBe(fake.graphics[0]);
-    expect(result.fragileMarkerBySolid.get(result.solids[0]!)).toBe(fake.graphics[0]);
-    expect(fake.graphics[0]?.depth).toBe(1);
-    expect(fake.graphics[0]?.strokes).toBeGreaterThanOrEqual(3);
-    expect(fake.graphics[0]?.lineColors).toContain(FRAGILE_MARKER_COLOR);
+    // A arte já traz rachaduras âmbar; nenhum Graphics extra é criado.
+    expect(result.fragileMarkers).toHaveLength(0);
+    expect(result.fragileMarkerBySolid.size).toBe(0);
+    expect(fake.graphics).toHaveLength(0);
     expect(result.oneWayPlatforms).toHaveLength(0);
+  });
+});
+
+describe('planLevelAssembly — variações de tile v4 (F5)', () => {
+  it('mantém fixtures sem salas nas texturas base', () => {
+    const layout = layoutFixture([
+      { x: 0, y: 432, width: 960, height: 48, tile: 'floor' },
+      { x: 0, y: 0, width: 48, height: 480, tile: 'wall' },
+    ]);
+    const plan = planLevelAssembly(layout);
+
+    expect(plan.tiles[0]?.textureKey).toBe(TILE_TEXTURE_KEYS.floor);
+    expect(plan.tiles[1]?.textureKey).toBe(TILE_TEXTURE_KEYS.wall);
+  });
+
+  it('escolhe as variações por sala, de forma determinística', () => {
+    for (const seed of SEEDS) {
+      const first = planLevelAssembly(buildSector(seed));
+      const second = planLevelAssembly(buildSector(seed));
+      expect(first.tiles.map((tile) => tile.textureKey)).toEqual(
+        second.tiles.map((tile) => tile.textureKey),
+      );
+
+      const keys = new Set(first.tiles.map((tile) => tile.textureKey));
+      const hasVariant =
+        keys.has(TILE_VARIANT_KEYS.floorB) ||
+        keys.has(TILE_VARIANT_KEYS.wallB) ||
+        keys.has(TILE_VARIANT_KEYS.grate);
+      expect(hasVariant, `seed ${seed} sem variação`).toBe(true);
+    }
   });
 });

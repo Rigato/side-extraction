@@ -34,9 +34,12 @@ import {
 import {
   solidTileKind,
   type SectorLayout,
+  type SectorSolid,
   type SectorTile,
   type SectorTileKind,
 } from '../../shared/sector';
+import { mulberry32 } from '../../shared/rng';
+import { seedForRoom } from '../../shared/procgen/seedMath';
 import { createFallbackTexture } from '../assets/fallbackFactory';
 import {
   PLATFORM_VISUAL_HEIGHT,
@@ -56,13 +59,22 @@ export const TILE_TEXTURE_KEYS: Readonly<Record<SectorTile, string>> = {
   metal: 'tile_metal_platform',
 } as const;
 
-/** D4: barricada frágil reusa a textura de parede + marcador desenhado. */
-export const FRAGILE_TEXTURE_KEY = TILE_TEXTURE_KEYS.wall;
+/** Variações de tile do lote v4 (F5), escolhidas por sala/seed. */
+export const TILE_VARIANT_KEYS = {
+  floorB: 'tile_industrial_floor_b',
+  wallB: 'tile_industrial_wall_b',
+  grate: 'tile_grate_floor',
+} as const;
+
+/** Fração de salas que usa a variação B de piso/parede. */
+const TILE_VARIANT_CHANCE = 0.34;
+
+/** D4: barricada frágil usa a arte própria do lote v4 (48×48 marcada). */
+export const FRAGILE_TEXTURE_KEY = 'prop_barricade_fragile';
 /** Tom âmbar do marcador de "barricada marcada" (GDD §4.4). */
 export const FRAGILE_MARKER_COLOR = 0xd9a441;
 /** Tom âmbar discreto aplicado ao sprite da barricada. */
 export const FRAGILE_TILE_TINT = 0xc49a5b;
-
 /** Deadzone da câmera, igual à sala de teste (320×180). */
 export const CAMERA_DEADZONE_WIDTH = 320;
 export const CAMERA_DEADZONE_HEIGHT = 180;
@@ -110,6 +122,40 @@ export interface PlannedLevel {
 }
 
 /**
+ * Mapa sólido → textura de variação, decidido por sala. Só se aplica a
+ * layouts reais (`layout.rooms` preenchido); fixtures sem salas continuam nas
+ * texturas base. A escolha é determinística por `seed + roomId`.
+ */
+export function variantTextureMap(layout: SectorLayout): Map<SectorSolid, string> {
+  const variants = new Map<SectorSolid, string>();
+
+  for (const room of layout.rooms) {
+    const rng = mulberry32(seedForRoom(layout.seed, `${room.id}:tiles`));
+    const floorRoll = rng();
+    const wallRoll = rng();
+    const useGrate = room.kind === 'shaft';
+    const useFloorB = floorRoll < TILE_VARIANT_CHANCE;
+    const useWallB = wallRoll < TILE_VARIANT_CHANCE;
+
+    for (const solid of room.solids) {
+      if (solid.kind === 'fragile' || solid.tile === 'metal') {
+        continue;
+      }
+
+      if (solid.tile === 'floor' && useGrate) {
+        variants.set(solid, TILE_VARIANT_KEYS.grate);
+      } else if (solid.tile === 'floor' && useFloorB) {
+        variants.set(solid, TILE_VARIANT_KEYS.floorB);
+      } else if (solid.tile === 'wall' && useWallB) {
+        variants.set(solid, TILE_VARIANT_KEYS.wallB);
+      }
+    }
+  }
+
+  return variants;
+}
+
+/**
  * Converte o layout em dados de montagem, sem tocar em Phaser.
  *
  * A lista de tiles é uma cópia nova (cada item é um objeto novo), na mesma
@@ -118,6 +164,7 @@ export interface PlannedLevel {
  * e a chave de textura de um sólido frágil.
  */
 export function planLevelAssembly(layout: SectorLayout): PlannedLevel {
+  const variants = variantTextureMap(layout);
   const tiles: PlannedTile[] = layout.solids.map((solid) => {
     const kind = solidTileKind(solid);
     return {
@@ -129,7 +176,9 @@ export function planLevelAssembly(layout: SectorLayout): PlannedLevel {
       kind,
       oneWay: isPlatformTile(kind),
       textureKey:
-        kind === 'fragile' ? FRAGILE_TEXTURE_KEY : TILE_TEXTURE_KEYS[solid.tile],
+        kind === 'fragile'
+          ? FRAGILE_TEXTURE_KEY
+          : variants.get(solid) ?? TILE_TEXTURE_KEYS[solid.tile],
     };
   });
 
@@ -206,34 +255,6 @@ function ensureTileTexture(
   }
 }
 
-/** Desenha o marcador de barricada frágil sobre o sprite de parede. */
-function drawFragileMarker(
-  scene: Phaser.Scene,
-  tile: PlannedTile,
-): Phaser.GameObjects.Graphics {
-  const graphics = scene.add.graphics().setDepth(1);
-  const inset = 3;
-  const left = tile.x + inset;
-  const top = tile.y + inset;
-  const right = tile.x + tile.width - inset;
-  const bottom = tile.y + tile.height - inset;
-  const spanX = right - left;
-  const spanY = bottom - top;
-
-  graphics.lineStyle(2, FRAGILE_MARKER_COLOR, 0.95);
-  graphics.strokeRect(left, top, spanX, spanY);
-
-  // Rachaduras em zig-zag; proporções derivadas da AABB, sem asset novo.
-  graphics.lineStyle(1, FRAGILE_MARKER_COLOR, 0.85);
-  graphics.lineBetween(left, top + spanY * 0.18, left + spanX * 0.28, top + spanY * 0.42);
-  graphics.lineBetween(left + spanX * 0.28, top + spanY * 0.42, left + spanX * 0.16, top + spanY * 0.62);
-  graphics.lineBetween(left + spanX * 0.16, top + spanY * 0.62, left + spanX * 0.46, bottom);
-  graphics.lineBetween(right, top + spanY * 0.3, left + spanX * 0.62, top + spanY * 0.52);
-  graphics.lineBetween(left + spanX * 0.62, top + spanY * 0.52, right - spanX * 0.1, top + spanY * 0.74);
-
-  return graphics;
-}
-
 /**
  * Monta tiles/sólidos do setor na cena e devolve o array compartilhado.
  *
@@ -303,7 +324,7 @@ export function assembleLevel(
         },
       });
     } else if (tile.kind === 'fragile') {
-      sprite.setTint(FRAGILE_TILE_TINT);
+      // A própria arte da barricada carrega as rachaduras âmbar (GDD §4.4).
     }
 
     platformObjects.push(sprite);
@@ -311,12 +332,6 @@ export function assembleLevel(
     // criada pelo Phaser; com origem (0,0) é exatamente o AABB do sólido.
     const bounds = sprite.getBounds();
     solids.push(bounds);
-
-    if (tile.kind === 'fragile') {
-      const marker = drawFragileMarker(scene, tile);
-      fragileMarkers.push(marker);
-      fragileMarkerBySolid.set(bounds, marker);
-    }
   }
 
   registerOneWayPlatforms(scene, oneWayPlatforms);

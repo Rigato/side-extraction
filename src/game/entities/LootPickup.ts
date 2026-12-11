@@ -1,11 +1,13 @@
 /**
  * Pickup de loot no chão.
  *
- * Entidade sem corpo físico: só visual procedural pequeno (losango com cor
- * por categoria) e ponto de interação. A coleta é feita pelo `LootSystem` via
- * callback, que valida espaço na mochila antes de remover o pickup.
+ * Entidade sem corpo físico: o visual usa o sprite do lote v4 quando o item
+ * tem arte de chão (`loot_*`) e cai no losango procedural por categoria quando
+ * não tem. A coleta é feita pelo `LootSystem` via callback, que valida espaço
+ * na mochila antes de remover o pickup.
  */
 import type Phaser from 'phaser';
+import type { AssetCatalog } from '../../shared/assets';
 import { getItemDef, type ItemCategory, type ItemId } from '../../shared/items';
 import type { LootRoll } from '../../shared/loot';
 import type { Vec2 } from '../../shared/state';
@@ -14,7 +16,7 @@ import type { Interactable } from '../systems/InteractionSystem';
 export const LOOT_PICKUP_DEPTH = 3;
 export const LOOT_PICKUP_RADIUS = 7;
 
-/** Cor do losango por categoria de item. */
+/** Cor do losango por categoria de item (fallback sem PNG). */
 export const LOOT_CATEGORY_COLORS: Readonly<Record<ItemCategory, number>> = {
   weapon: 0xd9a441,
   mod: 0x4fd1c5,
@@ -27,6 +29,23 @@ export const LOOT_CATEGORY_COLORS: Readonly<Record<ItemCategory, number>> = {
 };
 
 const FALLBACK_COLOR = 0x9fb0a4;
+
+/**
+ * Sprite de chão por item (lote v4, F3). Itens sem arte dedicada continuam no
+ * losango por categoria.
+ */
+const LOOT_SPRITES: Readonly<Partial<Record<ItemId, string>>> = {
+  ammo_9mm: 'loot_ammo_box_9mm',
+  ammo_12g: 'loot_ammo_box_12g',
+  item_medkit: 'loot_medkit_world',
+  item_grenade: 'loot_grenade_box',
+  loot_scrap: 'loot_scrap_pile',
+  item_keycard: 'loot_keycard_world',
+};
+
+export function lootSpriteKey(defId: ItemId): string | null {
+  return LOOT_SPRITES[defId] ?? null;
+}
 
 export function lootCategoryColor(defId: ItemId): number {
   const def = getItemDef(defId);
@@ -47,6 +66,8 @@ export interface LootPickupOptions {
   /** Chamado em `interact()`; o LootSystem decide se coleta de fato. */
   readonly onCollect: (pickup: LootPickup) => void;
   readonly depth?: number;
+  /** Catálogo para resolver o sprite de chão (`loot_*`). */
+  readonly catalog?: AssetCatalog;
 }
 
 export class LootPickup implements Interactable {
@@ -71,8 +92,41 @@ export class LootPickup implements Interactable {
       .container(options.x, options.y)
       .setDepth(options.depth ?? LOOT_PICKUP_DEPTH);
 
-    const graphics = scene.add.graphics();
     const color = lootCategoryColor(this.defId);
+    const spriteKey = lootSpriteKey(this.defId);
+    const entry = spriteKey ? options.catalog?.assets[spriteKey] : undefined;
+
+    // Sombra curta no chão em ambos os caminhos.
+    const shadow = scene.add.graphics();
+    shadow.fillStyle(0x000000, 0.3);
+    shadow.fillEllipse(0, 1, 22, 6);
+    shadow.lineStyle(1, color, 0.32);
+    shadow.strokeEllipse(0, 0, 24, 7);
+    this.visual.add(shadow);
+
+    if (entry && spriteKey && scene.textures.exists(spriteKey)) {
+      const image = scene.add.image(0, 0, spriteKey).setOrigin(
+        entry.pivot.x / entry.width,
+        entry.pivot.y / entry.height,
+      );
+      this.visual.add(image);
+
+      if (this.quantity > 1) {
+        const label = scene.add
+          .text(0, -entry.height - 2, `×${this.quantity}`, {
+            fontFamily: 'monospace',
+            fontSize: '8px',
+            color: '#e8e1c8',
+          })
+          .setOrigin(0.5, 1);
+        this.visual.add(label);
+      }
+
+      return;
+    }
+
+    // Fallback geométrico: losango com halo escuro por categoria.
+    const graphics = scene.add.graphics();
     const diamond = [
       { x: 0, y: -LOOT_PICKUP_RADIUS },
       { x: LOOT_PICKUP_RADIUS, y: 0 },
@@ -80,9 +134,6 @@ export class LootPickup implements Interactable {
       { x: -LOOT_PICKUP_RADIUS, y: 0 },
     ];
 
-    // Sombra curta e halo escuro para leitura no chão.
-    graphics.fillStyle(0x000000, 0.3);
-    graphics.fillEllipse(0, 8, 20, 5);
     graphics.fillStyle(0x0b100e, 0.92);
     graphics.fillCircle(0, 0, LOOT_PICKUP_RADIUS + 5);
     graphics.lineStyle(1, color, 0.45);

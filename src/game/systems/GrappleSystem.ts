@@ -1,7 +1,8 @@
 import Phaser from 'phaser';
-import type { Point } from '../../shared/assets';
+import type { AssetCatalog, Point } from '../../shared/assets';
 import { clamp } from '../../shared/math';
 import type { GrapplePhase } from '../../shared/state';
+import { createFallbackTexture } from '../assets/fallbackFactory';
 import { PLAYER_PHYSICS, type Player } from '../entities/Player';
 import {
   GRAPPLE,
@@ -62,6 +63,8 @@ export class GrappleSystem {
   private readonly keyD: Phaser.Input.Keyboard.Key;
   private readonly ropeGraphics: Phaser.GameObjects.Graphics;
   private readonly feedbackText: Phaser.GameObjects.Text;
+  /** Ponta do gancho do lote v4; `null` = desenho procedural. */
+  private readonly hookImage: Phaser.GameObjects.Image | null;
 
   private anchor: Point | null = null;
   private ropeLength = 0;
@@ -78,6 +81,7 @@ export class GrappleSystem {
     scene: Phaser.Scene,
     player: Player,
     solids: readonly Phaser.Geom.Rectangle[],
+    catalog?: AssetCatalog,
   ) {
     this.scene = scene;
     this.player = player;
@@ -97,6 +101,24 @@ export class GrappleSystem {
     scene.input.on('wheel', this.onWheel, this);
 
     this.ropeGraphics = scene.add.graphics().setDepth(9);
+
+    const hookEntry = catalog?.assets['fx_grapple_hook'];
+    if (hookEntry) {
+      if (!scene.textures.exists(hookEntry.key)) {
+        createFallbackTexture(scene, hookEntry);
+      }
+      this.hookImage = scene.add
+        .image(0, 0, hookEntry.key)
+        .setOrigin(
+          hookEntry.pivot.x / hookEntry.width,
+          hookEntry.pivot.y / hookEntry.height,
+        )
+        .setDepth(9)
+        .setVisible(false);
+    } else {
+      this.hookImage = null;
+    }
+
     this.feedbackText = scene.add
       .text(0, 0, '', {
         fontFamily: 'monospace',
@@ -233,6 +255,7 @@ export class GrappleSystem {
     this.interactionGuard = null;
     this.ropeGraphics.destroy();
     this.feedbackText.destroy();
+    this.hookImage?.destroy();
   }
 
   private tryAttach(targetX: number, targetY: number, time: number): void {
@@ -538,6 +561,7 @@ export class GrappleSystem {
       (this.phase !== 'attached' && this.phase !== 'reeling') ||
       !this.anchor
     ) {
+      this.hookImage?.setVisible(false);
       return;
     }
 
@@ -563,6 +587,17 @@ export class GrappleSystem {
     this.ropeGraphics.strokePoints(points, false);
     this.ropeGraphics.lineStyle(2, GRAPPLE.color, 0.95);
     this.ropeGraphics.strokePoints(points, false);
+
+    if (this.hookImage) {
+      // Pivot da arte fica na ponta; o cabo (local -x) aponta para o jogador.
+      this.hookImage
+        .setPosition(this.anchor.x, this.anchor.y)
+        .setRotation(
+          Math.atan2(this.anchor.y - this.player.y, this.anchor.x - this.player.x),
+        )
+        .setVisible(true);
+      return;
+    }
 
     this.ropeGraphics.fillStyle(GRAPPLE.color, 1);
     this.ropeGraphics.fillCircle(this.anchor.x, this.anchor.y, 4);

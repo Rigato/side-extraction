@@ -41,7 +41,12 @@ export interface LocomotionOptions {
   onAnchoredJump?: () => void;
   /** `true` enquanto a corda estiver ancorada (attached/reeling). */
   isAnchored?: () => boolean;
+  /** Aterrissagem com queda acima do limiar (feedback visual). */
+  onLand?: (fallSpeed: number) => void;
 }
+
+/** Queda mínima (px/s) para emitir a poeira de aterrissagem. */
+const LANDING_FX_MIN_SPEED = 320;
 
 function approach(value: number, target: number, maxDelta: number): number {
   if (value < target) {
@@ -66,11 +71,14 @@ export class LocomotionSystem {
   private readonly onReset: (() => void) | undefined;
   private readonly onAnchoredJump: (() => void) | undefined;
   private readonly isAnchored: (() => boolean) | undefined;
+  private readonly onLand: ((fallSpeed: number) => void) | undefined;
 
   private profile: WeightProfile = getWeightProfile(0.5);
   private coyoteMs = 0;
   private jumpBufferMs = 0;
   private jumpCutAvailable = false;
+  private wasGrounded = true;
+  private lastFallSpeed = 0;
 
   constructor(scene: Phaser.Scene, player: Player, options: LocomotionOptions = {}) {
     this.player = player;
@@ -79,6 +87,7 @@ export class LocomotionSystem {
     this.onReset = options.onReset;
     this.onAnchoredJump = options.onAnchoredJump;
     this.isAnchored = options.isAnchored;
+    this.onLand = options.onLand;
 
     const keyboard = scene.input.keyboard;
     if (!keyboard) {
@@ -120,6 +129,16 @@ export class LocomotionSystem {
     const deltaSeconds = Math.min(delta, 50) / 1000;
     const grounded = body.blocked.down || body.touching.down;
     this.player.grounded = grounded;
+
+    if (grounded) {
+      if (!this.wasGrounded && this.lastFallSpeed > LANDING_FX_MIN_SPEED) {
+        this.onLand?.(this.lastFallSpeed);
+      }
+      this.lastFallSpeed = 0;
+    } else {
+      this.lastFallSpeed = Math.max(this.lastFallSpeed, body.velocity.y);
+    }
+    this.wasGrounded = grounded;
 
     if (grounded) {
       this.coyoteMs = LOCOMOTION.coyoteTimeMs;

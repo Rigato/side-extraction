@@ -40,7 +40,9 @@ import type { RunStatus, UiMode, Vec2 } from '../../shared/state';
 import { GRENADE_DEF, MEDKIT_HEAL_AMOUNT } from '../../shared/weapons';
 import type { AssetCatalog } from '../../shared/assets';
 import { getGameBootContext } from '../assets/bootstrap';
+import { createFallbackTexture } from '../assets/fallbackFactory';
 import { Container } from '../entities/Container';
+import { spawnDustPuff, spawnExplosionBurst } from '../entities/fx/fxSprites';
 import type { ContainerDefinition } from '../entities/Container';
 import type { EnemySpawnConfig } from '../entities/enemies/enemyArchetypes';
 import { Player } from '../entities/Player';
@@ -84,6 +86,7 @@ import {
   type AssembledLevel,
   type PlannedLevel,
 } from './raidLevelAssembly';
+import { planRoomProps } from './roomProps';
 
 /**
  * Seed de desenvolvimento quando nada é passado ao iniciar a cena.
@@ -260,7 +263,7 @@ export class RaidScene extends Phaser.Scene {
 
   /** v0.4/D5: porta do cofre volátil da run. */
   private vaultDoorOpen = false;
-  private vaultDoorSprite: Phaser.GameObjects.Rectangle | null = null;
+  private vaultDoorSprite: Phaser.GameObjects.Image | Phaser.GameObjects.Rectangle | null = null;
   private vaultDoorRect: Phaser.Geom.Rectangle | null = null;
   private vaultDoorLabel: Phaser.GameObjects.Text | null = null;
   private vaultDoorCollider: Phaser.Physics.Arcade.Collider | null = null;
@@ -378,6 +381,7 @@ export class RaidScene extends Phaser.Scene {
     // opaca para luz/FoW/IA enquanto fechada.
     this.createVaultDoor();
     this.registerFragileVisuals(level);
+    this.createRoomProps();
     this.rebuildVisionBlockers();
     this.beaconPoints = this.layout.extractionPoints.map((point) => ({
       id: point.id,
@@ -387,12 +391,18 @@ export class RaidScene extends Phaser.Scene {
 
     this.setupCamera();
 
-    this.grapple = new GrappleSystem(this, this.player, this.solids);
+    this.grapple = new GrappleSystem(this, this.player, this.solids, this.catalog);
 
     this.locomotion = new LocomotionSystem(this, this.player, {
       solids: this.solids,
       isAnchored: () => this.grapple.isAttached(),
       onAnchoredJump: () => this.grapple.release(),
+      onLand: (speed) =>
+        this.spawnDust(
+          this.player.x,
+          this.player.y,
+          Math.min(1.6, 0.6 + speed / 1600),
+        ),
       // Backspace: registramos um no-op explícito. Sem `onReset`, o
       // LocomotionSystem chamaria o `reset()` interno e limparia
       // coyote/jump buffer; em raid a tecla é literalmente inerte.
@@ -489,6 +499,7 @@ export class RaidScene extends Phaser.Scene {
       getPlayerTarget: () => this.player,
       combat: this.combat,
       platforms: [...this.platformObjects],
+      catalog: this.catalog,
       spawns: population.enemySpawns,
       // v0.4/D2: a IA reage à luz da lanterna (visão, não ruído). O array de
       // blockers é o MESMO mutável de Lighting/FoW: ao abrir a porta ou
@@ -527,6 +538,7 @@ export class RaidScene extends Phaser.Scene {
       scene: this,
       inventory: this.inventory,
       interaction: this.interaction,
+      catalog: this.catalog,
     });
 
     // v0.4/D5: a porta é um alvo de `E` como os containers/pickups.
@@ -1111,6 +1123,38 @@ export class RaidScene extends Phaser.Scene {
       .setDepth(1);
   }
 
+  /**
+   * Props decorativos determinísticos por sala (lote v4, F2). Só visual: nada
+   * entra em `solids`/`aiSolids`, então colisão, visão e IA não mudam.
+   */
+  private createRoomProps(): void {
+    for (const prop of planRoomProps(this.layout)) {
+      const entry = this.catalog.assets[prop.key];
+      if (!entry) {
+        continue;
+      }
+
+      if (!this.textures.exists(prop.key)) {
+        createFallbackTexture(this, entry);
+      }
+
+      this.add
+        .image(prop.x, prop.y, prop.key)
+        .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
+        .setDepth(prop.depth);
+    }
+  }
+
+  /** Frame-a-frame da explosão do lote v4 (F4). Sem arte, não faz nada. */
+  private spawnExplosionFx(x: number, y: number, radius: number): void {
+    spawnExplosionBurst(this, x, y, radius);
+  }
+
+  /** Poeira de aterrissagem (F4); pequena, sem impacto de gameplay. */
+  private spawnDust(x: number, y: number, strength = 1): void {
+    spawnDustPuff(this, this.catalog, x, y, strength);
+  }
+
   private createContainers(definitions: readonly ContainerDefinition[]): void {
     for (const definition of definitions) {
       // v0.3.1: caixa passável — sem corpo Arcade e sem collider com o player
@@ -1149,22 +1193,62 @@ export class RaidScene extends Phaser.Scene {
       return;
     }
 
-    const sprite = this.add
-      .rectangle(
-        door.x + door.width / 2,
-        door.y + door.height / 2,
-        door.width,
-        door.height,
-        0x4a4033,
-        0.98,
-      )
-      .setStrokeStyle(2, 0xd9a441, 0.95)
-      .setDepth(1);
+    const doorEntry = this.catalog.assets['prop_vault_door'];
+    let sprite: Phaser.GameObjects.Image | Phaser.GameObjects.Rectangle;
+
+    if (doorEntry) {
+      // A arte tem 48×96 e pivot na base; o AABB da porta é 1×2 tiles.
+      if (!this.textures.exists(doorEntry.key)) {
+        createFallbackTexture(this, doorEntry);
+      }
+      const image = this.add
+        .image(door.x + door.width / 2, door.y + door.height, doorEntry.key)
+        .setOrigin(
+          doorEntry.pivot.x / doorEntry.width,
+          doorEntry.pivot.y / doorEntry.height,
+        )
+        .setDepth(1);
+      image.setDisplaySize(door.width, door.height);
+      sprite = image;
+    } else {
+      sprite = this.add
+        .rectangle(
+          door.x + door.width / 2,
+          door.y + door.height / 2,
+          door.width,
+          door.height,
+          0x4a4033,
+          0.98,
+        )
+        .setStrokeStyle(2, 0xd9a441, 0.95)
+        .setDepth(1);
+    }
+
     this.physics.add.existing(sprite, true);
     (sprite.body as Phaser.Physics.Arcade.StaticBody).updateFromGameObject();
 
     this.vaultDoorSprite = sprite;
     this.vaultDoorCollider = this.physics.add.collider(this.player, sprite);
+
+    // Leitor de keycard ao lado da porta (socket `reader` da arte, na base).
+    const readerEntry = this.catalog.assets['prop_keycard_reader'];
+    if (readerEntry) {
+      if (!this.textures.exists(readerEntry.key)) {
+        createFallbackTexture(this, readerEntry);
+      }
+      this.add
+        .image(
+          door.x + door.width - 2,
+          door.y + door.height / 2 + 8,
+          readerEntry.key,
+        )
+        .setOrigin(
+          readerEntry.pivot.x / readerEntry.width,
+          readerEntry.pivot.y / readerEntry.height,
+        )
+        .setDepth(1.2);
+    }
+
     this.vaultDoorLabel = this.add
       .text(door.x + door.width / 2, door.y + door.height / 2, 'COFRE // TRAVADO', {
         fontFamily: 'monospace',
@@ -1392,6 +1476,7 @@ export class RaidScene extends Phaser.Scene {
     const detonations = this.explosions.update(deltaMs);
     let changed = false;
     for (const detonation of detonations) {
+      this.spawnExplosionFx(detonation.x, detonation.y, detonation.radiusPx);
       for (const id of detonation.destroyedSolidIds) {
         const entry = this.fragileEntries.find((candidate) => candidate.id === id);
         if (entry && !this.destroyedFragileIndexes.has(entry.index)) {

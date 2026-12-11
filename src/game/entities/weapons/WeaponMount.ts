@@ -14,6 +14,8 @@ import type { WeaponGripPose } from './weaponMountResolution';
 
 /** Chave do catálogo reservada aos marcadores do Asset Lab. */
 export const SMG_CATALOG_KEY = 'weapon_smg';
+/** Chave do flash de disparo (lote v4, F4). */
+export const MUZZLE_FLASH_KEY = 'fx_muzzle_flash';
 
 export type { WeaponGripPose } from './weaponMountResolution';
 
@@ -46,6 +48,8 @@ export class WeaponMount {
   private readonly weaponImage: Phaser.GameObjects.Image;
   private readonly proceduralGraphics: Phaser.GameObjects.Graphics;
   private readonly flashGraphics: Phaser.GameObjects.Graphics;
+  /** Sprite do muzzle flash do lote v4; `null` = desenho procedural. */
+  private readonly flashImage: Phaser.GameObjects.Image | null;
   private readonly smgEntry: AssetEntry;
   private readonly catalog: AssetCatalog;
   private readonly scene: Phaser.Scene;
@@ -104,12 +108,29 @@ export class WeaponMount {
     this.flashGraphics = scene.add.graphics();
     this.flashGraphics.setVisible(false);
 
+    const flashEntry = catalog.assets[MUZZLE_FLASH_KEY];
+    if (flashEntry) {
+      if (!scene.textures.exists(flashEntry.key)) {
+        createFallbackTexture(scene, flashEntry);
+      }
+      this.flashImage = scene.add
+        .image(0, 0, flashEntry.key)
+        .setOrigin(
+          flashEntry.pivot.x / flashEntry.width,
+          flashEntry.pivot.y / flashEntry.height,
+        )
+        .setVisible(false);
+    } else {
+      this.flashImage = null;
+    }
+
     this.container = scene.add.container(0, 0);
     this.container.add([
       this.smgImage,
       this.weaponImage,
       this.proceduralGraphics,
       this.flashGraphics,
+      ...(this.flashImage ? [this.flashImage] : []),
     ]);
 
     this.setWeapon(initialDefId);
@@ -135,6 +156,7 @@ export class WeaponMount {
     this.activeDefId = defId;
     this.flashRemainingMs = 0;
     this.flashGraphics.setVisible(false);
+    this.flashImage?.setVisible(false);
 
     const resolution = resolveWeaponMount(defId, this.catalog);
 
@@ -197,6 +219,8 @@ export class WeaponMount {
     this.weaponImage.setVisible(false);
     this.proceduralGraphics.clear();
     this.proceduralGraphics.setVisible(false);
+    this.flashGraphics.setVisible(false);
+    this.flashImage?.setVisible(false);
     this.muzzleLocal = { x: 0, y: 0 };
     this.stockLocal = null;
     this.gripPose = 'pistol';
@@ -240,6 +264,16 @@ export class WeaponMount {
     }
 
     this.flashRemainingMs = MUZZLE_FLASH_DURATION_MS;
+
+    if (this.flashImage) {
+      this.flashImage
+        .setPosition(this.muzzleLocal.x, this.muzzleLocal.y)
+        .setAlpha(1)
+        .setVisible(true);
+      this.flashGraphics.setVisible(false);
+      return;
+    }
+
     this.flashGraphics.setPosition(this.muzzleLocal.x, this.muzzleLocal.y);
     this.flashGraphics.setAlpha(1).setVisible(true);
     drawMuzzleFlash(this.flashGraphics);
@@ -256,10 +290,13 @@ export class WeaponMount {
 
     if (this.flashRemainingMs <= 0) {
       this.flashGraphics.setVisible(false);
+      this.flashImage?.setVisible(false);
       return;
     }
 
-    this.flashGraphics.setAlpha(this.flashRemainingMs / MUZZLE_FLASH_DURATION_MS);
+    const alpha = this.flashRemainingMs / MUZZLE_FLASH_DURATION_MS;
+    this.flashGraphics.setAlpha(alpha);
+    this.flashImage?.setAlpha(alpha);
   }
 
   destroy(): void {
