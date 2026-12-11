@@ -256,7 +256,10 @@ export class PlayerRig implements IRigPreview {
     this.elbowPivot.add([armLower, this.handPivot]);
     this.armUpperPivot.add([this.armUpperImage, this.elbowPivot]);
     this.armPivot.add(this.armUpperPivot);
-    this.torsoPivot.add([backpack, torso, this.headImage, this.armPivot]);
+    // Ordem de render da junta: a cabeça fica ATRÁS do tronco (lote v4 QA).
+    // A base do capacete (5,5 px abaixo do pescoço) some atrás do ombro em vez
+    // de desenhar a costura escura por cima do peito.
+    this.torsoPivot.add([backpack, this.headImage, torso, this.armPivot]);
 
     this.rigBody.add([legBack.root, this.torsoPivot, legFront.root]);
 

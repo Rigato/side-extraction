@@ -43,6 +43,11 @@
 ### F5 — Variações de tile
 - `variantTextureMap` escolhe `tile_industrial_floor_b`, `tile_industrial_wall_b` e `tile_grate_floor` (poços) por sala, de forma determinística (`seed + roomId`). Fixtures/layouts sem `rooms` continuam nas texturas base.
 
+### Correção de junta do operador (fora do lote v4)
+- A arte da cabeça já estava correta (v3); o problema era **ordem de render**. Em `PlayerRig`, `headImage` agora entra **antes** do tronco (`[backpack, head, torso, arm]`), então os 5,5 px de sobreposição do capacete ficam atrás do ombro em vez de desenhar a base escura por cima do peito.
+- Validado no `/?lab=1` a ~5×, marcadores ligados e desligados: sem costura escura, socket `neck` cabeça↔tronco alinhado, capacete inteiro acima dos ombros. Sem mudança em colisão, mira, agachamento ou animação.
+- O olho do dono continua sendo a régua de aceitação.
+
 ## 3. Testes e gates após a integração
 
 - `npm run typecheck` — 0 erros.
@@ -54,7 +59,7 @@
 
 ## 4. Pendências que continuam abertas
 
-1. **Cabeça do rig do operador** (handoff v0.6 §3) — problema separado, ainda aguarda decisão/arte.
+1. **Cabeça do rig do operador — correção aplicada, aguardando o dono.** A arte v3 já estava correta (26×28, pescoço largo, pivô novo); o problema era a ordem de render. `PlayerRig` agora adiciona `headImage` **antes** do tronco, então a base do capacete (5,5 px de sobreposição) some atrás do ombro. Validado no Lab a ~5× com marcadores ligados/desligados: sem costura escura atravessando o peito, socket `neck` alinhado e proporção preservada. **Aceitação final continua sendo o olho do dono.**
 2. **Âncoras das mochilas base** `char_scavenger_backpack` / `char_corporate_backpack` (`back:{18.5,11}`) — continuam no catálogo para o Lab; gameplay já usa as versões v4. Correção é do Antigravity.
 3. **Cano da arma cruzando o capacete** em certas poses do operador (item 1.4 do v3).
 4. Notas do usuário: munição no cinto como fonte de recarga e RESET GERAL zerando o save.
@@ -70,4 +75,5 @@
 | Tiles/frágil | `src/game/scenes/raidLevelAssembly.ts` |
 | Loot | `src/game/entities/LootPickup.ts`, `src/game/systems/LootSystem.ts` |
 | FX | `src/game/entities/fx/fxSprites.ts`, `src/game/entities/weapons/WeaponMount.ts`, `src/game/systems/GrappleSystem.ts`, `src/game/systems/LocomotionSystem.ts` |
+| Junta do operador | `src/game/entities/PlayerRig.ts` |
 | Testes | `tests/roomProps.test.ts`, `tests/lootSprites.test.ts`, `tests/raidLevelAssembly.test.ts` |

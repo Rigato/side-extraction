@@ -7,7 +7,7 @@
 > **Stack:** TypeScript strict + Phaser 3.90 + React 19 + Tailwind 4 + Vite 7 + Vitest 3 (Node 22).
 > **Público:** a sessão que vai continuar o projeto. **Leia a §2 antes de qualquer coisa: há um problema aberto e uma regra de modelos que não pode ser violada.**
 >
-> **Atualização pós-handoff (2026-12-11):** a **wave de consumo do lote v4** (pendência 3 da §6) foi integrada, verificada e publicada — inimigos agora montam o rig com as peças de facção do catálogo; loot, props, porta/barricada, FX e tiles B também foram ligados. Detalhes em `./docs/relatorio-consumo-lote-v4.md`. A **pendência 1 (cabeça do operador)** continua em aberto e segue sendo o bloqueio de aceitação do rig.
+> **Atualização pós-handoff (2026-12-11):** a **wave de consumo do lote v4** (pendência 3 da §6) foi integrada, verificada e publicada — inimigos agora montam o rig com as peças de facção do catálogo; loot, props, porta/barricada, FX e tiles B também foram ligados. Detalhes em `./docs/relatorio-consumo-lote-v4.md`. A **pendência 1 (cabeça do operador)** recebeu a correção de ordem de render (cabeça atrás do tronco), validada no Lab a ~5× com marcadores ligados/desligados; **falta apenas o olho do dono** para aceitar.
 
 ---
 
