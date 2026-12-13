@@ -1,6 +1,6 @@
 # Game Design Document (GDD) Preliminar — Side Extraction
 
-> **Status:** Fonte da Verdade (v0.1 — Foco em Protótipo / Vertical Slice)
+> **Status:** Fonte da Verdade (v0.2 — Foco em Protótipo / Vertical Slice; personagens Chibi 1.6H + sprites HD 3×)
 > **Regra de Governança:** Alterações neste documento devem ser solicitadas ou autorizadas explicitamente pelo usuário.
 
 ---
@@ -71,7 +71,7 @@
 ## 5. Direção de Arte e UI (Resumo Operacional)
 * **Estilo:** "Noir Industrial Recortado" (2D limpo e fosco, sem pixel art).
 * **Câmera:** *Zoomed out*, exibindo múltiplos níveis verticais.
-* **Personagens:** esquema único para todo humanoide (jogador, inimigos, NPCs): **altura de referência ~80 px** (montado, tolerância **74–84 px**) e proporção **~3 cabeças**; **pés na linha de base (y=0) e collider 20×78 (44 agachado) — estes sim, fixos**. As dimensões por peça (cabeça ~26, tronco ~28, pernas ~26) são **referência técnica do pipeline de arte, não restrição rígida**: sobreposições de junta de alguns px **fazem parte do desenho modular** (pescoço adentrando a gola, mochila sobrepondo as costas, quadril sobre as coxas — ocultas atrás da peça que renderiza na frente). A variação permitida é paleta, equipamento e acessórios. Silhueta limpa, animação modular por código. *(Flexibilizado em 2026-12-10 com autorização do usuário: pixels exatos por peça viraram referência + tolerância, pois travavam a integração visual das juntas do rig.)*
+* **Personagens:** esquema único **Chibi 1.6H / Super Deformed** para todo humanoide (jogador, inimigos, NPCs): **altura de referência 52 px** (montado, tolerância **48–56 px**) e proporção **~1,6 cabeças** (`52 / 32 = 1,625`); **pés na linha de base (y=0) e collider 24×50 (34 agachado) — estes sim, fixos**. O rig é **minimalista de 4 peças**: `body` unificado (cabeça ~32 px + tronco ~12 px = 44 px), `backpack` atrás do body, `foot` (×2 botas em órbita elíptica) e `hand` (luvas flutuantes na arma, ×1 em pistola / ×2 em armas longas). **Não há costura de pescoço, cotovelo nem joelho**: a arma gira 360° em torno de `body.sockets.weapon_anchor` e a leitura de passada vem da órbita das botas + bobbing/lean/squash & stretch do corpo. As dimensões por peça (`body` 36×44, `foot` 14×10, `hand` 10×10, lógico) são **referência do pipeline de arte**; a arte é entregue em **sprites HD 3× (`pixelDensity: 3`)** e escalada para o tamanho lógico no render. *(Atualizado em 2026-12-13 com autorização do usuário: migração do rig de ~80 px/3 cabeças/7 peças para o Chibi 1.6H de 4 peças.)*
 * **Paleta 70/25/5:** 70% escuro/ferrugem/concreto | 25% luz fluorescente fria e vapor | 5% emissivos funcionais (Âmbar = fogo/explosivo, Vermelho = inimigo/alerta, Ciano = extração/high-tech).
 * **UI:** Terminal industrial gasto (grafite, âmbar, verde-fosforescente, fonte monoespaçada).
 
