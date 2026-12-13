@@ -19,12 +19,13 @@ import type {
 } from '../../shared/state';
 import { inventoryCommands } from '../hooks/useInventory';
 import { EquipmentStrip } from '../equipment/EquipmentStrip';
+import { OperatorPreview } from '../equipment/OperatorPreview';
 import { DragGhost } from './DragGhost';
 import { InventoryGrid, type CellPreview } from './InventoryGrid';
 import { ItemDetails } from './ItemDetails';
 import { StoragePanel } from './StoragePanel';
+import { ThinWeightBar } from './ThinWeightBar';
 import {
-  DEFAULT_CELL_SIZE,
   activeLoadoutWeapon,
   beltAcceptsInstance,
   beltStorageGrid,
@@ -46,6 +47,7 @@ import {
   probeDrop,
   resolveEquipment,
   resolveItemDef,
+  responsiveCellSize,
   type Cell,
   type DropProbeResult,
   type ItemDefLookup,
@@ -79,6 +81,7 @@ type SelectionRef =
 interface InventoryDragMeta {
   readonly instanceId: string;
   readonly source: ContainerId;
+  readonly defId: string;
   readonly name: string;
   readonly category: ItemCategory | null;
   readonly quantity: number;
@@ -165,14 +168,16 @@ function gridFor(
 export function InventoryWorkspace({
   state,
   defs: defsOverride,
-  cellSize = DEFAULT_CELL_SIZE,
+  cellSize,
   stashAvailable: stashAvailableOverride,
   allowUse = true,
   className,
 }: InventoryWorkspaceProps) {
   const defs = defsOverride ?? ITEM_DEFS;
   const size =
-    Number.isFinite(cellSize) && cellSize > 0 ? cellSize : DEFAULT_CELL_SIZE;
+    cellSize !== undefined && Number.isFinite(cellSize) && cellSize > 0
+      ? cellSize
+      : responsiveCellSize();
   // `stashAvailableOverride` vence; o snapshot legado sem o campo cai em `true`
   // (mesmo default do `InventorySystem` antes da v0.3.1).
   const stashAvailable = stashAvailableOverride ?? state.stashAvailable ?? true;
@@ -587,6 +592,7 @@ export function InventoryWorkspace({
       {
         instanceId: item.instance.instanceId,
         source,
+        defId: def?.id ?? item.instance.defId,
         name: def?.name ?? item.instance.defId,
         category: def?.category ?? null,
         quantity: item.instance.quantity,
@@ -752,99 +758,95 @@ export function InventoryWorkspace({
   );
 
   const beltBlock = beltGrid ? (
-    <div className="border-t border-line/60 pt-3">
-      <StoragePanel
-        compact
-        title="CINTO"
-        suffix="ARMAZENAMENTO"
+    <StoragePanel
+      compact
+      title="CINTO"
+      suffix="ARMAZENAMENTO"
+      grid={beltGrid}
+      defs={defs}
+    >
+      <InventoryGrid
         grid={beltGrid}
         defs={defs}
-      >
-        <InventoryGrid
-          grid={beltGrid}
-          defs={defs}
-          cellSize={size}
-          label="CINTO"
-          showHeader={false}
-          selectedInstanceId={
-            resolved?.kind === 'container' ? resolved.item.instanceId : null
-          }
-          draggingInstanceId={
-            dragSession?.meta.source === 'belt'
-              ? dragSession.meta.instanceId
-              : null
-          }
-          dropGridId="belt"
-          preview={previewFor('belt')}
-          emptyMessage="CINTO VAZIO"
-          {...gridHandlers('belt')}
-        />
-      </StoragePanel>
-    </div>
+        cellSize={size}
+        label="CINTO"
+        showHeader={false}
+        selectedInstanceId={
+          resolved?.kind === 'container' ? resolved.item.instanceId : null
+        }
+        draggingInstanceId={
+          dragSession?.meta.source === 'belt'
+            ? dragSession.meta.instanceId
+            : null
+        }
+        dropGridId="belt"
+        preview={previewFor('belt')}
+        emptyMessage="CINTO VAZIO"
+        {...gridHandlers('belt')}
+      />
+    </StoragePanel>
   ) : null;
 
   return (
-    <div className={`space-y-4 ${className ?? ''}`}>
-      <EquipmentStrip
-        loadout={state.loadout}
-        defs={defs}
-        selectedWeaponIndex={selectedWeaponIndex}
-        selectedEquipmentSlot={selectedEquipmentSlot}
-        onSelectWeapon={(index) => {
-          // Semântica antiga do loadout: clicar num card ativa o slot (troca 1/2)
-          // e seleciona a arma nos detalhes.
-          inventoryCommands.switchWeapon(index);
-          const weapon =
-            state.loadout.weapons[index] ??
-            (index === activeWeaponSlot ? activeWeapon : null);
-          setSelection(weapon ? { kind: 'weapon', index } : null);
-        }}
-        onSelectEquipment={(slot) => setSelection({ kind: 'equipment', slot })}
-      />
-
-      <div
-        className={`grid gap-4 ${
-          stashAvailable
-            ? 'lg:grid-cols-[23rem_15.5rem_20rem] lg:justify-center'
-            : 'lg:grid-cols-[15.5rem_20rem] lg:justify-center'
-        }`}
-      >
-        {stashAvailable && (
-          <StoragePanel
-            title="STASH"
-            suffix="ARMAZENAMENTO"
-            grid={state.stash}
+    <div className={`space-y-3 ${className ?? ''}`}>
+      <div className="grid gap-3 xl:grid-cols-[17.5rem_minmax(0,1fr)_21rem] xl:items-start">
+        <aside className="flex min-w-0 flex-col gap-3">
+          <OperatorPreview loadout={state.loadout} />
+          <EquipmentStrip
+            loadout={state.loadout}
             defs={defs}
-            className="min-w-0"
-          >
-            <InventoryGrid
-              grid={state.stash}
-              defs={defs}
-              cellSize={size}
-              label="STASH"
-              showHeader={false}
-              selectedInstanceId={
-                resolved?.kind === 'container' ? resolved.item.instanceId : null
-              }
-              draggingInstanceId={
-                dragSession?.meta.source === 'stash'
-                  ? dragSession.meta.instanceId
-                  : null
-              }
-              dropGridId="stash"
-              preview={previewFor('stash')}
-              emptyMessage="STASH VAZIA"
-              {...gridHandlers('stash')}
-            />
-          </StoragePanel>
-        )}
+            selectedWeaponIndex={selectedWeaponIndex}
+            selectedEquipmentSlot={selectedEquipmentSlot}
+            onSelectWeapon={(index) => {
+              // Semântica antiga do loadout: clicar num card ativa o slot (troca
+              // 1/2) e seleciona a arma nos detalhes.
+              inventoryCommands.switchWeapon(index);
+              const weapon =
+                state.loadout.weapons[index] ??
+                (index === activeWeaponSlot ? activeWeapon : null);
+              setSelection(weapon ? { kind: 'weapon', index } : null);
+            }}
+            onSelectEquipment={(slot) => setSelection({ kind: 'equipment', slot })}
+          />
+          <ThinWeightBar weight={state.weight} />
+        </aside>
 
         <div className="flex min-w-0 flex-col gap-3">
-          {backpackBlock}
           {beltBlock}
+          {backpackBlock}
+
+          {stashAvailable && (
+            <StoragePanel
+              title="STASH"
+              suffix="ARMAZENAMENTO"
+              grid={state.stash}
+              defs={defs}
+              className="min-w-0"
+            >
+              <InventoryGrid
+                grid={state.stash}
+                defs={defs}
+                cellSize={size}
+                label="STASH"
+                showHeader={false}
+                selectedInstanceId={
+                  resolved?.kind === 'container' ? resolved.item.instanceId : null
+                }
+                draggingInstanceId={
+                  dragSession?.meta.source === 'stash'
+                    ? dragSession.meta.instanceId
+                    : null
+                }
+                dropGridId="stash"
+                preview={previewFor('stash')}
+                emptyMessage="STASH VAZIA"
+                {...gridHandlers('stash')}
+              />
+            </StoragePanel>
+          )}
         </div>
 
-        <aside className="min-w-0 lg:h-[26rem]">
+        <aside className="min-w-0 min-h-[26rem] xl:h-[32rem]">
           <ItemDetails
             className="h-full"
             item={detailsItem}
@@ -946,6 +948,7 @@ export function InventoryWorkspace({
           width={dragSession.meta.footprint.w * size}
           height={dragSession.meta.footprint.h * size}
           name={dragSession.meta.name}
+          defId={dragSession.meta.defId}
           category={dragSession.meta.category}
           quantity={dragSession.meta.quantity}
           weightLabel={dragSession.meta.weightLabel}

@@ -1,4 +1,5 @@
 import type { ItemDef } from '../../shared/items';
+import { ItemIcon } from '../components/ItemIcon';
 import { ITEM_CATEGORY_TONE } from '../inventory/ItemCard';
 import {
   WEARABLE_SLOT_HINT,
@@ -25,16 +26,32 @@ const FOCUS_RING =
 const SLOT_ACCENT: Record<EquipmentStripEntry['id'], string> = {
   'weapon-1': 'text-amber',
   'weapon-2': 'text-amber',
-  armor: 'text-cyan',
+  armor: 'text-ink',
   belt: 'text-olive',
-  backpack: 'text-ink',
+  backpack: 'text-cyan',
 };
 
+/** Resumo do que o item vestível fornece (armadura/cinto/mochila). */
+function wearableSummary(def: ItemDef | null): string | null {
+  if (!def?.equipment) {
+    return null;
+  }
+  if (def.equipment.damageReduction !== undefined) {
+    return `-${(def.equipment.damageReduction * 100).toFixed(0)}% DANO`;
+  }
+  if (def.equipment.beltSlots !== undefined) {
+    return `${def.equipment.beltSlots}×1`;
+  }
+  if (def.equipment.backpackGrid) {
+    return `${def.equipment.backpackGrid.w}×${def.equipment.backpackGrid.h}`;
+  }
+  return null;
+}
+
 /**
- * Card da faixa de equipamento: nome curto, peso e glifo do slot.
- *
- * Slot vazio usa borda tracejada e o hint do slot; slot preenchido herda o
- * tom de categoria do `ItemCard` (E2: mesmo padrão visual da grade).
+ * Card da faixa de equipamento: arte HD do item, nome curto, peso e o que o
+ * slot fornece. Slot vazio mantém silhueta tracejada + hint. O `aria-label`
+ * histórico (`MOCHILA: ...`) é contrato dos testes de componente.
  */
 export function EquipmentSlotCard({
   entry,
@@ -50,17 +67,19 @@ export function EquipmentSlotCard({
   const weight = item ? instanceWeightKg(item, defs) : 0;
   const weightLabel = item ? formatWeightKg(weight) : null;
   const mods = item ? attachedModCount(item) : 0;
+  const summary = wearableSummary(def);
   const emptyHint =
     entry.slot !== null
       ? WEARABLE_SLOT_HINT[entry.slot]
       : '2 ARMAS · TROCA 1/2';
+  const isWeapon = entry.kind === 'weapon';
 
   const state = entry.active
     ? 'ATIVO'
     : item
-      ? entry.kind === 'weapon'
-        ? 'GUARDADA'
-        : 'EQUIPADO'
+      ? isWeapon
+        ? 'GUARD'
+        : 'EQP'
       : 'VAZIO';
 
   const ariaLabel = item
@@ -75,8 +94,10 @@ export function EquipmentSlotCard({
       onClick={() => onSelect?.(entry)}
       aria-pressed={selected}
       aria-label={ariaLabel}
-      title={item ? `${name} · ${weightLabel}` : `Slot vazio — ${emptyHint}`}
-      className={`group/slot flex min-w-0 flex-col border p-2 text-left transition-colors ${FOCUS_RING} ${
+      title={item ? `${name} · ${weightLabel}${summary ? ` · ${summary}` : ''}` : `Slot vazio — ${emptyHint}`}
+      className={`group/slot relative flex min-w-0 flex-col overflow-hidden border p-1.5 text-left transition-colors ${FOCUS_RING} ${
+        isWeapon ? 'min-h-[5.4rem]' : 'min-h-[6.4rem]'
+      } ${
         selected
           ? 'border-cyan bg-cyan/[0.06] ring-1 ring-cyan'
           : item
@@ -88,11 +109,15 @@ export function EquipmentSlotCard({
         className ?? ''
       }`}
     >
-      <span className="flex items-center justify-between gap-1">
-        <span className="flex min-w-0 items-center gap-1.5">
+      {item && tone && (
+        <span aria-hidden className={`absolute inset-y-0 left-0 w-0.5 ${tone.accent}`} />
+      )}
+
+      <span className="flex items-center justify-between gap-1 pl-0.5">
+        <span className="flex min-w-0 items-center gap-1">
           <SlotGlyph entry={entry} />
           <span
-            className={`truncate text-[9px] tracking-[0.16em] ${
+            className={`truncate text-[9px] tracking-[0.14em] ${
               entry.active ? 'text-amber' : 'text-muted'
             }`}
           >
@@ -100,12 +125,12 @@ export function EquipmentSlotCard({
           </span>
         </span>
         <span
-          className={`shrink-0 border px-1 text-[8px] leading-tight tracking-[0.14em] ${
+          className={`shrink-0 border px-1 text-[7px] leading-tight tracking-[0.12em] ${
             entry.active
               ? 'border-amber/60 text-amber'
               : item
                 ? 'border-line text-muted'
-                : 'border-line/60 text-muted/70'
+                : 'border-line/60 text-muted/60'
           }`}
         >
           {state}
@@ -113,22 +138,41 @@ export function EquipmentSlotCard({
       </span>
 
       <span
-        className={`mt-1.5 block truncate text-[10px] leading-tight tracking-[0.04em] ${
-          item ? 'text-ink' : 'text-muted/70'
+        className={`mt-1 flex items-center justify-center ${
+          isWeapon ? 'h-11' : 'h-10'
+        }`}
+      >
+        {item ? (
+          <ItemIcon
+            defId={item.defId}
+            className={isWeapon ? 'h-10 w-full' : 'h-10 w-10'}
+          />
+        ) : (
+          <SlotGlyph entry={entry} large />
+        )}
+      </span>
+
+      <span
+        className={`mt-0.5 block min-h-[1.9em] break-words text-[9px] leading-tight tracking-[0.02em] ${
+          item ? 'text-ink' : 'text-muted/60'
         }`}
         title={name ?? undefined}
       >
         {name ?? '— VAZIO —'}
       </span>
 
-      <span className="mt-1 flex items-center justify-between gap-1 text-[8px] leading-none tracking-[0.12em]">
-        <span className={item ? 'text-muted' : 'truncate text-muted/60 uppercase'}>
-          {item ? weightLabel : emptyHint}
+      <span className="mt-auto flex items-end justify-between gap-1 pt-0.5 text-[8px] leading-tight tracking-[0.06em]">
+        <span
+          className={`line-clamp-2 min-w-0 ${
+            item ? 'text-muted' : 'uppercase text-muted/55'
+          }`}
+        >
+          {item ? (summary ?? weightLabel) : emptyHint}
         </span>
-        {item && entry.weaponIndex !== null && (
-          <span className="shrink-0 text-muted/85">
-            S{entry.weaponIndex + 1}
-            {mods > 0 ? ` · M${mods}` : ''}
+        {item && (
+          <span className="shrink-0 tabular-nums text-muted/80">
+            {isWeapon ? `S${(entry.weaponIndex ?? 0) + 1}` : weightLabel}
+            {isWeapon && mods > 0 ? ` · M${mods}` : ''}
           </span>
         )}
       </span>
@@ -136,21 +180,28 @@ export function EquipmentSlotCard({
   );
 }
 
-/** Glifo de 14 px desenhado em SVG (sem catálogo: UI é React + SVG). */
-function SlotGlyph({ entry }: { entry: EquipmentStripEntry }) {
+/** Glifo de 12 px desenhado em SVG (slot vazio: silhueta tracejada). */
+function SlotGlyph({
+  entry,
+  large = false,
+}: {
+  entry: EquipmentStripEntry;
+  large?: boolean;
+}) {
   const accent = SLOT_ACCENT[entry.id];
 
   return (
     <svg
       aria-hidden
       viewBox="0 0 16 16"
-      width="12"
-      height="12"
+      width={large ? 26 : 12}
+      height={large ? 26 : 12}
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.2"
+      strokeWidth="1.15"
       strokeLinecap="square"
-      className={`shrink-0 ${accent}`}
+      strokeDasharray={large ? '2 1.6' : undefined}
+      className={`shrink-0 ${accent} ${large ? 'opacity-45' : ''}`}
     >
       {entry.kind === 'weapon' ? (
         <>

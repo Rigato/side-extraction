@@ -28,11 +28,11 @@ export interface EquipmentStripProps {
 }
 
 /**
- * Faixa de equipamento no topo do inventário (Layout B refinado, E2).
+ * Faixa de equipamento da coluna do operador.
  *
- * Ordem fixa — ARMA 1 · ARMA 2 · ARMADURA · CINTO · MOCHILA — e sempre os
- * cinco slots. Arma ativa recebe o destaque âmbar do loadout antigo; slots
- * vazios mostram placeholder tracejado com o que o slot fornece.
+ * Armas em dois cards largos (`ARMA 1` / `ARMA 2`) e vestíveis em três cards
+ * quadrados (`ARMADURA` / `CINTO` / `MOCHILA`), sempre os cinco slots. A arma
+ * ativa recebe o destaque âmbar; slots vazios mostram silhueta tracejada.
  */
 export function EquipmentStrip({
   loadout,
@@ -57,6 +57,27 @@ export function EquipmentStrip({
     }
   };
 
+  const renderEntry = (entry: EquipmentStripEntry) => {
+    const def: ItemDef | null = entry.item
+      ? resolveItemDef(defs, entry.item.defId)
+      : null;
+    const selected =
+      entry.kind === 'weapon'
+        ? entry.weaponIndex !== null && selectedWeaponIndex === entry.weaponIndex
+        : entry.slot !== null && selectedEquipmentSlot === entry.slot;
+
+    return (
+      <EquipmentSlotCard
+        key={entry.id}
+        entry={entry}
+        def={def}
+        defs={defs}
+        selected={selected}
+        onSelect={handleSelect}
+      />
+    );
+  };
+
   return (
     <section
       className={`min-w-0 ${className ?? ''}`}
@@ -78,28 +99,12 @@ export function EquipmentStrip({
         </span>
       </div>
 
-      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-5">
-        {entries.map((entry) => {
-          const def: ItemDef | null = entry.item
-            ? resolveItemDef(defs, entry.item.defId)
-            : null;
-          const selected =
-            entry.kind === 'weapon'
-              ? entry.weaponIndex !== null &&
-                selectedWeaponIndex === entry.weaponIndex
-              : entry.slot !== null && selectedEquipmentSlot === entry.slot;
+      <div className="grid grid-cols-2 gap-1.5">
+        {entries.filter((entry) => entry.kind === 'weapon').map(renderEntry)}
+      </div>
 
-          return (
-            <EquipmentSlotCard
-              key={entry.id}
-              entry={entry}
-              def={def}
-              defs={defs}
-              selected={selected}
-              onSelect={handleSelect}
-            />
-          );
-        })}
+      <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+        {entries.filter((entry) => entry.kind === 'wearable').map(renderEntry)}
       </div>
     </section>
   );

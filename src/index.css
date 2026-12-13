@@ -1,16 +1,20 @@
 @import "tailwindcss";
 
 @theme {
-  --color-void: #070908;
-  --color-panel: #121816;
-  --color-panel-2: #1a221e;
-  --color-line: #43534c;
-  --color-ink: #d6ded2;
-  --color-muted: #95a39a;
-  --color-amber: #d9a441;
-  --color-cyan: #4fd1c5;
-  --color-rust: #d26a58;
-  --color-olive: #8faa78;
+  /* Noir Industrial — 70 (superfícies frias) / 25 (texto osso) / 5 (acentos). */
+  --color-void: #070a09;
+  --color-surface-0: #0c110f;
+  --color-panel: #121916;
+  --color-panel-2: #1a2420;
+  --color-steel: #27342e;
+  --color-line: #3c4d45;
+  --color-line-hi: #586e63;
+  --color-ink: #dfe6da;
+  --color-muted: #93a399;
+  --color-amber: #e2a83b;
+  --color-cyan: #3fd2c7;
+  --color-rust: #d85c4a;
+  --color-olive: #89b06b;
   /* Foco único da UI: claro o bastante sobre painel e void. */
   --color-focus: #6fd3c7;
 
@@ -34,6 +38,7 @@ body {
   background-color: var(--color-void);
   color: var(--color-ink);
   font-family: var(--font-mono);
+  -webkit-font-smoothing: antialiased;
 }
 
 canvas {
@@ -49,4 +54,161 @@ canvas {
 ::selection {
   background-color: var(--color-cyan);
   color: var(--color-void);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Noir Industrial — linguagem de superfície (chassis, HUD, grades técnicas)   */
+/* -------------------------------------------------------------------------- */
+
+/* Chassi de terminal: metal fosco com filete superior e sombra interna.
+   Não fixa `position`: quem usa escolhe `relative`/`absolute` via utilitário. */
+.tac-chassis {
+  background:
+    linear-gradient(180deg, rgba(223, 230, 218, 0.035), transparent 22%),
+    radial-gradient(120% 80% at 50% -10%, rgba(63, 210, 199, 0.05), transparent 62%),
+    var(--color-panel);
+  border: 1px solid var(--color-line);
+  box-shadow:
+    inset 0 1px 0 rgba(223, 230, 218, 0.07),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.55),
+    0 22px 70px rgba(0, 0, 0, 0.55);
+}
+
+/* Painel de HUD: vidro escuro, borda crisp e acento superior de 2 px.
+   Não fixa `position`: HUD usa `absolute` e o chassi usa `relative`. */
+.tac-hud {
+  background:
+    linear-gradient(180deg, rgba(12, 17, 15, 0.92), rgba(12, 17, 15, 0.78));
+  border: 1px solid color-mix(in srgb, var(--color-line) 90%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(223, 230, 218, 0.05),
+    0 10px 30px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(2px);
+}
+
+/* Filete metálico/ferrugem no topo do chassi (1–2 px, sem exagero). */
+.tac-topline::before {
+  content: "";
+  position: absolute;
+  inset: 0 8% auto 8%;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(88, 110, 99, 0.65),
+    rgba(226, 168, 59, 0.35),
+    rgba(88, 110, 99, 0.65),
+    transparent
+  );
+  pointer-events: none;
+}
+
+/* Grade tática recessiva para palcos de inspeção / paper-doll. */
+.tac-grid {
+  background-color: var(--color-surface-0);
+  background-image:
+    linear-gradient(rgba(60, 77, 69, 0.22) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(60, 77, 69, 0.22) 1px, transparent 1px),
+    radial-gradient(circle at 50% 45%, rgba(63, 210, 199, 0.06), transparent 62%);
+  background-size: 18px 18px, 18px 18px, 100% 100%;
+}
+
+/* Linhas de mira finas para o retrato do operador. */
+.tac-crosshair {
+  background-image:
+    linear-gradient(transparent calc(50% - 0.5px), rgba(63, 210, 199, 0.14) 50%, transparent calc(50% + 0.5px)),
+    linear-gradient(90deg, transparent calc(50% - 0.5px), rgba(63, 210, 199, 0.14) 50%, transparent calc(50% + 0.5px));
+}
+
+/* Cantos chanfrados do chassi sem cortar foco/layout (bordas desenhadas). */
+.tac-chamfer {
+  clip-path: polygon(
+    10px 0,
+    calc(100% - 10px) 0,
+    100% 10px,
+    100% calc(100% - 10px),
+    calc(100% - 10px) 100%,
+    10px 100%,
+    0 calc(100% - 10px),
+    0 10px
+  );
+}
+
+/* Scanlines sutis (usar com moderação: apenas fundos de tela). */
+.tac-scanlines {
+  background-image: repeating-linear-gradient(
+    180deg,
+    rgba(223, 230, 218, 0.018) 0,
+    rgba(223, 230, 218, 0.018) 1px,
+    transparent 1px,
+    transparent 4px
+  );
+}
+
+/* Faixa diagonal industrial dos cabeçalhos de debriefing. */
+.tac-hazard {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(223, 230, 218, 0.05) 0,
+    rgba(223, 230, 218, 0.05) 2px,
+    transparent 2px,
+    transparent 9px
+  );
+}
+
+/* Números vitais: sempre tabulares e com brilho curto de fósforo. */
+.tac-digits {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  text-shadow: 0 0 14px rgba(63, 210, 199, 0.12);
+}
+
+@keyframes tac-rust-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes tac-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes tac-boot-sweep {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+
+.animate-rust-pulse {
+  animation: tac-rust-pulse 0.9s steps(2, end) infinite;
+}
+
+.animate-toast-in {
+  animation: tac-toast-in 140ms ease-out both;
+}
+
+.animate-boot-sweep {
+  animation: tac-boot-sweep 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-rust-pulse,
+  .animate-toast-in,
+  .animate-boot-sweep {
+    animation: none;
+  }
 }

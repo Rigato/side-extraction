@@ -44,6 +44,26 @@ export interface Rect {
 /** Lado de célula usado pelos overlays quando nenhum tamanho é informado. */
 export const DEFAULT_CELL_SIZE = 30;
 
+/**
+ * Tamanho de célula responsivo do inventário.
+ *
+ * >= 1440 px: 34 px (grades mais táteis, preenche melhor o chassi);
+ * 1120–1439 px: 30 px (1280×720 cabe sem scroll horizontal);
+ * abaixo disso: 27 px para manter as três colunas dentro da viewport.
+ */
+export function responsiveCellSize(viewportWidth?: number): number {
+  const width =
+    viewportWidth ??
+    (typeof window === 'undefined' ? 1280 : window.innerWidth);
+  if (width >= 1440) {
+    return 34;
+  }
+  if (width >= 1120) {
+    return 30;
+  }
+  return 27;
+}
+
 /** Distância em px que separa um clique de um arraste. */
 export const DRAG_THRESHOLD_PX = 4;
 

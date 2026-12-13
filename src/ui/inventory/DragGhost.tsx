@@ -1,4 +1,5 @@
 import type { ItemCategory } from '../../shared/items';
+import { ItemIcon } from '../components/ItemIcon';
 import {
   ITEM_CATEGORY_LABEL,
   ITEM_CATEGORY_TONE,
@@ -13,6 +14,7 @@ export interface DragGhostProps {
   readonly width: number;
   readonly height: number;
   readonly name: string;
+  readonly defId?: string | null;
   readonly category: ItemCategory | null;
   readonly quantity: number;
   readonly weightLabel: string;
@@ -31,8 +33,11 @@ const KIND_STYLE: Record<
 };
 
 /**
- * Fantasma que segue o ponteiro durante o arraste. Fica fora do fluxo e é
- * `pointer-events-none` para não interferir no `elementFromPoint`.
+ * Fantasma que segue o ponteiro durante o arraste.
+ *
+ * Agora carrega a arte HD real do item (`<ItemIcon />`) além de nome, pilha e
+ * footprint. Fica fora do fluxo e é `pointer-events-none` para não interferir
+ * no `elementFromPoint`.
  */
 export function DragGhost({
   clientX,
@@ -42,6 +47,7 @@ export function DragGhost({
   width,
   height,
   name,
+  defId = null,
   category,
   quantity,
   weightLabel,
@@ -51,7 +57,8 @@ export function DragGhost({
   const style = KIND_STYLE[kind];
   const tone = category
     ? ITEM_CATEGORY_TONE[category]
-    : { border: 'border-line', text: 'text-muted', background: 'bg-panel-2' };
+    : { border: 'border-line', text: 'text-muted', background: 'bg-panel-2', accent: 'bg-line-hi/50' };
+  const iconSize = Math.max(18, Math.min(44, Math.min(width, height) - 24));
 
   return (
     <div
@@ -64,8 +71,10 @@ export function DragGhost({
         height: Math.max(28, height),
       }}
     >
-      <div className={`flex h-full flex-col overflow-hidden border p-1 ${tone.border}`}>
-        <div className="flex items-start justify-between gap-1">
+      <div className={`relative flex h-full flex-col overflow-hidden border p-1 ${tone.border}`}>
+        <span aria-hidden className={`absolute inset-y-0 left-0 w-0.5 ${tone.accent}`} />
+
+        <div className="flex items-start justify-between gap-1 pl-0.5">
           <span className="min-w-0 truncate text-[9px] leading-tight tracking-[0.04em] text-ink">
             {name}
           </span>
@@ -74,6 +83,10 @@ export function DragGhost({
               ×{quantity}
             </span>
           )}
+        </div>
+
+        <div className="relative flex min-h-0 flex-1 items-center justify-center">
+          <ItemIcon defId={defId} size={iconSize} />
         </div>
 
         <div className="mt-auto flex items-end justify-between gap-1 text-[8px] leading-none tracking-[0.08em]">

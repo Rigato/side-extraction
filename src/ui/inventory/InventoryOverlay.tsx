@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { InventoryUiState } from '../../shared/state';
+import { TerminalBadge, TerminalFrame } from '../components/TerminalFrame';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { inventoryCommands, useInventory } from '../hooks/useInventory';
 import { InventoryWorkspace } from './InventoryWorkspace';
 import { ThinWeightBar } from './ThinWeightBar';
 import {
-  DEFAULT_CELL_SIZE,
   activeLoadoutWeapon,
   beltStorageGrid,
   hasBackpackEquipped,
@@ -28,17 +28,17 @@ const FOCUS_RING =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus';
 
 /**
- * Overlay de inventário do TAB (Layout B refinado, E2).
+ * Overlay de inventário do TAB, em três colunas Tarkov × Zero Sievert.
  *
- * Chrome (cabeçalho/rodapé) em volta do `InventoryWorkspace` compartilhado com
- * o abrigo. Na incursão a stash não existe para a UI: sem coluna, sem badge e
- * sem RESET SAVE (E1) — o layout se reorganiza em duas colunas. Toda mutação
- * sai como `cmd:*`; o overlay só renderiza o `inventory:state` publicado.
+ * Chrome (chassi/header/footer) em volta do `InventoryWorkspace` compartilhado
+ * com o abrigo. Na incursão a stash não existe para a UI: sem coluna, sem badge
+ * e sem RESET SAVE (E1). Toda mutação sai como `cmd:*`; o overlay só renderiza
+ * o `inventory:state` publicado.
  */
 export function InventoryOverlay({
   state: stateOverride,
   defs,
-  cellSize = DEFAULT_CELL_SIZE,
+  cellSize,
   onClose,
   className,
 }: InventoryOverlayProps) {
@@ -79,125 +79,120 @@ export function InventoryOverlay({
 
   return (
     <div
-      className={`pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-void/85 p-4 md:p-6 ${
+      className={`pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-void/85 p-2 md:p-3 ${
         className ?? ''
       }`}
     >
-      <section
-        ref={dialogRef}
-        className="flex max-h-full w-full max-w-[78rem] flex-col border border-line bg-panel/95 shadow-[0_0_0_1px_rgba(8,10,9,0.7),0_24px_80px_rgba(0,0,0,0.55)]"
+      <TerminalFrame
+        frameRef={dialogRef}
         role="dialog"
-        aria-modal="true"
-        aria-label="Inventário"
-      >
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
-          <div className="min-w-0">
-            <p className="text-[10px] tracking-[0.26em] text-muted">
-              {stashAvailable
-                ? 'SIDE EXTRACTION // INVENTORY'
-                : 'SIDE EXTRACTION // INCURSÃO'}
-            </p>
-            <h2 className="mt-1 text-sm tracking-[0.18em] text-ink">
-              {stashAvailable ? 'EQUIPAMENTO E ARMAZENAMENTO' : 'OPERADOR // INCURSÃO'}
-            </h2>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="border border-line px-2 py-1 text-[9px] tracking-[0.14em] text-muted">
-              REV {state.revision.toString().padStart(3, '0')}
-            </span>
-            <span
-              className={`max-w-[14rem] truncate border px-2 py-1 text-[9px] tracking-[0.14em] ${
-                activeWeapon
-                  ? 'border-amber/45 text-amber'
-                  : 'border-line text-muted'
-              }`}
-              title={activeWeaponName ?? undefined}
+        ariaModal
+        ariaLabel="Inventário"
+        accent={stashAvailable ? 'cyan' : 'amber'}
+        eyebrow={
+          stashAvailable
+            ? 'SIDE EXTRACTION // INVENTORY'
+            : 'SIDE EXTRACTION // INCURSÃO'
+        }
+        title={
+          stashAvailable ? 'EQUIPAMENTO E ARMAZENAMENTO' : 'OPERADOR // INCURSÃO'
+        }
+        subtitle={
+          stashAvailable
+            ? 'STASH, MOCHILA E CINTO · ARRASTE OU CLIQUE PARA MOVER'
+            : 'STASH FORA DE ALCANCE · ORGANIZE MOCHILA E CINTO'
+        }
+        badges={
+          <>
+            <TerminalBadge>REV {state.revision.toString().padStart(3, '0')}</TerminalBadge>
+            <TerminalBadge
+              tone={activeWeapon ? 'amber' : 'ink'}
+              title={activeWeaponName ?? 'Nenhuma arma ativa'}
             >
-              ARMA {state.loadout.activeIndex + 1} ·{' '}
-              {activeWeaponName ?? 'VAZIA'}
-            </span>
+              ARMA {state.loadout.activeIndex + 1} · {activeWeaponName ?? 'VAZIA'}
+            </TerminalBadge>
             {hasBackpackEquipped(state.loadout) && (
-              <span className="border border-cyan/40 px-2 py-1 text-[9px] tracking-[0.14em] text-cyan">
+              <TerminalBadge tone="cyan">
                 {state.backpack.items.length} NA MOCHILA
-              </span>
+              </TerminalBadge>
             )}
             {hasBeltStorage(state) && beltGrid && (
-              <span className="border border-olive/40 px-2 py-1 text-[9px] tracking-[0.14em] text-olive">
+              <TerminalBadge tone="olive">
                 {beltGrid.items.length} NO CINTO
-              </span>
+              </TerminalBadge>
             )}
-          </div>
-        </header>
+          </>
+        }
+        className="h-[calc(100dvh-1rem)] max-w-[86rem] md:h-[calc(100dvh-1.5rem)]"
+        bodyClassName="p-2.5 md:p-3"
+        footer={
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[9px] leading-relaxed tracking-[0.12em] text-muted">
+                {stashAvailable
+                  ? 'ARRASTE PARA MOVER · CLIQUE NO ITEM E NA CÉLULA COMO ALTERNATIVA'
+                  : 'ARRASTE PARA ORGANIZAR A MOCHILA · CLIQUE NO ITEM E NA CÉLULA COMO ALTERNATIVA'}
+              </p>
+              <p className="mt-0.5 text-[9px] leading-relaxed tracking-[0.12em] text-muted/85">
+                SELECIONE UM MOD E USE ACOPLAR NA ARMA ATIVA · DUPLO CLIQUE TAMBÉM
+                ACOPLA
+              </p>
+            </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          <InventoryWorkspace
-            state={state}
-            defs={defs}
-            cellSize={cellSize}
-            stashAvailable={stashAvailable}
-            allowUse
-          />
-        </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <ThinWeightBar weight={state.weight} />
 
-        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-2.5">
-          <div className="min-w-0">
-            <p className="text-[9px] leading-relaxed tracking-[0.12em] text-muted">
-              {stashAvailable
-                ? 'ARRASTE PARA MOVER · CLIQUE NO ITEM E NA CÉLULA COMO ALTERNATIVA'
-                : 'ARRASTE PARA ORGANIZAR A MOCHILA · CLIQUE NO ITEM E NA CÉLULA COMO ALTERNATIVA'}
-            </p>
-            <p className="mt-0.5 text-[9px] leading-relaxed tracking-[0.12em] text-muted/85">
-              SELECIONE UM MOD E USE ACOPLAR NA ARMA ATIVA · DUPLO CLIQUE TAMBÉM
-              ACOPLA
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <ThinWeightBar weight={state.weight} />
-
-            {/* O reset apaga a stash: só faz sentido com ela acessível. */}
-            {stashAvailable &&
-              (confirmReset ? (
-                <>
-                  <span className="text-[8px] tracking-[0.12em] text-rust">
-                    APAGAR STASH E LOADOUT?
-                  </span>
+              {/* O reset apaga a stash: só faz sentido com ela acessível. */}
+              {stashAvailable &&
+                (confirmReset ? (
+                  <>
+                    <span className="text-[8px] tracking-[0.12em] text-rust">
+                      APAGAR STASH E LOADOUT?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleReset}
+                      className={`border border-rust/60 px-2 py-1.5 text-[9px] tracking-[0.16em] text-rust transition-colors hover:bg-rust/10 ${FOCUS_RING}`}
+                    >
+                      CONFIRMAR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmReset(false)}
+                      className={`border border-line px-2 py-1.5 text-[9px] tracking-[0.16em] text-muted transition-colors hover:border-ink/50 hover:text-ink ${FOCUS_RING}`}
+                    >
+                      CANCELAR
+                    </button>
+                  </>
+                ) : (
                   <button
                     type="button"
-                    onClick={handleReset}
-                    className={`border border-rust/60 px-2 py-1.5 text-[9px] tracking-[0.16em] text-rust transition-colors hover:bg-rust/10 ${FOCUS_RING}`}
+                    onClick={() => setConfirmReset(true)}
+                    className={`border border-line px-2 py-1.5 text-[9px] tracking-[0.16em] text-muted transition-colors hover:border-rust/60 hover:text-rust ${FOCUS_RING}`}
                   >
-                    CONFIRMAR
+                    RESET SAVE
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmReset(false)}
-                    className={`border border-line px-2 py-1.5 text-[9px] tracking-[0.16em] text-muted transition-colors hover:border-ink/50 hover:text-ink ${FOCUS_RING}`}
-                  >
-                    CANCELAR
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmReset(true)}
-                  className={`border border-line px-2 py-1.5 text-[9px] tracking-[0.16em] text-muted transition-colors hover:border-rust/60 hover:text-rust ${FOCUS_RING}`}
-                >
-                  RESET SAVE
-                </button>
-              ))}
+                ))}
 
-            <button
-              type="button"
-              onClick={handleClose}
-              className={`border border-amber/50 px-3 py-1.5 text-[9px] tracking-[0.18em] text-amber transition-colors hover:border-amber hover:bg-amber/10 ${FOCUS_RING}`}
-            >
-              FECHAR [TAB]
-            </button>
+              <button
+                type="button"
+                onClick={handleClose}
+                className={`border border-amber/60 bg-amber/10 px-3 py-1.5 text-[10px] tracking-[0.18em] text-amber transition-colors hover:border-amber hover:bg-amber/20 ${FOCUS_RING}`}
+              >
+                FECHAR [TAB]
+              </button>
+            </div>
           </div>
-        </footer>
-      </section>
+        }
+      >
+        <InventoryWorkspace
+          state={state}
+          defs={defs}
+          cellSize={cellSize}
+          stashAvailable={stashAvailable}
+          allowUse
+        />
+      </TerminalFrame>
     </div>
   );
 }

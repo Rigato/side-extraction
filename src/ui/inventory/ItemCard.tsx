@@ -1,5 +1,6 @@
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { GridItem, ItemCategory, ItemDef } from '../../shared/items';
+import { ItemIcon } from '../components/ItemIcon';
 import {
   attachedModCount,
   formatWeightKg,
@@ -21,6 +22,8 @@ export interface CategoryTone {
   readonly border: string;
   readonly text: string;
   readonly background: string;
+  /** Filete vertical de categoria na borda esquerda do card. */
+  readonly accent: string;
 }
 
 export const ITEM_CATEGORY_TONE: Record<ItemCategory, CategoryTone> = {
@@ -28,36 +31,43 @@ export const ITEM_CATEGORY_TONE: Record<ItemCategory, CategoryTone> = {
     border: 'border-amber/50',
     text: 'text-amber',
     background: 'bg-amber/[0.06]',
+    accent: 'bg-amber/80',
   },
   mod: {
     border: 'border-cyan/45',
     text: 'text-cyan',
     background: 'bg-cyan/[0.05]',
+    accent: 'bg-cyan/75',
   },
   ammo: {
     border: 'border-olive/40',
     text: 'text-olive',
     background: 'bg-olive/[0.05]',
+    accent: 'bg-olive/75',
   },
   consumable: {
     border: 'border-cyan/35',
     text: 'text-cyan/85',
     background: 'bg-cyan/[0.03]',
+    accent: 'bg-cyan/50',
   },
   explosive: {
     border: 'border-rust/55',
     text: 'text-rust',
     background: 'bg-rust/[0.06]',
+    accent: 'bg-rust/80',
   },
   equipment: {
     border: 'border-ink/45',
     text: 'text-ink',
     background: 'bg-ink/[0.04]',
+    accent: 'bg-ink/50',
   },
   loot: {
     border: 'border-line',
     text: 'text-muted',
     background: 'bg-panel-2/60',
+    accent: 'bg-line-hi/60',
   },
 };
 
@@ -65,6 +75,7 @@ const UNKNOWN_TONE: CategoryTone = {
   border: 'border-line',
   text: 'text-muted',
   background: 'bg-panel-2/60',
+  accent: 'bg-line-hi/50',
 };
 
 export interface ItemCardProps {
@@ -87,8 +98,12 @@ export interface ItemCardProps {
 }
 
 /**
- * Item posicionado sobre a grade. O botão ocupa o footprint inteiro da
- * instância; cliques não vazam para o hit test de célula da grade.
+ * Item posicionado sobre a grade, no visual Tarkov × Zero Sievert.
+ *
+ * O botão ocupa o footprint inteiro; a arte HD 3× do catálogo preenche ~75% da
+ * célula, com filete de categoria, nome curto em itens maiores, pilha `×N` e
+ * badge de mods `M2`. O `aria-label`/`title` históricos são preservados porque
+ * os testes de componente (e o overlay de container) dependem deles.
  */
 export function ItemCard({
   item,
@@ -113,6 +128,14 @@ export function ItemCard({
     weightKg !== undefined && Number.isFinite(weightKg)
       ? formatWeightKg(weightKg)
       : null;
+  const smallCell = bounds.width <= cellSize * 1.5 && bounds.height <= cellSize * 1.5;
+  const showName = bounds.width >= cellSize * 2 || bounds.height >= cellSize * 2;
+  const iconSize = Math.max(
+    12,
+    showName
+      ? Math.round(Math.min(bounds.width - 10, bounds.height - 16))
+      : Math.round(Math.min(bounds.width, bounds.height) * 0.72),
+  );
 
   const details = [
     name,
@@ -144,7 +167,7 @@ export function ItemCard({
         event.stopPropagation();
         onDoubleClick?.(item);
       }}
-      className={`absolute touch-none select-none overflow-hidden border p-1 text-left transition-colors ${
+      className={`group/item absolute touch-none select-none overflow-hidden border p-1 text-left transition-colors ${
         selected
           ? 'z-10 border-cyan bg-cyan/10 ring-1 ring-cyan'
           : `${tone.border} ${tone.background} hover:border-ink/60 hover:bg-panel-2`
@@ -160,26 +183,48 @@ export function ItemCard({
         height: Math.max(0, bounds.height - 2),
       }}
     >
-      <span className="block truncate pr-5 text-[9px] leading-tight tracking-[0.04em] text-ink">
-        {name}
-      </span>
+      <span
+        aria-hidden
+        className={`absolute inset-y-0 left-0 w-0.5 ${tone.accent}`}
+      />
 
-      <span className="mt-0.5 flex items-center justify-between gap-1 text-[8px] leading-none tracking-[0.12em]">
-        <span className={`truncate ${tone.text}`}>{category}</span>
-        {weightLabel && footprint.w >= 3 && (
-          <span className="shrink-0 text-muted">{weightLabel}</span>
+      <span className="relative flex h-full min-h-0 flex-col pl-0.5">
+        {showName && (
+          <span className="block truncate text-[9px] leading-tight tracking-[0.04em] text-ink">
+            {name}
+          </span>
+        )}
+
+        <span
+          className={`relative flex min-h-0 flex-1 items-center justify-center ${
+            showName ? '' : 'absolute inset-0'
+          }`}
+        >
+          <ItemIcon
+            defId={item.instance.defId}
+            size={iconSize}
+            className={selected ? 'opacity-100' : 'opacity-95'}
+          />
+        </span>
+
+        {!smallCell && footprint.w >= 3 && (
+          <span
+            className={`mt-auto truncate text-[8px] leading-none tracking-[0.12em] ${tone.text}`}
+          >
+            {category}
+          </span>
         )}
       </span>
 
       {quantity > 1 && (
-        <span className="absolute right-0.5 top-0.5 border border-cyan/50 bg-void/90 px-1 text-[8px] leading-tight text-cyan">
+        <span className="absolute bottom-0.5 right-0.5 border border-cyan/50 bg-void/92 px-1 text-[9px] leading-tight tabular-nums text-cyan">
           ×{quantity}
         </span>
       )}
 
       {modCount > 0 && (
         <span
-          className="absolute bottom-0.5 left-1 text-[8px] leading-none text-cyan/90"
+          className="absolute bottom-0.5 left-1.5 text-[8px] leading-none tracking-[0.04em] text-cyan/90"
           title={`${modCount} mods acoplados`}
         >
           M{modCount}
@@ -187,7 +232,7 @@ export function ItemCard({
       )}
 
       {footprint.h > 1 && footprint.w > 1 && (
-        <span className="pointer-events-none absolute bottom-1 right-1 text-[9px] leading-none text-muted/85">
+        <span className="pointer-events-none absolute right-0.5 top-0.5 text-[8px] leading-none text-muted/70">
           {footprint.w}×{footprint.h}
         </span>
       )}

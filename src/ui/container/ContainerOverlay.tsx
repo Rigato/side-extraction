@@ -16,6 +16,9 @@ import type {
   InventoryUiState,
   WeightBand,
 } from '../../shared/state';
+import { ItemIcon } from '../components/ItemIcon';
+import { SegmentedBar } from '../components/SegmentedBar';
+import { TerminalBadge, TerminalFrame } from '../components/TerminalFrame';
 import { containerCommands, useContainerView } from '../hooks/useContainer';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { DragGhost } from '../inventory/DragGhost';
@@ -25,7 +28,6 @@ import {
   ITEM_CATEGORY_TONE,
 } from '../inventory/ItemCard';
 import {
-  DEFAULT_CELL_SIZE,
   findGridItem,
   formatWeightKg,
   gridWeightKg,
@@ -35,6 +37,7 @@ import {
   pixelOffsetToCell,
   pointerToCell,
   resolveItemDef,
+  responsiveCellSize,
   type Cell,
   type DropKind,
   type ItemDefLookup,
@@ -74,6 +77,7 @@ export interface ContainerOverlayProps {
 interface ContainerDragMeta {
   readonly instanceId: string;
   readonly source: ContainerZone;
+  readonly defId: string;
   readonly name: string;
   readonly category: ItemCategory | null;
   readonly quantity: number;
@@ -100,13 +104,13 @@ interface Rejection {
 const FOCUS_RING =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus';
 
-const DETAIL_ACTION = `border border-cyan/60 px-3 py-1.5 text-[9px] tracking-[0.16em] text-cyan transition-colors hover:bg-cyan/10 ${FOCUS_RING}`;
+const DETAIL_ACTION = `border border-cyan/60 px-3 py-1.5 text-[10px] tracking-[0.14em] text-cyan transition-colors hover:bg-cyan/10 ${FOCUS_RING}`;
 
-const BAND_TONE: Record<WeightBand, { readonly text: string; readonly bar: string }> = {
-  light: { text: 'text-olive', bar: 'bg-olive' },
-  nominal: { text: 'text-cyan', bar: 'bg-cyan' },
-  heavy: { text: 'text-amber', bar: 'bg-amber' },
-  overloaded: { text: 'text-rust', bar: 'bg-rust' },
+const BAND_TONE: Record<WeightBand, { readonly text: string; readonly tone: 'olive' | 'cyan' | 'amber' | 'rust' }> = {
+  light: { text: 'text-olive', tone: 'olive' },
+  nominal: { text: 'text-cyan', tone: 'cyan' },
+  heavy: { text: 'text-amber', tone: 'amber' },
+  overloaded: { text: 'text-rust', tone: 'rust' },
 };
 
 /** Grade sob o ponteiro durante um arraste (imune ao pointer capture). */
@@ -156,19 +160,30 @@ function ghostKindFor(hover: HoverState | null): DropKind | 'neutral' {
   return hover.plan.kind;
 }
 
+/** Valor estimado (CR) da grade da caixa. */
+function gridValueSer(
+  grid: InventoryGridState,
+  defs: ItemDefLookup,
+): number {
+  return grid.items.reduce((total, entry) => {
+    const def = resolveItemDef(defs, entry.instance.defId);
+    return total + (def?.value ?? 0) * entry.instance.quantity;
+  }, 0);
+}
+
 /**
  * Overlay de saque (v0.3.2, E6): caixa ⟷ mochila, lado a lado.
  *
- * A grade é a única interface: arrastar move/troca item nos dois sentidos e
- * clique simples seleciona para o mini-painel fixo (alternativa de teclado).
- * Toda mutação sai como `cmd:moveContainerItem`; o backend valida espaço,
- * troca atômica e peso. Não existe lista de itens nem "pegar tudo".
+ * Chassi `TerminalFrame`, arte HD 3× nas duas grades, valor total em CR no
+ * cabeçalho e inspeção compacta. A grade continua sendo a única interface:
+ * arrastar move/troca e clique simples seleciona. Toda mutação sai como
+ * `cmd:moveContainerItem`; o backend valida espaço, troca atômica e peso.
  */
 export function ContainerOverlay({
   state: stateOverride,
   inventory: inventoryOverride,
   defs: defsOverride,
-  cellSize = DEFAULT_CELL_SIZE,
+  cellSize,
   onClose,
   className,
 }: ContainerOverlayProps) {
@@ -182,7 +197,9 @@ export function ContainerOverlay({
   const [rejection, setRejection] = useState<Rejection | null>(null);
   const rejectionId = useRef(0);
   const size =
-    Number.isFinite(cellSize) && cellSize > 0 ? cellSize : DEFAULT_CELL_SIZE;
+    cellSize !== undefined && Number.isFinite(cellSize) && cellSize > 0
+      ? cellSize
+      : responsiveCellSize();
   const dialogRef = useFocusTrap<HTMLElement>();
 
   const reject = (message: string) => {
@@ -366,6 +383,7 @@ export function ContainerOverlay({
   const selectionFootprint = itemFootprint(selectionDef);
   const weightView = thinWeightView(inventory?.weight);
   const weightTone = BAND_TONE[weightView.band];
+  const boxValue = gridValueSer(openContainer.grid, defs);
 
   const handleClose = () => {
     if (onClose) {
@@ -401,6 +419,7 @@ export function ContainerOverlay({
       {
         instanceId: item.instance.instanceId,
         source,
+        defId: def?.id ?? item.instance.defId,
         name: def?.name ?? item.instance.defId,
         category: def?.category ?? null,
         quantity: item.instance.quantity,
@@ -487,154 +506,187 @@ export function ContainerOverlay({
 
   return (
     <div
-      className={`pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-void/85 p-4 md:p-6 ${
+      className={`pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-void/85 p-2 md:p-3 ${
         dragActive ? 'select-none' : ''
       } ${className ?? ''}`}
     >
-      <section
-        ref={dialogRef}
-        className="flex max-h-full w-full max-w-[54rem] flex-col border border-line bg-panel/95 shadow-[0_0_0_1px_rgba(8,10,9,0.7),0_24px_80px_rgba(0,0,0,0.55)]"
+      <TerminalFrame
+        frameRef={dialogRef}
         role="dialog"
-        aria-modal="true"
-        aria-label={`Caixa ${openContainer.title}`}
-        onKeyDown={handleKeyDown}
-      >
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
-          <div className="min-w-0">
-            <p className="text-[10px] tracking-[0.26em] text-muted">
-              CAIXA // SAQUE
-            </p>
-            <h2 className="mt-0.5 truncate text-sm tracking-[0.16em] text-ink">
-              {openContainer.title.toUpperCase()}
-            </h2>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 text-[9px] tracking-[0.14em] text-muted">
-            <span className="border border-line px-2 py-1">
+        ariaModal
+        ariaLabel={`Caixa ${openContainer.title}`}
+        accent="amber"
+        eyebrow="SIDE EXTRACTION // SAQUE"
+        title={openContainer.title.toUpperCase()}
+        subtitle={`CAIXA ${openContainer.grid.width}×${openContainer.grid.height} · TRANSFIRA PARA A MOCHILA`}
+        badges={
+          <>
+            <TerminalBadge>
               {openContainer.grid.width}×{openContainer.grid.height}
-            </span>
-            <span className="border border-line px-2 py-1">
+            </TerminalBadge>
+            <TerminalBadge tone="ink">
               {openContainer.grid.items.length} NA CAIXA
-            </span>
+            </TerminalBadge>
+            <TerminalBadge tone="amber">{Math.round(boxValue)} CR</TerminalBadge>
             {backpackGrid && (
-              <span className="border border-cyan/40 px-2 py-1 text-cyan">
+              <TerminalBadge tone="cyan">
                 {backpackGrid.items.length} NA MOCHILA
-              </span>
+              </TerminalBadge>
             )}
-          </div>
-        </header>
+          </>
+        }
+        className="h-[calc(100dvh-1rem)] max-w-[58rem] md:h-[calc(100dvh-1.5rem)]"
+        bodyClassName="p-3"
+        onKeyDown={handleKeyDown}
+        footer={
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <SegmentedBar
+                label="PESO // CARGA"
+                valueText={`${weightView.percent.toFixed(0)}% · ${weightView.label}`}
+                hint={`LIMITE DE TRANSFERÊNCIA ${CONTAINER_TRANSFER_MAX_WEIGHT_KG} KG`}
+                value={weightView.ratio}
+                max={MAX_WEIGHT_RATIO}
+                segments={18}
+                size="sm"
+                tone={weightTone.tone}
+                ariaLabel="Peso carregado"
+                className="min-w-[12rem] max-w-[20rem]"
+              />
+            </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          <div className="flex flex-col gap-6 md:flex-row md:items-start md:justify-center md:gap-8 xl:gap-12">
+            <div className="flex shrink-0 items-center gap-3">
+              <span className="hidden text-[8px] tracking-[0.12em] text-muted/70 sm:inline">
+                ESC TAMBÉM FECHA
+              </span>
+              <button
+                type="button"
+                onClick={handleClose}
+                className={`border border-amber bg-amber/15 px-5 py-2 text-[10px] tracking-[0.2em] text-amber transition-colors hover:bg-amber/25 ${FOCUS_RING}`}
+              >
+                FECHAR
+              </button>
+            </div>
+          </div>
+        }
+      >
+        <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-center md:gap-5">
+          <InventoryGrid
+            grid={openContainer.grid}
+            defs={defs}
+            cellSize={size}
+            label="CAIXA"
+            hint={`ARRASTE PARA A MOCHILA · LIMITE ${CONTAINER_TRANSFER_MAX_WEIGHT_KG} KG`}
+            selectedInstanceId={selectedId}
+            draggingInstanceId={
+              dragSession?.meta.source === 'container'
+                ? dragSession.meta.instanceId
+                : null
+            }
+            dropGridId={CONTAINER_DROP_GRID_ID}
+            preview={previewFor('container')}
+            emptyCellsInteractive={false}
+            onSelectItem={handleSelectItem}
+            onItemPointerDown={(item, event) =>
+              beginItemDrag(item, 'container', event)
+            }
+            emptyMessage="CAIXA VAZIA"
+          />
+
+          <div
+            aria-hidden
+            className="hidden shrink-0 flex-col items-center justify-center gap-2 self-stretch md:flex"
+          >
+            <span className="w-px flex-1 bg-line/70" />
+            <span className="text-[10px] tracking-[0.2em] text-muted">⟷</span>
+            <span className="w-px flex-1 bg-line/70" />
+          </div>
+
+          {backpackGrid ? (
             <InventoryGrid
-              grid={openContainer.grid}
+              grid={backpackGrid}
               defs={defs}
               cellSize={size}
-              label="CAIXA"
-              hint={`ARRASTE PARA A MOCHILA · LIMITE ${CONTAINER_TRANSFER_MAX_WEIGHT_KG} KG`}
+              label="MOCHILA"
+              hint="ARRASTE PARA A CAIXA · SOLTE EM CÉLULA OCUPADA PARA TROCAR"
               selectedInstanceId={selectedId}
               draggingInstanceId={
-                dragSession?.meta.source === 'container'
+                dragSession?.meta.source === 'backpack'
                   ? dragSession.meta.instanceId
                   : null
               }
-              dropGridId={CONTAINER_DROP_GRID_ID}
-              preview={previewFor('container')}
+              dropGridId={BACKPACK_DROP_GRID_ID}
+              preview={previewFor('backpack')}
               emptyCellsInteractive={false}
               onSelectItem={handleSelectItem}
               onItemPointerDown={(item, event) =>
-                beginItemDrag(item, 'container', event)
+                beginItemDrag(item, 'backpack', event)
               }
-              emptyMessage="CAIXA VAZIA"
+              emptyMessage="MOCHILA VAZIA"
             />
+          ) : (
+            <section className="min-w-0" aria-disabled="true">
+              <div className="mb-2">
+                <p className="text-[10px] tracking-[0.22em] text-muted">MOCHILA</p>
+                <p className="mt-0.5 text-[9px] tracking-[0.12em] text-muted/85">
+                  AGUARDANDO INVENTÁRIO
+                </p>
+              </div>
+              <div className="flex h-[12rem] w-[15rem] items-center justify-center border border-dashed border-line bg-void/40 px-4 text-center">
+                <p className="text-[9px] tracking-[0.16em] text-muted">
+                  MOCHILA INDISPONÍVEL
+                </p>
+              </div>
+            </section>
+          )}
+        </div>
 
-            <div
-              aria-hidden
-              className="hidden shrink-0 flex-col items-center justify-center gap-2 self-stretch md:flex"
-            >
-              <span className="w-px flex-1 bg-line/70" />
-              <span className="text-[10px] tracking-[0.2em] text-muted">⟷</span>
-              <span className="w-px flex-1 bg-line/70" />
-            </div>
-
-            {backpackGrid ? (
-              <InventoryGrid
-                grid={backpackGrid}
-                defs={defs}
-                cellSize={size}
-                label="MOCHILA"
-                hint="ARRASTE PARA A CAIXA · SOLTE EM CÉLULA OCUPADA PARA TROCAR"
-                selectedInstanceId={selectedId}
-                draggingInstanceId={
-                  dragSession?.meta.source === 'backpack'
-                    ? dragSession.meta.instanceId
-                    : null
-                }
-                dropGridId={BACKPACK_DROP_GRID_ID}
-                preview={previewFor('backpack')}
-                emptyCellsInteractive={false}
-                onSelectItem={handleSelectItem}
-                onItemPointerDown={(item, event) =>
-                  beginItemDrag(item, 'backpack', event)
-                }
-                emptyMessage="MOCHILA VAZIA"
-              />
-            ) : (
-              <section className="min-w-0" aria-disabled="true">
-                <div className="mb-2">
-                  <p className="text-[10px] tracking-[0.22em] text-muted">
-                    MOCHILA
-                  </p>
-                  <p className="mt-0.5 text-[9px] tracking-[0.12em] text-muted/85">
-                    AGUARDANDO INVENTÁRIO
-                  </p>
-                </div>
-                <div className="flex h-[12rem] w-[15rem] items-center justify-center border border-dashed border-line bg-void/40 px-4 text-center">
-                  <p className="text-[9px] tracking-[0.16em] text-muted">
-                    MOCHILA INDISPONÍVEL
-                  </p>
-                </div>
-              </section>
-            )}
+        <section
+          className="mt-4 flex min-h-[9.5rem] flex-col border border-line/80 bg-panel-2/50 p-3"
+          role="region"
+          aria-label="Detalhes do item selecionado"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-line pb-1.5">
+            <p className="text-[9px] tracking-[0.22em] text-muted">
+              ITEM // DETALHES
+            </p>
+            <span className="shrink-0 text-[9px] tracking-[0.14em] text-muted">
+              {selection
+                ? `${CONTAINER_ZONE_LABEL[selection.zone]} · ${
+                    selectionDef ? ITEM_CATEGORY_LABEL[selectionDef.category] : '?'
+                  }`
+                : 'SEM SELEÇÃO'}
+            </span>
           </div>
 
-          <section
-            className="mt-4 flex h-[10rem] flex-col border border-line bg-panel-2/50 p-3"
-            role="region"
-            aria-label="Detalhes do item selecionado"
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-line pb-1.5">
-              <p className="text-[10px] tracking-[0.22em] text-muted">
-                ITEM // DETALHES
-              </p>
-              <span className="shrink-0 text-[9px] tracking-[0.14em] text-muted">
-                {selection
-                  ? `${CONTAINER_ZONE_LABEL[selection.zone]} · ${
-                      selectionDef
-                        ? ITEM_CATEGORY_LABEL[selectionDef.category]
-                        : '?'
-                    }`
-                  : 'SEM SELEÇÃO'}
-              </span>
-            </div>
+          {selection && selectionDirection ? (
+            <div className="mt-2 flex min-h-0 flex-1 items-center gap-3">
+              <div
+                className={`tac-grid relative flex h-16 w-16 shrink-0 items-center justify-center border ${
+                  selectionDef
+                    ? ITEM_CATEGORY_TONE[selectionDef.category].border
+                    : 'border-line'
+                }`}
+              >
+                <ItemIcon defId={selection.item.instance.defId} size={54} />
+              </div>
 
-            {selection && selectionDirection ? (
-              <div className="mt-2 flex min-h-0 flex-1 flex-col">
+              <div className="min-w-0 flex-1">
                 <div className="flex items-baseline justify-between gap-3">
                   <p className="min-w-0 truncate text-[12px] tracking-[0.06em] text-ink">
                     {selectionDef?.name ?? selection.item.instance.defId}
                   </p>
-                  <span className="shrink-0 text-[9px] tracking-[0.1em] text-muted">
+                  <span className="shrink-0 text-[9px] tabular-nums tracking-[0.1em] text-muted">
                     ×{selection.item.instance.quantity}
                   </span>
                 </div>
                 <p className="mt-0.5 truncate text-[9px] tracking-[0.08em] text-muted/85">
                   {selectionFootprint.w}×{selectionFootprint.h} ·{' '}
-                  {formatWeightKg(selectionWeight)} · EM{' '}
-                  {CONTAINER_ZONE_LABEL[selection.zone]}
+                  {formatWeightKg(selectionWeight)} ·{' '}
+                  {((selectionDef?.value ?? 0) * selection.item.instance.quantity).toFixed(0)} CR
                 </p>
 
-                <div className="mt-auto flex flex-wrap items-center gap-2">
+                <div className="mt-2 flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={moveSelection}
@@ -647,64 +699,23 @@ export function ContainerOverlay({
                   </span>
                 </div>
               </div>
-            ) : (
-              <div className="mt-2 flex min-h-0 flex-1 items-center justify-center border border-dashed border-line/70">
-                <p className="text-[9px] tracking-[0.14em] text-muted">
-                  CLIQUE NA GRADE PARA INSPECIONAR E MOVER
-                </p>
-              </div>
-            )}
-          </section>
-
-          <p
-            role="alert"
-            className="mt-2 min-h-[1rem] text-[9px] tracking-[0.12em] text-rust"
-          >
-            {rejection ? `✕ ${rejection.message}` : ''}
-          </p>
-        </div>
-
-        <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-line px-4 py-2.5">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-baseline justify-between gap-3">
-              <p className="text-[9px] tracking-[0.2em] text-muted">
-                PESO // CARGA
+            </div>
+          ) : (
+            <div className="mt-2 flex min-h-0 flex-1 items-center justify-center border border-dashed border-line/70">
+              <p className="text-[9px] tracking-[0.14em] text-muted">
+                CLIQUE NA GRADE PARA INSPECIONAR E MOVER
               </p>
-              <span
-                className={`text-[9px] tracking-[0.12em] ${weightTone.text}`}
-              >
-                {weightView.label}
-              </span>
             </div>
-            <div
-              className="mt-1 h-1.5 overflow-hidden bg-line"
-              role="meter"
-              aria-label="Peso carregado"
-              aria-valuemin={0}
-              aria-valuemax={MAX_WEIGHT_RATIO}
-              aria-valuenow={weightView.ratio}
-            >
-              <div
-                className={`h-full transition-[width] duration-150 ease-out ${weightTone.bar}`}
-                style={{ width: `${weightView.percent}%` }}
-              />
-            </div>
-          </div>
+          )}
+        </section>
 
-          <div className="flex shrink-0 items-center gap-3">
-            <span className="hidden text-[8px] tracking-[0.12em] text-muted/70 sm:inline">
-              ESC TAMBÉM FECHA
-            </span>
-            <button
-              type="button"
-              onClick={handleClose}
-              className={`border border-amber bg-amber/15 px-5 py-2 text-[10px] tracking-[0.2em] text-amber transition-colors hover:bg-amber/25 ${FOCUS_RING}`}
-            >
-              FECHAR
-            </button>
-          </div>
-        </footer>
-      </section>
+        <p
+          role="alert"
+          className="mt-2 min-h-[1rem] text-[9px] tracking-[0.12em] text-rust"
+        >
+          {rejection ? `✕ ${rejection.message}` : ''}
+        </p>
+      </TerminalFrame>
 
       {dragActive && dragSession && (
         <DragGhost
@@ -715,6 +726,7 @@ export function ContainerOverlay({
           width={dragSession.meta.footprint.w * size}
           height={dragSession.meta.footprint.h * size}
           name={dragSession.meta.name}
+          defId={dragSession.meta.defId}
           category={dragSession.meta.category}
           quantity={dragSession.meta.quantity}
           weightLabel={dragSession.meta.weightLabel}

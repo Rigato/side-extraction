@@ -16,19 +16,19 @@ interface ToneStyle {
 const TONE_STYLE: Record<ToastPayload['tone'], ToneStyle> = {
   info: {
     label: 'INFO',
-    border: 'border-line',
+    border: 'border-line/90',
     tag: 'text-cyan',
     bar: 'bg-cyan',
   },
   success: {
     label: 'OK',
-    border: 'border-olive/50',
+    border: 'border-olive/45',
     tag: 'text-olive',
     bar: 'bg-olive',
   },
   warning: {
     label: 'AVISO',
-    border: 'border-amber/50',
+    border: 'border-amber/55',
     tag: 'text-amber',
     bar: 'bg-amber',
   },
@@ -49,8 +49,11 @@ export interface ToastStackProps {
 }
 
 /**
- * Pilha de toasts disparados pelo Phaser em `ui:toast`. Cada toast expira
- * sozinho; o componente pai só mantém a lista e a assinatura do Event Bus.
+ * Notificações táticas compactas, fora do caminho do HUD.
+ *
+ * Ficam sob o canto superior direito (abaixo do `[F3] DBG`), com borda lateral
+ * colorida de 4 px e entrada curta. Cada toast expira sozinho; o pai só mantém
+ * a lista e a assinatura do Event Bus.
  */
 export function ToastStack({
   durationMs = 3600,
@@ -81,7 +84,7 @@ export function ToastStack({
 
   return (
     <div
-      className={`pointer-events-none absolute bottom-6 left-1/2 z-40 flex w-[30rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col gap-2 ${
+      className={`pointer-events-none absolute left-1/2 top-24 z-30 flex w-[24rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col gap-1.5 ${
         className ?? ''
       }`}
       aria-live="polite"
@@ -117,19 +120,23 @@ function ToastItem({
 
   return (
     <div
-      className={`pointer-events-auto flex items-start gap-2 border border-l-2 bg-panel/95 px-2.5 py-2 shadow-[0_8px_28px_rgba(0,0,0,0.45)] ${style.border}`}
+      className={`tac-hud animate-toast-in pointer-events-auto flex items-stretch gap-0 border ${style.border} shadow-[0_10px_30px_rgba(0,0,0,0.5)]`}
       role="status"
     >
-      <div className={`mt-0.5 h-4 w-0.5 shrink-0 ${style.bar}`} aria-hidden />
-      <div className="min-w-0 flex-1">
-        <p className={`text-[8px] tracking-[0.22em] ${style.tag}`}>{style.label}</p>
-        <p className="mt-0.5 text-[10px] leading-snug text-ink">{toast.message}</p>
+      <div className={`w-1 shrink-0 ${style.bar}`} aria-hidden />
+      <div className="min-w-0 flex-1 px-2.5 py-1.5">
+        <p className={`text-[8px] tracking-[0.22em] ${style.tag}`}>
+          {style.label}
+        </p>
+        <p className="mt-0.5 text-[10px] leading-snug text-ink">
+          {toast.message}
+        </p>
       </div>
       <button
         type="button"
         onClick={() => onDismiss(toast.id)}
         aria-label="Dispensar aviso"
-        className="shrink-0 px-1 text-[12px] leading-none text-muted transition-colors hover:text-ink"
+        className="shrink-0 self-start px-1.5 py-1 text-[12px] leading-none text-muted transition-colors hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
       >
         ×
       </button>

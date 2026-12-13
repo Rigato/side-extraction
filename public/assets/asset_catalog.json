@@ -929,6 +929,7 @@
       "path": "assets/ui/icons/icon_medkit.png",
       "width": 32,
       "height": 32,
+      "pixelDensity": 3,
       "pivot": {
         "x": 16,
         "y": 16
@@ -951,6 +952,7 @@
       "path": "assets/ui/icons/icon_grenade.png",
       "width": 32,
       "height": 32,
+      "pixelDensity": 3,
       "pivot": {
         "x": 16,
         "y": 16
@@ -973,6 +975,7 @@
       "path": "assets/ui/icons/icon_keycard.png",
       "width": 32,
       "height": 32,
+      "pixelDensity": 3,
       "pivot": {
         "x": 16,
         "y": 16
@@ -985,7 +988,8 @@
       },
       "tags": [
         "ui",
-        "icon"
+        "icon",
+        "emissive"
       ],
       "available": true
     },
@@ -995,6 +999,7 @@
       "path": "assets/ui/icons/icon_ammo_9mm.png",
       "width": 32,
       "height": 32,
+      "pixelDensity": 3,
       "pivot": {
         "x": 16,
         "y": 16
@@ -1017,6 +1022,7 @@
       "path": "assets/ui/icons/icon_ammo_12g.png",
       "width": 32,
       "height": 32,
+      "pixelDensity": 3,
       "pivot": {
         "x": 16,
         "y": 16
@@ -1039,6 +1045,7 @@
       "path": "assets/ui/icons/icon_scrap.png",
       "width": 32,
       "height": 32,
+      "pixelDensity": 3,
       "pivot": {
         "x": 16,
         "y": 16
@@ -1061,6 +1068,7 @@
       "path": "assets/ui/icons/icon_electronics.png",
       "width": 32,
       "height": 32,
+      "pixelDensity": 3,
       "pivot": {
         "x": 16,
         "y": 16
@@ -1073,7 +1081,8 @@
       },
       "tags": [
         "ui",
-        "icon"
+        "icon",
+        "emissive"
       ],
       "available": true
     },
@@ -1083,6 +1092,7 @@
       "path": "assets/ui/icons/icon_body_armor.png",
       "width": 32,
       "height": 32,
+      "pixelDensity": 3,
       "pivot": {
         "x": 16,
         "y": 16
@@ -1998,6 +2008,75 @@
         "fx",
         "lighting",
         "atmosphere"
+      ],
+      "available": true
+    },
+    "icon_tactical_belt": {
+      "key": "icon_tactical_belt",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_tactical_belt.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#5d654d",
+        "label": "BELT"
+      },
+      "tags": [
+        "ui",
+        "icon"
+      ],
+      "available": true
+    },
+    "icon_backpack": {
+      "key": "icon_backpack",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_backpack.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#555d49",
+        "label": "PACK"
+      },
+      "tags": [
+        "ui",
+        "icon"
+      ],
+      "available": true
+    },
+    "icon_medsupplies": {
+      "key": "icon_medsupplies",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_medsupplies.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#879b8a",
+        "label": "MEDSUP"
+      },
+      "tags": [
+        "ui",
+        "icon"
       ],
       "available": true
     }

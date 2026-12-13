@@ -123,7 +123,7 @@ async function shot(fileName) {
 /** Espera o HUD React + o canvas Phaser + o relógio da raid. */
 async function waitRaid(seedHex = null) {
   await page
-    .getByText('OPERATOR // OPERADOR')
+    .getByRole('button', { name: /console de debug/ })
     .waitFor({ state: 'visible', timeout: 15_000 });
   const canvas = page.locator('canvas').first();
   await canvas.waitFor({ state: 'visible', timeout: 15_000 });
@@ -147,7 +147,7 @@ async function waitRaid(seedHex = null) {
 }
 
 async function expandTelemetry() {
-  const button = page.getByRole('button', { name: /Expandir telemetria/ });
+  const button = page.getByRole('button', { name: 'Abrir console de debug' });
   if ((await button.count()) > 0) {
     await button.click();
   }

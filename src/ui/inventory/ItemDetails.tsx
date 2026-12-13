@@ -8,6 +8,10 @@ import {
   type ItemInstance,
 } from '../../shared/items';
 import type { WeaponSlotIndex } from '../../shared/state';
+import { ITEM_CATEGORY_LABEL } from './ItemCard';
+import { ItemIcon } from '../components/ItemIcon';
+import { SegmentedBar } from '../components/SegmentedBar';
+import { DiscardAction } from '../components/DiscardAction';
 import {
   EQUIP_SLOT_LABEL,
   EQUIP_SLOT_ORDER,
@@ -26,7 +30,7 @@ import {
   slotAcceptsMod,
   type ItemDefLookup,
 } from './inventoryViewMath';
-import { DiscardAction } from '../components/DiscardAction';
+import { buildWeaponBench, type WeaponStatBar } from './weaponBench';
 
 export interface ItemDetailsProps {
   /** Item selecionado. `null` mostra o placeholder (nunca redimensiona). */
@@ -77,29 +81,220 @@ export interface ItemDetailsProps {
 const FOCUS_RING =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus';
 
-const ACTION = `border border-line px-2 py-1.5 text-[9px] tracking-[0.16em] text-muted transition-colors hover:border-ink/50 hover:text-ink disabled:cursor-not-allowed disabled:border-line disabled:bg-void/30 disabled:text-muted/80 ${FOCUS_RING}`;
+const ACTION = `border border-line px-2 py-1.5 text-[10px] tracking-[0.14em] text-muted transition-colors hover:border-ink/50 hover:text-ink disabled:cursor-not-allowed disabled:border-line disabled:bg-void/30 disabled:text-muted/70 ${FOCUS_RING}`;
 
-const PRIMARY_ACTION = `border border-cyan/50 px-2 py-1.5 text-[9px] tracking-[0.16em] text-cyan transition-colors hover:bg-cyan/10 disabled:cursor-not-allowed disabled:border-line disabled:bg-void/30 disabled:text-muted/80 ${FOCUS_RING}`;
+const PRIMARY_ACTION = `border border-cyan/50 px-2 py-1.5 text-[10px] tracking-[0.14em] text-cyan transition-colors hover:bg-cyan/10 disabled:cursor-not-allowed disabled:border-line disabled:bg-void/30 disabled:text-muted/70 ${FOCUS_RING}`;
 
-const AMBER_ACTION = `border border-amber/55 px-2 py-1.5 text-[9px] tracking-[0.16em] text-amber transition-colors hover:bg-amber/10 ${FOCUS_RING}`;
+const AMBER_ACTION = `border border-amber/55 px-2 py-1.5 text-[10px] tracking-[0.14em] text-amber transition-colors hover:bg-amber/10 ${FOCUS_RING}`;
+
+const BAR_TONE: Record<WeaponStatBar['id'], 'amber' | 'cyan' | 'olive'> = {
+  damage: 'amber',
+  stability: 'cyan',
+  rpm: 'olive',
+  magazine: 'cyan',
+};
 
 function StatRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-baseline justify-between gap-2">
-      <dt className="text-muted">{label}</dt>
-      <dd className="truncate text-right text-ink">{value}</dd>
+    <div className="flex items-baseline justify-between gap-2 border-b border-line/40 pb-0.5 last:border-b-0">
+      <dt className="text-[9px] tracking-[0.12em] text-muted">{label}</dt>
+      <dd className="truncate text-right text-[10px] tabular-nums text-ink">{value}</dd>
+    </div>
+  );
+}
+
+function WeaponBench({
+  weapon,
+  weaponIsActive,
+  modHint,
+  socketViews,
+  defs,
+  onAttachMod,
+  onDetachMod,
+}: {
+  weapon: ItemInstance;
+  weaponIsActive: boolean;
+  modHint: string;
+  socketViews: ReturnType<typeof modSocketViews>;
+  defs: ItemDefLookup;
+  onAttachMod?: (slot: EquipSlot) => void;
+  onDetachMod?: (slot: EquipSlot) => void;
+}) {
+  const bench = buildWeaponBench(weapon);
+
+  return (
+    <div className="space-y-2.5 border-t border-line pt-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <p className="text-[8px] tracking-[0.2em] text-muted">BANCADA // ARMA</p>
+        <span className="shrink-0 text-[8px] tracking-[0.1em] text-muted/80">
+          {attachedModCount(weapon)}/4 MODS
+        </span>
+      </div>
+
+      <div className="tac-grid relative flex h-24 items-center justify-center overflow-hidden border border-line/80 px-2">
+        <span aria-hidden className="tac-scanlines absolute inset-0 opacity-50" />
+        <ItemIcon defId={weapon.defId} className="relative h-20 w-full" />
+
+        <div className="absolute inset-x-1.5 bottom-1.5 flex items-center gap-1">
+          {EQUIP_SLOT_ORDER.map((slot) => {
+            const mod = weapon.mods?.[slot] ?? null;
+            return (
+              <span
+                key={slot}
+                title={
+                  mod
+                    ? (resolveItemDef(defs, mod.defId)?.name ?? mod.defId)
+                    : `${EQUIP_SLOT_LABEL[slot]} vazio`
+                }
+                className={`flex h-5 w-5 items-center justify-center border ${
+                  mod ? 'border-cyan/50 bg-void/80' : 'border-dashed border-line/60 bg-void/40'
+                }`}
+              >
+                {mod ? (
+                  <ItemIcon defId={mod.defId} size={14} />
+                ) : (
+                  <span className="text-[7px] text-muted/60">
+                    {EQUIP_SLOT_SHORT[slot].slice(0, 1)}
+                  </span>
+                )}
+              </span>
+            );
+          })}
+          <span className="ml-auto border border-line/60 bg-void/80 px-1 text-[8px] tracking-[0.08em] text-muted">
+            {weaponIsActive ? 'ATIVA' : 'NA MOCHILA'}
+          </span>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-1.5">
+        {socketViews.map((view) => {
+          const attachedName = view.mod
+            ? (resolveItemDef(defs, view.mod.defId)?.name ?? view.mod.defId)
+            : null;
+          const actionDisabled =
+            !view.enabled || (view.action === 'detach' ? !onDetachMod : !onAttachMod);
+
+          return (
+            <div
+              key={view.slot}
+              className={`flex min-w-0 items-center gap-1.5 border p-1.5 ${
+                view.mod
+                  ? 'border-cyan/35 bg-cyan/[0.04]'
+                  : 'border-line/70 bg-void/25'
+              }`}
+            >
+              <span
+                className={`flex h-8 w-8 shrink-0 items-center justify-center border ${
+                  view.mod
+                    ? 'border-cyan/40 bg-void/60'
+                    : 'border-dashed border-line/60 bg-void/30'
+                }`}
+              >
+                {view.mod ? (
+                  <ItemIcon defId={view.mod.defId} size={24} />
+                ) : (
+                  <span className="text-[7px] tracking-[0.04em] text-muted/60">
+                    VAZIO
+                  </span>
+                )}
+              </span>
+
+              <span className="min-w-0 flex-1">
+                <span className="block text-[7px] tracking-[0.14em] text-muted">
+                  <span className="block truncate">{view.label}</span>
+                </span>
+                <span
+                  className={`block truncate text-[9px] leading-tight tracking-[0.02em] ${
+                    attachedName ? 'text-cyan' : 'text-muted/70'
+                  }`}
+                  title={attachedName ?? undefined}
+                >
+                  {attachedName ?? '—'}
+                </span>
+              </span>
+
+              <button
+                type="button"
+                disabled={actionDisabled}
+                title={view.reason}
+                aria-label={
+                  view.action === 'detach'
+                    ? `Remover ${view.label}`
+                    : `Acoplar em ${view.label}`
+                }
+                onClick={() =>
+                  view.action === 'detach'
+                    ? onDetachMod?.(view.slot)
+                    : onAttachMod?.(view.slot)
+                }
+                className={`shrink-0 border px-1 py-0.5 text-[7px] tracking-[0.1em] transition-colors ${FOCUS_RING} ${
+                  actionDisabled
+                    ? 'cursor-not-allowed border-line bg-void/30 text-muted/60'
+                    : view.action === 'detach'
+                      ? 'border-line text-muted hover:border-rust/60 hover:text-rust'
+                      : 'border-cyan/50 text-cyan hover:bg-cyan/10'
+                }`}
+              >
+                {view.action === 'detach' ? 'REMOVER' : 'ACOPLAR'}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      {bench && (
+        <div className="space-y-1.5 border-t border-line/70 pt-2">
+          {bench.bars.map((bar) => (
+            <div key={bar.id}>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[8px] tracking-[0.16em] text-muted">
+                  {bar.label}
+                </span>
+                <span className="flex items-baseline gap-1.5 tabular-nums">
+                  {bar.deltaPercent !== null && (
+                    <span
+                      className={`text-[8px] ${
+                        bar.deltaPercent > 0 ? 'text-cyan' : 'text-rust'
+                      }`}
+                      title="Variação em relação à arma sem mods"
+                    >
+                      {bar.deltaPercent > 0 ? '+' : ''}
+                      {bar.deltaPercent.toFixed(0)}%
+                    </span>
+                  )}
+                  <span className="text-[9px] text-ink">{bar.display}</span>
+                </span>
+              </div>
+              <SegmentedBar
+                className="mt-0.5"
+                bare
+                size="sm"
+                segments={14}
+                tone={BAR_TONE[bar.id]}
+                value={bar.percent}
+                max={100}
+                ariaLabel={`${bar.label} efetivo`}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+
+      <p className="text-[8px] leading-relaxed tracking-[0.06em] text-muted/85">
+        {modHint}
+      </p>
     </div>
   );
 }
 
 /**
- * Coluna ITEM // DETALHES do inventário v0.3.2 (E2).
+ * Coluna BANCADA // INSPEÇÃO do inventário.
  *
- * Painel de tamanho fixo: o conteúdo rola por dentro e o estado vazio tem
- * placeholder próprio, então selecionar um item NUNCA redimensiona o overlay.
- * A seção de mods existe apenas para armas (equipadas ou na grade); mods
- * avulsos mostram a ação de acoplar na arma ativa. Todos os comandos chegam
- * por callback — o componente não conhece o Event Bus.
+ * Armas ganham o modo Weapon Bench (silhueta ampliada, 4 cards de mod com arte
+ * HD e 4 barras segmentadas de stats reais de `WEAPON_DEFS`/`MOD_DEFS`). Os
+ * demais itens mostram ícone ampliado, descrição, propriedades e ações grandes.
+ * O painel tem tamanho fixo: o conteúdo rola por dentro e o estado vazio tem
+ * placeholder próprio. Todos os comandos chegam por callback.
  */
 export function ItemDetails({
   item,
@@ -174,18 +369,26 @@ export function ItemDetails({
     (equipped && onUnequip) ||
     (isEquippedWearable && onUnequipEquipment);
 
+  const statusBadge = equippedSlot !== null
+    ? `SLOT ${equippedSlot + 1} ATIVO`
+    : isEquippedWearable && wearableSlot
+      ? WEARABLE_SLOT_LABEL[wearableSlot]
+      : container
+        ? `EM ${containerLabel(container)}`
+        : 'NA MOCHILA';
+
   return (
     <section
-      className={`flex h-full min-h-0 flex-col border border-line bg-panel-2/50 p-3 ${
-        className ?? ''
-      }`}
+      className={`tac-chassis flex h-full min-h-0 flex-col p-3 ${className ?? ''}`}
       aria-label="Item e detalhes"
     >
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line pb-1.5">
-        <p className="text-[10px] tracking-[0.22em] text-muted">ITEM // DETALHES</p>
+        <p className="text-[9px] tracking-[0.24em] text-muted">
+          BANCADA // INSPEÇÃO
+        </p>
         {def && (
           <span className="border border-line px-1.5 py-0.5 text-[8px] tracking-[0.14em] text-muted">
-            {def.category.toUpperCase()}
+            {ITEM_CATEGORY_LABEL[def.category]}
           </span>
         )}
       </div>
@@ -198,128 +401,102 @@ export function ItemDetails({
           </p>
         </div>
       ) : (
-        <div className="mt-2.5 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
-          <div>
-            <p className="truncate text-[13px] tracking-[0.08em] text-ink">{name}</p>
-            <p className="mt-0.5 truncate text-[9px] tracking-[0.08em] text-muted/85">
-              {item.instance.instanceId}
-            </p>
-            {container && (
-              <p className="mt-0.5 text-[8px] tracking-[0.14em] text-muted/70">
-                ORIGEM {containerLabel(container)}
+        <div className="mt-2.5 min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
+          <div className="flex items-start gap-2">
+            <div className="tac-grid relative flex h-16 w-16 shrink-0 items-center justify-center border border-line/80">
+              <ItemIcon defId={item.instance.defId} className="h-14 w-14" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[13px] font-semibold tracking-[0.06em] text-ink">
+                {name}
               </p>
-            )}
-            {equippedSlot !== null && (
-              <p className="mt-0.5 text-[8px] tracking-[0.14em] text-amber/85">
-                EQUIPADA · SLOT {equippedSlot + 1}
+              <p className="mt-0.5 truncate text-[8px] tracking-[0.08em] text-muted/80">
+                {item.instance.instanceId}
               </p>
-            )}
-            {isEquippedWearable && wearableSlot && (
-              <p className="mt-0.5 text-[8px] tracking-[0.14em] text-amber/85">
-                EQUIPADO · {WEARABLE_SLOT_LABEL[wearableSlot]}
-              </p>
-            )}
+              <span className="mt-1 inline-block border border-amber/45 px-1.5 py-0.5 text-[8px] tracking-[0.12em] text-amber">
+                {statusBadge}
+              </span>
+            </div>
           </div>
 
-          {isWeapon && (
-            <div className="border-t border-line pt-2">
-              <div className="flex items-baseline justify-between gap-2">
-                <p className="text-[8px] tracking-[0.16em] text-muted">
-                  MODS // SLOTS
-                </p>
-                <span className="shrink-0 text-[8px] tracking-[0.1em] text-muted/85">
-                  {attachedCount}/4
-                </span>
-              </div>
+          {def?.description && (
+            <p className="border-l-2 border-line/70 pl-2 text-[9px] leading-relaxed tracking-[0.04em] text-muted">
+              {def.description}
+            </p>
+          )}
 
-              <ul className="mt-1 space-y-1 text-[9px]">
-                {socketViews.map((view) => {
-                  const attachedName = view.mod
-                    ? (resolveItemDef(defs, view.mod.defId)?.name ??
-                      view.mod.defId)
-                    : null;
-                  const actionDisabled =
-                    !view.enabled ||
-                    (view.action === 'detach' ? !onDetachMod : !onAttachMod);
-
-                  return (
-                    <li
-                      key={view.slot}
-                      className="flex items-center justify-between gap-2"
-                    >
-                      <span className="flex min-w-0 items-baseline gap-1.5">
-                        <span className="w-[5.25rem] shrink-0 truncate text-[8px] tracking-[0.12em] text-muted">
-                          {view.label}
-                        </span>
-                        <span
-                          className={`truncate ${
-                            attachedName ? 'text-cyan' : 'text-muted/70'
-                          }`}
-                        >
-                          {attachedName ?? '—'}
-                        </span>
-                      </span>
-
-                      <button
-                        type="button"
-                        disabled={actionDisabled}
-                        title={view.reason}
-                        aria-label={
-                          view.action === 'detach'
-                            ? `Remover ${view.label}`
-                            : `Acoplar em ${view.label}`
-                        }
-                        onClick={() =>
-                          view.action === 'detach'
-                            ? onDetachMod?.(view.slot)
-                            : onAttachMod?.(view.slot)
-                        }
-                        className={`shrink-0 border px-1.5 py-0.5 text-[8px] tracking-[0.12em] transition-colors ${FOCUS_RING} ${
-                          actionDisabled
-                            ? 'cursor-not-allowed border-line bg-void/30 text-muted/70'
-                            : view.action === 'detach'
-                              ? 'border-line text-muted hover:border-rust/60 hover:text-rust'
-                              : 'border-cyan/50 text-cyan hover:bg-cyan/10'
-                        }`}
-                      >
-                        {view.action === 'detach' ? 'DESACOPLAR' : 'ACOPLAR'}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-
-              <p className="mt-1 text-[8px] leading-relaxed tracking-[0.06em] text-muted/85">
-                {modHint}
-              </p>
-            </div>
+          {isWeapon && weapon ? (
+            <WeaponBench
+              weapon={weapon}
+              weaponIsActive={weaponIsActive}
+              modHint={modHint}
+              socketViews={socketViews}
+              defs={defs}
+              onAttachMod={onAttachMod}
+              onDetachMod={onDetachMod}
+            />
+          ) : (
+            <dl className="space-y-1 border-t border-line pt-2 text-[10px]">
+              <StatRow label="PESO" value={formatWeightKg(weight)} />
+              <StatRow label="VALOR" value={`${value.toFixed(0)} CR`} />
+              <StatRow label="GRADE" value={`${footprint.w}×${footprint.h}`} />
+              <StatRow
+                label="QUANTIDADE"
+                value={
+                  def && def.stackMax > 1
+                    ? `${item.instance.quantity} / ${def.stackMax}`
+                    : `${item.instance.quantity}`
+                }
+              />
+              {wearableSlot && (
+                <StatRow label="SLOT" value={WEARABLE_SLOT_LABEL[wearableSlot]} />
+              )}
+              {def?.equipment?.damageReduction !== undefined && (
+                <StatRow
+                  label="REDUÇÃO"
+                  value={`-${(def.equipment.damageReduction * 100).toFixed(0)}% DANO`}
+                />
+              )}
+              {def?.equipment?.beltSlots !== undefined && (
+                <StatRow
+                  label="CAPACIDADE"
+                  value={`${def.equipment.beltSlots} slots 1×1`}
+                />
+              )}
+              {def?.equipment?.backpackGrid && (
+                <StatRow
+                  label="CAPACIDADE"
+                  value={`grade ${def.equipment.backpackGrid.w}×${def.equipment.backpackGrid.h}`}
+                />
+              )}
+            </dl>
           )}
 
           {category === 'mod' && onAttachMod && (
             <div className="border-t border-line pt-2">
               <div className="flex items-baseline justify-between gap-2">
-                <p className="text-[8px] tracking-[0.16em] text-muted">
+                <p className="text-[8px] tracking-[0.18em] text-muted">
                   ACOPLAR NA ARMA ATIVA
                 </p>
                 <span className="shrink-0 text-[8px] tracking-[0.1em] text-muted/85">
                   TIPO {modSlot ? EQUIP_SLOT_LABEL[modSlot] : '?'}
                 </span>
               </div>
-              <p className="mt-0.5 truncate text-[9px] tracking-[0.06em] text-ink">
-                {activeWeaponName ?? 'SEM ARMA ATIVA'}
-              </p>
-              <div className="mt-1 grid grid-cols-4 gap-1">
+              <div className="mt-1 flex items-center gap-1.5">
+                <ItemIcon defId={item.instance.defId} size={22} />
+                <p className="min-w-0 truncate text-[10px] tracking-[0.04em] text-ink">
+                  {activeWeaponName ?? 'SEM ARMA ATIVA'}
+                </p>
+              </div>
+              <div className="mt-1.5 grid grid-cols-4 gap-1">
                 {EQUIP_SLOT_ORDER.map((slot) => {
                   const compatible = slotAcceptsMod(slot, item.instance.defId);
                   const enabled = Boolean(
-                    equippedWeapon !== null &&
-                      onAttachMod !== undefined &&
-                      compatible,
+                    equippedWeapon !== null && onAttachMod !== undefined && compatible,
                   );
                   const currentMod = equippedWeapon?.mods?.[slot] ?? null;
                   const currentName = currentMod
-                    ? (resolveItemDef(defs, currentMod.defId)?.name ??
-                      currentMod.defId)
+                    ? (resolveItemDef(defs, currentMod.defId)?.name ?? currentMod.defId)
                     : null;
                   const title = !equippedWeapon
                     ? 'Equipe uma arma antes de acoplar mods.'
@@ -339,13 +516,16 @@ export function ItemDetails({
                       onClick={() => onAttachMod(slot)}
                       title={title}
                       aria-label={title}
-                      className={`border px-1 py-1 text-[8px] tracking-[0.08em] transition-colors ${FOCUS_RING} ${
+                      className={`flex flex-col items-center gap-0.5 border px-1 py-1 text-[8px] tracking-[0.06em] transition-colors ${FOCUS_RING} ${
                         enabled
                           ? 'border-cyan/50 text-cyan hover:bg-cyan/10'
-                          : 'cursor-not-allowed border-line bg-void/30 text-muted/80'
+                          : 'cursor-not-allowed border-line bg-void/30 text-muted/75'
                       }`}
                     >
-                      {EQUIP_SLOT_SHORT[slot]}
+                      <span>{EQUIP_SLOT_SHORT[slot]}</span>
+                      <span className="text-[7px] opacity-80">
+                        {currentMod ? 'OCUP' : 'LIVRE'}
+                      </span>
                     </button>
                   );
                 })}
@@ -360,47 +540,12 @@ export function ItemDetails({
                 </p>
               ) : (
                 <p className="mt-1 text-[8px] leading-relaxed text-muted/85">
-                  Compatível com {EQUIP_SLOT_LABEL[modSlot]} · duplo clique na
-                  grade também acopla.
+                  Compatível com {EQUIP_SLOT_LABEL[modSlot]} · duplo clique na grade
+                  também acopla.
                 </p>
               )}
             </div>
           )}
-
-          <dl className="space-y-1 text-[9px] tracking-[0.06em]">
-            <StatRow label="PESO" value={formatWeightKg(weight)} />
-            <StatRow label="VALOR" value={`${value.toFixed(0)} CR`} />
-            <StatRow label="GRADE" value={`${footprint.w}×${footprint.h}`} />
-            <StatRow
-              label="QUANTIDADE"
-              value={
-                def && def.stackMax > 1
-                  ? `${item.instance.quantity} / ${def.stackMax}`
-                  : `${item.instance.quantity}`
-              }
-            />
-            {wearableSlot && (
-              <StatRow label="SLOT" value={WEARABLE_SLOT_LABEL[wearableSlot]} />
-            )}
-            {def?.equipment?.damageReduction !== undefined && (
-              <StatRow
-                label="REDUÇÃO"
-                value={`${(def.equipment.damageReduction * 100).toFixed(0)}%`}
-              />
-            )}
-            {def?.equipment?.beltSlots !== undefined && (
-              <StatRow
-                label="CAPACIDADE"
-                value={`${def.equipment.beltSlots} × 1×1`}
-              />
-            )}
-            {def?.equipment?.backpackGrid && (
-              <StatRow
-                label="CAPACIDADE"
-                value={`${def.equipment.backpackGrid.w}×${def.equipment.backpackGrid.h}`}
-              />
-            )}
-          </dl>
 
           {hasActions && (
             <div className="space-y-1.5 border-t border-line pt-2">
@@ -424,9 +569,7 @@ export function ItemDetails({
                         key={slot}
                         type="button"
                         onClick={() => onEquip?.(slot === 0 ? 0 : 1)}
-                        className={
-                          slot === activeWeaponSlot ? AMBER_ACTION : ACTION
-                        }
+                        className={slot === activeWeaponSlot ? AMBER_ACTION : ACTION}
                         aria-label={`Equipar no slot ${slot + 1} do loadout`}
                         title={`Equipar no slot ${slot + 1}${
                           slot === activeWeaponSlot ? ' (ativo)' : ''
@@ -450,7 +593,7 @@ export function ItemDetails({
                 )}
 
                 {canUse && (
-                  <button type="button" onClick={onUse} className={ACTION}>
+                  <button type="button" onClick={onUse} className={PRIMARY_ACTION}>
                     USAR
                   </button>
                 )}
@@ -476,7 +619,7 @@ export function ItemDetails({
 
           {discardable && (
             <div className="border-t border-line pt-2">
-              <p className="text-[8px] tracking-[0.16em] text-muted">
+              <p className="text-[8px] tracking-[0.18em] text-muted">
                 DESCARTE // PERMANENTE
               </p>
               <DiscardAction
