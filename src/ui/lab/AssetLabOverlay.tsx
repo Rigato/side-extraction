@@ -10,6 +10,29 @@ const MIN_AIM = -180;
 const MAX_AIM = 180;
 const MAX_WEIGHT = 1.2;
 
+type ModPreset = 'off' | 'kit' | 'comp';
+
+const MOD_PRESETS: Readonly<
+  Record<
+    ModPreset,
+    Partial<Record<'muzzle' | 'optic' | 'underbarrel' | 'magazine', string>>
+  >
+> = {
+  off: {},
+  kit: {
+    muzzle: 'mod_silencer',
+    optic: 'mod_optic_basic',
+    underbarrel: 'mod_grip_tactical',
+    magazine: 'mod_mag_extended',
+  },
+  comp: {
+    muzzle: 'mod_compensator',
+    optic: 'mod_optic_basic',
+    underbarrel: 'mod_grip_tactical',
+    magazine: 'mod_mag_extended',
+  },
+};
+
 function formatNumber(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }
@@ -103,6 +126,8 @@ export function AssetLabOverlay() {
   const [weightRatio, setWeightRatio] = useState(DEFAULT_WEIGHT);
   const [markersEnabled, setMarkersEnabled] = useState(true);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [faction, setFaction] = useState<'operator' | 'scavenger' | 'corporate'>('operator');
+  const [modPreset, setModPreset] = useState<ModPreset>('off');
 
   const assets = catalog ? Object.values(catalog.assets) : [];
   const selected = catalog && selectedKey ? (catalog.assets[selectedKey] ?? null) : null;
@@ -133,11 +158,23 @@ export function AssetLabOverlay() {
     gameBus.emit('debug:setMarkers', { enabled });
   };
 
+  const handleFaction = (next: 'operator' | 'scavenger' | 'corporate') => {
+    setFaction(next);
+    gameBus.emit('debug:setFaction', { faction: next });
+  };
+
+  const handleMods = (next: ModPreset) => {
+    setModPreset(next);
+    gameBus.emit('debug:setWeaponMods', { mods: { ...MOD_PRESETS[next] } });
+  };
+
   const handleReset = () => {
     setAimAngle(DEFAULT_AIM);
     setWeightRatio(DEFAULT_WEIGHT);
     setMarkersEnabled(true);
     setSelectedKey(null);
+    setFaction('operator');
+    setModPreset('off');
     gameBus.emit('debug:resetRoom', undefined);
   };
 
@@ -242,6 +279,58 @@ export function AssetLabOverlay() {
               <span>0,00</span>
               <span>0,50</span>
               <span>1,20</span>
+            </div>
+          </section>
+
+          <section className="border-t border-line pt-4">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] tracking-[0.2em] text-muted">FACÇÃO</span>
+              <span className="text-[10px] uppercase tracking-[0.14em] text-cyan">{faction}</span>
+            </div>
+            <div className="mt-2 grid grid-cols-3 gap-1">
+              {(['operator', 'scavenger', 'corporate'] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={faction === option}
+                  onClick={() => handleFaction(option)}
+                  className={[
+                    'border px-1 py-1 text-[9px] uppercase tracking-[0.08em] transition-colors',
+                    faction === option
+                      ? 'border-cyan/60 bg-cyan/10 text-cyan'
+                      : 'border-line text-muted hover:text-ink',
+                  ].join(' ')}
+                >
+                  {option === 'operator' ? 'OPER' : option === 'scavenger' ? 'SCAV' : 'CORP'}
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="border-t border-line pt-4">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] tracking-[0.2em] text-muted">MODS</span>
+              <span className="text-[10px] uppercase tracking-[0.14em] text-amber">
+                {modPreset}
+              </span>
+            </div>
+            <div className="mt-2 grid grid-cols-3 gap-1">
+              {(['off', 'kit', 'comp'] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={modPreset === option}
+                  onClick={() => handleMods(option)}
+                  className={[
+                    'border px-1 py-1 text-[9px] uppercase tracking-[0.08em] transition-colors',
+                    modPreset === option
+                      ? 'border-amber/60 bg-amber/10 text-amber'
+                      : 'border-line text-muted hover:text-ink',
+                  ].join(' ')}
+                >
+                  {option === 'off' ? 'OFF' : option === 'kit' ? 'KIT' : 'COMP'}
+                </button>
+              ))}
             </div>
           </section>
 

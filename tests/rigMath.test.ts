@@ -257,7 +257,7 @@ describe('catálogo Chibi — 4 peças por facção', () => {
     expect(requireSocket(backpack, 'back')).toBeDefined();
   });
 
-  it('bootstrap deixa as 10 chaves Chibi disponíveis para o Antigravity', () => {
+  it('publica as 10 chaves Chibi com PNG HD 3× real', () => {
     const chibiKeys = [
       'char_operator_body',
       'char_operator_body_b',
@@ -274,7 +274,7 @@ describe('catálogo Chibi — 4 peças por facção', () => {
     for (const key of chibiKeys) {
       const entry = requireEntry(key);
       expect(entry.pixelDensity, `${key}.pixelDensity`).toBe(3);
-      expect(entry.available, `${key}.available`).toBe(false);
+      expect(entry.available, `${key}.available`).toBe(true);
     }
   });
 });

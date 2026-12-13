@@ -8,6 +8,7 @@ import { getCatalogDisplayScale } from '../assets/catalogDisplay';
 import { createFallbackTexture } from '../assets/fallbackFactory';
 import { createRigPreview } from '../entities/rig/rigPreviewFactory';
 import type { IRigPreview } from '../entities/rig/rigTypes';
+import type { RigFaction } from '../entities/PlayerRig';
 
 const LAB = {
   rigX: 760,
@@ -65,6 +66,10 @@ export class LabScene extends Phaser.Scene {
   private weightRatio = DEFAULT_WEIGHT;
   private markersEnabled = true;
   private selectedKey: string | null = null;
+  private faction: RigFaction = 'operator';
+  private weaponMods: Partial<
+    Record<'muzzle' | 'optic' | 'underbarrel' | 'magazine', string>
+  > = {};
   private unsubscribers: Array<() => void> = [];
 
   constructor() {
@@ -78,12 +83,11 @@ export class LabScene extends Phaser.Scene {
     this.drawBackdrop();
     this.createLabels();
 
-    this.rigPreview = createRigPreview(this, data.catalog);
+    this.rigPreview = createRigPreview(this, data.catalog, this.faction);
     this.rigPreview.root.setPosition(LAB.rigX, LAB.rigY);
     this.rigPreview.root.setScale(LAB.rigScale);
     this.rigPreview.setSelectedAsset(null);
     this.applyRigState();
-
     this.bindEvents();
     this.renderAssetPreview();
 
@@ -235,6 +239,14 @@ export class LabScene extends Phaser.Scene {
         this.rigPreview?.setSelectedAsset(key);
         this.renderAssetPreview();
       }),
+      gameBus.on('debug:setFaction', ({ faction }) => {
+        this.faction = faction;
+        this.rebuildRigPreview();
+      }),
+      gameBus.on('debug:setWeaponMods', ({ mods }) => {
+        this.weaponMods = mods;
+        this.rigPreview?.setWeaponMods?.(mods);
+      }),
       gameBus.on('debug:resetRoom', () => {
         this.resetView();
       }),
@@ -246,16 +258,33 @@ export class LabScene extends Phaser.Scene {
     this.weightRatio = DEFAULT_WEIGHT;
     this.markersEnabled = true;
     this.selectedKey = null;
+    this.faction = 'operator';
+    this.weaponMods = {};
 
+    this.rebuildRigPreview();
     this.rigPreview?.setSelectedAsset(null);
     this.applyRigState();
     this.renderAssetPreview();
+  }
+
+  private rebuildRigPreview(): void {
+    if (!this.catalog) {
+      return;
+    }
+
+    this.rigPreview?.destroy();
+    this.rigPreview = createRigPreview(this, this.catalog, this.faction);
+    this.rigPreview.root.setPosition(LAB.rigX, LAB.rigY);
+    this.rigPreview.root.setScale(LAB.rigScale);
+    this.rigPreview.setSelectedAsset(this.selectedKey);
+    this.applyRigState();
   }
 
   private applyRigState(): void {
     this.rigPreview?.setAim(this.aimAngle, 1);
     this.rigPreview?.setWeightRatio(this.weightRatio);
     this.rigPreview?.setMarkersVisible(this.markersEnabled);
+    this.rigPreview?.setWeaponMods?.(this.weaponMods);
   }
 
   private renderAssetPreview(): void {
@@ -312,17 +341,17 @@ export class LabScene extends Phaser.Scene {
     markers.lineBetween(0, -pivot.y, 0, entry.height - pivot.y);
 
     markers.fillStyle(COLORS.pivot, 1);
-    markers.fillCircle(0, 0, 5);
+    markers.fillCircle(0, 0, 4);
     markers.lineStyle(1, 0x080a09, 0.9);
-    markers.strokeCircle(0, 0, 5);
+    markers.strokeCircle(0, 0, 4);
 
     for (const point of Object.values(entry.sockets)) {
       const x = point.x - pivot.x;
       const y = point.y - pivot.y;
       markers.fillStyle(COLORS.socket, 1);
-      markers.fillRect(x - 3, y - 3, 6, 6);
+      markers.fillRect(x - 2.5, y - 2.5, 5, 5);
       markers.lineStyle(1, 0x080a09, 0.9);
-      markers.strokeRect(x - 3, y - 3, 6, 6);
+      markers.strokeRect(x - 2.5, y - 2.5, 5, 5);
     }
 
     layer.add(markers);

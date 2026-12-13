@@ -1,4 +1,5 @@
 import type Phaser from 'phaser';
+import type { EquipSlot } from '../../../shared/items';
 import type { AssetCatalog, AssetEntry, Point } from '../../../shared/assets';
 import { getCatalogDisplayScale } from '../../assets/catalogDisplay';
 import { createFallbackTexture } from '../../assets/fallbackFactory';
@@ -43,6 +44,11 @@ export class WeaponMount {
   readonly container: Phaser.GameObjects.Container;
 
   private readonly recoilRoot: Phaser.GameObjects.Container;
+  private readonly modLayer: Phaser.GameObjects.Container;
+  private readonly modImages = new Map<EquipSlot, Phaser.GameObjects.Image>();
+  private readonly modKeys: Partial<Record<EquipSlot, string>> = {};
+  private activeEntry: AssetEntry | null = null;
+  private activeGrip: Point | null = null;
   private readonly smgImage: Phaser.GameObjects.Image;
   private readonly weaponImage: Phaser.GameObjects.Image;
   private readonly proceduralGraphics: Phaser.GameObjects.Graphics;
@@ -134,11 +140,13 @@ export class WeaponMount {
     this.handFrontImage?.setVisible(false);
 
     this.recoilRoot = scene.add.container(0, 0);
+    this.modLayer = scene.add.container(0, 0);
     this.recoilRoot.add([
       ...(this.handRearImage ? [this.handRearImage] : []),
       this.smgImage,
       this.weaponImage,
       this.proceduralGraphics,
+      this.modLayer,
       ...(this.handFrontImage ? [this.handFrontImage] : []),
       this.flashGraphics,
       ...(this.flashImage ? [this.flashImage] : []),
@@ -224,7 +232,10 @@ export class WeaponMount {
         : null;
       this.gripPose = resolution.gripPose;
       this.hasVisual = true;
+      this.activeEntry = entry;
+      this.activeGrip = { x: grip.x, y: grip.y };
       this.applyHands();
+      this.applyMods();
       return;
     }
 
@@ -241,7 +252,10 @@ export class WeaponMount {
       this.gripPose = stockOffset ? 'long' : 'pistol';
       this.frontGripLocal = null;
       this.hasVisual = true;
+      this.activeEntry = null;
+      this.activeGrip = null;
       this.applyHands();
+      this.applyMods();
       return;
     }
 
@@ -283,6 +297,83 @@ export class WeaponMount {
     this.frontGripLocal = null;
     this.gripPose = 'pistol';
     this.hasVisual = false;
+    this.applyMods();
+  }
+
+  /** Define os mods visuais equipados (chaves de catálogo por slot). */
+  setMods(mods: Partial<Record<EquipSlot, string>>): void {
+    let changed = false;
+
+    for (const slot of ['muzzle', 'optic', 'underbarrel', 'magazine'] as const) {
+      const next = mods[slot] ?? null;
+      if ((this.modKeys[slot] ?? null) === next) {
+        continue;
+      }
+      changed = true;
+      if (next === null) {
+        this.modKeys[slot] = undefined;
+        this.modImages.get(slot)?.setVisible(false);
+        continue;
+      }
+
+      const entry = this.catalog.assets[next];
+      if (!entry) {
+        this.modKeys[slot] = undefined;
+        this.modImages.get(slot)?.setVisible(false);
+        continue;
+      }
+
+      this.modKeys[slot] = next;
+      let image = this.modImages.get(slot);
+      if (!image) {
+        if (!this.scene.textures.exists(entry.key)) {
+          createFallbackTexture(this.scene, entry);
+        }
+        const display = getCatalogDisplayScale(this.scene, entry);
+        image = this.scene.add
+          .image(0, 0, entry.key)
+          .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
+          .setScale(display.x, display.y)
+          .setVisible(false);
+        this.modLayer.add(image);
+        this.modImages.set(slot, image);
+      } else {
+        image.setTexture(entry.key);
+        const display = getCatalogDisplayScale(this.scene, entry);
+        image
+          .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
+          .setScale(display.x, display.y);
+      }
+    }
+
+    if (changed) {
+      this.applyMods();
+    }
+  }
+
+  /** Acopla cada mod ao socket homônimo da arma ativa. */
+  private applyMods(): void {
+    const entry = this.activeEntry;
+    const grip = this.activeGrip;
+    const show = this.hasVisual && entry !== null && grip !== null;
+
+    for (const slot of ['muzzle', 'optic', 'underbarrel', 'magazine'] as const) {
+      const image = this.modImages.get(slot);
+      if (!image) {
+        continue;
+      }
+
+      const socket = entry?.sockets[slot];
+      const key = this.modKeys[slot];
+      if (!show || !socket || !key) {
+        image.setVisible(false);
+        continue;
+      }
+
+      image
+        .setPosition(socket.x - grip.x, socket.y - grip.y)
+        .setVisible(true);
+    }
   }
 
   /** Pose de empunhadura: armas longas apoiam a coronha; pistolas dobram. */
@@ -300,9 +391,13 @@ export class WeaponMount {
     this.container.setRotation(radians);
   }
 
-  /** Espelha o conjunto quando a mira passa de ±90° locais. */
+  /**
+   * Espelha o conjunto quando a mira passa de ±90° locais. O espelhamento é
+   * HORIZONTAL (scaleX): a arma aponta para o lado oposto mantendo o topo para
+   * cima e o carregador para baixo. `scaleY` deixaria a arma de ponta-cabeça.
+   */
   setFlipped(flipped: boolean): void {
-    this.container.setScale(1, flipped ? -1 : 1);
+    this.container.setScale(flipped ? -1 : 1, 1);
   }
 
   /** Recuo visual curto; chamado no disparo (jogador e inimigos). */

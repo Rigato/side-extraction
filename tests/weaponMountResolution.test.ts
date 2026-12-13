@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { AssetCatalog, AssetEntry } from '../src/shared/assets';
 import { validateCatalog } from '../src/game/assets/catalogValidator';
 import { resolveWeaponMount } from '../src/game/entities/weapons/weaponMountResolution';
+import { modCatalogKey } from '../src/game/entities/weapons/weaponMountResolution';
 
 const catalogJson: unknown = JSON.parse(
   readFileSync(
@@ -28,6 +29,21 @@ function minimalCatalog(assets: Record<string, AssetEntry>): AssetCatalog {
   };
 }
 
+describe('modCatalogKey — arte HD dos mods', () => {
+  it('mapeia os ids de item para as chaves visuais do catálogo', () => {
+    expect(modCatalogKey('mod_suppressor')).toBe('mod_silencer');
+    expect(modCatalogKey('mod_compensator')).toBe('mod_compensator');
+    expect(modCatalogKey('mod_optic')).toBe('mod_optic_basic');
+    expect(modCatalogKey('mod_foregrip')).toBe('mod_grip_tactical');
+    expect(modCatalogKey('mod_extended_mag')).toBe('mod_mag_extended');
+  });
+
+  it('devolve null para itens que não são mods', () => {
+    expect(modCatalogKey('weapon_smg')).toBeNull();
+    expect(modCatalogKey('item_medkit')).toBeNull();
+  });
+});
+
 describe('resolveWeaponMount — armas do catálogo', () => {
   it('SMG mantém o comportamento atual: sockets relativos ao grip e pose long', () => {
     const result = resolveWeaponMount('weapon_smg', catalog);
@@ -37,9 +53,13 @@ describe('resolveWeaponMount — armas do catálogo', () => {
       return;
     }
     expect(result.entry.key).toBe('weapon_smg');
-    expect(result.muzzleLocal).toEqual({ x: 35.5, y: -8.5 });
-    expect(result.stockLocal).toEqual({ x: -18.5, y: -5.5 });
-    expect(result.frontGripLocal).toEqual({ x: 23.5, y: -4.5 });
+    expect(result.entry.width).toBe(38);
+    expect(result.entry.height).toBe(20);
+    expect(result.entry.pixelDensity).toBe(3);
+    expect(result.entry.pivot).toEqual({ x: 11.5, y: 13 });
+    expect(result.muzzleLocal).toEqual({ x: 25.5, y: -6.8 });
+    expect(result.stockLocal).toEqual({ x: -10, y: -5 });
+    expect(result.frontGripLocal).toEqual({ x: 17, y: -4 });
     expect(result.gripPose).toBe('long');
   });
 
@@ -51,10 +71,11 @@ describe('resolveWeaponMount — armas do catálogo', () => {
       return;
     }
     expect(result.entry.key).toBe('weapon_pistol');
-    expect(result.entry.width).toBe(30);
-    expect(result.entry.height).toBe(21);
-    expect(result.entry.pivot).toEqual({ x: 6.5, y: 13.5 });
-    expect(result.muzzleLocal).toEqual({ x: 23, y: -10 });
+    expect(result.entry.width).toBe(22);
+    expect(result.entry.height).toBe(16);
+    expect(result.entry.pixelDensity).toBe(3);
+    expect(result.entry.pivot).toEqual({ x: 5, y: 11 });
+    expect(result.muzzleLocal).toEqual({ x: 16, y: -8 });
     expect(result.stockLocal).toBeNull();
     expect(result.frontGripLocal).toBeNull();
     expect(result.gripPose).toBe('pistol');
@@ -68,12 +89,13 @@ describe('resolveWeaponMount — armas do catálogo', () => {
       return;
     }
     expect(result.entry.key).toBe('weapon_shotgun');
-    expect(result.entry.width).toBe(64);
-    expect(result.entry.height).toBe(14);
-    expect(result.entry.pivot).toEqual({ x: 18.5, y: 11 });
-    expect(result.muzzleLocal).toEqual({ x: 45, y: -8.5 });
-    expect(result.stockLocal).toEqual({ x: -17, y: -4 });
-    expect(result.frontGripLocal).toEqual({ x: 28.5, y: -4.5 });
+    expect(result.entry.width).toBe(44);
+    expect(result.entry.height).toBe(16);
+    expect(result.entry.pixelDensity).toBe(3);
+    expect(result.entry.pivot).toEqual({ x: 12.5, y: 11.5 });
+    expect(result.muzzleLocal).toEqual({ x: 30.5, y: -7 });
+    expect(result.stockLocal).toEqual({ x: -11, y: -1.5 });
+    expect(result.frontGripLocal).toEqual({ x: 21.5, y: -3.5 });
     expect(result.gripPose).toBe('long');
   });
 

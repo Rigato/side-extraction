@@ -12,6 +12,9 @@ export interface IRigPreview {
   setWeightRatio(ratio: number): void;
   setMarkersVisible(visible: boolean): void;
   setSelectedAsset(key: string | null): void;
+  setWeaponMods?(
+    mods: Partial<Record<'muzzle' | 'optic' | 'underbarrel' | 'magazine', string>>,
+  ): void;
   update(time: number, delta: number): void;
   destroy(): void;
 }
@@ -19,4 +22,5 @@ export interface IRigPreview {
 export type RigPreviewFactory = (
   scene: Phaser.Scene,
   catalog: AssetCatalog,
+  faction?: 'operator' | 'scavenger' | 'corporate',
 ) => IRigPreview;

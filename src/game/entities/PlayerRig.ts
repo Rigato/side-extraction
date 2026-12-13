@@ -25,13 +25,35 @@ import {
 import type { IRigPreview } from './rig/rigTypes';
 import { WeaponMount } from './weapons/WeaponMount';
 
-const RIG_KEYS = {
-  body: 'char_operator_body',
-  backpack: 'char_operator_backpack',
-  foot: 'char_operator_foot',
-  hand: 'char_operator_hand',
-  weapon: 'weapon_smg',
-} as const;
+export type RigFaction = 'operator' | 'scavenger' | 'corporate';
+
+const RIG_KEYS_BY_FACTION: Readonly<Record<RigFaction, {
+  readonly body: string;
+  readonly backpack: string;
+  readonly foot: string;
+  readonly hand: string;
+}>> = {
+  operator: {
+    body: 'char_operator_body',
+    backpack: 'char_operator_backpack',
+    foot: 'char_operator_foot',
+    hand: 'char_operator_hand',
+  },
+  scavenger: {
+    body: 'char_scavenger_body',
+    backpack: 'char_scavenger_backpack_scrap',
+    foot: 'char_scavenger_foot',
+    hand: 'char_scavenger_hand',
+  },
+  corporate: {
+    body: 'char_corporate_body',
+    backpack: 'char_corporate_backpack_radio',
+    foot: 'char_corporate_foot',
+    hand: 'char_corporate_hand',
+  },
+};
+
+const WEAPON_KEY = 'weapon_smg';
 
 const MARKER_PIVOT_COLOR = 0xf2c14e;
 const MARKER_SOCKET_COLOR = 0x4fd1c5;
@@ -155,12 +177,17 @@ export class PlayerRig implements IRigPreview {
   private markersVisible = false;
   private selectedKey: string | null = null;
 
-  constructor(scene: Phaser.Scene, catalog: AssetCatalog) {
+  constructor(
+    scene: Phaser.Scene,
+    catalog: AssetCatalog,
+    faction: RigFaction = 'operator',
+  ) {
     this.scene = scene;
+    const keys = RIG_KEYS_BY_FACTION[faction];
 
-    const body = entryFor(catalog, RIG_KEYS.body);
-    const backpack = entryFor(catalog, RIG_KEYS.backpack);
-    const foot = entryFor(catalog, RIG_KEYS.foot);
+    const body = entryFor(catalog, keys.body);
+    const backpack = entryFor(catalog, keys.backpack);
+    const foot = entryFor(catalog, keys.foot);
 
     this.root = scene.add.container(0, 0);
     this.rigBody = scene.add.container(0, 0);
@@ -190,8 +217,8 @@ export class PlayerRig implements IRigPreview {
 
     this.weaponAnchorLocal = socketRelative(body, 'weapon_anchor');
 
-    this.weaponMount = new WeaponMount(scene, catalog, RIG_KEYS.weapon, {
-      handKey: RIG_KEYS.hand,
+    this.weaponMount = new WeaponMount(scene, catalog, WEAPON_KEY, {
+      handKey: keys.hand,
     });
     this.weaponOrbitPivot = scene.add.container(
       this.weaponAnchorLocal.x,
@@ -283,6 +310,11 @@ export class PlayerRig implements IRigPreview {
   /** Troca o visual da arma; `null` esconde quando não há arma equipada. */
   setWeaponVisual(defId: string | null): void {
     this.weaponMount.setWeapon(defId);
+  }
+
+  /** Define os mods visuais equipados na arma ativa. */
+  setWeaponMods(mods: Partial<Record<'muzzle' | 'optic' | 'underbarrel' | 'magazine', string>>): void {
+    this.weaponMount.setMods(mods);
   }
 
   /** Flash + recuo curto no disparo. */
@@ -491,7 +523,7 @@ export class PlayerRig implements IRigPreview {
   }
 
   private buildMarkers(): void {
-    const rightColumnKeys = new Set<string>([RIG_KEYS.weapon]);
+    const rightColumnKeys = new Set<string>([WEAPON_KEY]);
 
     for (const part of this.parts) {
       const pivotLabel = this.createMarkerLabel('P', '#f2c14e');
@@ -574,15 +606,15 @@ export class PlayerRig implements IRigPreview {
         const socketLocal = rootInverse.applyInverse(socketWorld.x, socketWorld.y);
 
         graphics.fillStyle(MARKER_SOCKET_COLOR, 1);
-        graphics.fillRect(socketLocal.x - 3, socketLocal.y - 3, 6, 6);
+        graphics.fillRect(socketLocal.x - 2.5, socketLocal.y - 2.5, 5, 5);
         graphics.lineStyle(1, 0x080a09, 0.9);
-        graphics.strokeRect(socketLocal.x - 3, socketLocal.y - 3, 6, 6);
+        graphics.strokeRect(socketLocal.x - 2.5, socketLocal.y - 2.5, 5, 5);
       }
 
       graphics.fillStyle(MARKER_PIVOT_COLOR, 1);
-      graphics.fillCircle(pivot.x, pivot.y, 5);
+      graphics.fillCircle(pivot.x, pivot.y, 4);
       graphics.lineStyle(1, 0x080a09, 0.9);
-      graphics.strokeCircle(pivot.x, pivot.y, 5);
+      graphics.strokeCircle(pivot.x, pivot.y, 4);
     }
 
     for (const marker of this.pivotMarkers) {

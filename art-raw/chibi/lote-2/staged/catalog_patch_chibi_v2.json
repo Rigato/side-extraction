@@ -1,0 +1,214 @@
+{
+  "prop_terminal": {
+    "key": "prop_terminal",
+    "category": "world/props",
+    "path": "assets/world/props/terminal.png",
+    "width": 36,
+    "height": 40,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 18,
+      "y": 40
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#3d4642",
+      "label": "TERM"
+    },
+    "tags": [
+      "world",
+      "prop"
+    ],
+    "available": true
+  },
+  "prop_keycard_reader": {
+    "key": "prop_keycard_reader",
+    "category": "world/props",
+    "path": "assets/world/props/keycard_reader.png",
+    "width": 12,
+    "height": 16,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 6,
+      "y": 16
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#49565a",
+      "label": "READER"
+    },
+    "tags": [
+      "world",
+      "prop",
+      "vault",
+      "emissive"
+    ],
+    "available": true
+  },
+  "prop_valve": {
+    "key": "prop_valve",
+    "category": "world/props",
+    "path": "assets/world/props/valve.png",
+    "width": 16,
+    "height": 24,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 8,
+      "y": 24
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#6f4534",
+      "label": "VALVE"
+    },
+    "tags": [
+      "world",
+      "prop"
+    ],
+    "available": true
+  },
+  "prop_sign_industrial": {
+    "key": "prop_sign_industrial",
+    "category": "world/props",
+    "path": "assets/world/props/sign_industrial.png",
+    "width": 24,
+    "height": 16,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 12,
+      "y": 8
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#7b6538",
+      "label": "SIGN"
+    },
+    "tags": [
+      "world",
+      "prop",
+      "emissive"
+    ],
+    "available": true
+  },
+  "prop_rubble": {
+    "key": "prop_rubble",
+    "category": "world/props",
+    "path": "assets/world/props/rubble.png",
+    "width": 48,
+    "height": 24,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 24,
+      "y": 24
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#4f5450",
+      "label": "RUBBLE"
+    },
+    "tags": [
+      "world",
+      "prop"
+    ],
+    "available": true
+  },
+  "prop_pipes": {
+    "key": "prop_pipes",
+    "category": "world/props",
+    "path": "assets/world/props/pipes.png",
+    "width": 48,
+    "height": 24,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 24,
+      "y": 24
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#4f433a",
+      "label": "PIPES"
+    },
+    "tags": [
+      "world",
+      "prop"
+    ],
+    "available": true
+  },
+  "prop_light_fixture": {
+    "key": "prop_light_fixture",
+    "category": "world/props",
+    "path": "assets/world/props/light_fixture.png",
+    "width": 48,
+    "height": 12,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 24,
+      "y": 0
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#8eb4a6",
+      "label": "LIGHT"
+    },
+    "tags": [
+      "world",
+      "prop",
+      "emissive"
+    ],
+    "available": true
+  },
+  "prop_vent_duct": {
+    "key": "prop_vent_duct",
+    "category": "world/props",
+    "path": "assets/world/props/vent_duct.png",
+    "width": 48,
+    "height": 24,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 24,
+      "y": 0
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#49524e",
+      "label": "VENT"
+    },
+    "tags": [
+      "world",
+      "prop"
+    ],
+    "available": true
+  },
+  "prop_cables": {
+    "key": "prop_cables",
+    "category": "world/props",
+    "path": "assets/world/props/cables.png",
+    "width": 48,
+    "height": 24,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 24,
+      "y": 0
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#2f3532",
+      "label": "CABLES"
+    },
+    "tags": [
+      "world",
+      "prop",
+      "ceiling"
+    ],
+    "available": true
+  }
+}

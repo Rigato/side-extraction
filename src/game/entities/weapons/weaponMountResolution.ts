@@ -16,6 +16,23 @@ export const PROCEDURAL_STOCK_OFFSETS: Readonly<Record<string, Point | null>> = 
   weapon_shotgun: { x: -13, y: -7 },
 };
 
+/**
+ * Chave visual de catálogo para o `defId` do item de mod. O inventário usa
+ * ids de item (`mod_suppressor`, `mod_optic`, ...) e o catálogo usa a arte
+ * (`mod_silencer`, `mod_optic_basic`, ...).
+ */
+export const MOD_CATALOG_KEYS: Readonly<Record<string, string>> = {
+  mod_suppressor: 'mod_silencer',
+  mod_compensator: 'mod_compensator',
+  mod_optic: 'mod_optic_basic',
+  mod_foregrip: 'mod_grip_tactical',
+  mod_extended_mag: 'mod_mag_extended',
+};
+
+export function modCatalogKey(defId: string): string | null {
+  return MOD_CATALOG_KEYS[defId] ?? null;
+}
+
 /** Resolução de uma arma montada no socket `hand` do rig. */
 export interface CatalogWeaponResolution {
   readonly kind: 'catalog';

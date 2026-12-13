@@ -27,7 +27,12 @@ export interface GameEventMap {
   'debug:setAimAngle': { angle: number };
   'debug:setWeightRatio': { ratio: number };
   'debug:setMarkers': { enabled: boolean };
+  // Comandos da UI para o Phaser (Etapa 2).
   'debug:selectAsset': { key: string | null };
+  'debug:setFaction': { faction: 'operator' | 'scavenger' | 'corporate' };
+  'debug:setWeaponMods': {
+    mods: Partial<Record<'muzzle' | 'optic' | 'underbarrel' | 'magazine', string>>;
+  };
   'debug:resetRoom': undefined;
 
   // Comandos da UI para o Phaser (Etapa 2).

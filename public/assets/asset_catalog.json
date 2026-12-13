@@ -13,16 +13,38 @@
       "width": 36,
       "height": 44,
       "pixelDensity": 3,
-      "pivot": { "x": 18, "y": 44 },
-      "sockets": {
-        "back": { "x": 7.5, "y": 31 },
-        "weapon_anchor": { "x": 25, "y": 34 },
-        "eye": { "x": 24, "y": 14.5 },
-        "feet_origin": { "x": 18, "y": 44 }
+      "pivot": {
+        "x": 18.0,
+        "y": 44.0
       },
-      "fallback": { "shape": "capsule", "color": "#7b856b", "label": "OP BODY" },
-      "tags": ["player", "rig:body"],
-      "available": false
+      "sockets": {
+        "back": {
+          "x": 7.5,
+          "y": 31.0
+        },
+        "weapon_anchor": {
+          "x": 25.0,
+          "y": 34.0
+        },
+        "eye": {
+          "x": 24.0,
+          "y": 14.5
+        },
+        "feet_origin": {
+          "x": 18.0,
+          "y": 44.0
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#7b856b",
+        "label": "OP BODY"
+      },
+      "tags": [
+        "player",
+        "rig:body"
+      ],
+      "available": true
     },
     "char_operator_body_b": {
       "key": "char_operator_body_b",
@@ -31,16 +53,39 @@
       "width": 36,
       "height": 44,
       "pixelDensity": 3,
-      "pivot": { "x": 18, "y": 44 },
-      "sockets": {
-        "back": { "x": 7.5, "y": 31 },
-        "weapon_anchor": { "x": 25, "y": 34 },
-        "eye": { "x": 24, "y": 14.5 },
-        "feet_origin": { "x": 18, "y": 44 }
+      "pivot": {
+        "x": 18.0,
+        "y": 44.0
       },
-      "fallback": { "shape": "capsule", "color": "#6f7862", "label": "OP BODY B" },
-      "tags": ["player", "rig:body", "variant"],
-      "available": false
+      "sockets": {
+        "back": {
+          "x": 7.5,
+          "y": 31.0
+        },
+        "weapon_anchor": {
+          "x": 25.0,
+          "y": 34.0
+        },
+        "eye": {
+          "x": 24.0,
+          "y": 14.5
+        },
+        "feet_origin": {
+          "x": 18.0,
+          "y": 44.0
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#6f7862",
+        "label": "OP BODY B"
+      },
+      "tags": [
+        "player",
+        "rig:body",
+        "variant"
+      ],
+      "available": true
     },
     "char_operator_foot": {
       "key": "char_operator_foot",
@@ -49,14 +94,30 @@
       "width": 14,
       "height": 10,
       "pixelDensity": 3,
-      "pivot": { "x": 7, "y": 10 },
-      "sockets": {
-        "sole": { "x": 7, "y": 10 },
-        "ankle": { "x": 7, "y": 2 }
+      "pivot": {
+        "x": 7.0,
+        "y": 10.0
       },
-      "fallback": { "shape": "capsule", "color": "#3f4638", "label": "FOOT" },
-      "tags": ["player", "rig:foot"],
-      "available": false
+      "sockets": {
+        "sole": {
+          "x": 7.0,
+          "y": 10.0
+        },
+        "ankle": {
+          "x": 7.0,
+          "y": 2.0
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#3f4638",
+        "label": "FOOT"
+      },
+      "tags": [
+        "player",
+        "rig:foot"
+      ],
+      "available": true
     },
     "char_operator_hand": {
       "key": "char_operator_hand",
@@ -65,13 +126,26 @@
       "width": 10,
       "height": 10,
       "pixelDensity": 3,
-      "pivot": { "x": 5, "y": 5 },
-      "sockets": {
-        "grip": { "x": 5, "y": 5 }
+      "pivot": {
+        "x": 5.0,
+        "y": 5.0
       },
-      "fallback": { "shape": "circle", "color": "#4c5444", "label": "HAND" },
-      "tags": ["player", "rig:hand"],
-      "available": false
+      "sockets": {
+        "grip": {
+          "x": 5.0,
+          "y": 5.0
+        }
+      },
+      "fallback": {
+        "shape": "circle",
+        "color": "#4c5444",
+        "label": "HAND"
+      },
+      "tags": [
+        "player",
+        "rig:hand"
+      ],
+      "available": true
     },
     "char_scavenger_body": {
       "key": "char_scavenger_body",
@@ -80,16 +154,39 @@
       "width": 36,
       "height": 44,
       "pixelDensity": 3,
-      "pivot": { "x": 18, "y": 44 },
-      "sockets": {
-        "back": { "x": 7.5, "y": 31 },
-        "weapon_anchor": { "x": 25, "y": 34 },
-        "eye": { "x": 24, "y": 14.5 },
-        "feet_origin": { "x": 18, "y": 44 }
+      "pivot": {
+        "x": 18.0,
+        "y": 44.0
       },
-      "fallback": { "shape": "capsule", "color": "#8c6844", "label": "SCAV BODY" },
-      "tags": ["enemy", "faction:scavenger", "rig:body"],
-      "available": false
+      "sockets": {
+        "back": {
+          "x": 7.5,
+          "y": 31.0
+        },
+        "weapon_anchor": {
+          "x": 25.0,
+          "y": 34.0
+        },
+        "eye": {
+          "x": 24.0,
+          "y": 14.5
+        },
+        "feet_origin": {
+          "x": 18.0,
+          "y": 44.0
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#8c6844",
+        "label": "SCAV BODY"
+      },
+      "tags": [
+        "enemy",
+        "faction:scavenger",
+        "rig:body"
+      ],
+      "available": true
     },
     "char_scavenger_foot": {
       "key": "char_scavenger_foot",
@@ -98,14 +195,31 @@
       "width": 14,
       "height": 10,
       "pixelDensity": 3,
-      "pivot": { "x": 7, "y": 10 },
-      "sockets": {
-        "sole": { "x": 7, "y": 10 },
-        "ankle": { "x": 7, "y": 2 }
+      "pivot": {
+        "x": 7.0,
+        "y": 10.0
       },
-      "fallback": { "shape": "capsule", "color": "#4b3a29", "label": "SCAV FOOT" },
-      "tags": ["enemy", "faction:scavenger", "rig:foot"],
-      "available": false
+      "sockets": {
+        "sole": {
+          "x": 7.0,
+          "y": 10.0
+        },
+        "ankle": {
+          "x": 7.0,
+          "y": 2.0
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#4b3a29",
+        "label": "SCAV FOOT"
+      },
+      "tags": [
+        "enemy",
+        "faction:scavenger",
+        "rig:foot"
+      ],
+      "available": true
     },
     "char_scavenger_hand": {
       "key": "char_scavenger_hand",
@@ -114,13 +228,27 @@
       "width": 10,
       "height": 10,
       "pixelDensity": 3,
-      "pivot": { "x": 5, "y": 5 },
-      "sockets": {
-        "grip": { "x": 5, "y": 5 }
+      "pivot": {
+        "x": 5.0,
+        "y": 5.0
       },
-      "fallback": { "shape": "circle", "color": "#5f4933", "label": "SCAV HAND" },
-      "tags": ["enemy", "faction:scavenger", "rig:hand"],
-      "available": false
+      "sockets": {
+        "grip": {
+          "x": 5.0,
+          "y": 5.0
+        }
+      },
+      "fallback": {
+        "shape": "circle",
+        "color": "#5f4933",
+        "label": "SCAV HAND"
+      },
+      "tags": [
+        "enemy",
+        "faction:scavenger",
+        "rig:hand"
+      ],
+      "available": true
     },
     "char_corporate_body": {
       "key": "char_corporate_body",
@@ -129,16 +257,39 @@
       "width": 36,
       "height": 44,
       "pixelDensity": 3,
-      "pivot": { "x": 18, "y": 44 },
-      "sockets": {
-        "back": { "x": 7.5, "y": 31 },
-        "weapon_anchor": { "x": 25, "y": 34 },
-        "eye": { "x": 24, "y": 14.5 },
-        "feet_origin": { "x": 18, "y": 44 }
+      "pivot": {
+        "x": 18.0,
+        "y": 44.0
       },
-      "fallback": { "shape": "capsule", "color": "#3f4c59", "label": "CORP BODY" },
-      "tags": ["enemy", "faction:corporate", "rig:body"],
-      "available": false
+      "sockets": {
+        "back": {
+          "x": 7.5,
+          "y": 31.0
+        },
+        "weapon_anchor": {
+          "x": 25.0,
+          "y": 34.0
+        },
+        "eye": {
+          "x": 24.0,
+          "y": 14.5
+        },
+        "feet_origin": {
+          "x": 18.0,
+          "y": 44.0
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#3f4c59",
+        "label": "CORP BODY"
+      },
+      "tags": [
+        "enemy",
+        "faction:corporate",
+        "rig:body"
+      ],
+      "available": true
     },
     "char_corporate_foot": {
       "key": "char_corporate_foot",
@@ -147,14 +298,31 @@
       "width": 14,
       "height": 10,
       "pixelDensity": 3,
-      "pivot": { "x": 7, "y": 10 },
-      "sockets": {
-        "sole": { "x": 7, "y": 10 },
-        "ankle": { "x": 7, "y": 2 }
+      "pivot": {
+        "x": 7.0,
+        "y": 10.0
       },
-      "fallback": { "shape": "capsule", "color": "#262f38", "label": "CORP FOOT" },
-      "tags": ["enemy", "faction:corporate", "rig:foot"],
-      "available": false
+      "sockets": {
+        "sole": {
+          "x": 7.0,
+          "y": 10.0
+        },
+        "ankle": {
+          "x": 7.0,
+          "y": 2.0
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#262f38",
+        "label": "CORP FOOT"
+      },
+      "tags": [
+        "enemy",
+        "faction:corporate",
+        "rig:foot"
+      ],
+      "available": true
     },
     "char_corporate_hand": {
       "key": "char_corporate_hand",
@@ -163,13 +331,27 @@
       "width": 10,
       "height": 10,
       "pixelDensity": 3,
-      "pivot": { "x": 5, "y": 5 },
-      "sockets": {
-        "grip": { "x": 5, "y": 5 }
+      "pivot": {
+        "x": 5.0,
+        "y": 5.0
       },
-      "fallback": { "shape": "circle", "color": "#313c47", "label": "CORP HAND" },
-      "tags": ["enemy", "faction:corporate", "rig:hand"],
-      "available": false
+      "sockets": {
+        "grip": {
+          "x": 5.0,
+          "y": 5.0
+        }
+      },
+      "fallback": {
+        "shape": "circle",
+        "color": "#313c47",
+        "label": "CORP HAND"
+      },
+      "tags": [
+        "enemy",
+        "faction:corporate",
+        "rig:hand"
+      ],
+      "available": true
     },
     "char_operator_backpack": {
       "key": "char_operator_backpack",
@@ -177,66 +359,166 @@
       "path": "assets/characters/operator/backpack.png",
       "width": 20,
       "height": 24,
-      "pivot": { "x": 18.5, "y": 11 },
-      "sockets": {
-        "back": { "x": 5.5, "y": 11 }
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16.0,
+        "y": 12.0
       },
-      "fallback": { "shape": "rect", "color": "#555d49", "label": "PACK" },
-      "tags": ["player", "rig:backpack"],
+      "sockets": {
+        "back": {
+          "x": 16.0,
+          "y": 12.0
+        }
+      },
+      "fallback": {
+        "shape": "rect",
+        "color": "#555d49",
+        "label": "PACK"
+      },
+      "tags": [
+        "player",
+        "rig:backpack"
+      ],
       "available": true
     },
     "weapon_smg": {
       "key": "weapon_smg",
       "category": "weapons",
       "path": "assets/weapons/smg.png",
-      "width": 58,
-      "height": 26,
-      "pivot": { "x": 21.5, "y": 15.5 },
-      "sockets": {
-        "grip": { "x": 21.5, "y": 15.5 },
-        "stock": { "x": 3, "y": 10 },
-        "muzzle": { "x": 57, "y": 7 },
-        "optic": { "x": 29, "y": 4 },
-        "underbarrel": { "x": 45, "y": 11 },
-        "magazine": { "x": 34.5, "y": 18 }
+      "width": 38,
+      "height": 20,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 11.5,
+        "y": 13.0
       },
-      "fallback": { "shape": "weapon", "color": "#787d70", "label": "SMG" },
-      "tags": ["weapon", "weapon:smg"],
+      "sockets": {
+        "grip": {
+          "x": 11.5,
+          "y": 13.0
+        },
+        "foregrip": {
+          "x": 28.5,
+          "y": 9.0
+        },
+        "stock": {
+          "x": 1.5,
+          "y": 8.0
+        },
+        "muzzle": {
+          "x": 37.0,
+          "y": 6.2
+        },
+        "optic": {
+          "x": 20.5,
+          "y": 3.8
+        },
+        "underbarrel": {
+          "x": 28.5,
+          "y": 9.8
+        },
+        "magazine": {
+          "x": 20.5,
+          "y": 14.0
+        }
+      },
+      "fallback": {
+        "shape": "weapon",
+        "color": "#787d70",
+        "label": "SMG"
+      },
+      "tags": [
+        "weapon",
+        "weapon:smg"
+      ],
       "available": true
     },
     "weapon_pistol": {
       "key": "weapon_pistol",
       "category": "weapons",
       "path": "assets/weapons/pistol.png",
-      "width": 30,
-      "height": 21,
-      "pivot": { "x": 6.5, "y": 13.5 },
-      "sockets": {
-        "grip": { "x": 6.5, "y": 13.5 },
-        "muzzle": { "x": 29.5, "y": 3.5 },
-        "optic": { "x": 15, "y": 1 },
-        "magazine": { "x": 5, "y": 19 }
+      "width": 22,
+      "height": 16,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 5.0,
+        "y": 11.0
       },
-      "fallback": { "shape": "weapon", "color": "#787d70", "label": "PISTOL" },
-      "tags": ["weapon", "weapon:pistol"],
+      "sockets": {
+        "grip": {
+          "x": 5.0,
+          "y": 11.0
+        },
+        "muzzle": {
+          "x": 21.0,
+          "y": 3.0
+        },
+        "optic": {
+          "x": 11.5,
+          "y": 1.6
+        },
+        "magazine": {
+          "x": 4.0,
+          "y": 14.8
+        }
+      },
+      "fallback": {
+        "shape": "weapon",
+        "color": "#787d70",
+        "label": "PISTOL"
+      },
+      "tags": [
+        "weapon",
+        "weapon:pistol"
+      ],
       "available": true
     },
     "weapon_shotgun": {
       "key": "weapon_shotgun",
       "category": "weapons",
       "path": "assets/weapons/shotgun.png",
-      "width": 64,
-      "height": 14,
-      "pivot": { "x": 18.5, "y": 11 },
-      "sockets": {
-        "grip": { "x": 18.5, "y": 11 },
-        "stock": { "x": 1.5, "y": 7 },
-        "muzzle": { "x": 63.5, "y": 2.5 },
-        "optic": { "x": 28, "y": 1 },
-        "underbarrel": { "x": 47, "y": 6.5 }
+      "width": 44,
+      "height": 16,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 12.5,
+        "y": 11.5
       },
-      "fallback": { "shape": "weapon", "color": "#787d70", "label": "SHOTGUN" },
-      "tags": ["weapon", "weapon:shotgun"],
+      "sockets": {
+        "grip": {
+          "x": 12.5,
+          "y": 11.5
+        },
+        "foregrip": {
+          "x": 34.0,
+          "y": 8.0
+        },
+        "stock": {
+          "x": 1.5,
+          "y": 10.0
+        },
+        "muzzle": {
+          "x": 43.0,
+          "y": 4.5
+        },
+        "optic": {
+          "x": 22.0,
+          "y": 3.5
+        },
+        "underbarrel": {
+          "x": 34.0,
+          "y": 9.0
+        }
+      },
+      "fallback": {
+        "shape": "weapon",
+        "color": "#787d70",
+        "label": "SHOTGUN"
+      },
+      "tags": [
+        "weapon",
+        "weapon:shotgun"
+      ],
       "available": true
     },
     "tile_industrial_floor": {
@@ -245,10 +527,20 @@
       "path": "assets/world/tiles/industrial_floor.png",
       "width": 48,
       "height": 48,
-      "pivot": { "x": 0, "y": 0 },
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#343b34", "label": "FLOOR" },
-      "tags": ["world", "tile"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#343b34",
+        "label": "FLOOR"
+      },
+      "tags": [
+        "world",
+        "tile"
+      ],
       "available": true
     },
     "tile_industrial_wall": {
@@ -257,10 +549,20 @@
       "path": "assets/world/tiles/industrial_wall.png",
       "width": 48,
       "height": 48,
-      "pivot": { "x": 0, "y": 0 },
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#2a312a", "label": "WALL" },
-      "tags": ["world", "tile"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#2a312a",
+        "label": "WALL"
+      },
+      "tags": [
+        "world",
+        "tile"
+      ],
       "available": true
     },
     "tile_metal_platform": {
@@ -269,10 +571,20 @@
       "path": "assets/world/tiles/metal_platform.png",
       "width": 48,
       "height": 48,
-      "pivot": { "x": 0, "y": 0 },
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#46504a", "label": "GRATE" },
-      "tags": ["world", "tile"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#46504a",
+        "label": "GRATE"
+      },
+      "tags": [
+        "world",
+        "tile"
+      ],
       "available": true
     },
     "prop_crate": {
@@ -281,10 +593,20 @@
       "path": "assets/world/props/crate.png",
       "width": 48,
       "height": 48,
-      "pivot": { "x": 24, "y": 48 },
+      "pivot": {
+        "x": 24,
+        "y": 48
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#6b583c", "label": "CRATE" },
-      "tags": ["world", "prop"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#6b583c",
+        "label": "CRATE"
+      },
+      "tags": [
+        "world",
+        "prop"
+      ],
       "available": true
     },
     "mod_silencer": {
@@ -293,10 +615,30 @@
       "path": "assets/weapons/mods/silencer.png",
       "width": 14,
       "height": 8,
-      "pivot": { "x": 0, "y": 4 },
-      "sockets": { "muzzle": { "x": 0, "y": 4 }, "tip": { "x": 14, "y": 4 } },
-      "fallback": { "shape": "rect", "color": "#505552", "label": "SILENCER" },
-      "tags": ["mod", "slot:muzzle"],
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 0.5,
+        "y": 4.0
+      },
+      "sockets": {
+        "muzzle": {
+          "x": 0.5,
+          "y": 4.0
+        },
+        "tip": {
+          "x": 13.5,
+          "y": 4.0
+        }
+      },
+      "fallback": {
+        "shape": "rect",
+        "color": "#505552",
+        "label": "SILENCER"
+      },
+      "tags": [
+        "mod",
+        "slot:muzzle"
+      ],
       "available": true
     },
     "mod_compensator": {
@@ -305,10 +647,30 @@
       "path": "assets/weapons/mods/compensator.png",
       "width": 10,
       "height": 8,
-      "pivot": { "x": 0, "y": 4 },
-      "sockets": { "muzzle": { "x": 0, "y": 4 }, "tip": { "x": 10, "y": 4 } },
-      "fallback": { "shape": "rect", "color": "#5c625e", "label": "COMP" },
-      "tags": ["mod", "slot:muzzle"],
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 0.5,
+        "y": 4.0
+      },
+      "sockets": {
+        "muzzle": {
+          "x": 0.5,
+          "y": 4.0
+        },
+        "tip": {
+          "x": 9.5,
+          "y": 4.0
+        }
+      },
+      "fallback": {
+        "shape": "rect",
+        "color": "#5c625e",
+        "label": "COMP"
+      },
+      "tags": [
+        "mod",
+        "slot:muzzle"
+      ],
       "available": true
     },
     "mod_optic_basic": {
@@ -317,10 +679,26 @@
       "path": "assets/weapons/mods/optic_basic.png",
       "width": 12,
       "height": 8,
-      "pivot": { "x": 6, "y": 8 },
-      "sockets": { "optic": { "x": 6, "y": 8 } },
-      "fallback": { "shape": "rect", "color": "#4f5651", "label": "OPTIC" },
-      "tags": ["mod", "slot:optic"],
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 6.0,
+        "y": 7.5
+      },
+      "sockets": {
+        "optic": {
+          "x": 6.0,
+          "y": 7.5
+        }
+      },
+      "fallback": {
+        "shape": "rect",
+        "color": "#4f5651",
+        "label": "OPTIC"
+      },
+      "tags": [
+        "mod",
+        "slot:optic"
+      ],
       "available": true
     },
     "mod_grip_tactical": {
@@ -328,11 +706,27 @@
       "category": "weapons",
       "path": "assets/weapons/mods/grip_tactical.png",
       "width": 8,
-      "height": 8,
-      "pivot": { "x": 3.5, "y": 0 },
-      "sockets": { "underbarrel": { "x": 3.5, "y": 0 } },
-      "fallback": { "shape": "rect", "color": "#5c6354", "label": "GRIP" },
-      "tags": ["mod", "slot:underbarrel"],
+      "height": 10,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 4.0,
+        "y": 0.5
+      },
+      "sockets": {
+        "underbarrel": {
+          "x": 4.0,
+          "y": 0.5
+        }
+      },
+      "fallback": {
+        "shape": "rect",
+        "color": "#5c6354",
+        "label": "GRIP"
+      },
+      "tags": [
+        "mod",
+        "slot:underbarrel"
+      ],
       "available": true
     },
     "mod_mag_extended": {
@@ -341,10 +735,26 @@
       "path": "assets/weapons/mods/mag_extended.png",
       "width": 8,
       "height": 14,
-      "pivot": { "x": 3.5, "y": 0 },
-      "sockets": { "magazine": { "x": 3.5, "y": 0 } },
-      "fallback": { "shape": "rect", "color": "#535855", "label": "EXT MAG" },
-      "tags": ["mod", "slot:magazine"],
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 3.0,
+        "y": 0.5
+      },
+      "sockets": {
+        "magazine": {
+          "x": 3.0,
+          "y": 0.5
+        }
+      },
+      "fallback": {
+        "shape": "rect",
+        "color": "#535855",
+        "label": "EXT MAG"
+      },
+      "tags": [
+        "mod",
+        "slot:magazine"
+      ],
       "available": true
     },
     "prop_barrel": {
@@ -353,10 +763,21 @@
       "path": "assets/world/props/barrel.png",
       "width": 36,
       "height": 48,
-      "pivot": { "x": 18, "y": 48 },
+      "pivot": {
+        "x": 18,
+        "y": 48
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#7b4e2b", "label": "BARREL" },
-      "tags": ["world", "prop", "reactive"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#7b4e2b",
+        "label": "BARREL"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "reactive"
+      ],
       "available": true
     },
     "prop_pipes": {
@@ -365,10 +786,21 @@
       "path": "assets/world/props/pipes.png",
       "width": 48,
       "height": 24,
-      "pivot": { "x": 24, "y": 24 },
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 24,
+        "y": 24
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#4f433a", "label": "PIPES" },
-      "tags": ["world", "prop"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#4f433a",
+        "label": "PIPES"
+      },
+      "tags": [
+        "world",
+        "prop"
+      ],
       "available": true
     },
     "prop_light_fixture": {
@@ -377,10 +809,22 @@
       "path": "assets/world/props/light_fixture.png",
       "width": 48,
       "height": 12,
-      "pivot": { "x": 24, "y": 0 },
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 24,
+        "y": 0
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#8eb4a6", "label": "LIGHT" },
-      "tags": ["world", "prop", "emissive"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#8eb4a6",
+        "label": "LIGHT"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "emissive"
+      ],
       "available": true
     },
     "prop_vent_duct": {
@@ -389,10 +833,21 @@
       "path": "assets/world/props/vent_duct.png",
       "width": 48,
       "height": 24,
-      "pivot": { "x": 24, "y": 0 },
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 24,
+        "y": 0
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#49524e", "label": "VENT" },
-      "tags": ["world", "prop"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#49524e",
+        "label": "VENT"
+      },
+      "tags": [
+        "world",
+        "prop"
+      ],
       "available": true
     },
     "fx_grenade": {
@@ -401,10 +856,20 @@
       "path": "assets/world/props/fx_grenade.png",
       "width": 12,
       "height": 16,
-      "pivot": { "x": 6, "y": 8 },
+      "pivot": {
+        "x": 6,
+        "y": 8
+      },
       "sockets": {},
-      "fallback": { "shape": "circle", "color": "#5d684a", "label": "GRENADE" },
-      "tags": ["fx", "projectile"],
+      "fallback": {
+        "shape": "circle",
+        "color": "#5d684a",
+        "label": "GRENADE"
+      },
+      "tags": [
+        "fx",
+        "projectile"
+      ],
       "available": true
     },
     "fx_extraction_beacon": {
@@ -413,10 +878,21 @@
       "path": "assets/world/props/fx_extraction_beacon.png",
       "width": 24,
       "height": 48,
-      "pivot": { "x": 12, "y": 48 },
+      "pivot": {
+        "x": 12,
+        "y": 48
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#22d3ee", "label": "BEACON" },
-      "tags": ["fx", "extraction", "emissive"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#22d3ee",
+        "label": "BEACON"
+      },
+      "tags": [
+        "fx",
+        "extraction",
+        "emissive"
+      ],
       "available": true
     },
     "fx_explosion_flash": {
@@ -425,10 +901,21 @@
       "path": "assets/world/props/fx_explosion_flash.png",
       "width": 48,
       "height": 48,
-      "pivot": { "x": 24, "y": 24 },
+      "pivot": {
+        "x": 24,
+        "y": 24
+      },
       "sockets": {},
-      "fallback": { "shape": "circle", "color": "#f59e0b", "label": "FLASH" },
-      "tags": ["fx", "explosion", "emissive"],
+      "fallback": {
+        "shape": "circle",
+        "color": "#f59e0b",
+        "label": "FLASH"
+      },
+      "tags": [
+        "fx",
+        "explosion",
+        "emissive"
+      ],
       "available": true
     },
     "icon_medkit": {
@@ -437,10 +924,20 @@
       "path": "assets/ui/icons/icon_medkit.png",
       "width": 32,
       "height": 32,
-      "pivot": { "x": 16, "y": 16 },
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#647a57", "label": "MEDKIT" },
-      "tags": ["ui", "icon"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#647a57",
+        "label": "MEDKIT"
+      },
+      "tags": [
+        "ui",
+        "icon"
+      ],
       "available": true
     },
     "icon_grenade": {
@@ -449,10 +946,20 @@
       "path": "assets/ui/icons/icon_grenade.png",
       "width": 32,
       "height": 32,
-      "pivot": { "x": 16, "y": 16 },
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
       "sockets": {},
-      "fallback": { "shape": "circle", "color": "#6c734e", "label": "GRENADE" },
-      "tags": ["ui", "icon"],
+      "fallback": {
+        "shape": "circle",
+        "color": "#6c734e",
+        "label": "GRENADE"
+      },
+      "tags": [
+        "ui",
+        "icon"
+      ],
       "available": true
     },
     "icon_keycard": {
@@ -461,10 +968,20 @@
       "path": "assets/ui/icons/icon_keycard.png",
       "width": 32,
       "height": 32,
-      "pivot": { "x": 16, "y": 16 },
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#556069", "label": "KEYCARD" },
-      "tags": ["ui", "icon"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#556069",
+        "label": "KEYCARD"
+      },
+      "tags": [
+        "ui",
+        "icon"
+      ],
       "available": true
     },
     "icon_ammo_9mm": {
@@ -473,10 +990,20 @@
       "path": "assets/ui/icons/icon_ammo_9mm.png",
       "width": 32,
       "height": 32,
-      "pivot": { "x": 16, "y": 16 },
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#697156", "label": "9MM" },
-      "tags": ["ui", "icon"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#697156",
+        "label": "9MM"
+      },
+      "tags": [
+        "ui",
+        "icon"
+      ],
       "available": true
     },
     "icon_ammo_12g": {
@@ -485,10 +1012,20 @@
       "path": "assets/ui/icons/icon_ammo_12g.png",
       "width": 32,
       "height": 32,
-      "pivot": { "x": 16, "y": 16 },
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#8f4733", "label": "12G" },
-      "tags": ["ui", "icon"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#8f4733",
+        "label": "12G"
+      },
+      "tags": [
+        "ui",
+        "icon"
+      ],
       "available": true
     },
     "icon_scrap": {
@@ -497,10 +1034,20 @@
       "path": "assets/ui/icons/icon_scrap.png",
       "width": 32,
       "height": 32,
-      "pivot": { "x": 16, "y": 16 },
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#6e7377", "label": "SCRAP" },
-      "tags": ["ui", "icon"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#6e7377",
+        "label": "SCRAP"
+      },
+      "tags": [
+        "ui",
+        "icon"
+      ],
       "available": true
     },
     "icon_electronics": {
@@ -509,10 +1056,20 @@
       "path": "assets/ui/icons/icon_electronics.png",
       "width": 32,
       "height": 32,
-      "pivot": { "x": 16, "y": 16 },
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#446e54", "label": "ELEC" },
-      "tags": ["ui", "icon"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#446e54",
+        "label": "ELEC"
+      },
+      "tags": [
+        "ui",
+        "icon"
+      ],
       "available": true
     },
     "icon_body_armor": {
@@ -521,10 +1078,20 @@
       "path": "assets/ui/icons/icon_body_armor.png",
       "width": 32,
       "height": 32,
-      "pivot": { "x": 16, "y": 16 },
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#666e59", "label": "ARMOR" },
-      "tags": ["ui", "icon"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#666e59",
+        "label": "ARMOR"
+      },
+      "tags": [
+        "ui",
+        "icon"
+      ],
       "available": true
     },
     "char_scavenger_backpack_scrap": {
@@ -533,10 +1100,27 @@
       "path": "assets/characters/scavenger/backpack_scrap.png",
       "width": 20,
       "height": 24,
-      "pivot": { "x": 18.5, "y": 11 },
-      "sockets": { "back": { "x": 5.5, "y": 11 } },
-      "fallback": { "shape": "rect", "color": "#5d503a", "label": "SCAV PACK B" },
-      "tags": ["enemy", "faction:scavenger", "rig:backpack"],
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16.0,
+        "y": 12.0
+      },
+      "sockets": {
+        "back": {
+          "x": 16.0,
+          "y": 12.0
+        }
+      },
+      "fallback": {
+        "shape": "rect",
+        "color": "#5d503a",
+        "label": "SCAV PACK"
+      },
+      "tags": [
+        "enemy",
+        "faction:scavenger",
+        "rig:backpack"
+      ],
       "available": true
     },
     "char_corporate_backpack_radio": {
@@ -545,10 +1129,28 @@
       "path": "assets/characters/corporate/backpack_radio.png",
       "width": 20,
       "height": 24,
-      "pivot": { "x": 18.5, "y": 11 },
-      "sockets": { "back": { "x": 8.5, "y": 11 } },
-      "fallback": { "shape": "rect", "color": "#34404b", "label": "CORP RADIO" },
-      "tags": ["enemy", "faction:corporate", "rig:backpack", "emissive"],
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 14.5,
+        "y": 12.0
+      },
+      "sockets": {
+        "back": {
+          "x": 14.5,
+          "y": 12.0
+        }
+      },
+      "fallback": {
+        "shape": "rect",
+        "color": "#34404b",
+        "label": "CORP RADIO"
+      },
+      "tags": [
+        "enemy",
+        "faction:corporate",
+        "rig:backpack",
+        "emissive"
+      ],
       "available": true
     },
     "prop_cables": {
@@ -557,10 +1159,22 @@
       "path": "assets/world/props/cables.png",
       "width": 48,
       "height": 24,
-      "pivot": { "x": 24, "y": 0 },
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 24,
+        "y": 0
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#2f3532", "label": "CABLES" },
-      "tags": ["world", "prop", "ceiling"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#2f3532",
+        "label": "CABLES"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "ceiling"
+      ],
       "available": true
     },
     "prop_sign_industrial": {
@@ -569,10 +1183,22 @@
       "path": "assets/world/props/sign_industrial.png",
       "width": 24,
       "height": 16,
-      "pivot": { "x": 12, "y": 8 },
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 12,
+        "y": 8
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#7b6538", "label": "SIGN" },
-      "tags": ["world", "prop", "emissive"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#7b6538",
+        "label": "SIGN"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "emissive"
+      ],
       "available": true
     },
     "prop_rubble": {
@@ -581,10 +1207,21 @@
       "path": "assets/world/props/rubble.png",
       "width": 48,
       "height": 24,
-      "pivot": { "x": 24, "y": 24 },
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 24,
+        "y": 24
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#4f5450", "label": "RUBBLE" },
-      "tags": ["world", "prop"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#4f5450",
+        "label": "RUBBLE"
+      },
+      "tags": [
+        "world",
+        "prop"
+      ],
       "available": true
     },
     "prop_terminal": {
@@ -593,10 +1230,21 @@
       "path": "assets/world/props/terminal.png",
       "width": 36,
       "height": 40,
-      "pivot": { "x": 18, "y": 40 },
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18,
+        "y": 40
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#3d4642", "label": "TERM" },
-      "tags": ["world", "prop"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#3d4642",
+        "label": "TERM"
+      },
+      "tags": [
+        "world",
+        "prop"
+      ],
       "available": true
     },
     "prop_locker": {
@@ -605,10 +1253,20 @@
       "path": "assets/world/props/locker.png",
       "width": 48,
       "height": 64,
-      "pivot": { "x": 24, "y": 64 },
+      "pivot": {
+        "x": 24,
+        "y": 64
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#444c47", "label": "LOCKER" },
-      "tags": ["world", "prop"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#444c47",
+        "label": "LOCKER"
+      },
+      "tags": [
+        "world",
+        "prop"
+      ],
       "available": true
     },
     "prop_valve": {
@@ -617,10 +1275,21 @@
       "path": "assets/world/props/valve.png",
       "width": 16,
       "height": 24,
-      "pivot": { "x": 8, "y": 24 },
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 8,
+        "y": 24
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#6f4534", "label": "VALVE" },
-      "tags": ["world", "prop"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#6f4534",
+        "label": "VALVE"
+      },
+      "tags": [
+        "world",
+        "prop"
+      ],
       "available": true
     },
     "prop_barricade_fragile": {
@@ -629,10 +1298,22 @@
       "path": "assets/world/props/barricade_fragile.png",
       "width": 48,
       "height": 48,
-      "pivot": { "x": 24, "y": 48 },
+      "pivot": {
+        "x": 24,
+        "y": 48
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#b08437", "label": "FRAGILE" },
-      "tags": ["world", "prop", "destructible", "emissive"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#b08437",
+        "label": "FRAGILE"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "destructible",
+        "emissive"
+      ],
       "available": true
     },
     "prop_vault_door": {
@@ -641,10 +1322,27 @@
       "path": "assets/world/props/vault_door.png",
       "width": 48,
       "height": 96,
-      "pivot": { "x": 24, "y": 96 },
-      "sockets": { "reader": { "x": 46, "y": 48 } },
-      "fallback": { "shape": "rect", "color": "#4a524d", "label": "VAULT" },
-      "tags": ["world", "prop", "vault", "emissive"],
+      "pivot": {
+        "x": 24,
+        "y": 96
+      },
+      "sockets": {
+        "reader": {
+          "x": 46,
+          "y": 48
+        }
+      },
+      "fallback": {
+        "shape": "rect",
+        "color": "#4a524d",
+        "label": "VAULT"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "vault",
+        "emissive"
+      ],
       "available": true
     },
     "prop_keycard_reader": {
@@ -653,10 +1351,23 @@
       "path": "assets/world/props/keycard_reader.png",
       "width": 12,
       "height": 16,
-      "pivot": { "x": 6, "y": 16 },
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 6,
+        "y": 16
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#49565a", "label": "READER" },
-      "tags": ["world", "prop", "vault", "emissive"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#49565a",
+        "label": "READER"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "vault",
+        "emissive"
+      ],
       "available": true
     },
     "loot_scrap_pile": {
@@ -665,10 +1376,20 @@
       "path": "assets/world/props/loot_scrap_pile.png",
       "width": 24,
       "height": 16,
-      "pivot": { "x": 12, "y": 16 },
+      "pivot": {
+        "x": 12,
+        "y": 16
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#6a6e6a", "label": "SCRAP" },
-      "tags": ["loot", "world"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#6a6e6a",
+        "label": "SCRAP"
+      },
+      "tags": [
+        "loot",
+        "world"
+      ],
       "available": true
     },
     "loot_ammo_box_9mm": {
@@ -677,10 +1398,20 @@
       "path": "assets/world/props/loot_ammo_box_9mm.png",
       "width": 20,
       "height": 14,
-      "pivot": { "x": 10, "y": 14 },
+      "pivot": {
+        "x": 10,
+        "y": 14
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#5e6a4f", "label": "9MM" },
-      "tags": ["loot", "world"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#5e6a4f",
+        "label": "9MM"
+      },
+      "tags": [
+        "loot",
+        "world"
+      ],
       "available": true
     },
     "loot_ammo_box_12g": {
@@ -689,10 +1420,20 @@
       "path": "assets/world/props/loot_ammo_box_12g.png",
       "width": 20,
       "height": 14,
-      "pivot": { "x": 10, "y": 14 },
+      "pivot": {
+        "x": 10,
+        "y": 14
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#7b4335", "label": "12G" },
-      "tags": ["loot", "world"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#7b4335",
+        "label": "12G"
+      },
+      "tags": [
+        "loot",
+        "world"
+      ],
       "available": true
     },
     "loot_medkit_world": {
@@ -701,10 +1442,21 @@
       "path": "assets/world/props/loot_medkit_world.png",
       "width": 16,
       "height": 14,
-      "pivot": { "x": 8, "y": 14 },
+      "pivot": {
+        "x": 8,
+        "y": 14
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#667456", "label": "MEDKIT" },
-      "tags": ["loot", "world", "emissive"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#667456",
+        "label": "MEDKIT"
+      },
+      "tags": [
+        "loot",
+        "world",
+        "emissive"
+      ],
       "available": true
     },
     "loot_grenade_box": {
@@ -713,10 +1465,20 @@
       "path": "assets/world/props/loot_grenade_box.png",
       "width": 20,
       "height": 14,
-      "pivot": { "x": 10, "y": 14 },
+      "pivot": {
+        "x": 10,
+        "y": 14
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#556149", "label": "GRENADES" },
-      "tags": ["loot", "world"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#556149",
+        "label": "GRENADES"
+      },
+      "tags": [
+        "loot",
+        "world"
+      ],
       "available": true
     },
     "loot_keycard_world": {
@@ -725,10 +1487,21 @@
       "path": "assets/world/props/loot_keycard_world.png",
       "width": 14,
       "height": 10,
-      "pivot": { "x": 7, "y": 10 },
+      "pivot": {
+        "x": 7,
+        "y": 10
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#22d3ee", "label": "KEYCARD" },
-      "tags": ["loot", "world", "emissive"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#22d3ee",
+        "label": "KEYCARD"
+      },
+      "tags": [
+        "loot",
+        "world",
+        "emissive"
+      ],
       "available": true
     },
     "fx_muzzle_flash": {
@@ -737,10 +1510,20 @@
       "path": "assets/world/props/fx_muzzle_flash.png",
       "width": 16,
       "height": 12,
-      "pivot": { "x": 0, "y": 6 },
+      "pivot": {
+        "x": 0,
+        "y": 6
+      },
       "sockets": {},
-      "fallback": { "shape": "circle", "color": "#f59e0b", "label": "MUZZLE" },
-      "tags": ["fx", "emissive"],
+      "fallback": {
+        "shape": "circle",
+        "color": "#f59e0b",
+        "label": "MUZZLE"
+      },
+      "tags": [
+        "fx",
+        "emissive"
+      ],
       "available": true
     },
     "fx_dust_puff": {
@@ -749,10 +1532,19 @@
       "path": "assets/world/props/fx_dust_puff.png",
       "width": 24,
       "height": 16,
-      "pivot": { "x": 12, "y": 16 },
+      "pivot": {
+        "x": 12,
+        "y": 16
+      },
       "sockets": {},
-      "fallback": { "shape": "circle", "color": "#7b7f76", "label": "DUST" },
-      "tags": ["fx"],
+      "fallback": {
+        "shape": "circle",
+        "color": "#7b7f76",
+        "label": "DUST"
+      },
+      "tags": [
+        "fx"
+      ],
       "available": true
     },
     "fx_explosion_1": {
@@ -761,10 +1553,21 @@
       "path": "assets/world/props/fx_explosion_1.png",
       "width": 48,
       "height": 48,
-      "pivot": { "x": 24, "y": 24 },
+      "pivot": {
+        "x": 24,
+        "y": 24
+      },
       "sockets": {},
-      "fallback": { "shape": "circle", "color": "#fbbf24", "label": "EXP 1" },
-      "tags": ["fx", "explosion", "emissive"],
+      "fallback": {
+        "shape": "circle",
+        "color": "#fbbf24",
+        "label": "EXP 1"
+      },
+      "tags": [
+        "fx",
+        "explosion",
+        "emissive"
+      ],
       "available": true
     },
     "fx_explosion_2": {
@@ -773,10 +1576,21 @@
       "path": "assets/world/props/fx_explosion_2.png",
       "width": 48,
       "height": 48,
-      "pivot": { "x": 24, "y": 24 },
+      "pivot": {
+        "x": 24,
+        "y": 24
+      },
       "sockets": {},
-      "fallback": { "shape": "circle", "color": "#f59e0b", "label": "EXP 2" },
-      "tags": ["fx", "explosion", "emissive"],
+      "fallback": {
+        "shape": "circle",
+        "color": "#f59e0b",
+        "label": "EXP 2"
+      },
+      "tags": [
+        "fx",
+        "explosion",
+        "emissive"
+      ],
       "available": true
     },
     "fx_explosion_3": {
@@ -785,10 +1599,20 @@
       "path": "assets/world/props/fx_explosion_3.png",
       "width": 48,
       "height": 48,
-      "pivot": { "x": 24, "y": 24 },
+      "pivot": {
+        "x": 24,
+        "y": 24
+      },
       "sockets": {},
-      "fallback": { "shape": "circle", "color": "#9ca3af", "label": "EXP 3" },
-      "tags": ["fx", "explosion"],
+      "fallback": {
+        "shape": "circle",
+        "color": "#9ca3af",
+        "label": "EXP 3"
+      },
+      "tags": [
+        "fx",
+        "explosion"
+      ],
       "available": true
     },
     "fx_grapple_hook": {
@@ -797,10 +1621,29 @@
       "path": "assets/world/props/fx_grapple_hook.png",
       "width": 10,
       "height": 10,
-      "pivot": { "x": 10, "y": 5 },
-      "sockets": { "cable": { "x": 0, "y": 5 }, "tip": { "x": 10, "y": 5 } },
-      "fallback": { "shape": "rect", "color": "#87918b", "label": "HOOK" },
-      "tags": ["fx", "grapple"],
+      "pivot": {
+        "x": 10,
+        "y": 5
+      },
+      "sockets": {
+        "cable": {
+          "x": 0,
+          "y": 5
+        },
+        "tip": {
+          "x": 10,
+          "y": 5
+        }
+      },
+      "fallback": {
+        "shape": "rect",
+        "color": "#87918b",
+        "label": "HOOK"
+      },
+      "tags": [
+        "fx",
+        "grapple"
+      ],
       "available": true
     },
     "fx_smoke": {
@@ -809,10 +1652,19 @@
       "path": "assets/world/props/fx_smoke.png",
       "width": 24,
       "height": 32,
-      "pivot": { "x": 12, "y": 32 },
+      "pivot": {
+        "x": 12,
+        "y": 32
+      },
       "sockets": {},
-      "fallback": { "shape": "capsule", "color": "#585f5b", "label": "SMOKE" },
-      "tags": ["fx"],
+      "fallback": {
+        "shape": "capsule",
+        "color": "#585f5b",
+        "label": "SMOKE"
+      },
+      "tags": [
+        "fx"
+      ],
       "available": true
     },
     "tile_platform_endcap_l": {
@@ -821,10 +1673,21 @@
       "path": "assets/world/tiles/platform_endcap_l.png",
       "width": 6,
       "height": 12,
-      "pivot": { "x": 6, "y": 0 },
+      "pivot": {
+        "x": 6,
+        "y": 0
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#46504a", "label": "CAP L" },
-      "tags": ["world", "tile", "platform"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#46504a",
+        "label": "CAP L"
+      },
+      "tags": [
+        "world",
+        "tile",
+        "platform"
+      ],
       "available": true
     },
     "tile_platform_endcap_r": {
@@ -833,10 +1696,21 @@
       "path": "assets/world/tiles/platform_endcap_r.png",
       "width": 6,
       "height": 12,
-      "pivot": { "x": 0, "y": 0 },
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#46504a", "label": "CAP R" },
-      "tags": ["world", "tile", "platform"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#46504a",
+        "label": "CAP R"
+      },
+      "tags": [
+        "world",
+        "tile",
+        "platform"
+      ],
       "available": true
     },
     "tile_industrial_floor_b": {
@@ -845,10 +1719,21 @@
       "path": "assets/world/tiles/industrial_floor_b.png",
       "width": 48,
       "height": 48,
-      "pivot": { "x": 0, "y": 0 },
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#343b34", "label": "FLOOR B" },
-      "tags": ["world", "tile", "variant"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#343b34",
+        "label": "FLOOR B"
+      },
+      "tags": [
+        "world",
+        "tile",
+        "variant"
+      ],
       "available": true
     },
     "tile_industrial_wall_b": {
@@ -857,10 +1742,21 @@
       "path": "assets/world/tiles/industrial_wall_b.png",
       "width": 48,
       "height": 48,
-      "pivot": { "x": 0, "y": 0 },
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#2a312a", "label": "WALL B" },
-      "tags": ["world", "tile", "variant"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#2a312a",
+        "label": "WALL B"
+      },
+      "tags": [
+        "world",
+        "tile",
+        "variant"
+      ],
       "available": true
     },
     "tile_grate_floor": {
@@ -869,10 +1765,20 @@
       "path": "assets/world/tiles/grate_floor.png",
       "width": 48,
       "height": 48,
-      "pivot": { "x": 0, "y": 0 },
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
       "sockets": {},
-      "fallback": { "shape": "rect", "color": "#46504a", "label": "GRATE B" },
-      "tags": ["world", "tile"],
+      "fallback": {
+        "shape": "rect",
+        "color": "#46504a",
+        "label": "GRATE B"
+      },
+      "tags": [
+        "world",
+        "tile"
+      ],
       "available": true
     }
   }

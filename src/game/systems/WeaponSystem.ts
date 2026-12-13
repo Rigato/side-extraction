@@ -16,6 +16,7 @@ import type {
   WeaponRuntimeState,
 } from '../../shared/weapons';
 import { getModDef, getWeaponDef } from '../../shared/weapons';
+import { modCatalogKey } from '../entities/weapons/weaponMountResolution';
 import {
   canFire,
   effectiveWeaponStats,
@@ -385,6 +386,8 @@ export class WeaponSystem {
     const equipped = this.inventoryPort.getEquippedWeapon();
     const def = equipped ? getWeaponDef(equipped.defId) : undefined;
 
+    this.syncWeaponMods(equipped);
+
     if (!equipped || !def) {
       if (this.active || this.visualDefId !== null) {
         this.active = null;
@@ -428,10 +431,23 @@ export class WeaponSystem {
     return active;
   }
 
+  private syncWeaponMods(weapon: ItemInstance | null): void {
+    const mods: Partial<Record<EquipSlot, string>> = {};
+    if (weapon?.mods) {
+      for (const slot of MOD_SLOTS) {
+        const instance = weapon.mods[slot];
+        const key = instance ? modCatalogKey(instance.defId) : null;
+        if (key) {
+          mods[slot] = key;
+        }
+      }
+    }
+    this.player.rig.setWeaponMods(mods);
+  }
+
   private readMods(
     weapon: ItemInstance | null,
-  ): Partial<Record<EquipSlot, ModDef>> {
-    const mods: Partial<Record<EquipSlot, ModDef>> = {};
+  ): Partial<Record<EquipSlot, ModDef>> {    const mods: Partial<Record<EquipSlot, ModDef>> = {};
     if (!weapon?.mods) {
       return mods;
     }

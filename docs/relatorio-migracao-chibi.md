@@ -1,7 +1,7 @@
 # Migração Chibi 1.6H + sprites HD 3× — relatório (Ondas 1–4)
 
-> **Status:** código/testes/catálogo prontos (2026-12-13). Arte HD 3× do Antigravity está **staged** em `art-raw/chibi/lote-1/` (não copiada para `public/assets/` por fronteira de fluxo).
-> **Plano:** `./docs/plano-migracao-chibi-rig.md`. **Gates:** `typecheck` 0 erros · **1142 testes / 70 arquivos** · `build` ok · `smoke:run` PASS · QA visual `hy4-flash#high`.
+> **Status:** concluído e publicado (2026-12-13). O Lote Chibi 1 (3 facções + 3 armas + 5 mods) e o Lote Chibi 2A (9 props) já estão em `public/assets/` como PNGs HD 3×; **67/67 entradas `available:true`**.
+> **Plano:** `./docs/plano-migracao-chibi-rig.md`. **Gates:** `typecheck` 0 erros · **1144 testes / 70 arquivos** · `build` ok · `smoke:run` PASS · QA visual `hy4-flash#high`.
 
 ---
 
@@ -25,21 +25,27 @@
 - **`GAMEPLAY_CAMERA_ZOOM = 1.0`** em `src/game/scenes/cameraTuning.ts`, aplicado nas duas cenas.
 - **Escala HD aplicada**: TileSprites (`setTileScale`), props, porta/leitor do cofre, loot, FX, preview do Lab, crate do test room; `Container` já usava `setDisplaySize`.
 - **Lab**: `rigScale` 3, preview com escala de display, marcadores lógicos (pivô/sockets) preservados.
-- **Catálogo bootstrap v0.2** (`public/assets/asset_catalog.json`): `version: 0.2.0`, `grid.characterHeight: 52`; **10 chaves chibi** adicionadas com `pixelDensity: 3` e `available: false` (body/body_b/foot/hand de operator + body/foot/hand de scavenger/corporate); **23 chaves legadas de 7 peças removidas** (incl. `head_b`, mochilas base e `acc_*`). Ficaram **67 entradas** (57 available + 10 fallback). As mochilas `operator`, `scavenger_backpack_scrap` e `corporate_backpack_radio` foram preservadas.
+- **Catálogo bootstrap v0.2** (`public/assets/asset_catalog.json`): `version: 0.2.0`, `grid.characterHeight: 52`; **10 chaves chibi** adicionadas com `pixelDensity: 3`; **23 chaves legadas de 7 peças removidas** (incl. `head_b`, mochilas base e `acc_*`). Com o Lote Chibi 1 aplicado, as **67 entradas estão `available:true`** (0 fallback). As mochilas `operator`, `scavenger_backpack_scrap` e `corporate_backpack_radio` foram preservadas.
 
 ### Onda 4 — Verificação
-- QA visual por `hy4-flash#high` no `/?lab=1` (marcadores on/off), `/?test=1` (spawn, pulo, agachamento, corrida, inimigos) e `/?seed=42` (escala/lanterna). Veredito: **aprovado com ressalvas** — geometria/encaixe corretos; ressalvas são de leitura com **fallbacks** (mochila baixa e SMG legada maior que o corpo).
-- As duas ressalvas são resolvidas pelo Lote Chibi 1 staged: mochila chibi ancora em `back {16,12}` (sem o offset de 13 px da arte antiga) e armas passam a 38×20/44×16/22×16 lógicos.
+- QA visual por `hy4-flash#high` no `/?lab=1` (marcadores on/off, Operator/Scavenger/Corporate, mira 90°/180°/-90°, KIT/COMP), `/?test=1` (spawn, pulo, agachamento, corrida, inimigos) e `/?seed=42` (escala/lanterna). Veredito: **aprovado com ressalvas**.
+- Confirmado: Operator com corpo/mochila/botas/luvas conectados; SCAV e CORP com peças de facção distintas; mods KIT/COMP acoplados nos sockets certos; props/mods no tamanho lógico; personagens na escala correta vs tiles de 48 px.
+- Correção vinda do QA: o flip da arma em ±90° era vertical (`scaleY`), deixando a arma de ponta-cabeça na mira 180°. Agora é **horizontal (`scaleX`)**, mantendo topo/carregador coerentes.
+- Ressalvas restantes (aceitação do dono): em mira -90° o corpo da arma encosta/cruza o capacete (nit antigo de pose) e os marcadores do Lab ficam sobrepostos no peito/botas por vários sockets coincidirem.
+- **Gates:** `typecheck` 0 erros · **1144 testes / 70 arquivos** · `build` ok · `smoke:run` PASS · Lab **67 ASSETS · 67 LOADED · 0 FAILED · 0 FALLBACK** · 0 erros de console.
 - **Smoke**: ajuste de robustez no passo `b2` (espera o primeiro `update` do Phaser antes da tecla `G`; o mundo ficou mais pesado com 14 rigs). Duas execuções PASS, 0 erros de console.
 
-## 2. Calibração do catálogo vs. arte staged
-O bootstrap usa os sockets medidos no patch staged do Antigravity (`char_operator_body.back = {7.5,31}`, `eye = {24,14.5}`; weapon_anchor 25,34). `available:true`, os PNGs HD em `public/assets/` e os pivôs das mochilas/armas ficam para o Antigravity aplicar depois deste commit, conforme o plano §0.
+## 2. Arte HD aplicada
+- Lote Chibi 1: 10 PNGs de personagem (body/body_b/foot/hand de operator + body/foot/hand de scavenger/corporate), 3 armas chibi (38×20/44×16/22×16 lógicos) e 5 mods (silenciador, compensador, óptica, empunhadura, carregador) em 3×.
+- Lote Chibi 2A: 9 props técnicos em 3× (pipes, light_fixture, vent_duct, cables, terminal, keycard_reader, valve, sign_industrial, rubble).
+- O `WeaponMount` foi ligado aos mods: os `defId` do inventário (`mod_suppressor`, `mod_optic`, ...) mapeiam para as chaves visuais (`mod_silencer`, `mod_optic_basic`, ...) e cada imagem é acoplada ao socket homônimo da arma. O Lab ganhou seletores de **facção** (OPER/SCAV/CORP) e **mods** (OFF/KIT/COMP) para QA visual.
+- Props novos entram no `roomProps`: `prop_pipes` no piso e `prop_vent_duct`/`prop_light_fixture` no teto, além dos já usados cables/terminal/valve/sign/rubble.
+- Renderização HD confirmada: `getCatalogDisplayScale` aplica 1/3 em imagens, `setTileScale` em TileSprites e escala nos FX; `Container` já usa `setDisplaySize`.
 
 ## 3. Pendências
-1. **Antigravity — Lote Chibi 1:** copiar os PNGs staged para `public/assets/characters|weapons`, aplicar `catalog_patch_chibi_v1.json` (available:true, pixelDensity:3, mochilas 16/12, armas 38×20/44×16/22×16), limpar PNGs legados e commitar.
-2. **Mods visuais na arma** (opcional do plano): os sockets `optic/muzzle/underbarrel/magazine` já vêm na resolução; renderizar as imagens de mod equipadas fica para uma wave curta.
-3. **GDD/especificação:** atualização de 80→52 px/3→1,6 cabeças/7→4 peças prevista na §10 do plano, **somente com autorização do dono**.
-4. Nits anteriores: cano cruzando o capacete em poses extremas (menos provável no chibi), munição no cinto como recarga, RESET GERAL zerando save.
+1. **GDD/especificação:** atualização de 80→52 px/3→1,6 cabeças/7→4 peças prevista na §10 do plano, **somente com autorização do dono**.
+2. **Mods em armas procedural/fallback:** não há sockets; os mods ficam ocultos até a arma de catálogo correspondente.
+3. Nits anteriores: **cano/corpo da arma cruzando o capacete na mira -90°** (confirmado no QA chibi), munição no cinto como recarga, RESET GERAL zerando save.
 
 ## 4. Arquivos-chave
 | Camada | Arquivos |

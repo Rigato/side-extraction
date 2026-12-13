@@ -22,10 +22,17 @@ export const FLOOR_PROPS = [
   { key: 'prop_terminal', width: 36 },
   { key: 'prop_rubble', width: 48 },
   { key: 'prop_valve', width: 16 },
+  { key: 'prop_pipes', width: 48 },
 ] as const;
 
 /** Props de teto/parede e fumaça ambiente. */
-export const CEILING_PROP_KEY = 'prop_cables';
+export const CEILING_PROP_KEYS = [
+  'prop_cables',
+  'prop_vent_duct',
+  'prop_light_fixture',
+] as const;
+/** Alias histórico do primeiro prop de teto (compatibilidade de testes). */
+export const CEILING_PROP_KEY = CEILING_PROP_KEYS[0];
 export const WALL_PROP_KEY = 'prop_sign_industrial';
 export const SMOKE_PROP_KEY = 'fx_smoke';
 
@@ -212,8 +219,9 @@ function planCeilingProp(
   }
 
   const x = quantize(minX + rng() * (maxX - minX), minX, maxX);
+  const key = CEILING_PROP_KEYS[randomInt(0, CEILING_PROP_KEYS.length - 1, rng)] ?? CEILING_PROP_KEY;
   out.push({
-    key: CEILING_PROP_KEY,
+    key,
     x,
     y,
     depth: 0.8,

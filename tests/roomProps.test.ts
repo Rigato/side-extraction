@@ -3,7 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
-  CEILING_PROP_KEY,
+  CEILING_PROP_KEYS,
   FLOOR_PROPS,
   SMOKE_PROP_KEY,
   WALL_PROP_KEY,
@@ -37,7 +37,7 @@ describe('planRoomProps — props decorativos v4', () => {
   it('só usa chaves existentes no catálogo real', () => {
     const allowed = new Set<string>([
       ...FLOOR_PROPS.map((prop) => prop.key),
-      CEILING_PROP_KEY,
+      ...CEILING_PROP_KEYS,
       WALL_PROP_KEY,
       SMOKE_PROP_KEY,
     ]);
