@@ -1,73 +1,68 @@
 /**
- * Esquema canônico dos humanoides do jogo (operador e inimigos).
+ * Esquema canônico dos humanoides Chibi 1.6H (operador e inimigos).
  *
  * Puro, sem Phaser: pode ser importado por testes de Node e por qualquer
- * entidade. A altura visual é a soma cabeça + tronco + pernas; o collider
- * repete o volume do operador (20×78), deixando 2 px do topo da cabeça fora
- * do corpo físico, exatamente como no jogador.
+ * entidade. A altura visual é 52 px (corpo de 44 + 8 px de bota/folga), com
+ * collider de 24×50 — 2 px do topo do capacete ficam fora do corpo físico,
+ * a mesma margem da v0.1.
  *
  * Medidas em px, pés em y=0 e Y para cima negativo (convenção do Phaser).
  */
 
 export interface HumanoidScheme {
-  /** Altura da cabeça/elmo: topo ao pescoço. */
+  /** Altura visual da cabeça dentro do body unificado. */
   readonly head: number;
-  /** Altura do tronco: pescoço ao quadril. */
+  /** Altura do tronco dentro do body unificado. */
   readonly torso: number;
-  /** Altura das pernas: quadril aos pés. */
+  /** Altura de bota + folga abaixo da base do body. */
   readonly legs: number;
 }
 
-/** Esquema do operador, replicado por todos os inimigos humanoides. */
+/** Esquema Chibi 1.6H replicado por todos os humanoides. */
 export const HUMANOID_SCHEME: HumanoidScheme = Object.freeze({
-  head: 26,
-  torso: 28,
-  legs: 26,
+  head: 32,
+  torso: 12,
+  legs: 8,
 });
 
-/** Altura visual total: 26 + 28 + 26 = 80 px. */
-export const HUMANOID_TOTAL_HEIGHT = 80;
+/** Altura visual total: 32 + 12 + 8 = 52 px. */
+export const HUMANOID_TOTAL_HEIGHT = 52;
 
-/** Collider do operador (20×78); inimigos usam o mesmo volume físico. */
+/** Collider humanoide (24×50); operador e inimigos usam o mesmo volume. */
 export const HUMANOID_COLLIDER = Object.freeze({
-  width: 20,
-  height: 78,
+  width: 24,
+  height: 50,
 });
 
-/** Proporção-alvo arredondada: 80 / 26 = 3,0769... ≈ 3,08 cabeças. */
-export const HUMANOID_TARGET_HEAD_COUNT = 3.08;
+/** Proporção-alvo: 52 / 32 = 1,625 cabeças (1.6H). */
+export const HUMANOID_TARGET_HEAD_COUNT = 1.625;
 
 /**
- * Geometria de desenho derivada do esquema. O rig do inimigo usa os mesmos
- * pontos do operador (quadril, pescoço, topo e ombro) e braços curtos de
- * 12 + 10 px, na escala do rig modular do jogador.
+ * Geometria de desenho derivada do esquema chibi.
+ *
+ * O `body` tem 36×44 com pivot na base (18, 44); a base fica em
+ * `bodyBaseY = -8` para deixar 8 px de bota visíveis e 2 px de sobreposição
+ * sob a barra do body. O topo do capacete fecha em -52 px.
  */
 export const ENEMY_RIG = Object.freeze({
-  /** Altura do quadril acima dos pés. */
-  hipY: -HUMANOID_SCHEME.legs,
-  /** Altura do pescoço (base da cabeça). */
-  neckY: -(HUMANOID_SCHEME.legs + HUMANOID_SCHEME.torso),
-  /** Topo da cabeça; também o limite superior dos 80 px. */
+  /** Topo do capacete; limite superior dos 52 px. */
   topY: -HUMANOID_TOTAL_HEIGHT,
-  /** Altura do olho acima dos pés: centro da cabeça. */
-  eyeHeight:
-    HUMANOID_SCHEME.legs + HUMANOID_SCHEME.torso + HUMANOID_SCHEME.head / 2,
-  /** Largura do tronco do operador; a cabeça tem 26 px (esquema). */
-  torsoWidth: 30,
-  /** Espessura das pernas e afastamento dos quadris (igual ao operador). */
-  legWidth: 10,
-  legStanceX: 4,
-  /** Apoio do ombro: 5 px abaixo do pescoço, como o socket do operador. */
-  shoulderY: -(HUMANOID_SCHEME.legs + HUMANOID_SCHEME.torso) + 5,
-  shoulderX: 9,
-  /** Braços na escala do operador: 12 (superior) + 10 (inferior). */
-  armUpperLength: 12,
-  armLowerLength: 10,
-  /** Cano da arma e ponta emissiva, ambos dentro da silhueta. */
-  weaponLength: 16,
-  weaponTipLength: 4,
-  /** Ombro até a boca do cano: 12 + 10 + 16 + 4 = 42 px. */
-  muzzleReach: 12 + 10 + 16 + 4,
+  /** Base do `body` acima dos pés. */
+  bodyBaseY: -8,
+  /** Altura do olho/visor acima dos pés (em pé). */
+  eyeHeight: 34,
+  /** Largura/altura lógicas do body unificado. */
+  bodyWidth: 36,
+  bodyHeight: 44,
+  /** Botas. */
+  footWidth: 14,
+  footHeight: 10,
+  footStanceX: 5,
+  /** Anchor da arma relativo ao pivot do body (18, 44). */
+  weaponAnchorX: 7,
+  weaponAnchorY: -10,
+  /** Distância do anchor até o muzzle (armas chibi ~36 px). */
+  muzzleReach: 36,
 });
 
 /** Soma os três segmentos do esquema (padrão: o canônico). */
@@ -98,8 +93,8 @@ export interface HumanoidSchemeValidation {
 }
 
 /**
- * Valida um esquema contra o canônico: segmentos positivos, soma de 80 px e
- * proporção de 3,08 cabeças. Usado pelos testes e por QA de novas entidades.
+ * Valida um esquema contra o canônico: segmentos positivos, soma de 52 px e
+ * proporção de 1,625 cabeças. Usado pelos testes e por QA de novas entidades.
  */
 export function validateHumanoidScheme(
   scheme: HumanoidScheme = HUMANOID_SCHEME,

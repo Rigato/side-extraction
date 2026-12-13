@@ -3,78 +3,88 @@ import { clamp, normalizeAngle, sign } from '../../../shared/math';
 import type { Facing } from '../../../shared/state';
 
 /**
- * Matemática pura do rig modular.
+ * Matemática pura do rig Chibi 1.6H.
  *
- * Convenções (plano, seção 5.2):
+ * Convenções:
  * - ângulos em graus, 0 = direita, positivo = horário na tela (Y para baixo);
  * - normalização em (-180, 180];
- * - o corpo é espelhado por `scaleX = facing`, então o ângulo local precisa
- *   levar esse espelhamento em conta antes de rotacionar o braço.
+ * - o corpo é espelhado por `scaleX = facing`; o ângulo local precisa levar
+ *   esse espelhamento em conta antes de rotacionar a arma/hand.
  */
 export const RIG_MATH = {
-  maxTorsoLeanDegrees: 6,
-  maxHeadAimInfluenceDegrees: 6,
-  headAimInfluence: 0.05,
   flipThresholdDegrees: 90,
   baseRunSpeed: 360,
 } as const;
 
 /**
- * Geometria de montagem do rig de 3 cabeças (80 px no total).
+ * Geometria do Chibi 1.6H (52 px montado, pés em y = 0).
  *
- * As dimensões dos ossos vêm do catálogo; aqui ficam apenas as constantes de
- * encaixe que precisam fechar a corrente: quadril, afastamento das pernas e
- * pose de agachamento. O teste do catálogo verifica que a soma fecha em 80 px.
+ * `body` tem 44 px (cabeça ~32 + tronco ~12) e ancora a base em `bodyBaseY`;
+ * as botas de 10 px deixam 8 px visíveis e 2 px de sobreposição sob o corpo.
  */
-export const RIG_PROPORTIONS = {
-  /** Altura do quadril acima dos pés: 13 (coxa) + 13 (canela) = 26. */
-  hipY: -26,
-  /** Afastamento lateral dos quadris; as duas pernas ficam dentro do tronco. */
-  legStanceX: 4,
+export const CHIBI_PROPORTIONS = {
+  totalHeight: 52,
+  headVisualHeight: 32,
+  bodyBaseY: -8,
+  footStanceX: 5,
+  crouchFootStanceX: 7,
+  eyeHeight: 34,
+  crouchEyeHeight: 24,
 } as const;
 
-/** Ajustes de pose que não alteram a geometria do catálogo. */
-export const RIG_POSE = {
-  crouchScale: 0.7,
-  crouchTorsoLeanDegrees: 26,
-  /**
-   * Fração do alcance do braço usada como alvo da mão da pistola. Mantém o
-   * cotovelo dobrado e a mão à frente do peito em vez de esticar o braço.
-   */
-  pistolReachRatio: 0.62,
+/** Ajustes de pose/animação que não alteram a geometria do catálogo. */
+export const CHIBI_POSE = {
+  longWeaponOrbitRadius: 4,
+  pistolOrbitRadius: 7,
+  recoilKickPx: 5,
+  recoilKickDegrees: 7,
+  recoilDecayRate: 18,
+  crouchBodyOffsetY: 8,
+  crouchScaleX: 1.1,
+  crouchScaleY: 0.8,
+  crouchLeanDegrees: 8,
+  jumpStretchScaleX: 0.88,
+  jumpStretchScaleY: 1.14,
+  fallStretchScaleX: 0.93,
+  fallStretchScaleY: 1.07,
+  landSquashScaleX: 1.18,
+  landSquashScaleY: 0.82,
+  landRecoverMs: 130,
+  walkStrideX: 6.5,
+  walkLiftY: 4.5,
+  walkFootTiltDegrees: 14,
+  walkBodyBobY: 2.5,
+  walkBackpackLagRad: 0.55,
+  walkBackpackBobY: 1.5,
+  maxRunLeanDegrees: 7,
+  maxWeightLeanDegrees: 8,
+  maxAimBodyTiltDegrees: 5,
 } as const;
 
 /**
  * Converte um ângulo de mira no mundo para o espaço local do rig.
  *
  * Com `facing = -1` o corpo é desenhado espelhado: uma direção de mundo `a`
- * aparece no espaço local como `180 - a`. Ex.: mirar para baixo (90°) continua
- * sendo 90° localmente, e mirar para a direita (0°) vira 180° local.
+ * aparece no espaço local como `180 - a`.
  */
 export function worldAimToLocal(worldAngleDegrees: number, facing: Facing): number {
   const mirrored = facing === 1 ? worldAngleDegrees : 180 - worldAngleDegrees;
   return normalizeAngle(mirrored);
 }
 
-/** O braço/arma trocam de lado (flip) quando passam de ±90° locais. */
+/** A arma/hand trocam de lado (flip) quando passam de ±90° locais. */
 export function isAimFlipped(localAngleDegrees: number): boolean {
   return Math.abs(localAngleDegrees) > RIG_MATH.flipThresholdDegrees;
 }
 
 export interface ArmPose {
-  /** `true` quando o sprite do braço é desenhado espelhado (mira para trás). */
+  /** `true` quando o visual da arma é desenhado espelhado (mira para trás). */
   flipped: boolean;
-  /** Rotação local do braço, já compensando o flip de 180°. */
+  /** Rotação local, já compensando o flip de 180°. */
   rotationDegrees: number;
 }
 
-/**
- * Resolve rotação + flip do braço a partir do ângulo local, na convenção
- * histórica em que o container do braço gira pelo ângulo da mira.
- *
- * O rig atual usa IK de dois ossos; esta função permanece como a regra pura
- * de flip em ±90° (e é coberta pelos testes), sem participar da pose da arma.
- */
+/** Resolve rotação + flip do conjunto arma/luvas a partir do ângulo local. */
 export function resolveArmPose(localAngleDegrees: number): ArmPose {
   const local = normalizeAngle(localAngleDegrees);
 
@@ -88,36 +98,6 @@ export function resolveArmPose(localAngleDegrees: number): ArmPose {
   };
 }
 
-/** Limita a inclinação base do tronco (sem o peso) a ±6°. */
-export function clampTorsoLean(degrees: number): number {
-  return clamp(degrees, -RIG_MATH.maxTorsoLeanDegrees, RIG_MATH.maxTorsoLeanDegrees);
-}
-
-/**
- * Inclinação local do tronco: componente da velocidade (positiva no sentido da
- * corrida) mais a inclinação extra da faixa de peso.
- */
-export function torsoLeanDegrees(
-  velocityX: number,
-  facing: Facing,
-  weightTiltDegrees: number,
-): number {
-  const speedLean = clampTorsoLean(
-    facing * (velocityX / RIG_MATH.baseRunSpeed) * RIG_MATH.maxTorsoLeanDegrees,
-  );
-
-  return speedLean + weightTiltDegrees;
-}
-
-/** Influência suave da mira na cabeça, limitada a ±6°. */
-export function headAimInfluence(localAngleDegrees: number): number {
-  return clamp(
-    localAngleDegrees * RIG_MATH.headAimInfluence,
-    -RIG_MATH.maxHeadAimInfluenceDegrees,
-    RIG_MATH.maxHeadAimInfluenceDegrees,
-  );
-}
-
 /** Rotaciona um ponto local em torno da origem (Y para baixo). */
 export function rotatePoint(point: Point, degrees: number): Point {
   const radians = (degrees * Math.PI) / 180;
@@ -129,120 +109,163 @@ export function rotatePoint(point: Point, degrees: number): Point {
   };
 }
 
+/** Limite total de inclinação do corpo (corrida + peso + mira). */
+export function clampChibiLean(degrees: number): number {
+  const max =
+    CHIBI_POSE.maxRunLeanDegrees +
+    CHIBI_POSE.maxWeightLeanDegrees +
+    CHIBI_POSE.maxAimBodyTiltDegrees;
+  return clamp(degrees, -max, max);
+}
+
 /**
- * Alvo da mão para uma arma longa.
- *
- * A coronha (`stock`, relativa ao grip) deve cair no apoio do torso. O grip
- * fica no alvo da mão; com o braço espelhado, o sprite da arma também é
- * espelhado e o Y local inverte no espaço visual, daí o offset efetivo.
+ * Inclinação local do corpo: componente da velocidade (positiva no sentido da
+ * corrida) + peso + inclinação suave da mira (para baixo inclina à frente).
  */
-export function weaponHandTarget(
-  support: Point,
-  stockLocal: Point,
-  aimDegrees: number,
-  flipped: boolean,
-): Point {
-  const effectiveStock: Point = flipped
-    ? { x: stockLocal.x, y: -stockLocal.y }
-    : stockLocal;
-  const rotatedStock = rotatePoint(effectiveStock, aimDegrees);
+export function chibiLeanDegrees(
+  velocityX: number,
+  facing: Facing,
+  weightTiltDegrees: number,
+  aimTiltDegrees = 0,
+): number {
+  const speedLean = clamp(
+    (facing * (velocityX / RIG_MATH.baseRunSpeed)) * CHIBI_POSE.maxRunLeanDegrees,
+    -CHIBI_POSE.maxRunLeanDegrees,
+    CHIBI_POSE.maxRunLeanDegrees,
+  );
+
+  return clampChibiLean(speedLean + weightTiltDegrees + aimTiltDegrees);
+}
+
+/** Inclinação do corpo causada pela mira (positiva para baixo). */
+export function aimBodyTiltDegrees(localAngleDegrees: number): number {
+  const radians = (normalizeAngle(localAngleDegrees) * Math.PI) / 180;
+  return clamp(
+    Math.sin(radians) * CHIBI_POSE.maxAimBodyTiltDegrees,
+    -CHIBI_POSE.maxAimBodyTiltDegrees,
+    CHIBI_POSE.maxAimBodyTiltDegrees,
+  );
+}
+
+/** Fase da passada; acelera com a velocidade e nunca anda para trás. */
+export function advanceRunPhase(
+  phase: number,
+  velocityX: number,
+  deltaSeconds: number,
+): number {
+  return phase + (Math.abs(velocityX) / 120) * deltaSeconds * Math.PI * 2;
+}
+
+/** Fator 0..1 da animação de corrida a partir da velocidade real. */
+export function runSpeedFactor(velocityX: number): number {
+  return clamp(Math.abs(velocityX) / RIG_MATH.baseRunSpeed, 0, 1);
+}
+
+export interface FootOrbitPose {
+  readonly x: number;
+  readonly y: number;
+  readonly angleDegrees: number;
+}
+
+function cleanZero(value: number): number {
+  return Math.abs(value) < 1e-9 ? 0 : value;
+}
+
+/**
+ * Órbita elíptica de uma bota: levanta só na metade positiva e nunca afunda
+ * abaixo de y = 0 (a sola não atravessa o chão).
+ */
+export function footOrbitPose(
+  phase: number,
+  baseX: number,
+  speedFactor: number,
+): FootOrbitPose {
+  const factor = clamp(speedFactor, 0, 1);
   return {
-    x: support.x - rotatedStock.x,
-    y: support.y - rotatedStock.y,
+    x: baseX + Math.cos(phase) * CHIBI_POSE.walkStrideX * factor,
+    y: cleanZero(-Math.max(0, Math.sin(phase)) * CHIBI_POSE.walkLiftY * factor),
+    angleDegrees: Math.cos(phase) * CHIBI_POSE.walkFootTiltDegrees * factor,
   };
 }
 
-export interface ElbowIkSolution {
-  /** `true` quando o alvo estava dentro do alcance e não precisou ser limitado. */
-  readonly reachable: boolean;
-  /** Direção do braço superior no espaço local, em graus. */
-  readonly upperAngleDegrees: number;
-  /** Direção do antebraço no espaço local, em graus. */
-  readonly lowerAngleDegrees: number;
-  /** Flexão relativa do cotovelo (`lower - upper`), em graus. */
-  readonly elbowBendDegrees: number;
-  /** Posição do cotovelo no espaço local. */
-  readonly elbow: Point;
-  /** Posição da mão (o alvo, limitado ao alcance), no espaço local. */
-  readonly hand: Point;
+/** Bobbing vertical do corpo durante a corrida. */
+export function bodyBobY(phase: number, speedFactor: number): number {
+  return cleanZero(
+    -Math.abs(Math.sin(phase)) * CHIBI_POSE.walkBodyBobY * clamp(speedFactor, 0, 1),
+  );
 }
 
-const IK_EPSILON = 1e-6;
-const RAD_TO_DEG = 180 / Math.PI;
+export interface BackpackSway {
+  readonly y: number;
+  readonly rotationDegrees: number;
+}
 
-/**
- * IK de dois ossos com o cotovelo para baixo.
- *
- * Resolve o triângulo ombro-cotovelo-mão no espaço local (Y para baixo). Das
- * duas interseções possíveis, escolhe a que fica do lado de baixo da linha
- * ombro-mão. Alvos fora do alcance são limitados: longe demais, o braço
- * estica na direção do alvo; perto demais, o antebraço dobra sobre o braço.
- * Alvo exatamente no ombro usa "para baixo" como direção degenerada.
- */
-export function solveElbowDown(
-  shoulder: Point,
-  target: Point,
-  upperLen: number,
-  lowerLen: number,
-): ElbowIkSolution {
-  const upper = Math.max(upperLen, IK_EPSILON);
-  const lower = Math.max(lowerLen, IK_EPSILON);
-  const dx = target.x - shoulder.x;
-  const dy = target.y - shoulder.y;
-  const rawDistance = Math.hypot(dx, dy);
-  const minReach = Math.abs(upper - lower);
-  const maxReach = upper + lower;
-  const reachable =
-    rawDistance >= minReach - IK_EPSILON && rawDistance <= maxReach + IK_EPSILON;
-  const distance = clamp(rawDistance, minReach, maxReach);
+/** Secondary motion da mochila (atrasada em relação à passada). */
+export function backpackSway(phase: number, speedFactor: number): BackpackSway {
+  const factor = clamp(speedFactor, 0, 1);
+  return {
+    y:
+      Math.sin(phase * 2 - CHIBI_POSE.walkBackpackLagRad) *
+      CHIBI_POSE.walkBackpackBobY *
+      factor,
+    rotationDegrees:
+      Math.sin(phase * 2 - CHIBI_POSE.walkBackpackLagRad) * 3 * factor,
+  };
+}
 
-  // Alvo no ombro: sem direção definida; usa "para baixo".
-  const direction = rawDistance > IK_EPSILON ? Math.atan2(dy, dx) : Math.PI / 2;
-  const dirX = Math.cos(direction);
-  const dirY = Math.sin(direction);
+export interface ScalePose {
+  readonly scaleX: number;
+  readonly scaleY: number;
+}
 
-  if (distance <= IK_EPSILON) {
-    // Braços de mesmo comprimento com o alvo no ombro: dobra total.
+/** Squash & stretch no ar conforme a velocidade vertical (px/s). */
+export function airStretch(velocityY: number): ScalePose {
+  if (velocityY < -60) {
     return {
-      reachable,
-      upperAngleDegrees: 90,
-      lowerAngleDegrees: -90,
-      elbowBendDegrees: -180,
-      elbow: { x: shoulder.x, y: shoulder.y + upper },
-      hand: { x: shoulder.x, y: shoulder.y },
+      scaleX: CHIBI_POSE.jumpStretchScaleX,
+      scaleY: CHIBI_POSE.jumpStretchScaleY,
     };
   }
+  if (velocityY > 80) {
+    return {
+      scaleX: CHIBI_POSE.fallStretchScaleX,
+      scaleY: CHIBI_POSE.fallStretchScaleY,
+    };
+  }
+  return { scaleX: 1, scaleY: 1 };
+}
 
-  // Projeção do cotovelo sobre a linha ombro-mão e meia-corda perpendicular.
-  const along = (distance * distance + upper * upper - lower * lower) / (2 * distance);
-  const perpendicular = Math.sqrt(Math.max(0, upper * upper - along * along));
+/**
+ * Squash do pouso interpolado de volta para (1, 1) em `landRecoverMs`.
+ * `elapsedMs < 0` (ainda não pousou) devolve a pose neutra.
+ */
+export function landSquash(elapsedMs: number): ScalePose {
+  if (!Number.isFinite(elapsedMs) || elapsedMs < 0) {
+    return { scaleX: 1, scaleY: 1 };
+  }
 
-  // (-dirY, dirX) aponta para baixo quando a linha aponta para +X. O sinal
-  // garante que o deslocamento do cotovelo tenha componente Y não negativa.
-  const perpX = -dirY;
-  const perpY = dirX;
-  const side = perpY >= 0 ? 1 : -1;
-
-  const elbow: Point = {
-    x: shoulder.x + dirX * along + side * perpX * perpendicular,
-    y: shoulder.y + dirY * along + side * perpY * perpendicular,
-  };
-  const hand: Point = {
-    x: shoulder.x + dirX * distance,
-    y: shoulder.y + dirY * distance,
-  };
-
-  const upperAngleDegrees =
-    Math.atan2(elbow.y - shoulder.y, elbow.x - shoulder.x) * RAD_TO_DEG;
-  const lowerAngleDegrees =
-    Math.atan2(hand.y - elbow.y, hand.x - elbow.x) * RAD_TO_DEG;
-
+  const t = clamp(elapsedMs / CHIBI_POSE.landRecoverMs, 0, 1);
   return {
-    reachable,
-    upperAngleDegrees: normalizeAngle(upperAngleDegrees),
-    lowerAngleDegrees: normalizeAngle(lowerAngleDegrees),
-    elbowBendDegrees: normalizeAngle(lowerAngleDegrees - upperAngleDegrees),
-    elbow,
-    hand,
+    scaleX: 1 + (CHIBI_POSE.landSquashScaleX - 1) * (1 - t),
+    scaleY: 1 + (CHIBI_POSE.landSquashScaleY - 1) * (1 - t),
+  };
+}
+
+/** Respiração sutil do idle. */
+export function idleBreath(timeMs: number): { bobY: number; scaleX: number; scaleY: number } {
+  const wave = Math.sin(timeMs * 0.0026);
+  return {
+    bobY: wave * 0.8,
+    scaleX: 1 - wave * 0.015,
+    scaleY: 1 + wave * 0.02,
+  };
+}
+
+/** Offset radial da arma a partir do `weapon_anchor`. */
+export function weaponOrbitOffset(aimDegrees: number, radius: number): Point {
+  const radians = (aimDegrees * Math.PI) / 180;
+  return {
+    x: Math.cos(radians) * radius,
+    y: Math.sin(radians) * radius,
   };
 }

@@ -22,8 +22,8 @@ function requireEntry(key: string, source: AssetCatalog = catalog): AssetEntry {
 
 function minimalCatalog(assets: Record<string, AssetEntry>): AssetCatalog {
   return {
-    version: '0.1.0',
-    grid: { tileSize: 48, characterHeight: 80, unit: 'px' },
+    version: '0.2.0',
+    grid: { tileSize: 48, characterHeight: 52, unit: 'px' },
     assets,
   };
 }
@@ -39,6 +39,7 @@ describe('resolveWeaponMount — armas do catálogo', () => {
     expect(result.entry.key).toBe('weapon_smg');
     expect(result.muzzleLocal).toEqual({ x: 35.5, y: -8.5 });
     expect(result.stockLocal).toEqual({ x: -18.5, y: -5.5 });
+    expect(result.frontGripLocal).toEqual({ x: 23.5, y: -4.5 });
     expect(result.gripPose).toBe('long');
   });
 
@@ -55,6 +56,7 @@ describe('resolveWeaponMount — armas do catálogo', () => {
     expect(result.entry.pivot).toEqual({ x: 6.5, y: 13.5 });
     expect(result.muzzleLocal).toEqual({ x: 23, y: -10 });
     expect(result.stockLocal).toBeNull();
+    expect(result.frontGripLocal).toBeNull();
     expect(result.gripPose).toBe('pistol');
   });
 
@@ -71,6 +73,7 @@ describe('resolveWeaponMount — armas do catálogo', () => {
     expect(result.entry.pivot).toEqual({ x: 18.5, y: 11 });
     expect(result.muzzleLocal).toEqual({ x: 45, y: -8.5 });
     expect(result.stockLocal).toEqual({ x: -17, y: -4 });
+    expect(result.frontGripLocal).toEqual({ x: 28.5, y: -4.5 });
     expect(result.gripPose).toBe('long');
   });
 
@@ -147,7 +150,7 @@ describe('resolveWeaponMount — fallback procedural e casos limites', () => {
     expect(resolveWeaponMount('tile_industrial_floor', catalog)).toEqual({
       kind: 'hidden',
     });
-    expect(resolveWeaponMount('char_operator_head', catalog)).toEqual({
+    expect(resolveWeaponMount('char_operator_body', catalog)).toEqual({
       kind: 'hidden',
     });
   });

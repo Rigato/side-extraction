@@ -1,10 +1,10 @@
 /**
  * Inimigo da sala de teste.
  *
- * O corpo físico é um Arcade Sprite invisível de 20×78 px com origem nos pés,
- * o mesmo collider do operador. A silhueta visual de 80 px segue o esquema
- * canônico de `enemyProportions.ts` (cabeça 26, tronco 28, pernas 26) e é
- * montada com as peças de facção do catálogo (lote v4).
+ * O corpo físico é um Arcade Sprite invisível de 24×50 px com origem nos pés,
+ * o mesmo collider do operador. A silhueta visual de 52 px segue o esquema
+ * Chibi 1.6H (corpo 44 + botas 8) e é montada com as peças de facção do
+ * catálogo.
  */
 import Phaser from 'phaser';
 import type { AssetCatalog } from '../../shared/assets';
@@ -162,8 +162,12 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite implements Damageable {
     return this.visual.getMuzzleWorldPoint();
   }
 
-  setAiState(state: EnemyAiState): void {
-    if (this.aiState === state) {
+  /** Recuo visual no disparo. */
+  triggerRecoil(): void {
+    this.visual.triggerRecoil(1);
+  }
+
+  setAiState(state: EnemyAiState): void {    if (this.aiState === state) {
       return;
     }
 

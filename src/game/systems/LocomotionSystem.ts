@@ -151,7 +151,7 @@ export class LocomotionSystem {
     const crouchHeld = this.keys.crouch.isDown;
     const wasCrouching = this.player.crouching;
 
-    // Agachar é um estado do collider (20×78 ↔ 20×44). Ancorado nunca agacha
+    // Agachar é um estado do collider (24×50 ↔ 24×34). Ancorado nunca agacha
     // (o pêndulo usa o collider em pé); S segurado mantém o agachamento no ar
     // e na aterrissagem; soltar S só levanta se houver espaço.
     const canStand =

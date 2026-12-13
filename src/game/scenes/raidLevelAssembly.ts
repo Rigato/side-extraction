@@ -41,6 +41,7 @@ import {
 import { mulberry32 } from '../../shared/rng';
 import { seedForRoom } from '../../shared/procgen/seedMath';
 import { createFallbackTexture } from '../assets/fallbackFactory';
+import { getCatalogDisplayScale } from '../assets/catalogDisplay';
 import {
   PLATFORM_VISUAL_HEIGHT,
   registerOneWayPlatforms,
@@ -298,6 +299,10 @@ export function assembleLevel(
       .tileSprite(tile.x, tile.y, tile.width, tile.height, tile.textureKey)
       .setOrigin(0, 0)
       .setDepth(0);
+
+    // PNG HD 3×: a textura tem 144×144 e precisa repetir a cada 48 px lógicos.
+    const display = getCatalogDisplayScale(scene, catalog.assets[tile.textureKey]!);
+    sprite.setTileScale(display.x, display.y);
 
     scene.physics.add.existing(sprite, true);
     const body = sprite.body as Phaser.Physics.Arcade.StaticBody;

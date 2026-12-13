@@ -84,16 +84,14 @@ describe('validateCatalog', () => {
     );
     const catalog = validateCatalog(raw);
 
-    // Contrato durável: as 12 chaves canônicas permanecem presentes mesmo com
-    // lotes novos de arte (o catálogo cresce; não se troca o total por um número).
+    // Contrato durável do rig Chibi 1.6H: as 3 peças canônicas do operador
+    // mais a mochila compartilhada continuam presentes; as armas/tiles/props
+    // seguem obrigatórios.
     const canonicalKeys = [
-      'char_operator_head',
-      'char_operator_torso',
+      'char_operator_body',
+      'char_operator_foot',
+      'char_operator_hand',
       'char_operator_backpack',
-      'char_operator_arm_upper',
-      'char_operator_arm_lower',
-      'char_operator_leg_upper',
-      'char_operator_leg_lower',
       'weapon_smg',
       'tile_industrial_floor',
       'tile_industrial_wall',
@@ -242,5 +240,25 @@ describe('validateCatalog', () => {
     expect(() => validateCatalog(validCatalog(entryWith({ tags: ['player', 7] })))).toThrow(
       'assets.char_operator_head.tags[1]: deve ser uma string',
     );
+  });
+
+  it('aceita pixelDensity positivo e o preserva na entrada tipada', () => {
+    const catalog = validateCatalog(validCatalog(entryWith({ pixelDensity: 3 })));
+
+    expect(catalog.assets.char_operator_head?.pixelDensity).toBe(3);
+  });
+
+  it('omite pixelDensity quando ausente (retrocompatível com 1×)', () => {
+    const catalog = validateCatalog(validCatalog());
+
+    expect(catalog.assets.char_operator_head?.pixelDensity).toBeUndefined();
+  });
+
+  it('rejeita pixelDensity zero, negativo, NaN ou não numérico', () => {
+    for (const value of [0, -1, Number.NaN, '3']) {
+      expect(() =>
+        validateCatalog(validCatalog(entryWith({ pixelDensity: value }))),
+      ).toThrow('assets.char_operator_head.pixelDensity: deve ser um número positivo');
+    }
   });
 });

@@ -14,6 +14,7 @@ import {
   type OneWayPlatform,
 } from './playerPhysics';
 import { PlayerRig } from './PlayerRig';
+import { CHIBI_PROPORTIONS } from './rig/rigMath';
 
 // Reexportado para manter a API histórica de `Player.ts`; a definição pura
 // fica em `playerPhysics.ts` para ser testada sem Phaser.
@@ -56,8 +57,8 @@ function ensureBodyTexture(scene: Phaser.Scene): string {
 }
 
 /**
- * Player da sala de teste: corpo Arcade 20×78 (44 agachado, 1 bloco com 4 px
- * de folga) com origem nos pés, rig modular de 80 px pendurado na mesma
+ * Player da sala de teste: corpo Arcade 24×50 (34 agachado, 1 bloco com 14 px
+ * de folga) com origem nos pés, rig Chibi 1.6H de 52 px pendurado na mesma
  * posição e estado de locomoção/mira.
  *
  * Implementa `Damageable` para o `CombatSystem`: HP real, i-frames de 400 ms,
@@ -113,6 +114,18 @@ export class Player extends Phaser.Physics.Arcade.Sprite implements Damageable {
   get center(): Vec2 {
     const body = this.arcadeBody;
     return { x: body.center.x, y: body.center.y };
+  }
+
+  /**
+   * Olho/visor do Chibi para lanterna, FoW e percepção: 34 px em pé, 24 px
+   * agachado. Substitui o antigo `center` (39 px) para o feixe não sair
+   * flutuando acima do capacete de 52 px.
+   */
+  get eye(): Vec2 {
+    return {
+      x: this.x,
+      y: this.y - (this.crouching ? CHIBI_PROPORTIONS.crouchEyeHeight : CHIBI_PROPORTIONS.eyeHeight),
+    };
   }
 
   isAlive(): boolean {
@@ -202,7 +215,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite implements Damageable {
     }
 
     // D1: sobre plataforma não existe agachar. Mesmo quem já estava agachado
-    // ao pisar a laje (ou durante a janela de drop) volta ao collider de 78 px;
+    // ao pisar a laje (ou durante a janela de drop) volta ao collider de 50 px;
     // só o `requestDropThrough` acima permanece como efeito da tecla `S`.
     const desiredCrouching = crouching && platform === null;
     if (this.crouching === desiredCrouching) {

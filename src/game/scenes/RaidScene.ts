@@ -40,6 +40,7 @@ import type { RunStatus, UiMode, Vec2 } from '../../shared/state';
 import { GRENADE_DEF, MEDKIT_HEAL_AMOUNT } from '../../shared/weapons';
 import type { AssetCatalog } from '../../shared/assets';
 import { getGameBootContext } from '../assets/bootstrap';
+import { getCatalogDisplayScale } from '../assets/catalogDisplay';
 import { createFallbackTexture } from '../assets/fallbackFactory';
 import { Container } from '../entities/Container';
 import { spawnDustPuff, spawnExplosionBurst } from '../entities/fx/fxSprites';
@@ -86,6 +87,7 @@ import {
   type AssembledLevel,
   type PlannedLevel,
 } from './raidLevelAssembly';
+import { GAMEPLAY_CAMERA_ZOOM } from './cameraTuning';
 import { planRoomProps } from './roomProps';
 
 /**
@@ -504,7 +506,7 @@ export class RaidScene extends Phaser.Scene {
       // v0.4/D2: a IA reage à luz da lanterna (visão, não ruído). O array de
       // blockers é o MESMO mutável de Lighting/FoW: ao abrir a porta ou
       // destruir uma frágil ele é regenerado in-place e a IA vê a mudança.
-      getLanternOrigin: () => this.player.center,
+      getLanternOrigin: () => this.player.eye,
       getLanternAimDeg: () => this.player.aimAngle,
       lanternBlockers: this.visionBlockers,
     });
@@ -699,7 +701,7 @@ export class RaidScene extends Phaser.Scene {
       this.locomotion.update(delta);
       this.player.rig.root.setPosition(this.player.x, this.player.y);
       this.aim.update();
-      this.fog?.update(delta, this.player.center, this.player.aimAngle);
+      this.fog?.update(delta, this.player.eye, this.player.aimAngle);
       this.lighting?.update(delta);
       this.weapon.update(delta);
       // Interação antes do grapple para o guard do `E` enxergar o alvo do
@@ -1141,13 +1143,17 @@ export class RaidScene extends Phaser.Scene {
       this.add
         .image(prop.x, prop.y, prop.key)
         .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
+        .setScale(
+          getCatalogDisplayScale(this, entry).x,
+          getCatalogDisplayScale(this, entry).y,
+        )
         .setDepth(prop.depth);
     }
   }
 
   /** Frame-a-frame da explosão do lote v4 (F4). Sem arte, não faz nada. */
   private spawnExplosionFx(x: number, y: number, radius: number): void {
-    spawnExplosionBurst(this, x, y, radius);
+    spawnExplosionBurst(this, this.catalog, x, y, radius);
   }
 
   /** Poeira de aterrissagem (F4); pequena, sem impacto de gameplay. */
@@ -1207,8 +1213,11 @@ export class RaidScene extends Phaser.Scene {
           doorEntry.pivot.x / doorEntry.width,
           doorEntry.pivot.y / doorEntry.height,
         )
+        .setScale(
+          getCatalogDisplayScale(this, doorEntry).x * (door.width / doorEntry.width),
+          getCatalogDisplayScale(this, doorEntry).y * (door.height / doorEntry.height),
+        )
         .setDepth(1);
-      image.setDisplaySize(door.width, door.height);
       sprite = image;
     } else {
       sprite = this.add
@@ -1245,6 +1254,10 @@ export class RaidScene extends Phaser.Scene {
         .setOrigin(
           readerEntry.pivot.x / readerEntry.width,
           readerEntry.pivot.y / readerEntry.height,
+        )
+        .setScale(
+          getCatalogDisplayScale(this, readerEntry).x,
+          getCatalogDisplayScale(this, readerEntry).y,
         )
         .setDepth(1.2);
     }
@@ -1405,7 +1418,7 @@ export class RaidScene extends Phaser.Scene {
     this.fog.setTargets(this.fogTargets);
 
     this.lighting = new LightingSystem(this, {
-      getOrigin: () => this.player.center,
+      getOrigin: () => this.player.eye,
       getAimAngleDeg: () => this.player.aimAngle,
       getBlockers: () => this.visionBlockers,
       getBeaconPoints: () => this.beaconPoints,
@@ -1637,6 +1650,7 @@ export class RaidScene extends Phaser.Scene {
     // Bounds/deadzone/centro inicial já foram aplicados por `assembleLevel`;
     // aqui só liga o follow no player, como a TestRoomScene.
     const camera = this.cameras.main;
+    camera.setZoom(GAMEPLAY_CAMERA_ZOOM);
     camera.startFollow(this.player, true, CAMERA_LERP, CAMERA_LERP);
     camera.centerOn(this.plan.cameraCenter.x, this.plan.cameraCenter.y);
   }

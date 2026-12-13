@@ -298,9 +298,13 @@ async function main() {
   );
 
   await step('b2 — tecla G (arremesso ou toast de sem granada)', async () => {
+    // O primeiro frame do Phaser pode demorar mais que o HUD React (14 rigs
+    // chibi + mundo). Deixa o loop rodar antes de injetar a tecla, senão o
+    // keydown/keyup cai antes do primeiro `update` e o JustDown se perde.
+    await page.waitForTimeout(600);
     const before = await readRow('GRANADAS');
     await page.keyboard.down('g');
-    await page.waitForTimeout(250);
+    await page.waitForTimeout(400);
     await page.keyboard.up('g');
 
     const toast = page

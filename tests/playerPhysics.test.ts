@@ -25,9 +25,9 @@ const TILE_PX = 48;
 const GAP_ABOVE_STEP_PX = TILE_PX;
 
 describe('PLAYER_PHYSICS', () => {
-  it('mantém o collider em pé do operador em 20×78', () => {
-    expect(PLAYER_PHYSICS.width).toBe(20);
-    expect(PLAYER_PHYSICS.height).toBe(78);
+  it('mantém o collider em pé do operador Chibi em 24×50', () => {
+    expect(PLAYER_PHYSICS.width).toBe(24);
+    expect(PLAYER_PHYSICS.height).toBe(50);
   });
 
   it('agachado ocupa no máximo 1 bloco de altura', () => {
@@ -41,15 +41,13 @@ describe('PLAYER_PHYSICS', () => {
     expect(PLAYER_PHYSICS.crouchHeight).toBeLessThan(GAP_ABOVE_STEP_PX);
   });
 
-  it('mantém faixa de travessia de pelo menos 4 px sobre o degrau', () => {
+  it('mantém faixa de travessia de pelo menos 14 px sobre o degrau', () => {
     // A faixa de pés que atravessa sem encostar no teto nem no degrau é
-    // [teto + crouchHeight, topo do degrau]; em altura, a largura é
-    // `gap - crouchHeight`. Os 4 px são a margem de projeto contra posições
-    // fracionárias — validada em navegador com um degrau sintético.
+    // `gap - crouchHeight` = 48 - 34 = 14 px (v0.2 Chibi).
     const traversalBand = GAP_ABOVE_STEP_PX - PLAYER_PHYSICS.crouchHeight;
 
-    expect(traversalBand).toBeGreaterThanOrEqual(4);
-    expect(PLAYER_PHYSICS.crouchHeight).toBe(44);
+    expect(traversalBand).toBeGreaterThanOrEqual(14);
+    expect(PLAYER_PHYSICS.crouchHeight).toBe(34);
   });
 
   it('mantém folga confortável nos túneis de 96 px', () => {
@@ -202,7 +200,7 @@ function platformWithSpy() {
 }
 
 describe('setCrouching (D1) — agachado sobre bloco plataforma', () => {
-  it('já agachado ao pisar a plataforma volta ao collider de 78 px e derruba', () => {
+  it('já agachado ao pisar a plataforma volta ao collider de 50 px e derruba', () => {
     const body = createFakeBody(240);
     body.setSize(PLAYER_PHYSICS.width, PLAYER_PHYSICS.crouchHeight);
     body.setOffset(0, PLAYER_PHYSICS.height - PLAYER_PHYSICS.crouchHeight);
@@ -213,7 +211,7 @@ describe('setCrouching (D1) — agachado sobre bloco plataforma', () => {
     setCrouching(player, true);
 
     expect(player.crouching).toBe(false);
-    expect(body.height).toBe(78);
+    expect(body.height).toBe(50);
     expect(body.offsetY).toBe(0);
     expect(calls).toEqual([false]);
     expect(body.velocity.y).toBeGreaterThanOrEqual(40);
@@ -221,24 +219,24 @@ describe('setCrouching (D1) — agachado sobre bloco plataforma', () => {
     // Dentro da janela de 260 ms continua em pé, sem re-disparar o drop.
     setCrouching(player, true);
     expect(player.crouching).toBe(false);
-    expect(body.height).toBe(78);
+    expect(body.height).toBe(50);
     expect(calls).toEqual([false]);
   });
 
-  it('sem plataforma sob os pés mantém o crouch de 44 px (regra v0.3.1)', () => {
+  it('sem plataforma sob os pés mantém o crouch de 34 px (regra v0.3.1)', () => {
     const body = createFakeBody(300);
     const { platform, calls } = platformWithSpy();
     const player = createFakePlayer(body, [platform]);
 
     setCrouching(player, true);
     expect(player.crouching).toBe(true);
-    expect(body.height).toBe(44);
+    expect(body.height).toBe(34);
     expect(body.offsetY).toBe(PLAYER_PHYSICS.height - PLAYER_PHYSICS.crouchHeight);
     expect(calls).toEqual([]);
 
     setCrouching(player, false);
     expect(player.crouching).toBe(false);
-    expect(body.height).toBe(78);
+    expect(body.height).toBe(50);
     expect(body.offsetY).toBe(0);
   });
 });

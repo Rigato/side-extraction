@@ -41,22 +41,22 @@ function readCharacterHeight(json: unknown): number {
   return height;
 }
 
-describe('esquema canônico dos humanoides', () => {
-  it('soma 80 px: cabeça 26, tronco 28 e pernas 26', () => {
-    expect(HUMANOID_SCHEME.head).toBe(26);
-    expect(HUMANOID_SCHEME.torso).toBe(28);
-    expect(HUMANOID_SCHEME.legs).toBe(26);
-    expect(sumHumanoidSegments()).toBe(80);
-    expect(HUMANOID_TOTAL_HEIGHT).toBe(80);
+describe('esquema canônico Chibi 1.6H', () => {
+  it('soma 52 px: cabeça 32, tronco 12 e botas/folga 8', () => {
+    expect(HUMANOID_SCHEME.head).toBe(32);
+    expect(HUMANOID_SCHEME.torso).toBe(12);
+    expect(HUMANOID_SCHEME.legs).toBe(8);
+    expect(sumHumanoidSegments()).toBe(52);
+    expect(HUMANOID_TOTAL_HEIGHT).toBe(52);
   });
 
-  it('tem 3,08 cabeças de proporção', () => {
+  it('tem 1,625 cabeças de proporção', () => {
     const heads = humanoidHeadCount();
 
-    expect(heads.toFixed(2).replace('.', ',')).toBe('3,08');
-    expect(HUMANOID_TARGET_HEAD_COUNT).toBe(3.08);
-    expect(heads).toBeGreaterThan(3.07);
-    expect(heads).toBeLessThan(3.09);
+    expect(heads.toFixed(3).replace('.', ',')).toBe('1,625');
+    expect(HUMANOID_TARGET_HEAD_COUNT).toBe(1.625);
+    expect(heads).toBeGreaterThan(1.6);
+    expect(heads).toBeLessThan(1.65);
   });
 
   it('mantém todos os segmentos positivos', () => {
@@ -71,39 +71,39 @@ describe('esquema canônico dos humanoides', () => {
     const canonical = validateHumanoidScheme();
 
     expect(canonical.valid).toBe(true);
-    expect(canonical.totalHeight).toBe(80);
+    expect(canonical.totalHeight).toBe(52);
     expect(canonical.matchesCanonicalHeight).toBe(true);
     expect(canonical.matchesCanonicalHeadCount).toBe(true);
 
-    const deformed = validateHumanoidScheme({ head: 26, torso: 28, legs: 20 });
+    const deformed = validateHumanoidScheme({ head: 32, torso: 12, legs: 4 });
     expect(deformed.positiveSegments).toBe(true);
-    expect(deformed.totalHeight).toBe(74);
+    expect(deformed.totalHeight).toBe(48);
     expect(deformed.matchesCanonicalHeight).toBe(false);
     expect(deformed.valid).toBe(false);
   });
 
-  it('usa o mesmo collider do operador (20×78)', () => {
-    expect(HUMANOID_COLLIDER.width).toBe(20);
-    expect(HUMANOID_COLLIDER.height).toBe(78);
+  it('usa o mesmo collider do operador (24×50)', () => {
+    expect(HUMANOID_COLLIDER.width).toBe(24);
+    expect(HUMANOID_COLLIDER.height).toBe(50);
     expect(HUMANOID_COLLIDER.height).toBe(HUMANOID_TOTAL_HEIGHT - 2);
   });
 
-  it('fecha a geometria do rig dentro dos 80 px', () => {
-    expect(ENEMY_RIG.hipY).toBe(-26);
-    expect(ENEMY_RIG.neckY).toBe(-54);
-    expect(ENEMY_RIG.topY).toBe(-80);
-    expect(ENEMY_RIG.eyeHeight).toBe(67);
-    expect(ENEMY_RIG.torsoWidth).toBe(30);
-    expect(ENEMY_RIG.legWidth).toBe(10);
-    expect(ENEMY_RIG.legStanceX).toBe(4);
-    expect(ENEMY_RIG.shoulderY).toBe(-49);
-    expect(ENEMY_RIG.shoulderX).toBe(9);
-    expect(ENEMY_RIG.armUpperLength + ENEMY_RIG.armLowerLength).toBe(22);
-    expect(ENEMY_RIG.muzzleReach).toBe(42);
+  it('fecha a geometria do rig dentro dos 52 px', () => {
+    expect(ENEMY_RIG.topY).toBe(-52);
+    expect(ENEMY_RIG.bodyBaseY).toBe(-8);
+    expect(ENEMY_RIG.eyeHeight).toBe(34);
+    expect(ENEMY_RIG.bodyWidth).toBe(36);
+    expect(ENEMY_RIG.bodyHeight).toBe(44);
+    expect(ENEMY_RIG.footWidth).toBe(14);
+    expect(ENEMY_RIG.footHeight).toBe(10);
+    expect(ENEMY_RIG.footStanceX).toBe(5);
+    expect(ENEMY_RIG.weaponAnchorX).toBe(7);
+    expect(ENEMY_RIG.weaponAnchorY).toBe(-10);
+    expect(ENEMY_RIG.muzzleReach).toBe(36);
   });
 
-  it('lê characterHeight 80 do catálogo', () => {
-    expect(readCharacterHeight(catalogJson)).toBe(80);
+  it('lê characterHeight 52 do catálogo', () => {
+    expect(readCharacterHeight(catalogJson)).toBe(52);
     expect(readCharacterHeight(catalogJson)).toBe(HUMANOID_TOTAL_HEIGHT);
   });
 });

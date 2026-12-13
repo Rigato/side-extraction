@@ -1,37 +1,38 @@
 import Phaser from 'phaser';
 import type { AssetCatalog, AssetEntry, Point } from '../../shared/assets';
-import { degToRad, radToDeg, clamp, normalizeAngle } from '../../shared/math';
+import { clamp } from '../../shared/math';
 import type { Facing } from '../../shared/state';
+import { getCatalogDisplayScale } from '../assets/catalogDisplay';
 import { createFallbackTexture } from '../assets/fallbackFactory';
 import { getWeightProfile } from '../systems/WeightSystem';
 import {
-  RIG_POSE,
-  RIG_PROPORTIONS,
-  headAimInfluence,
-  isAimFlipped,
-  solveElbowDown,
-  torsoLeanDegrees,
-  weaponHandTarget,
+  CHIBI_POSE,
+  CHIBI_PROPORTIONS,
+  advanceRunPhase,
+  aimBodyTiltDegrees,
+  airStretch,
+  backpackSway,
+  bodyBobY,
+  chibiLeanDegrees,
+  footOrbitPose,
+  idleBreath,
+  landSquash,
+  resolveArmPose,
+  runSpeedFactor,
+  weaponOrbitOffset,
   worldAimToLocal,
 } from './rig/rigMath';
 import type { IRigPreview } from './rig/rigTypes';
 import { WeaponMount } from './weapons/WeaponMount';
 
 const RIG_KEYS = {
-  head: 'char_operator_head',
-  torso: 'char_operator_torso',
+  body: 'char_operator_body',
   backpack: 'char_operator_backpack',
-  armUpper: 'char_operator_arm_upper',
-  armLower: 'char_operator_arm_lower',
-  legUpper: 'char_operator_leg_upper',
-  legLower: 'char_operator_leg_lower',
+  foot: 'char_operator_foot',
+  hand: 'char_operator_hand',
   weapon: 'weapon_smg',
 } as const;
 
-const HIP_Y = RIG_PROPORTIONS.hipY;
-const LEG_STANCE_X = RIG_PROPORTIONS.legStanceX;
-const CROUCH_SCALE = RIG_POSE.crouchScale;
-const CROUCH_TORSO_LEAN = RIG_POSE.crouchTorsoLeanDegrees;
 const MARKER_PIVOT_COLOR = 0xf2c14e;
 const MARKER_SOCKET_COLOR = 0x4fd1c5;
 const MARKER_BG = 'rgba(8, 10, 9, 0.78)';
@@ -44,12 +45,9 @@ interface RigPart {
   readonly entry: AssetEntry;
   readonly image: Phaser.GameObjects.Image;
   readonly suffix: string;
-}
-
-interface LegRig {
-  readonly root: Phaser.GameObjects.Container;
-  readonly kneePivot: Phaser.GameObjects.Container;
-  readonly phaseOffset: number;
+  /** Fator textura→lógico (frame.width / entry.width). */
+  readonly textureScaleX: number;
+  readonly textureScaleY: number;
 }
 
 interface PivotMarker {
@@ -62,13 +60,6 @@ interface SocketMarker extends PivotMarker {
   readonly localX: number;
   readonly localY: number;
   readonly column: 'left' | 'right';
-}
-
-interface LegPose {
-  readonly backUpper: number;
-  readonly backLower: number;
-  readonly frontUpper: number;
-  readonly frontLower: number;
 }
 
 export interface RigLocomotionState {
@@ -84,8 +75,6 @@ const IDLE_LOCOMOTION: RigLocomotionState = {
   grounded: true,
   crouching: false,
 };
-
-const ZERO: Point = { x: 0, y: 0 };
 
 function entryFor(catalog: AssetCatalog, key: string): AssetEntry {
   const entry = catalog.assets[key];
@@ -118,40 +107,39 @@ function socketOffset(entry: AssetEntry, socketName: string, parentPoint: Point)
   };
 }
 
-function toRadians(degrees: number): number {
-  return degToRad(degrees);
+function lerp(current: number, target: number, factor: number): number {
+  return current + (target - current) * clamp(factor, 0, 1);
 }
 
 /**
- * Rig modular real (7 partes do catálogo + arma).
+ * Rig Chibi 1.6H do operador (4 peças + arma).
  *
- * O `root` fica nos pés; o container interno `rigBody` aplica facing e squash
- * de agachamento sem interferir no escala/posição externa usada pelo lab.
- * Os encaixes vêm exclusivamente de `pivot`/`sockets` do catálogo.
+ * Hierarquia:
+ * `root -> rigBody (facing) -> footBack | torsoGroup(backpack, body) |
+ * footFront | weaponOrbitPivot -> WeaponMount`.
+ *
+ * Sem cotovelo, sem joelho e sem costura de pescoço: o `body` é a cabeça+tronco
+ * unificados, as botas orbitam em elipse e a arma gira 360° em torno do
+ * `weapon_anchor`, com luvas flutuantes e recuo visual.
  */
 export class PlayerRig implements IRigPreview {
   readonly root: Phaser.GameObjects.Container;
 
   private readonly scene: Phaser.Scene;
   private readonly rigBody: Phaser.GameObjects.Container;
-  private readonly torsoPivot: Phaser.GameObjects.Container;
-  private readonly headImage: Phaser.GameObjects.Image;
-  private readonly armPivot: Phaser.GameObjects.Container;
-  private readonly armUpperPivot: Phaser.GameObjects.Container;
-  private readonly armUpperImage: Phaser.GameObjects.Image;
-  private readonly elbowPivot: Phaser.GameObjects.Container;
-  private readonly handPivot: Phaser.GameObjects.Container;
+  private readonly torsoGroup: Phaser.GameObjects.Container;
+  private readonly backpackPivot: Phaser.GameObjects.Container;
+  private readonly footBackPivot: Phaser.GameObjects.Container;
+  private readonly footFrontPivot: Phaser.GameObjects.Container;
+  private readonly weaponOrbitPivot: Phaser.GameObjects.Container;
   private readonly weaponMount: WeaponMount;
-  private readonly shoulderLocal: Point;
-  private readonly stockSupportLocal: Point;
-  private readonly armUpperLength: number;
-  private readonly armLowerLength: number;
-  private readonly legs: LegRig[];
-  private readonly parts: RigPart[];
+  private readonly weaponAnchorLocal: Point;
+  private readonly backpackOffset: Point;
+  private readonly parts: RigPart[] = [];
   private readonly markerLayer: Phaser.GameObjects.Container;
   private readonly markerGraphics: Phaser.GameObjects.Graphics;
-  private readonly pivotMarkers: PivotMarker[];
-  private readonly socketMarkers: SocketMarker[];
+  private readonly pivotMarkers: PivotMarker[] = [];
+  private readonly socketMarkers: SocketMarker[] = [];
 
   private aimAngleDegrees = 0;
   private facing: Facing = 1;
@@ -159,109 +147,75 @@ export class PlayerRig implements IRigPreview {
   private weightTiltDegrees = 0;
   private locomotion: RigLocomotionState = { ...IDLE_LOCOMOTION };
   private runPhase = 0;
-  private armBehind = false;
+  private wasGrounded = true;
+  private landAt: number | null = null;
+  private crouchBlend = 0;
+  private torsoScaleX = 1;
+  private torsoScaleY = 1;
   private markersVisible = false;
   private selectedKey: string | null = null;
 
   constructor(scene: Phaser.Scene, catalog: AssetCatalog) {
     this.scene = scene;
-    this.parts = [];
-    this.pivotMarkers = [];
-    this.socketMarkers = [];
-    this.legs = [];
 
-    const entries = {
-      head: entryFor(catalog, RIG_KEYS.head),
-      torso: entryFor(catalog, RIG_KEYS.torso),
-      backpack: entryFor(catalog, RIG_KEYS.backpack),
-      armUpper: entryFor(catalog, RIG_KEYS.armUpper),
-      armLower: entryFor(catalog, RIG_KEYS.armLower),
-      legUpper: entryFor(catalog, RIG_KEYS.legUpper),
-      legLower: entryFor(catalog, RIG_KEYS.legLower),
-    };
+    const body = entryFor(catalog, RIG_KEYS.body);
+    const backpack = entryFor(catalog, RIG_KEYS.backpack);
+    const foot = entryFor(catalog, RIG_KEYS.foot);
 
     this.root = scene.add.container(0, 0);
     this.rigBody = scene.add.container(0, 0);
     this.root.add(this.rigBody);
 
-    // Pernas são irmãs do tronco: não inclinam com ele. A de trás fica atrás
-    // do tronco; a da frente, à frente.
-    const legBack = this.createLeg(entries.legUpper, entries.legLower, -LEG_STANCE_X, Math.PI);
-    const legFront = this.createLeg(entries.legUpper, entries.legLower, LEG_STANCE_X, 0);
+    this.footBackPivot = scene.add.container(-CHIBI_PROPORTIONS.footStanceX, 0);
+    this.footFrontPivot = scene.add.container(CHIBI_PROPORTIONS.footStanceX, 0);
+    const footBackImage = this.createPart(scene, foot, ' B');
+    const footFrontImage = this.createPart(scene, foot, ' F');
+    footBackImage.setTint(0xc4ccc4);
+    this.footBackPivot.add(footBackImage);
+    this.footFrontPivot.add(footFrontImage);
 
-    this.torsoPivot = scene.add.container(0, HIP_Y);
+    this.torsoGroup = scene.add.container(0, CHIBI_PROPORTIONS.bodyBaseY);
 
-    const backpack = this.createPart(entries.backpack, ' B');
-    backpack.setPosition(
-      socketOffset(entries.backpack, 'back', socketRelative(entries.torso, 'back')).x,
-      socketOffset(entries.backpack, 'back', socketRelative(entries.torso, 'back')).y,
+    const backPoint = socketRelative(body, 'back');
+    this.backpackOffset = socketOffset(backpack, 'back', backPoint);
+    this.backpackPivot = scene.add.container(
+      this.backpackOffset.x,
+      this.backpackOffset.y,
     );
+    const backpackImage = this.createPart(scene, backpack, '');
+    this.backpackPivot.add(backpackImage);
 
-    const torso = this.createPart(entries.torso, '');
-    torso.setPosition(
-      socketOffset(entries.torso, 'hip', ZERO).x,
-      socketOffset(entries.torso, 'hip', ZERO).y,
+    const bodyImage = this.createPart(scene, body, '');
+    this.torsoGroup.add([this.backpackPivot, bodyImage]);
+
+    this.weaponAnchorLocal = socketRelative(body, 'weapon_anchor');
+
+    this.weaponMount = new WeaponMount(scene, catalog, RIG_KEYS.weapon, {
+      handKey: RIG_KEYS.hand,
+    });
+    this.weaponOrbitPivot = scene.add.container(
+      this.weaponAnchorLocal.x,
+      CHIBI_PROPORTIONS.bodyBaseY + this.weaponAnchorLocal.y,
     );
+    this.weaponOrbitPivot.add(this.weaponMount.container);
 
-    this.headImage = this.createPart(entries.head, '');
-    this.headImage.setPosition(
-      socketOffset(entries.head, 'neck', socketRelative(entries.torso, 'neck')).x,
-      socketOffset(entries.head, 'neck', socketRelative(entries.torso, 'neck')).y,
-    );
+    this.rigBody.add([
+      this.footBackPivot,
+      this.torsoGroup,
+      this.footFrontPivot,
+      this.weaponOrbitPivot,
+    ]);
 
-    this.shoulderLocal = socketRelative(entries.torso, 'shoulder');
-    this.stockSupportLocal = socketRelative(entries.torso, 'stock');
-    const armUpperBone = socketRelative(entries.armUpper, 'elbow');
-    const armLowerBone = socketRelative(entries.armLower, 'hand');
-    this.armUpperLength = Math.hypot(armUpperBone.x, armUpperBone.y);
-    this.armLowerLength = Math.hypot(armLowerBone.x, armLowerBone.y);
-
-    this.armPivot = scene.add.container(this.shoulderLocal.x, this.shoulderLocal.y);
-    this.armUpperPivot = scene.add.container(0, 0);
-    this.armUpperImage = this.createPart(entries.armUpper, '');
-    this.armUpperImage.setPosition(
-      socketOffset(entries.armUpper, 'shoulder', ZERO).x,
-      socketOffset(entries.armUpper, 'shoulder', ZERO).y,
-    );
-
-    this.elbowPivot = scene.add.container(
-      socketRelative(entries.armUpper, 'elbow').x,
-      socketRelative(entries.armUpper, 'elbow').y,
-    );
-    const armLower = this.createPart(entries.armLower, '');
-    armLower.setPosition(
-      socketOffset(entries.armLower, 'elbow', ZERO).x,
-      socketOffset(entries.armLower, 'elbow', ZERO).y,
-    );
-
-    this.handPivot = scene.add.container(
-      socketRelative(entries.armLower, 'hand').x,
-      socketRelative(entries.armLower, 'hand').y,
-    );
-
-    // O encaixe da arma é encapsulado no WeaponMount: a SMG vem do catálogo e
-    // pistola/shotgun usam placeholder procedural. A empunhadura fica na mão.
-    this.weaponMount = new WeaponMount(scene, catalog, RIG_KEYS.weapon);
-    this.handPivot.add(this.weaponMount.container);
     const weaponPart = this.weaponMount.getCatalogPart();
+    const weaponTextureScale = this.textureScaleFor(scene, weaponPart.entry);
     this.parts.push({
       key: weaponPart.entry.key,
       entry: weaponPart.entry,
       image: weaponPart.image,
       suffix: '',
+      textureScaleX: weaponTextureScale.x,
+      textureScaleY: weaponTextureScale.y,
     });
-
-    // O cotovelo é filho do pivô do braço superior: girar o braço carrega o
-    // antebraço e a mão. A IK então só resolve ombro e flexão do cotovelo.
-    this.elbowPivot.add([armLower, this.handPivot]);
-    this.armUpperPivot.add([this.armUpperImage, this.elbowPivot]);
-    this.armPivot.add(this.armUpperPivot);
-    // Ordem de render da junta: a cabeça fica ATRÁS do tronco (lote v4 QA).
-    // A base do capacete (5,5 px abaixo do pescoço) some atrás do ombro em vez
-    // de desenhar a costura escura por cima do peito.
-    this.torsoPivot.add([backpack, this.headImage, torso, this.armPivot]);
-
-    this.rigBody.add([legBack.root, this.torsoPivot, legFront.root]);
 
     this.markerLayer = scene.add.container(0, 0);
     this.markerGraphics = scene.add.graphics();
@@ -277,8 +231,8 @@ export class PlayerRig implements IRigPreview {
   setAim(angle: number, facing: Facing): void {
     this.aimAngleDegrees = angle;
     this.facing = facing;
-    this.rigBody.setScale(facing, this.rigBody.scaleY);
-    this.applyArmPose();
+    this.rigBody.setScale(facing, 1);
+    this.applyWeaponPose();
   }
 
   setWeightRatio(ratio: number): void {
@@ -309,18 +263,16 @@ export class PlayerRig implements IRigPreview {
     this.locomotion = { ...state };
   }
 
-  /** Posição world do ombro (usada pela mira e pelo fallback da corda). */
+  /** Posição world do anchor da arma (usada pela mira e pelo retículo). */
   getShoulderWorldPoint(): Point {
-    const matrix = this.armPivot.getWorldTransformMatrix();
+    const matrix = this.weaponOrbitPivot.getWorldTransformMatrix();
     const point = matrix.transformPoint(0, 0);
     return { x: point.x, y: point.y };
   }
 
-  /** Posição world do socket `hand` (origem visual da corda). */
+  /** Posição world da luva traseira (origem visual da corda). */
   getHandWorldPoint(): Point {
-    const matrix = this.handPivot.getWorldTransformMatrix();
-    const point = matrix.transformPoint(0, 0);
-    return { x: point.x, y: point.y };
+    return this.weaponMount.getHandWorldPoint();
   }
 
   /** Posição world do muzzle da arma equipada (origem dos projéteis). */
@@ -333,9 +285,10 @@ export class PlayerRig implements IRigPreview {
     this.weaponMount.setWeapon(defId);
   }
 
-  /** Flash curto no socket muzzle da arma equipada. */
+  /** Flash + recuo curto no disparo. */
   flashMuzzle(): void {
     this.weaponMount.flash();
+    this.weaponMount.triggerRecoil(1);
   }
 
   update(time: number, delta: number): void {
@@ -346,40 +299,71 @@ export class PlayerRig implements IRigPreview {
     const crouching = locomotion.crouching;
 
     if (grounded && speed > 4) {
-      this.runPhase += (speed / 120) * deltaSeconds * Math.PI * 2;
-    } else if (!grounded) {
-      this.runPhase = 0;
+      this.runPhase = advanceRunPhase(this.runPhase, locomotion.vx, deltaSeconds);
     }
 
-    const breathing =
-      grounded && speed < 8 && !crouching ? Math.sin(time * 0.0022) * 0.5 : 0;
-    this.rigBody.setScale(this.facing, crouching ? CROUCH_SCALE : 1);
-    this.torsoPivot.y = HIP_Y + breathing;
+    if (!this.wasGrounded && grounded) {
+      this.landAt = time;
+    }
+    if (this.wasGrounded && !grounded) {
+      this.landAt = null;
+    }
+    this.wasGrounded = grounded;
 
-    let torsoDegrees = torsoLeanDegrees(
-      locomotion.vx,
-      this.facing,
-      this.weightTiltDegrees,
+    const speedFactor = runSpeedFactor(speed);
+    const running = grounded && speed > 8;
+    const breath =
+      grounded && speed < 8 && !crouching ? idleBreath(time) : { bobY: 0, scaleX: 1, scaleY: 1 };
+
+    this.crouchBlend = lerp(
+      this.crouchBlend,
+      crouching ? 1 : 0,
+      1 - Math.exp(-deltaSeconds * 14),
     );
 
-    if (!grounded) {
-      torsoDegrees += locomotion.vy < 0 ? -3 : 3;
-    }
-    if (crouching) {
-      torsoDegrees += CROUCH_TORSO_LEAN;
-    }
-    torsoDegrees = clamp(torsoDegrees, -20, 40);
+    const stance = lerp(
+      CHIBI_PROPORTIONS.footStanceX,
+      CHIBI_PROPORTIONS.crouchFootStanceX,
+      this.crouchBlend,
+    );
+    this.updateFeet(stance, running, speedFactor, grounded, locomotion.vy);
 
-    this.torsoPivot.setRotation(toRadians(torsoDegrees));
+    const bob = running ? bodyBobY(this.runPhase, speedFactor) : breath.bobY;
+    const crouchOffset = CHIBI_POSE.crouchBodyOffsetY * this.crouchBlend;
+    const lean =
+      chibiLeanDegrees(
+        locomotion.vx,
+        this.facing,
+        this.weightTiltDegrees,
+        aimBodyTiltDegrees(worldAimToLocal(this.aimAngleDegrees, this.facing)),
+      ) +
+      CHIBI_POSE.crouchLeanDegrees * this.crouchBlend;
 
-    const localAim = worldAimToLocal(this.aimAngleDegrees, this.facing);
-    this.headImage.setRotation(
-      toRadians(clamp(-torsoDegrees * 0.5 + headAimInfluence(localAim), -30, 30)),
+    const squash = this.resolveSquash(grounded, locomotion.vy, time);
+    const targetScaleX =
+      lerp(1, CHIBI_POSE.crouchScaleX, this.crouchBlend) * squash.scaleX;
+    const targetScaleY =
+      lerp(1, CHIBI_POSE.crouchScaleY, this.crouchBlend) * squash.scaleY;
+
+    const scaleBlend = 1 - Math.exp(-deltaSeconds * CHIBI_POSE.recoilDecayRate);
+    this.torsoScaleX = lerp(this.torsoScaleX, targetScaleX, scaleBlend);
+    this.torsoScaleY = lerp(this.torsoScaleY, targetScaleY, scaleBlend);
+
+    this.torsoGroup.setPosition(0, CHIBI_PROPORTIONS.bodyBaseY + bob + crouchOffset);
+    this.torsoGroup.setRotation((lean * Math.PI) / 180);
+    this.torsoGroup.setScale(
+      this.torsoScaleX * (running ? 1 : breath.scaleX),
+      this.torsoScaleY * (running ? 1 : breath.scaleY),
     );
 
-    const pose = this.resolveLegPose(speed, grounded, crouching);
-    this.applyLegPose(pose);
-    this.applyArmPose();
+    const sway = running ? backpackSway(this.runPhase, speedFactor) : { y: 0, rotationDegrees: 0 };
+    this.backpackPivot.setPosition(
+      this.backpackOffset.x,
+      this.backpackOffset.y + sway.y,
+    );
+    this.backpackPivot.setRotation((sway.rotationDegrees * Math.PI) / 180);
+
+    this.applyWeaponPose();
     this.weaponMount.update(delta);
 
     if (this.markersVisible) {
@@ -391,163 +375,123 @@ export class PlayerRig implements IRigPreview {
     this.root.destroy(true);
   }
 
-  private createPart(entry: AssetEntry, suffix: string): Phaser.GameObjects.Image {
-    if (!this.scene.textures.exists(entry.key)) {
-      createFallbackTexture(this.scene, entry);
+  private resolveSquash(
+    grounded: boolean,
+    velocityY: number,
+    time: number,
+  ): { scaleX: number; scaleY: number } {
+    if (!grounded) {
+      return airStretch(velocityY);
     }
 
-    const image = this.scene.add
+    if (this.landAt !== null) {
+      const elapsed = time - this.landAt;
+      if (elapsed <= CHIBI_POSE.landRecoverMs) {
+        return landSquash(elapsed);
+      }
+    }
+
+    return { scaleX: 1, scaleY: 1 };
+  }
+
+  private updateFeet(
+    stance: number,
+    running: boolean,
+    speedFactor: number,
+    grounded: boolean,
+    velocityY: number,
+  ): void {
+    if (running) {
+      const back = footOrbitPose(this.runPhase, -stance, speedFactor);
+      const front = footOrbitPose(this.runPhase + Math.PI, stance, speedFactor);
+      this.footBackPivot.setPosition(back.x, back.y);
+      this.footBackPivot.setRotation((back.angleDegrees * Math.PI) / 180);
+      this.footFrontPivot.setPosition(front.x, front.y);
+      this.footFrontPivot.setRotation((front.angleDegrees * Math.PI) / 180);
+      return;
+    }
+
+    if (!grounded) {
+      const jump = velocityY < 0;
+      this.footBackPivot.setPosition(-stance, -2);
+      this.footBackPivot.setRotation(((jump ? 15 : -12) * Math.PI) / 180);
+      this.footFrontPivot.setPosition(stance, -2);
+      this.footFrontPivot.setRotation((-12 * Math.PI) / 180);
+      return;
+    }
+
+    this.footBackPivot.setPosition(-stance, 0);
+    this.footBackPivot.setRotation(0);
+    this.footFrontPivot.setPosition(stance, 0);
+    this.footFrontPivot.setRotation(0);
+  }
+
+  /**
+   * Posiciona a órbita da arma no `weapon_anchor` transformado pelo tronco
+   * (bob/lean/squash) e gira o conjunto para a mira local.
+   */
+  private applyWeaponPose(): void {
+    const localAim = worldAimToLocal(this.aimAngleDegrees, this.facing);
+    const pose = resolveArmPose(localAim);
+    const torso = this.torsoGroup;
+    const radians = torso.rotation;
+    const cos = Math.cos(radians);
+    const sin = Math.sin(radians);
+    const ax = torso.x +
+      (this.weaponAnchorLocal.x * torso.scaleX) * cos -
+      (this.weaponAnchorLocal.y * torso.scaleY) * sin;
+    const ay = torso.y +
+      (this.weaponAnchorLocal.x * torso.scaleX) * sin +
+      (this.weaponAnchorLocal.y * torso.scaleY) * cos;
+
+    const radius =
+      this.weaponMount.getGripPose() === 'long'
+        ? CHIBI_POSE.longWeaponOrbitRadius
+        : CHIBI_POSE.pistolOrbitRadius;
+    const orbit = weaponOrbitOffset(localAim, radius);
+
+    this.weaponOrbitPivot.setPosition(ax + orbit.x, ay + orbit.y);
+    this.weaponMount.setRotation((pose.rotationDegrees * Math.PI) / 180);
+    this.weaponMount.setFlipped(pose.flipped);
+  }
+
+  private textureScaleFor(
+    scene: Phaser.Scene,
+    entry: AssetEntry,
+  ): { x: number; y: number } {
+    const display = getCatalogDisplayScale(scene, entry);
+    return { x: 1 / display.x, y: 1 / display.y };
+  }
+
+  private createPart(
+    scene: Phaser.Scene,
+    entry: AssetEntry,
+    suffix: string,
+  ): Phaser.GameObjects.Image {
+    if (!scene.textures.exists(entry.key)) {
+      createFallbackTexture(scene, entry);
+    }
+
+    const display = getCatalogDisplayScale(scene, entry);
+    const image = scene.add
       .image(0, 0, entry.key)
-      .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height);
+      .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
+      .setScale(display.x, display.y);
 
     this.parts.push({
       key: entry.key,
       entry,
       image,
       suffix,
+      textureScaleX: 1 / display.x,
+      textureScaleY: 1 / display.y,
     });
 
     return image;
   }
 
-  private createLeg(
-    upperEntry: AssetEntry,
-    lowerEntry: AssetEntry,
-    stanceX: number,
-    phaseOffset: number,
-  ): LegRig {
-    const legRoot = this.scene.add.container(stanceX, HIP_Y);
-
-    const upper = this.createPart(upperEntry, stanceX < 0 ? ' B' : ' F');
-    upper.setPosition(
-      socketOffset(upperEntry, 'hip', ZERO).x,
-      socketOffset(upperEntry, 'hip', ZERO).y,
-    );
-
-    const kneePivot = this.scene.add.container(
-      socketRelative(upperEntry, 'knee').x,
-      socketRelative(upperEntry, 'knee').y,
-    );
-    const lower = this.createPart(lowerEntry, stanceX < 0 ? ' B' : ' F');
-    lower.setPosition(
-      socketOffset(lowerEntry, 'knee', ZERO).x,
-      socketOffset(lowerEntry, 'knee', ZERO).y,
-    );
-
-    kneePivot.add(lower);
-    legRoot.add([upper, kneePivot]);
-
-    const leg: LegRig = { root: legRoot, kneePivot, phaseOffset };
-    this.legs.push(leg);
-    return leg;
-  }
-
-  private resolveLegPose(speed: number, grounded: boolean, crouching: boolean): LegPose {
-    if (crouching) {
-      return { backUpper: -22, backLower: 48, frontUpper: -28, frontLower: 56 };
-    }
-
-    if (!grounded) {
-      if (this.locomotion.vy < 0) {
-        return { backUpper: -14, backLower: 40, frontUpper: -26, frontLower: 48 };
-      }
-      return { backUpper: 6, backLower: 8, frontUpper: 10, frontLower: 16 };
-    }
-
-    if (speed > 8) {
-      const backPhase = this.runPhase + Math.PI;
-      return {
-        backUpper: Math.sin(backPhase) * 30,
-        backLower: Math.max(0, -Math.sin(backPhase + 0.4)) * 35,
-        frontUpper: Math.sin(this.runPhase) * 30,
-        frontLower: Math.max(0, -Math.sin(this.runPhase + 0.4)) * 35,
-      };
-    }
-
-    return { backUpper: 0, backLower: 0, frontUpper: 0, frontLower: 0 };
-  }
-
-  private applyLegPose(pose: LegPose): void {
-    for (const leg of this.legs) {
-      const isBack = leg.phaseOffset > 0;
-      const upper = isBack ? pose.backUpper : pose.frontUpper;
-      const lower = isBack ? pose.backLower : pose.frontLower;
-      leg.root.setRotation(toRadians(upper));
-      leg.kneePivot.setRotation(toRadians(lower));
-    }
-  }
-
-  private applyArmPose(): void {
-    const localAim = worldAimToLocal(this.aimAngleDegrees, this.facing);
-    const torsoDegrees = radToDeg(this.torsoPivot.rotation);
-    // A mira é resolvida no espaço do tronco, que é o pai do ombro. O flip
-    // também é relativo ao tronco: é ele que carrega o braço e a arma.
-    const aimTorso = normalizeAngle(localAim - torsoDegrees);
-    const flipped = isAimFlipped(aimTorso);
-    // Ângulo da arma no espaço local do braço. No flip, o espelhamento do
-    // armPivot transforma `aimFrame` de volta em `aimTorso` no mundo.
-    const aimFrame = flipped ? normalizeAngle(180 - aimTorso) : aimTorso;
-
-    const stockLocal =
-      this.weaponMount.getGripPose() === 'long'
-        ? this.weaponMount.getStockLocalPoint()
-        : null;
-
-    let target: Point;
-    if (stockLocal) {
-      // Arma longa: a coronha fica no apoio do ombro e a mão fecha no grip.
-      target = weaponHandTarget(
-        this.stockSupportLocal,
-        stockLocal,
-        aimTorso,
-        flipped,
-      );
-    } else {
-      // Arma curta: mão à frente do peito, com o braço dobrado.
-      const reach =
-        (this.armUpperLength + this.armLowerLength) * RIG_POSE.pistolReachRatio;
-      const aimRadians = toRadians(aimTorso);
-      target = {
-        x: this.shoulderLocal.x + Math.cos(aimRadians) * reach,
-        y: this.shoulderLocal.y + Math.sin(aimRadians) * reach,
-      };
-    }
-
-    const localTarget: Point = flipped
-      ? { x: this.shoulderLocal.x - target.x, y: target.y - this.shoulderLocal.y }
-      : { x: target.x - this.shoulderLocal.x, y: target.y - this.shoulderLocal.y };
-    const solution = solveElbowDown(
-      ZERO,
-      localTarget,
-      this.armUpperLength,
-      this.armLowerLength,
-    );
-
-    this.armPivot.setScale(flipped ? -1 : 1, 1);
-    this.armPivot.setRotation(0);
-    this.armUpperPivot.setRotation(toRadians(solution.upperAngleDegrees));
-    this.elbowPivot.setRotation(toRadians(solution.elbowBendDegrees));
-    this.weaponMount.setRotation(
-      toRadians(normalizeAngle(aimFrame - solution.lowerAngleDegrees)),
-    );
-
-    if (flipped !== this.armBehind) {
-      this.armBehind = flipped;
-      if (flipped) {
-        // Entre a mochila e o torso: arma atrás do corpo, à frente da mochila.
-        this.torsoPivot.moveTo(this.armPivot, 1);
-      } else {
-        this.torsoPivot.bringToTop(this.armPivot);
-      }
-    }
-  }
-
   private buildMarkers(): void {
-    const rightColumnKeys = new Set<string>([
-      RIG_KEYS.armUpper,
-      RIG_KEYS.armLower,
-      RIG_KEYS.weapon,
-    ]);
+    const rightColumnKeys = new Set<string>([RIG_KEYS.weapon]);
 
     for (const part of this.parts) {
       const pivotLabel = this.createMarkerLabel('P', '#f2c14e');
@@ -555,10 +499,7 @@ export class PlayerRig implements IRigPreview {
 
       for (const [socketName, socket] of Object.entries(part.entry.sockets)) {
         const column = rightColumnKeys.has(part.key) ? 'right' : 'left';
-        const label = this.createMarkerLabel(
-          `${socketName}${part.suffix}`,
-          '#4fd1c5',
-        );
+        const label = this.createMarkerLabel(`${socketName}${part.suffix}`, '#4fd1c5');
         label.setOrigin(column === 'left' ? 1 : 0, 0.5);
         this.socketMarkers.push({
           part,
@@ -590,25 +531,33 @@ export class PlayerRig implements IRigPreview {
     const graphics = this.markerGraphics;
     graphics.clear();
 
+    if (this.parts.length === 0) {
+      return;
+    }
+
     const rootInverse = this.root.getWorldTransformMatrix();
 
     for (const part of this.parts) {
       const matrix = part.image.getWorldTransformMatrix();
       const pivotWorld = matrix.transformPoint(0, 0);
       const pivot = rootInverse.applyInverse(pivotWorld.x, pivotWorld.y);
+      const tx = part.textureScaleX;
+      const ty = part.textureScaleY;
 
-      // Contorno da imagem (pivot como origem local).
       const corners: Point[] = [
-        matrix.transformPoint(-part.entry.pivot.x, -part.entry.pivot.y),
+        matrix.transformPoint(-part.entry.pivot.x * tx, -part.entry.pivot.y * ty),
         matrix.transformPoint(
-          part.entry.width - part.entry.pivot.x,
-          -part.entry.pivot.y,
+          (part.entry.width - part.entry.pivot.x) * tx,
+          -part.entry.pivot.y * ty,
         ),
         matrix.transformPoint(
-          part.entry.width - part.entry.pivot.x,
-          part.entry.height - part.entry.pivot.y,
+          (part.entry.width - part.entry.pivot.x) * tx,
+          (part.entry.height - part.entry.pivot.y) * ty,
         ),
-        matrix.transformPoint(-part.entry.pivot.x, part.entry.height - part.entry.pivot.y),
+        matrix.transformPoint(
+          -part.entry.pivot.x * tx,
+          (part.entry.height - part.entry.pivot.y) * ty,
+        ),
       ].map((corner) => {
         const local = rootInverse.applyInverse(corner.x, corner.y);
         return { x: local.x, y: local.y };
@@ -617,10 +566,10 @@ export class PlayerRig implements IRigPreview {
       graphics.lineStyle(1, MARKER_SOCKET_COLOR, 0.24);
       graphics.strokePoints(corners, true);
 
-      for (const socket of Object.entries(part.entry.sockets)) {
+      for (const socket of Object.values(part.entry.sockets)) {
         const socketWorld = matrix.transformPoint(
-          socket[1].x - part.entry.pivot.x,
-          socket[1].y - part.entry.pivot.y,
+          (socket.x - part.entry.pivot.x) * tx,
+          (socket.y - part.entry.pivot.y) * ty,
         );
         const socketLocal = rootInverse.applyInverse(socketWorld.x, socketWorld.y);
 
@@ -647,7 +596,10 @@ export class PlayerRig implements IRigPreview {
 
     for (const marker of this.socketMarkers) {
       const matrix = marker.part.image.getWorldTransformMatrix();
-      const socketWorld = matrix.transformPoint(marker.localX, marker.localY);
+      const socketWorld = matrix.transformPoint(
+        marker.localX * marker.part.textureScaleX,
+        marker.localY * marker.part.textureScaleY,
+      );
       const socketLocal = rootInverse.applyInverse(socketWorld.x, socketWorld.y);
       socketPositions.push({
         marker,
@@ -657,8 +609,7 @@ export class PlayerRig implements IRigPreview {
     }
 
     for (const column of ['left', 'right'] as const) {
-      const labelX =
-        column === 'left' ? MARKER_LEFT_LABEL_X : MARKER_RIGHT_LABEL_X;
+      const labelX = column === 'left' ? MARKER_LEFT_LABEL_X : MARKER_RIGHT_LABEL_X;
       const isLeft = column === 'left';
       const entries = socketPositions
         .filter((entry) => entry.marker.column === column)

@@ -57,7 +57,9 @@ interface FakeSprite {
   origin: readonly [number, number] | null;
   depth: number | null;
   tint: number | null;
+  tileScale: readonly [number, number] | null;
   setOrigin(x: number, y: number): FakeSprite;
+  setTileScale(x: number, y: number): FakeSprite;
   setDepth(depth: number): FakeSprite;
   setTint(color: number): FakeSprite;
   getBounds(): FakeBounds;
@@ -146,8 +148,13 @@ function createFakeSprite(
     origin: null,
     depth: null,
     tint: null,
+    tileScale: null,
     setOrigin: (originX: number, originY: number): FakeSprite => {
       sprite.origin = [originX, originY];
+      return sprite;
+    },
+    setTileScale: (scaleX: number, scaleY: number): FakeSprite => {
+      sprite.tileScale = [scaleX, scaleY];
       return sprite;
     },
     setDepth: (depth: number): FakeSprite => {
@@ -255,6 +262,7 @@ function createFakeScene(): FakeScene {
     },
     textures: {
       exists: (_key: string): boolean => true,
+      getFrame: (): null => null,
     },
   };
 

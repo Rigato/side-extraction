@@ -62,6 +62,16 @@ function readFiniteNumber(value: unknown, path: string): number {
   return value;
 }
 
+function readOptionalPixelDensity(value: unknown, path: string): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    fail(path, 'deve ser um número positivo');
+  }
+  return value;
+}
+
 function readPoint(value: unknown, path: string, width: number, height: number): Point {
   const record = readRecord(value, path);
   const x = readFiniteNumber(record['x'], `${path}.x`);
@@ -169,6 +179,10 @@ function readAsset(mapKey: string, value: unknown): AssetEntry {
   const assetPath = readPath(record['path'], `${path}.path`);
   const width = readPositiveInt(record['width'], `${path}.width`);
   const height = readPositiveInt(record['height'], `${path}.height`);
+  const pixelDensity = readOptionalPixelDensity(
+    record['pixelDensity'],
+    `${path}.pixelDensity`,
+  );
   const pivot = readPoint(record['pivot'], `${path}.pivot`, width, height);
   const sockets = readSockets(record['sockets'], `${path}.sockets`, width, height);
   const fallback = readFallback(record['fallback'], `${path}.fallback`);
@@ -181,6 +195,7 @@ function readAsset(mapKey: string, value: unknown): AssetEntry {
     path: assetPath,
     width,
     height,
+    ...(pixelDensity !== undefined ? { pixelDensity } : {}),
     pivot,
     sockets,
     fallback,

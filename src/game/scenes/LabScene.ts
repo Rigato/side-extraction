@@ -4,6 +4,7 @@ import { gameBus } from '../../shared/gameBus';
 import { clamp } from '../../shared/math';
 import { SceneKeys } from '../../shared/routes';
 import { getGameBootContext } from '../assets/bootstrap';
+import { getCatalogDisplayScale } from '../assets/catalogDisplay';
 import { createFallbackTexture } from '../assets/fallbackFactory';
 import { createRigPreview } from '../entities/rig/rigPreviewFactory';
 import type { IRigPreview } from '../entities/rig/rigTypes';
@@ -11,7 +12,7 @@ import type { IRigPreview } from '../entities/rig/rigTypes';
 const LAB = {
   rigX: 760,
   rigY: 860,
-  rigScale: 2,
+  rigScale: 3,
   previewX: 1380,
   previewY: 700,
   previewScale: 2.5,
@@ -276,9 +277,11 @@ export class LabScene extends Phaser.Scene {
     }
 
     const container = this.add.container(LAB.previewX, LAB.previewY).setScale(LAB.previewScale);
+    const display = getCatalogDisplayScale(this, entry);
     const image = this.add
       .image(0, 0, entry.key)
-      .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height);
+      .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
+      .setScale(display.x, display.y);
     container.add(image);
 
     const markerLayer = this.add.container(0, 0);

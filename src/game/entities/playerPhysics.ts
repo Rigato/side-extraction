@@ -3,17 +3,15 @@
  * que a geometria do agachamento e as regras do bloco plataforma sejam cobertas
  * por testes de Node.
  *
- * O collider em pé (20×78) é o mesmo volume físico dos inimigos humanoides
+ * O collider em pé (24×50) é o mesmo volume físico dos inimigos humanoides
  * (`HUMANOID_COLLIDER` em `enemies/enemyProportions.ts`); só o operador
  * agacha, por isso o `crouchHeight` vive aqui e não no esquema compartilhado
  * dos humanoides.
  *
- * `crouchHeight = 44` (1 bloco de 48 px com 4 px de folga). Numa passagem real
- * de 1 bloco — degrau de 48 px sob teto a 96 px do piso — a faixa de pés que
- * atravessa sem encostar no teto nem no degrau tem largura
- * `gap - crouchHeight` = 4 px. Validado no navegador com um degrau sintético
- * (topo 452, teto 404, corpo 44): o player sobe, pousa no degrau e mantém o
- * agachamento. Ainda sobram 52 px de folga nos túneis de 96 px.
+ * `crouchHeight = 34` (1 bloco de 48 px com 14 px de folga). Numa passagem
+ * real de 1 bloco — degrau de 48 px sob teto a 96 px do piso — a faixa de pés
+ * que atravessa sem encostar no teto nem no degrau tem largura
+ * `gap - crouchHeight` = 14 px. Nos túneis de 96 px sobram 62 px.
  *
  * Nota de diagnóstico (v0.3.1): a "quina" da seed 42 NÃO é um degrau. O tile de
  * parede #22 (sala main-5) ocupa x=144..624, y=1056..1104 e sua base é o mesmo
@@ -34,9 +32,9 @@ import {
 import type { SectorTileKind } from '../../shared/sector';
 
 export const PLAYER_PHYSICS = {
-  width: 20,
-  height: 78,
-  crouchHeight: 44,
+  width: 24,
+  height: 50,
+  crouchHeight: 34,
 } as const;
 
 /** Altura da faixa visual do bloco plataforma, alinhada ao topo da célula. */

@@ -7,6 +7,7 @@
  */
 import type Phaser from 'phaser';
 import type { AssetCatalog } from '../../../shared/assets';
+import { getCatalogDisplayScale } from '../../assets/catalogDisplay';
 
 /** Poeira de aterrissagem/pouso. Origem no chão (pivot base). */
 export function spawnDustPuff(
@@ -21,11 +22,12 @@ export function spawnDustPuff(
   }
 
   const entry = catalog.assets['fx_dust_puff'];
+  const base = entry ? getCatalogDisplayScale(scene, entry).x : 1;
   const image = scene.add
     .image(x, y, 'fx_dust_puff')
     .setDepth(4)
     .setAlpha(0.75)
-    .setScale(0.7 * strength);
+    .setScale(base * 0.7 * strength);
 
   if (entry) {
     image.setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height);
@@ -36,7 +38,7 @@ export function spawnDustPuff(
   scene.tweens.add({
     targets: image,
     alpha: 0,
-    scale: 1.25 * strength,
+    scale: base * 1.25 * strength,
     duration: 380,
     ease: 'Quad.easeOut',
     onComplete: () => image.destroy(),
@@ -46,6 +48,7 @@ export function spawnDustPuff(
 /** Sequência de três frames da explosão (âmbar), escalada pelo raio. */
 export function spawnExplosionBurst(
   scene: Phaser.Scene,
+  catalog: AssetCatalog,
   x: number,
   y: number,
   radius: number,
@@ -56,7 +59,9 @@ export function spawnExplosionBurst(
     return;
   }
 
-  const scale = Math.max(1, radius / 48);
+  const entry = catalog.assets[first];
+  const base = entry ? getCatalogDisplayScale(scene, entry).x : 1;
+  const scale = Math.max(1, radius / 48) * base;
   const image = scene.add
     .image(x, y, first)
     .setDepth(7)

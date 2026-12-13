@@ -5,6 +5,7 @@ import { SceneKeys } from '../../shared/routes';
 import type { UiMode } from '../../shared/state';
 import { MEDKIT_HEAL_AMOUNT } from '../../shared/weapons';
 import { getGameBootContext } from '../assets/bootstrap';
+import { getCatalogDisplayScale } from '../assets/catalogDisplay';
 import { createFallbackTexture } from '../assets/fallbackFactory';
 import { Player } from '../entities/Player';
 import { Container, CONTAINER_DEFINITIONS } from '../entities/Container';
@@ -18,6 +19,7 @@ import { InventorySystem } from '../systems/InventorySystem';
 import { LocomotionSystem } from '../systems/LocomotionSystem';
 import { LootSystem } from '../systems/LootSystem';
 import { NoiseSystem } from '../systems/NoiseSystem';
+import { GAMEPLAY_CAMERA_ZOOM } from './cameraTuning';
 import {
   ProjectileSystem,
   makeProjectileTarget,
@@ -700,6 +702,11 @@ export class TestRoomScene extends Phaser.Scene {
         .tileSprite(spec.x, spec.y, spec.width, spec.height, key)
         .setOrigin(0, 0)
         .setDepth(0);
+      const entry = this.catalog.assets[key];
+      if (entry) {
+        const display = getCatalogDisplayScale(this, entry);
+        tile.setTileScale(display.x, display.y);
+      }
 
       this.physics.add.existing(tile, true);
       const body = tile.body as Phaser.Physics.Arcade.StaticBody;
@@ -726,9 +733,11 @@ export class TestRoomScene extends Phaser.Scene {
     const x = 600 + entry.pivot.x;
     const y = 1632 + entry.pivot.y;
 
+    const display = getCatalogDisplayScale(this, entry);
     this.add
       .image(x, y, key)
       .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
+      .setScale(display.x, display.y)
       .setDepth(1);
 
     // v0.3.1: caixote passável — sem corpo estático e sem collider com o
@@ -756,6 +765,7 @@ export class TestRoomScene extends Phaser.Scene {
     const camera = this.cameras.main;
     camera.setBounds(0, 0, WORLD.width, WORLD.height);
     camera.setDeadzone(320, 180);
+    camera.setZoom(GAMEPLAY_CAMERA_ZOOM);
     camera.startFollow(this.player, true, 0.12, 0.12);
     camera.centerOn(SPAWN.x, SPAWN.y - 120);
   }

@@ -8,6 +8,8 @@
 > **Público:** a sessão que vai continuar o projeto. **Leia a §2 antes de qualquer coisa: há um problema aberto e uma regra de modelos que não pode ser violada.**
 >
 > **Atualização pós-handoff (2026-12-11):** a **wave de consumo do lote v4** (pendência 3 da §6) foi integrada, verificada e publicada — inimigos agora montam o rig com as peças de facção do catálogo; loot, props, porta/barricada, FX e tiles B também foram ligados. Detalhes em `./docs/relatorio-consumo-lote-v4.md`. A **pendência 1 (cabeça do operador)** recebeu a correção de ordem de render (cabeça atrás do tronco), validada no Lab a ~5× com marcadores ligados/desligados; **falta apenas o olho do dono** para aceitar.
+>
+> **Atualização 2026-12-13:** migração **Chibi 1.6H + `pixelDensity` 3×** (Ondas 1–4) integrada: rig de 4 peças, collider 24×50/34, personagem 52 px, órbita 360° da arma com luvas e recuo, escala HD em tiles/props/loot/FX, catálogo v0.2 com 67 entradas (10 chibi `available:false`). Relatório em `./docs/relatorio-migracao-chibi.md`. O Lote Chibi 1 do Antigravity está **staged** em `art-raw/chibi/lote-1/`; falta aplicar os PNGs/catálogo em `public/assets/`.
 
 ---
 

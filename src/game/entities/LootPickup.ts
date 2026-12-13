@@ -8,6 +8,7 @@
  */
 import type Phaser from 'phaser';
 import type { AssetCatalog } from '../../shared/assets';
+import { getCatalogDisplayScale } from '../assets/catalogDisplay';
 import { getItemDef, type ItemCategory, type ItemId } from '../../shared/items';
 import type { LootRoll } from '../../shared/loot';
 import type { Vec2 } from '../../shared/state';
@@ -105,10 +106,11 @@ export class LootPickup implements Interactable {
     this.visual.add(shadow);
 
     if (entry && spriteKey && scene.textures.exists(spriteKey)) {
-      const image = scene.add.image(0, 0, spriteKey).setOrigin(
-        entry.pivot.x / entry.width,
-        entry.pivot.y / entry.height,
-      );
+      const display = getCatalogDisplayScale(scene, entry);
+      const image = scene.add
+        .image(0, 0, spriteKey)
+        .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
+        .setScale(display.x, display.y);
       this.visual.add(image);
 
       if (this.quantity > 1) {

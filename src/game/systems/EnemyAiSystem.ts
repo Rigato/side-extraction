@@ -633,6 +633,7 @@ export class EnemyAiSystem {
       ownerId: enemy.id,
       ttlMs: this.projectileTtlMs(enemy.archetype),
     });
+    enemy.triggerRecoil();
   }
 
   private projectileTtlMs(archetype: EnemyArchetype): number {

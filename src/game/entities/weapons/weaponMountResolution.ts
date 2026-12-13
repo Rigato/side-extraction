@@ -24,6 +24,11 @@ export interface CatalogWeaponResolution {
   readonly muzzleLocal: Point;
   /** Ponto da coronha no espaço local da mão; `null` para armas curtas. */
   readonly stockLocal: Point | null;
+  /**
+   * Ponto da mão dianteira (socket `foregrip`, com fallback para
+   * `underbarrel`) relativo ao grip; `null` quando a arma não tem apoio.
+   */
+  readonly frontGripLocal: Point | null;
   readonly gripPose: WeaponGripPose;
 }
 
@@ -65,6 +70,7 @@ export function resolveWeaponMount(
 
     if (entry && grip && muzzle) {
       const stock = entry.sockets.stock ?? null;
+      const frontGrip = entry.sockets.foregrip ?? entry.sockets.underbarrel ?? null;
 
       return {
         kind: 'catalog',
@@ -75,6 +81,9 @@ export function resolveWeaponMount(
         },
         stockLocal: stock
           ? { x: stock.x - grip.x, y: stock.y - grip.y }
+          : null,
+        frontGripLocal: frontGrip
+          ? { x: frontGrip.x - grip.x, y: frontGrip.y - grip.y }
           : null,
         gripPose: stock ? 'long' : 'pistol',
       };

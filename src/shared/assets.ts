@@ -24,11 +24,19 @@ export interface AssetEntry {
   category: AssetCategory;
   /** Caminho relativo à raiz pública, sem "/" inicial. */
   path: string;
+  /** Largura LÓGICA no mundo em px (1×). */
   width: number;
+  /** Altura LÓGICA no mundo em px (1×). */
   height: number;
-  /** Origem do pivot no espaço da imagem, canto superior esquerdo, em px. */
+  /**
+   * Densidade de pixels do PNG em relação ao tamanho lógico.
+   * Omitido = 1 (retrocompatível com PNGs 1×).
+   * Ex.: `pixelDensity: 3` -> o PNG real tem `width*3 × height*3`.
+   */
+  pixelDensity?: number;
+  /** Origem do pivot no espaço LÓGICO, canto superior esquerdo, em px. */
   pivot: Point;
-  /** Pontos nomeados no espaço local da imagem, mesma origem do pivot. */
+  /** Pontos nomeados no espaço LÓGICO da imagem, mesma origem do pivot. */
   sockets: Record<string, Point>;
   fallback: AssetFallback;
   tags: string[];
