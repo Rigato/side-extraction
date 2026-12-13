@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { SectorTileKind } from '../src/shared/sector';
 import {
   angleDeltaDeg,
+  computeVisibilityConeRays,
+  createConeRayBuffer,
   isEntityVisible,
+  isPointInNearRadius,
   isPointVisible,
   isSegmentOccluded,
   LANTERN_CONE_HALF_ANGLE_DEG,
@@ -134,5 +137,165 @@ describe('visibilityMath — oclusão e visibilidade', () => {
     expect(isEntityVisible(origin, { x: 100, y: 0 }, CONE, [blocker(50, -5, 10, 10)])).toBe(
       false,
     );
+  });
+});
+
+/** Referência com o array `edges` (semântica original) para a prova de equivalência. */
+function referenceIntersectsRect(
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  rect: VisionRect,
+): boolean {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  let tMin = 0;
+  let tMax = 1;
+  const edges: readonly (readonly [number, number])[] = [
+    [-dx, from.x - rect.x],
+    [dx, rect.x + rect.width - from.x],
+    [-dy, from.y - rect.y],
+    [dy, rect.y + rect.height - from.y],
+  ];
+
+  for (const [p, q] of edges) {
+    if (p === 0) {
+      if (q < 0) {
+        return false;
+      }
+      continue;
+    }
+    const t = q / p;
+    if (p < 0) {
+      if (t > tMax) {
+        return false;
+      }
+      if (t > tMin) {
+        tMin = t;
+      }
+    } else {
+      if (t < tMin) {
+        return false;
+      }
+      if (t < tMax) {
+        tMax = t;
+      }
+    }
+  }
+  return true;
+}
+
+describe('visibilityMath — segmento zero-alocação', () => {
+  it('mantém exatamente a semântica do Liang–Barsky com array', () => {
+    const rect = blocker(100, -20, 30, 40);
+    const coords = [-50, -20, 0, 50, 99, 100, 115, 130, 180];
+
+    for (const fromX of coords) {
+      for (const fromY of coords) {
+        for (const toX of coords) {
+          for (const toY of coords) {
+            const from = { x: fromX, y: fromY };
+            const to = { x: toX, y: toY };
+            expect(segmentIntersectsRect(from, to, rect)).toBe(
+              referenceIntersectsRect(from, to, rect),
+            );
+          }
+        }
+      }
+    }
+  });
+});
+
+describe('visibilityMath — percepção próxima 360°', () => {
+  it('vê alvo colado atrás do operador quando não há parede', () => {
+    const origin = { x: 0, y: 0 };
+    expect(isPointInNearRadius(origin, { x: -40, y: 0 }, 115, [])).toBe(true);
+    expect(isPointInNearRadius(origin, { x: 0, y: 100 }, 115, [])).toBe(true);
+  });
+
+  it('respeita o raio e a LOS (parede esconde, metal não)', () => {
+    const origin = { x: 0, y: 0 };
+    expect(isPointInNearRadius(origin, { x: -116, y: 0 }, 115, [])).toBe(false);
+    expect(isPointInNearRadius(origin, { x: -40, y: 0 }, 115, [blocker(-50, -20, 20, 40)])).toBe(
+      false,
+    );
+    expect(
+      isPointInNearRadius(origin, { x: -40, y: 0 }, 115, [blocker(-50, -20, 20, 40, 'metal')]),
+    ).toBe(true);
+  });
+
+  it('rejeita raio nulo/negativo e entradas não finitas', () => {
+    const origin = { x: 0, y: 0 };
+    expect(isPointInNearRadius(origin, { x: 10, y: 0 }, 0, [])).toBe(false);
+    expect(isPointInNearRadius(origin, { x: 10, y: 0 }, -1, [])).toBe(false);
+    expect(isPointInNearRadius(origin, { x: Number.NaN, y: 0 }, 115, [])).toBe(false);
+  });
+});
+
+describe('visibilityMath — raios híbridos do cone', () => {
+  it('sem blockers gera exatamente os raios base, ordenados pela mira', () => {
+    const cone: VisionCone = { angleDeg: 0, halfAngleDeg: 30, rangePx: 300 };
+    const rays = computeVisibilityConeRays({ x: 0, y: 0 }, cone, [], 7);
+
+    expect(rays.count).toBe(7);
+    expect(rays.angles).toHaveLength(7);
+    expect(rays.distances.every((distance) => distance === 300)).toBe(true);
+    expect(rays.angles[0]).toBeCloseTo(-30);
+    expect(rays.angles[3]).toBeCloseTo(0);
+    expect(rays.angles[6]).toBeCloseTo(30);
+  });
+
+  it('inclui os vértices do blocker dentro do cone e encurta a distância', () => {
+    const cone: VisionCone = { angleDeg: 0, halfAngleDeg: 30, rangePx: 300 };
+    const wall = blocker(100, -20, 20, 40);
+    const rays = computeVisibilityConeRays({ x: 0, y: 0 }, cone, [wall], 9);
+
+    expect(rays.count).toBeGreaterThan(9);
+    expect(rays.count).toBeLessThanOrEqual(rays.maxRays);
+    expect(rays.distances.some((distance) => distance < 300)).toBe(true);
+
+    // Ângulos continuam ordenados pelo offset em relação à mira.
+    for (let index = 1; index < rays.count; index += 1) {
+      const previous = rays.angles[index - 1] ?? 0;
+      const current = rays.angles[index] ?? 0;
+      expect(angleDeltaDeg(current, cone.angleDeg)).toBeGreaterThan(
+        angleDeltaDeg(previous, cone.angleDeg),
+      );
+    }
+  });
+
+  it('respeita o teto do buffer e ignora blockers fora do alcance', () => {
+    const cone: VisionCone = { angleDeg: 90, halfAngleDeg: 32, rangePx: 200 };
+    const farWall = blocker(400, 400, 50, 50);
+    const buffer = createConeRayBuffer(12);
+    const rays = computeVisibilityConeRays(
+      { x: 0, y: 0 },
+      cone,
+      [farWall, blocker(-10, 100, 40, 20)],
+      9,
+      buffer,
+    );
+
+    expect(rays).toBe(buffer);
+    expect(rays.count).toBeLessThanOrEqual(12);
+    // O blocker distante não adiciona vértices.
+    expect(rays.count).toBeGreaterThan(9);
+  });
+
+  it('é determinística e reaproveita o buffer sem manter valores antigos', () => {
+    const cone: VisionCone = { angleDeg: 0, halfAngleDeg: 30, rangePx: 300 };
+    const buffer = createConeRayBuffer(64);
+    const first = computeVisibilityConeRays(
+      { x: 0, y: 0 },
+      cone,
+      [blocker(100, -20, 20, 40)],
+      9,
+      buffer,
+    );
+    const snapshot = Array.from(first.angles);
+    const second = computeVisibilityConeRays({ x: 0, y: 0 }, cone, [], 9, buffer);
+
+    expect(second.count).toBe(9);
+    expect(snapshot).not.toEqual(Array.from(second.angles));
+    expect(second.angles).toHaveLength(9);
   });
 });

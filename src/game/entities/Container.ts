@@ -653,6 +653,19 @@ export class Container implements Interactable {
     }
   }
 
+  /**
+   * Alpha do Fog of War. Containers descobertos que saem do cone ficam em
+   * `0.35` como memória tática da sala; abaixo de `0.02` o visual some.
+   */
+  setFogAlpha(alpha: number): void {
+    const clamped = Number.isFinite(alpha)
+      ? Math.max(0, Math.min(1, alpha))
+      : 0;
+    const visible = clamped > 0.02;
+    this.visual?.setAlpha(clamped).setVisible(visible);
+    this.decoration?.setAlpha(clamped).setVisible(visible);
+  }
+
   destroy(): void {
     if (this.destroyed) {
       return;

@@ -1,39 +1,64 @@
 /**
- * Iluminação da raid (v0.4/D2) — camada de Phaser, SEM importar a cena.
+ * Iluminação atmosférica v2 da raid — camada de Phaser, SEM importar a cena.
  *
- * A cena é injetada no construtor; este sistema só a usa para criar objetos e
- * ler a câmera. Não há PNG novo: o overlay é um `RenderTexture` de tela cheia,
- * preenchido com escuridão e com "furos" apagados por um `Graphics` temporário
- * (cone da lanterna + halos). Os emissivos funcionais são desenhados em uma
- * camada acima do overlay (ciano = extração, vermelho = visor, âmbar = tiro/
- * explosão) para não serem escurecidos por ele.
+ * Arquitetura (plano `docs/plano-iluminacao-fow-v2.md`, Onda 2):
+ * - `darknessRT` e `coneRT` vivem em **1/2 resolução** (`rtScale = 0.5`) e são
+ *   exibidos com `setScale(2)`: 4× menos fill-rate e bordas naturalmente
+ *   suaves;
+ * - o raycast do cone é híbrido (`computeVisibilityConeRays`: raios-base +
+ *   vértices dos blockers) e roda a cada 45 ms/4 px/0.8°; a projeção
+ *   `worldToRT` acontece TODO frame, então o cone acompanha a câmera sem lag;
+ * - `coneRT` estampa `light_mask_cone` e apaga **shadow quads** com
+ *   `WALL_PENETRATION_PX = 6` — a face frontal das paredes pega luz;
+ * - `coneRT` compõe `light_mask_cone` + `light_beam_volumetric` (ou fallback)
+ *   e é exibido em `BlendModes.ADD` acima da escuridão;
+ * - `light_mask_radial` abre halo do operador, luminárias, beacons, terminais,
+ *   leitores, visores e clarões de tiro/explosão no mesmo batch de erase;
+ * - luminárias de teto usam `light_fixture_cone` + `light_glow_soft` com
+ *   flicker determinístico; visores usam `light_visor_glow` tingido por facção;
+ * - vinheta, névoa rasteira e poeira são pools leves; a poeira fica ABAIXO da
+ *   escuridão para só brilhar quando atravessa um facho de luz.
  *
- * API para a Onda 3 (RaidScene):
+ * Toda textura `light_*`/`fx_*` tem fallback seguro em `Graphics`: se o PNG
+ * faltar, o sistema degrada sem lançar exceção.
  *
+ * API para a cena:
  * ```ts
  * this.lighting = new LightingSystem(this, {
- *   getOrigin: () => this.player.center,
+ *   getOrigin: () => this.getLanternOrigin(),
  *   getAimAngleDeg: () => this.player.aimAngle,
  *   getBlockers: () => this.visionBlockers,
- *   getBeaconPoints: () => this.extractionBeacons,
- *   getVisorPoints: () => this.visibleEnemyEyes,
+ *   getBeaconPoints: () => this.beaconPoints,
+ *   getVisorPoints: () => this.updateVisorPoints(),
+ *   getFixturePoints: () => this.fixturePoints,
+ *   getTerminalPoints: () => this.terminalPoints,
+ *   getReaderPoints: () => this.readerPoints,
+ *   getWispPoints: () => this.wispPoints,
  * });
  * this.lighting.init();
  * // update(delta) no loop de gameplay; shutdown() no SHUTDOWN/DESTROY.
  * ```
- *
- * `init()` é idempotente e `update()` o chama de forma preguiçosa; `shutdown()`
- * é null-safe e pode ser chamado duas vezes no restart.
  */
 import Phaser from 'phaser';
 import { gameBus } from '../../shared/gameBus';
 import type { Vec2 } from '../../shared/state';
 import {
+  computeVisibilityConeRays,
+  createConeRayBuffer,
   degreesToRadians,
   isPointVisible,
+  type ConeRayBuffer,
   type VisionCone,
 } from '../../shared/visibilityMath';
-import { EMISSIVE_COLORS, LIGHTING_TUNING } from './lightingTuning';
+import {
+  EMISSIVE_COLORS,
+  LIGHT_ATMOSPHERE_ASSET_KEYS,
+  LIGHTING_TUNING,
+  fixtureFlicker,
+  hashLightId,
+  visorColorForFaction,
+  type VisorFaction,
+} from './lightingTuning';
 import { raycastDistance, type FogBlocker } from './FogOfWarSystem';
 
 /** Ponto emissivo simples; a cena decide o que representa cada id. */
@@ -41,10 +66,16 @@ export interface LightingPoint {
   readonly id: string;
   readonly x: number;
   readonly y: number;
+  /** Cor explícita (opcional); sem ela, `faction` decide o visor. */
+  readonly color?: number;
+  /** Facção do visor: Scavenger âmbar, Corporate vermelho. */
+  readonly faction?: VisorFaction;
+  /** Multiplicador de intensidade (acompanha o fade do FoW; default 1). */
+  readonly alpha?: number;
 }
 
 export interface LightingSystemOptions {
-  /** Origem da lanterna (centro do jogador). `null` desliga o cone. */
+  /** Origem da lanterna (muzzle da arma com fallback para `player.eye`). */
   readonly getOrigin: () => Vec2 | null;
   /** Ângulo da mira em graus (já atualizado pelo AimSystem). */
   readonly getAimAngleDeg: () => number;
@@ -52,8 +83,16 @@ export interface LightingSystemOptions {
   readonly getBlockers: () => readonly FogBlocker[];
   /** Beacons ciano de extração. */
   readonly getBeaconPoints?: () => readonly LightingPoint[];
-  /** Visores vermelhos (somente inimigos visíveis, se a cena filtrar). */
+  /** Visores dos inimigos visíveis (cor por facção). */
   readonly getVisorPoints?: () => readonly LightingPoint[];
+  /** Luminárias fluorescentes de teto (`prop_light_fixture`). */
+  readonly getFixturePoints?: () => readonly LightingPoint[];
+  /** Terminais (`prop_terminal`). */
+  readonly getTerminalPoints?: () => readonly LightingPoint[];
+  /** Leitores de keycard (`prop_keycard_reader`). */
+  readonly getReaderPoints?: () => readonly LightingPoint[];
+  /** Pontos de névoa rasteira (piso de salas/poços). */
+  readonly getWispPoints?: () => readonly LightingPoint[];
   /** Viewport em unidades do jogo; default = câmera principal. */
   readonly viewport?: { readonly width: number; readonly height: number };
   readonly depth?: number;
@@ -71,7 +110,16 @@ interface Flash {
   totalMs: number;
 }
 
-/** Buffer mutável do cone (evita alocação por frame); estrutural = VisionCone. */
+interface DustMote {
+  x: number;
+  y: number;
+  phase: number;
+  speed: number;
+  alpha: number;
+  initialized: boolean;
+}
+
+/** Cone mutável reaproveitado (estruturalmente compatível com `VisionCone`). */
 interface MutableCone {
   angleDeg: number;
   halfAngleDeg: number;
@@ -79,9 +127,23 @@ interface MutableCone {
 }
 
 const EMPTY_POINTS: readonly LightingPoint[] = [];
+const RADIAL_STAMP_POOL = 72;
+const GLOW_POOL = 96;
+const VISOR_POOL = 24;
+const FIXTURE_CONE_POOL = 24;
+const WISP_POOL = 12;
+const DUST_POOL = LIGHTING_TUNING.dustMoteCount;
 
 function clampMs(value: number): number {
   return Number.isFinite(value) ? Math.max(0, Math.min(value, 100)) : 0;
+}
+
+function clamp01(value: number): number {
+  return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
+}
+
+function hash01(id: string): number {
+  return (hashLightId(id) & 0xffff) / 0xffff;
 }
 
 /**
@@ -95,20 +157,57 @@ export class LightingSystem {
   private readonly depth: number;
   private readonly width: number;
   private readonly height: number;
+  private readonly rtWidth: number;
+  private readonly rtHeight: number;
+  private readonly viewScale: number;
   private readonly subscribeBus: boolean;
 
-  private overlay: Phaser.GameObjects.RenderTexture | null = null;
-  private lightGraphics: Phaser.GameObjects.Graphics | null = null;
-  /** Logo frio/esverdeado abaixo do overlay (25% da paleta 70/25/5). */
+  private darknessRT: Phaser.GameObjects.RenderTexture | null = null;
+  /**
+   * Máscara cônica composta (light_mask_cone + light_beam_volumetric) com os
+   * shadow quads apagados. É exibida em ADD acima da escuridão — o "feixe".
+   */
+  private coneRT: Phaser.GameObjects.RenderTexture | null = null;
+  /** Poças radiais (light_mask_radial) que abrem a escuridão. */
+  private holesRT: Phaser.GameObjects.RenderTexture | null = null;
+  /**
+   * Proxies invisíveis que referenciam a textura das RTs.
+   *
+   * Nota técnica (Phaser 3.90/WebGL): `darknessRT.erase([outraRT])` é aceito
+   * pela API mas NÃO apaga pixels (o capture+blit ignora a RT). Um `Image`
+   * apontando para `coneRT.texture`/`holesRT.texture` É desenhado e amostra o
+   * conteúdo vivo da RT — então o erase usa os proxies e mantém a composição
+   * exata cone − sombras + poças.
+   */
+  private coneEraseImage: Phaser.GameObjects.Image | null = null;
+  private holesEraseImage: Phaser.GameObjects.Image | null = null;
+
+  private coneMaskStamp: Phaser.GameObjects.Image | null = null;
+  private beamStamp: Phaser.GameObjects.Image | null = null;
+  private radialStamps: Phaser.GameObjects.Image[] = [];
+  private readonly activeRadialStamps: Phaser.GameObjects.Image[] = [];
+  private radialFallback: Phaser.GameObjects.Graphics | null = null;
+  private shadowGraphics: Phaser.GameObjects.Graphics | null = null;
+  private coneFallback: Phaser.GameObjects.Graphics | null = null;
+
   private ambientTint: Phaser.GameObjects.Graphics | null = null;
   private emissiveGraphics: Phaser.GameObjects.Graphics | null = null;
-  private readonly eraseTargets: Phaser.GameObjects.Graphics[] = [];
+  private glowPool: Phaser.GameObjects.Image[] = [];
+  private visorPool: Phaser.GameObjects.Image[] = [];
+  private fixtureConePool: Phaser.GameObjects.Image[] = [];
+  private fixtureFallback: Phaser.GameObjects.Graphics | null = null;
+  private wispPool: Phaser.GameObjects.Image[] = [];
+  private wispFallback: Phaser.GameObjects.Graphics | null = null;
+  private dustPool: Phaser.GameObjects.Image[] = [];
+  private dustFallback: Phaser.GameObjects.Graphics | null = null;
+  private vignette: Phaser.GameObjects.Image | null = null;
+  private vignetteFallback: Phaser.GameObjects.Graphics | null = null;
 
-  private readonly coneWorld: Phaser.Geom.Point[] = [];
-  private readonly coneScreen: Phaser.Geom.Point[] = [];
-  private readonly coneCoreScreen: Phaser.Geom.Point[] = [];
-  private readonly screenScratch = new Phaser.Geom.Point(0, 0);
-  private readonly originScratch = new Phaser.Geom.Point(0, 0);
+  private readonly rayBuffer: ConeRayBuffer = createConeRayBuffer(
+    LIGHTING_TUNING.maxConeRays,
+  );
+  private readonly originRT = new Phaser.Geom.Point(0, 0);
+  private readonly scratchRT = new Phaser.Geom.Point(0, 0);
   private readonly cone: MutableCone = {
     angleDeg: 0,
     halfAngleDeg: LIGHTING_TUNING.coneHalfAngleDeg,
@@ -116,18 +215,24 @@ export class LightingSystem {
   };
 
   private readonly flashes: Flash[] = [];
+  private readonly dust: DustMote[] = [];
   private readonly unsubscribers: Array<() => void> = [];
 
   private elapsedMs = 0;
   private pulseMs = 0;
+  /** Cursor compartilhado entre luminárias e emissivos (pool ADD). */
+  private glowCursor = 0;
   private lastX = Number.NaN;
   private lastY = Number.NaN;
   private lastAimDeg = Number.NaN;
   private dirty = true;
   private origin: Vec2 | null = null;
-  /** Providers são lidos uma vez por frame (evita arrays novos por desenho). */
   private beacons: readonly LightingPoint[] = EMPTY_POINTS;
   private visors: readonly LightingPoint[] = EMPTY_POINTS;
+  private fixtures: readonly LightingPoint[] = EMPTY_POINTS;
+  private terminals: readonly LightingPoint[] = EMPTY_POINTS;
+  private readers: readonly LightingPoint[] = EMPTY_POINTS;
+  private wisps: readonly LightingPoint[] = EMPTY_POINTS;
   private initialized = false;
   private destroyed = false;
 
@@ -137,6 +242,9 @@ export class LightingSystem {
     this.depth = options.depth ?? LIGHTING_TUNING.depth;
     this.width = Math.max(1, options.viewport?.width ?? scene.cameras.main.width);
     this.height = Math.max(1, options.viewport?.height ?? scene.cameras.main.height);
+    this.viewScale = 1 / LIGHTING_TUNING.rtScale;
+    this.rtWidth = Math.max(1, Math.ceil(this.width * LIGHTING_TUNING.rtScale));
+    this.rtHeight = Math.max(1, Math.ceil(this.height * LIGHTING_TUNING.rtScale));
     this.subscribeBus = options.subscribeBus ?? true;
   }
 
@@ -146,27 +254,84 @@ export class LightingSystem {
       return;
     }
 
-    this.overlay = this.scene.add
-      .renderTexture(0, 0, this.width, this.height)
+    const add = this.scene.add;
+
+    this.darknessRT = this.createRT(this.depth);
+    this.coneRT = this.createRT(this.depth + LIGHTING_TUNING.beamDepthOffset)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setTint(LIGHTING_TUNING.beamTint)
+      .setAlpha(LIGHTING_TUNING.beamAlpha);
+    this.holesRT = this.createRT(this.depth).setVisible(false);
+
+    this.coneEraseImage = add
+      .image(0, 0, this.coneRT.texture)
       .setOrigin(0, 0)
-      .setScrollFactor(0)
-      .setDepth(this.depth);
+      .setVisible(false);
+    this.holesEraseImage = add
+      .image(0, 0, this.holesRT.texture)
+      .setOrigin(0, 0)
+      .setVisible(false);
 
-    // O Graphics é apagado da tela normal, mas `erase([graphics])` desenha
-    // objetos mesmo com `visible=false` (o array ignora `willRender`).
-    this.lightGraphics = this.scene.add.graphics().setVisible(false);
-    this.ambientTint = this.scene.add.graphics().setDepth(this.depth - 1);
-    this.emissiveGraphics = this.scene.add.graphics().setDepth(this.depth + 1);
-    this.eraseTargets.push(this.lightGraphics);
+    this.coneMaskStamp = this.createStamp(LIGHT_ATMOSPHERE_ASSET_KEYS.maskCone);
+    this.beamStamp = this.createStamp(LIGHT_ATMOSPHERE_ASSET_KEYS.beamVolumetric);
+    this.shadowGraphics = add.graphics().setVisible(false);
+    this.coneFallback = add.graphics().setVisible(false);
 
-    const length = LIGHTING_TUNING.coneRayCount + 2;
-    for (let i = 0; i < length; i += 1) {
-      this.coneWorld.push(new Phaser.Geom.Point(0, 0));
-      this.coneScreen.push(new Phaser.Geom.Point(0, 0));
-      this.coneCoreScreen.push(new Phaser.Geom.Point(0, 0));
+    if (this.scene.textures.exists(LIGHT_ATMOSPHERE_ASSET_KEYS.maskRadial)) {
+      for (let index = 0; index < RADIAL_STAMP_POOL; index += 1) {
+        this.radialStamps.push(
+          add
+            .image(0, 0, LIGHT_ATMOSPHERE_ASSET_KEYS.maskRadial)
+            .setOrigin(0.5, 0.5)
+            .setVisible(false),
+        );
+      }
+    } else {
+      this.radialFallback = add.graphics().setVisible(false);
     }
 
-    for (let i = 0; i < LIGHTING_TUNING.maxFlashes; i += 1) {
+    this.ambientTint = add.graphics().setDepth(this.depth - 1);
+    this.emissiveGraphics = add.graphics().setDepth(this.depth + 1);
+    this.fixtureFallback = add
+      .graphics()
+      .setDepth(this.depth + LIGHTING_TUNING.beamDepthOffset + 0.1);
+    this.wispFallback = add.graphics().setDepth(this.depth - 0.6);
+    this.dustFallback = add.graphics().setDepth(this.depth - 0.4);
+
+    this.glowPool = this.createPool(
+      LIGHT_ATMOSPHERE_ASSET_KEYS.glowSoft,
+      GLOW_POOL,
+      this.depth + 1.1,
+    );
+    this.visorPool = this.createPool(
+      LIGHT_ATMOSPHERE_ASSET_KEYS.visorGlow,
+      VISOR_POOL,
+      this.depth + 1.2,
+    );
+    this.fixtureConePool = this.createPool(
+      LIGHT_ATMOSPHERE_ASSET_KEYS.fixtureCone,
+      FIXTURE_CONE_POOL,
+      this.depth + LIGHTING_TUNING.beamDepthOffset + 0.1,
+      (image) => image.setOrigin(0.5, 0),
+    );
+    this.wispPool = this.createPool(
+      LIGHT_ATMOSPHERE_ASSET_KEYS.fogWisp,
+      WISP_POOL,
+      this.depth - 0.6,
+      undefined,
+      Phaser.BlendModes.ADD,
+    );
+    this.dustPool = this.createPool(
+      LIGHT_ATMOSPHERE_ASSET_KEYS.dustMote,
+      DUST_POOL,
+      this.depth - 0.4,
+      undefined,
+      Phaser.BlendModes.ADD,
+    );
+
+    this.createVignette();
+
+    for (let index = 0; index < LIGHTING_TUNING.maxFlashes; index += 1) {
       this.flashes.push({
         active: false,
         x: 0,
@@ -175,6 +340,21 @@ export class LightingSystem {
         radiusPx: 0,
         remainingMs: 0,
         totalMs: 1,
+      });
+    }
+
+    for (let index = 0; index < DUST_POOL; index += 1) {
+      const id = `dust-mote-${index}`;
+      this.dust.push({
+        x: 0,
+        y: 0,
+        phase: hash01(id) * Math.PI * 2,
+        speed: 0.6 + hash01(`${id}-speed`) * 0.8,
+        alpha:
+          LIGHTING_TUNING.dustMoteAlphaMin +
+          hash01(`${id}-alpha`) *
+            (LIGHTING_TUNING.dustMoteAlphaMax - LIGHTING_TUNING.dustMoteAlphaMin),
+        initialized: false,
       });
     }
 
@@ -198,16 +378,17 @@ export class LightingSystem {
 
   /**
    * Redesenha o overlay. `deltaMs` também move os pulsos/flash; a geometria do
-   * cone é recomputada no máximo a cada `coneRecomputeIntervalMs`.
+   * cone é recomputada no máximo a cada `coneRecomputeIntervalMs`, mas a
+   * projeção para o RT roda todo frame (câmera sem lag).
    */
   update(deltaMs: number): void {
     this.init();
 
-    const overlay = this.overlay;
-    const lights = this.lightGraphics;
-    const tint = this.ambientTint;
-    const emissives = this.emissiveGraphics;
-    if (!overlay || !lights || !tint || !emissives || this.destroyed) {
+    const darkness = this.darknessRT;
+    const coneRT = this.coneRT;
+    const holesRT = this.holesRT;
+    const lights = this.emissiveGraphics;
+    if (!darkness || !coneRT || !holesRT || !lights || this.destroyed) {
       return;
     }
 
@@ -230,6 +411,10 @@ export class LightingSystem {
     this.origin = origin;
     this.beacons = this.options.getBeaconPoints?.() ?? EMPTY_POINTS;
     this.visors = this.options.getVisorPoints?.() ?? EMPTY_POINTS;
+    this.fixtures = this.options.getFixturePoints?.() ?? EMPTY_POINTS;
+    this.terminals = this.options.getTerminalPoints?.() ?? EMPTY_POINTS;
+    this.readers = this.options.getReaderPoints?.() ?? EMPTY_POINTS;
+    this.wisps = this.options.getWispPoints?.() ?? EMPTY_POINTS;
 
     const hasOrigin = origin !== null && Number.isFinite(aimDeg);
     if (hasOrigin) {
@@ -257,30 +442,21 @@ export class LightingSystem {
       }
     }
 
-    // Lavagem fria mínima: fica ABAIXO do overlay, então só aparece de fato
-    // dentro dos furos de luz (o restante do cenário permanece escuro).
-    tint.clear();
-    if (hasOrigin) {
-      tint.fillStyle(EMISSIVE_COLORS.cold, LIGHTING_TUNING.ambientTintAlpha);
-      tint.fillCircle(
-        origin.x,
-        origin.y,
-        LIGHTING_TUNING.ambientGlowRadiusPx * 1.4,
-      );
-    }
+    // Passthrough da escuridão + abertura por cone e poças radiais.
+    darkness.clear();
+    darkness.fill(LIGHTING_TUNING.darknessColor, LIGHTING_TUNING.darknessAlpha);
+    this.renderCone(origin, aimDeg);
+    this.renderHoles(origin);
+    this.eraseDarkness(darkness);
 
-    overlay.clear();
-    overlay.fill(LIGHTING_TUNING.darknessColor, LIGHTING_TUNING.darknessAlpha);
-
+    // Emissivos e atmosfera ficam ACIMA da escuridão (exceto poeira/névoa,
+    // que ficam abaixo para só aparecerem dentro dos fachos).
     lights.clear();
-    if (hasOrigin) {
-      this.drawConeHoles(lights, origin);
-    }
-    this.drawEmitterHoles(lights);
-    overlay.erase(this.eraseTargets);
-
-    emissives.clear();
-    this.drawEmissives(emissives);
+    this.renderFixtureLights();
+    this.renderEmissives();
+    this.renderAmbientTint(origin);
+    this.renderWisps();
+    this.renderDust(delta);
   }
 
   /** Clarão curto do disparo (âmbar do jogador, vermelho do inimigo). */
@@ -313,7 +489,7 @@ export class LightingSystem {
     if (!origin || !Number.isFinite(point.x) || !Number.isFinite(point.y)) {
       return false;
     }
-    return isPointVisible(origin, point, this.cone as VisionCone, this.options.getBlockers());
+    return isPointVisible(origin, point, this.cone, this.options.getBlockers());
   }
 
   /** Idempotente e null-safe no SHUTDOWN/DESTROY do restart. */
@@ -328,25 +504,143 @@ export class LightingSystem {
     }
     this.unsubscribers.length = 0;
 
-    this.overlay?.destroy();
-    this.overlay = null;
-    this.lightGraphics?.destroy();
-    this.lightGraphics = null;
+    this.darknessRT?.destroy();
+    this.darknessRT = null;
+    this.coneRT?.destroy();
+    this.coneRT = null;
+    this.holesRT?.destroy();
+    this.holesRT = null;
+    this.coneEraseImage?.destroy();
+    this.coneEraseImage = null;
+    this.holesEraseImage?.destroy();
+    this.holesEraseImage = null;
+
+    this.coneMaskStamp?.destroy();
+    this.coneMaskStamp = null;
+    this.beamStamp?.destroy();
+    this.beamStamp = null;
+    for (const stamp of this.radialStamps) {
+      stamp.destroy();
+    }
+    this.radialStamps = [];
+    this.activeRadialStamps.length = 0;
+    this.radialFallback?.destroy();
+    this.radialFallback = null;
+    this.shadowGraphics?.destroy();
+    this.shadowGraphics = null;
+    this.coneFallback?.destroy();
+    this.coneFallback = null;
     this.ambientTint?.destroy();
     this.ambientTint = null;
     this.emissiveGraphics?.destroy();
     this.emissiveGraphics = null;
-    this.eraseTargets.length = 0;
-    this.coneWorld.length = 0;
-    this.coneScreen.length = 0;
-    this.coneCoreScreen.length = 0;
+
+    for (const image of [
+      ...this.glowPool,
+      ...this.visorPool,
+      ...this.fixtureConePool,
+      ...this.wispPool,
+      ...this.dustPool,
+    ]) {
+      image.destroy();
+    }
+    this.glowPool = [];
+    this.visorPool = [];
+    this.fixtureConePool = [];
+    this.wispPool = [];
+    this.dustPool = [];
+    this.fixtureFallback?.destroy();
+    this.fixtureFallback = null;
+    this.wispFallback?.destroy();
+    this.wispFallback = null;
+    this.dustFallback?.destroy();
+    this.dustFallback = null;
+    this.vignette?.destroy();
+    this.vignette = null;
+    this.vignetteFallback?.destroy();
+    this.vignetteFallback = null;
+
     this.flashes.length = 0;
+    this.dust.length = 0;
+    this.rayBuffer.angles.length = 0;
+    this.rayBuffer.distances.length = 0;
+    this.rayBuffer.count = 0;
     this.origin = null;
     this.beacons = EMPTY_POINTS;
     this.visors = EMPTY_POINTS;
+    this.fixtures = EMPTY_POINTS;
+    this.terminals = EMPTY_POINTS;
+    this.readers = EMPTY_POINTS;
+    this.wisps = EMPTY_POINTS;
   }
 
   /* ---------------------------------------------------------------------- */
+
+  private createRT(depth: number): Phaser.GameObjects.RenderTexture {
+    return this.scene.add
+      .renderTexture(0, 0, this.rtWidth, this.rtHeight)
+      .setOrigin(0, 0)
+      .setScrollFactor(0)
+      .setScale(this.viewScale)
+      .setDepth(depth);
+  }
+
+  private createStamp(key: string): Phaser.GameObjects.Image | null {
+    if (!this.scene.textures.exists(key)) {
+      return null;
+    }
+    return this.scene.add.image(0, 0, key).setOrigin(0, 0.5).setVisible(false);
+  }
+
+  private createPool(
+    key: string,
+    count: number,
+    depth: number,
+    configure?: (image: Phaser.GameObjects.Image) => void,
+    blendMode: Phaser.BlendModes = Phaser.BlendModes.ADD,
+  ): Phaser.GameObjects.Image[] {
+    if (!this.scene.textures.exists(key)) {
+      return [];
+    }
+
+    const pool: Phaser.GameObjects.Image[] = [];
+    for (let index = 0; index < count; index += 1) {
+      const image = this.scene.add
+        .image(0, 0, key)
+        .setOrigin(0.5, 0.5)
+        .setBlendMode(blendMode)
+        .setDepth(depth)
+        .setVisible(false);
+      configure?.(image);
+      pool.push(image);
+    }
+    return pool;
+  }
+
+  private createVignette(): void {
+    const key = LIGHT_ATMOSPHERE_ASSET_KEYS.vignette;
+    const depth = this.depth + LIGHTING_TUNING.vignetteDepthOffset;
+
+    if (this.scene.textures.exists(key)) {
+      this.vignette = this.scene.add
+        .image(0, 0, key)
+        .setOrigin(0, 0)
+        .setScrollFactor(0)
+        .setDisplaySize(this.width, this.height)
+        .setAlpha(LIGHTING_TUNING.vignetteAlpha)
+        .setDepth(depth);
+      return;
+    }
+
+    // Fallback seguro: bandas escuras nas bordas, sem textura.
+    const graphics = this.scene.add.graphics().setScrollFactor(0).setDepth(depth);
+    graphics.fillStyle(0x020403, 0.16);
+    graphics.fillRect(0, 0, this.width, 32);
+    graphics.fillRect(0, this.height - 32, this.width, 32);
+    graphics.fillRect(0, 0, 32, this.height);
+    graphics.fillRect(this.width - 32, 0, 32, this.height);
+    this.vignetteFallback = graphics;
+  }
 
   private addFlash(
     x: number,
@@ -385,7 +679,7 @@ export class LightingSystem {
     slot.remainingMs = slot.totalMs;
   }
 
-  /** Raycast orçamentado: um polígono por recompute, pontos reaproveitados. */
+  /** Raycast orçamentado: ângulos/distâncias reaproveitados no buffer. */
   private recomputeCone(
     origin: Vec2,
     aimDeg: number,
@@ -395,93 +689,312 @@ export class LightingSystem {
     this.cone.halfAngleDeg = LIGHTING_TUNING.coneHalfAngleDeg;
     this.cone.rangePx = LIGHTING_TUNING.coneRangePx;
 
-    const count = LIGHTING_TUNING.coneRayCount;
-    const half = LIGHTING_TUNING.coneHalfAngleDeg;
-    const step = (half * 2) / (count - 1);
+    computeVisibilityConeRays(
+      origin,
+      this.cone,
+      blockers,
+      LIGHTING_TUNING.coneRayCount,
+      this.rayBuffer,
+    );
+  }
 
-    const root = this.coneScreen[0];
-    const rootCore = this.coneCoreScreen[0];
-    if (root && rootCore) {
-      this.worldToScreen(origin.x, origin.y, this.screenScratch);
-      root.x = this.screenScratch.x;
-      root.y = this.screenScratch.y;
-      rootCore.x = root.x;
-      rootCore.y = root.y;
+  /**
+   * `coneRT` = máscara cônica suave (`light_mask_cone`) + textura
+   * volumétrica + erase dos shadow quads, em 1/2 resolução. A projeção usa a
+   * câmera ATUAL todo frame, então o feixe não descola no scroll.
+   *
+   * A RT composta fica exibida em ADD e seu proxy invisível abre a escuridão
+   * em `eraseDarkness` (cone já recortado pelas sombras).
+   */
+  private renderCone(origin: Vec2 | null, aimDeg: number): void {
+    const coneRT = this.coneRT;
+    const shadow = this.shadowGraphics;
+    if (!coneRT || !shadow) {
+      return;
     }
 
-    for (let i = 0; i < count; i += 1) {
-      const angle = aimDeg - half + i * step;
-      const distance = raycastDistance(origin, angle, this.cone.rangePx, blockers);
-      const radians = degreesToRadians(angle);
-      const world = this.coneWorld[i + 1];
-      const screen = this.coneScreen[i + 1];
-      const core = this.coneCoreScreen[i + 1];
-      if (!world || !screen || !core) {
+    coneRT.clear();
+    shadow.clear();
+
+    const camera = this.scene.cameras.main;
+    const zoomX = camera.zoomX;
+    const zoomY = camera.zoomY;
+    const halfRad = degreesToRadians(LIGHTING_TUNING.coneHalfAngleDeg);
+    const rangeX = LIGHTING_TUNING.coneRangePx * zoomX * LIGHTING_TUNING.rtScale;
+    const rangeY = LIGHTING_TUNING.coneRangePx * zoomY * LIGHTING_TUNING.rtScale;
+
+    if (!origin) {
+      return;
+    }
+
+    this.worldToRT(origin.x, origin.y, this.originRT);
+    const rotation = degreesToRadians(aimDeg);
+
+    if (this.coneMaskStamp) {
+      this.placeConeStamp(
+        this.coneMaskStamp,
+        this.originRT,
+        rotation,
+        rangeX,
+        rangeY,
+        halfRad,
+      );
+      coneRT.draw([this.coneMaskStamp]);
+    } else if (this.coneFallback) {
+      this.drawFallbackCone(this.coneFallback);
+      coneRT.draw([this.coneFallback]);
+    }
+
+    if (this.beamStamp) {
+      this.placeConeStamp(
+        this.beamStamp,
+        this.originRT,
+        rotation,
+        rangeX,
+        rangeY,
+        halfRad,
+      );
+      this.beamStamp.setAlpha(LIGHTING_TUNING.beamTextureAlpha);
+      coneRT.draw([this.beamStamp]);
+    }
+
+    const rays = this.rayBuffer;
+    if (rays.count < 2) {
+      return;
+    }
+
+    const scaleX = zoomX * LIGHTING_TUNING.rtScale;
+    const scaleY = zoomY * LIGHTING_TUNING.rtScale;
+    const range = LIGHTING_TUNING.coneRangePx;
+    const farDistance = range + 64;
+    const penetration = LIGHTING_TUNING.wallPenetrationPx;
+    let hasShadows = false;
+
+    shadow.fillStyle(0xffffff, 1);
+    for (let index = 0; index < rays.count - 1; index += 1) {
+      const angleA = rays.angles[index];
+      const angleB = rays.angles[index + 1];
+      const distanceA = rays.distances[index];
+      const distanceB = rays.distances[index + 1];
+      if (
+        angleA === undefined ||
+        angleB === undefined ||
+        distanceA === undefined ||
+        distanceB === undefined
+      ) {
         continue;
       }
 
-      world.x = origin.x + Math.cos(radians) * distance;
-      world.y = origin.y + Math.sin(radians) * distance;
-      this.worldToScreen(world.x, world.y, this.screenScratch);
-      screen.x = this.screenScratch.x;
-      screen.y = this.screenScratch.y;
+      const hitA = distanceA < range - 0.5;
+      const hitB = distanceB < range - 0.5;
+      if (!hitA && !hitB) {
+        continue;
+      }
 
-      const scale = LIGHTING_TUNING.coneCoreScale;
-      core.x = root ? root.x + (screen.x - root.x) * scale : screen.x;
-      core.y = root ? root.y + (screen.y - root.y) * scale : screen.y;
+      // WALL_PENETRATION_PX: o quad começa 6 px ADENTRO da parede, então a
+      // face frontal recebe luz em vez de ficar preta na borda exata.
+      const litA = hitA ? Math.min(range, distanceA + penetration) : range;
+      const litB = hitB ? Math.min(range, distanceB + penetration) : range;
+      const dirAx = Math.cos(degreesToRadians(angleA));
+      const dirAy = Math.sin(degreesToRadians(angleA));
+      const dirBx = Math.cos(degreesToRadians(angleB));
+      const dirBy = Math.sin(degreesToRadians(angleB));
+
+      const ax = this.originRT.x + dirAx * litA * scaleX;
+      const ay = this.originRT.y + dirAy * litA * scaleY;
+      const bx = this.originRT.x + dirBx * litB * scaleX;
+      const by = this.originRT.y + dirBy * litB * scaleY;
+      const cx = this.originRT.x + dirBx * farDistance * scaleX;
+      const cy = this.originRT.y + dirBy * farDistance * scaleY;
+      const dx = this.originRT.x + dirAx * farDistance * scaleX;
+      const dy = this.originRT.y + dirAy * farDistance * scaleY;
+
+      shadow.beginPath();
+      shadow.moveTo(ax, ay);
+      shadow.lineTo(bx, by);
+      shadow.lineTo(cx, cy);
+      shadow.lineTo(dx, dy);
+      shadow.closePath();
+      shadow.fillPath();
+      hasShadows = true;
+    }
+
+    if (hasShadows) {
+      coneRT.erase([shadow]);
     }
   }
 
-  /** Furos do cone: polygon externo + núcleo + halo ambiente do operador. */
-  private drawConeHoles(
-    graphics: Phaser.GameObjects.Graphics,
-    origin: Vec2,
+  private placeConeStamp(
+    stamp: Phaser.GameObjects.Image,
+    originRT: Phaser.Geom.Point,
+    rotation: number,
+    rangeX: number,
+    rangeY: number,
+    halfRad: number,
   ): void {
-    const endIndex = LIGHTING_TUNING.coneRayCount + 1;
-    graphics.fillStyle(0xffffff, LIGHTING_TUNING.coneEdgeAlpha);
-    graphics.fillPoints(this.coneScreen, true, false, endIndex);
-    graphics.fillStyle(0xffffff, LIGHTING_TUNING.coneCoreAlpha);
-    graphics.fillPoints(this.coneCoreScreen, true, false, endIndex);
-
-    this.worldToScreen(origin.x, origin.y, this.originScratch);
-    const zoom = this.scene.cameras.main.zoomY;
-
-    graphics.fillStyle(0xffffff, LIGHTING_TUNING.ambientGlowAlpha);
-    graphics.fillCircle(
-      this.originScratch.x,
-      this.originScratch.y,
-      LIGHTING_TUNING.ambientGlowRadiusPx * zoom,
-    );
-    graphics.fillStyle(0xffffff, LIGHTING_TUNING.lanternCoreAlpha);
-    graphics.fillCircle(
-      this.originScratch.x,
-      this.originScratch.y,
-      LIGHTING_TUNING.lanternCoreRadiusPx * zoom,
+    const textureWidth = stamp.width;
+    const textureHeight = stamp.height;
+    stamp.setPosition(originRT.x, originRT.y);
+    stamp.setRotation(rotation);
+    stamp.setScale(
+      rangeX / Math.max(1, textureWidth),
+      (2 * rangeY * Math.tan(halfRad)) / Math.max(1, textureHeight),
     );
   }
 
-  /** Furos pequenos para emissivos — a luz "vaza" mesmo no escuro total. */
-  private drawEmitterHoles(graphics: Phaser.GameObjects.Graphics): void {
+  /** Fallback geométrico do cone (sem PNG): polígono dos raios atuais. */
+  private drawFallbackCone(graphics: Phaser.GameObjects.Graphics): void {
+    graphics.clear();
+    const rays = this.rayBuffer;
+    if (rays.count < 2) {
+      return;
+    }
+
     const camera = this.scene.cameras.main;
-    const zoom = camera.zoomY;
+    const scaleX = camera.zoomX * LIGHTING_TUNING.rtScale;
+    const scaleY = camera.zoomY * LIGHTING_TUNING.rtScale;
+    const range = LIGHTING_TUNING.coneRangePx;
+
+    graphics.fillStyle(0xffffff, 1);
+    graphics.beginPath();
+    graphics.moveTo(this.originRT.x, this.originRT.y);
+    for (let index = 0; index < rays.count; index += 1) {
+      const angle = rays.angles[index];
+      const distance = rays.distances[index];
+      if (angle === undefined || distance === undefined) {
+        continue;
+      }
+      const lit = Math.min(range, distance);
+      graphics.lineTo(
+        this.originRT.x + Math.cos(degreesToRadians(angle)) * lit * scaleX,
+        this.originRT.y + Math.sin(degreesToRadians(angle)) * lit * scaleY,
+      );
+    }
+    graphics.closePath();
+    graphics.fillPath();
+  }
+
+  /**
+   * Posiciona os carimbos radiais suaves (halo, luminárias, beacons,
+   * terminais/leitores, visores e clarões) no espaço do RT. Eles entram no
+   * batch único de `eraseDarkness` junto com o cone e os shadow quads.
+   */
+  private renderHoles(origin: Vec2 | null): void {
+    const holesRT = this.holesRT;
+    if (!holesRT) {
+      return;
+    }
+
+    holesRT.clear();
+    this.activeRadialStamps.length = 0;
+    let stampCursor = 0;
+    const fallback = this.radialFallback;
+    fallback?.clear();
+
+    const stamp = (
+      x: number,
+      y: number,
+      radiusPx: number,
+      alpha: number,
+      inViewPad = 220,
+    ): void => {
+      if (alpha <= 0 || radiusPx <= 0 || !this.isInView(x, y, inViewPad)) {
+        return;
+      }
+
+      this.worldToRT(x, y, this.scratchRT);
+
+      const image = this.radialStamps[stampCursor];
+      if (image) {
+        const camera = this.scene.cameras.main;
+        const zoom = (camera.zoomX + camera.zoomY) / 2;
+        const scale = (radiusPx * zoom * LIGHTING_TUNING.rtScale) / 128;
+        image.setPosition(this.scratchRT.x, this.scratchRT.y);
+        image.setScale(scale);
+        image.setAlpha(clamp01(alpha));
+        // Permanece invisível na cena; `erase` com array ignora `willRender`
+        // e usa só o frame/alpha do GameObject como fonte.
+        this.activeRadialStamps.push(image);
+        stampCursor += 1;
+      } else if (fallback) {
+        const camera = this.scene.cameras.main;
+        const zoom = (camera.zoomX + camera.zoomY) / 2;
+        fallback.fillStyle(0xffffff, alpha);
+        fallback.fillCircle(
+          this.scratchRT.x,
+          this.scratchRT.y,
+          radiusPx * zoom * LIGHTING_TUNING.rtScale,
+        );
+      }
+    };
+
+    if (origin) {
+      stamp(
+        origin.x,
+        origin.y,
+        LIGHTING_TUNING.lanternHaloRadiusPx,
+        LIGHTING_TUNING.lanternHaloAlpha,
+        400,
+      );
+      stamp(
+        origin.x,
+        origin.y,
+        LIGHTING_TUNING.lanternWideHaloRadiusPx,
+        LIGHTING_TUNING.lanternWideHaloAlpha,
+        400,
+      );
+    }
+
+    const pulse = this.pulse();
+
+    for (const fixture of this.fixtures) {
+      const flicker = fixtureFlicker(fixture.id, this.elapsedMs);
+      stamp(
+        fixture.x,
+        fixture.y + 24,
+        LIGHTING_TUNING.fixtureLightRadiusPx,
+        LIGHTING_TUNING.fixtureLightAlpha * flicker,
+        260,
+      );
+    }
 
     for (const beacon of this.beacons) {
-      this.worldToScreen(beacon.x, beacon.y, this.screenScratch);
-      graphics.fillStyle(0xffffff, LIGHTING_TUNING.beaconHoleAlpha);
-      graphics.fillCircle(
-        this.screenScratch.x,
-        this.screenScratch.y - 48 * zoom,
-        LIGHTING_TUNING.beaconGlowRadiusPx * zoom * 0.5,
+      stamp(
+        beacon.x,
+        beacon.y - 48,
+        LIGHTING_TUNING.beaconLightRadiusPx,
+        LIGHTING_TUNING.beaconHoleAlpha * pulse,
+        180,
+      );
+    }
+
+    for (const terminal of this.terminals) {
+      stamp(
+        terminal.x,
+        terminal.y - 12,
+        LIGHTING_TUNING.terminalLightRadiusPx,
+        LIGHTING_TUNING.terminalLightAlpha,
+        140,
+      );
+    }
+
+    for (const reader of this.readers) {
+      stamp(
+        reader.x,
+        reader.y - 8,
+        LIGHTING_TUNING.readerLightRadiusPx,
+        LIGHTING_TUNING.readerLightAlpha,
+        140,
       );
     }
 
     for (const visor of this.visors) {
-      this.worldToScreen(visor.x, visor.y, this.screenScratch);
-      graphics.fillStyle(0xffffff, LIGHTING_TUNING.visorHoleAlpha);
-      graphics.fillCircle(
-        this.screenScratch.x,
-        this.screenScratch.y,
-        LIGHTING_TUNING.visorRadiusPx * zoom * 2,
+      stamp(
+        visor.x,
+        visor.y,
+        LIGHTING_TUNING.visorLightRadiusPx,
+        LIGHTING_TUNING.visorHoleAlpha * (visor.alpha ?? 1),
+        80,
       );
     }
 
@@ -489,64 +1002,380 @@ export class LightingSystem {
       if (!flash.active) {
         continue;
       }
-      this.worldToScreen(flash.x, flash.y, this.screenScratch);
-      const ratio = Math.max(0, Math.min(1, flash.remainingMs / flash.totalMs));
-      graphics.fillStyle(0xffffff, ratio * 0.85);
-      graphics.fillCircle(
-        this.screenScratch.x,
-        this.screenScratch.y,
-        flash.radiusPx * zoom * ratio,
+      const ratio = clamp01(flash.remainingMs / flash.totalMs);
+      stamp(
+        flash.x,
+        flash.y,
+        flash.radiusPx * (0.45 + 0.55 * ratio),
+        LIGHTING_TUNING.flashLightAlpha * ratio,
+        flash.radiusPx + 120,
       );
+    }
+
+    if (this.activeRadialStamps.length > 0) {
+      holesRT.draw(this.activeRadialStamps);
+    } else if (fallback) {
+      holesRT.draw([fallback]);
     }
   }
 
-  /** Camada acima do overlay: emissivos não sofrem escurecimento. */
-  private drawEmissives(graphics: Phaser.GameObjects.Graphics): void {
-    const pulse =
-      0.85 +
-      0.15 * Math.sin((this.pulseMs / LIGHTING_TUNING.emissivePulseMs) * Math.PI * 2);
+  /**
+   * Um único `erase` abre cone (já recortado pelas sombras) + poças radiais.
+   *
+   * Os proxies `Image` referenciam as texturas vivas de `coneRT`/`holesRT`.
+   * Em Phaser 3.90/WebGL, `erase([outraRT])` não escreve no framebuffer; o
+   * `Image` com a mesma textura é desenhado corretamente e mantém a composição
+   * exata (cone − sombras + poças) num único capture+blit.
+   */
+  private eraseDarkness(darkness: Phaser.GameObjects.RenderTexture): void {
+    const cone = this.coneEraseImage;
+    const holes = this.holesEraseImage;
+    if (cone && holes) {
+      darkness.erase([cone, holes]);
+    }
+  }
+
+  /** Cone frio + bloom das luminárias, exibidos ACIMA da escuridão (ADD). */
+  private renderFixtureLights(): void {
+    let coneCursor = 0;
+    this.glowCursor = 0;
+    const fallback = this.fixtureFallback;
+    fallback?.clear();
+
+    for (const fixture of this.fixtures) {
+      if (!this.isInView(fixture.x, fixture.y, 260)) {
+        continue;
+      }
+
+      const flicker = fixtureFlicker(fixture.id, this.elapsedMs);
+      const cone = this.fixtureConePool[coneCursor];
+      if (cone) {
+        cone.setPosition(fixture.x, fixture.y + 4);
+        cone.setScale(
+          LIGHTING_TUNING.fixtureConeScale,
+          LIGHTING_TUNING.fixtureConeScale,
+        );
+        cone.setTint(LIGHTING_TUNING.fixtureConeTint);
+        cone.setAlpha(LIGHTING_TUNING.fixtureConeAlpha * flicker);
+        cone.setVisible(true);
+        coneCursor += 1;
+      } else if (fallback) {
+        fallback.fillStyle(
+          LIGHTING_TUNING.fixtureConeTint,
+          LIGHTING_TUNING.fixtureConeAlpha * flicker * 0.5,
+        );
+        fallback.fillTriangle(
+          fixture.x - 54,
+          fixture.y,
+          fixture.x + 54,
+          fixture.y,
+          fixture.x,
+          fixture.y + 170,
+        );
+      }
+
+      const glow = this.glowPool[this.glowCursor];
+      if (glow) {
+        glow.setPosition(fixture.x, fixture.y + 2);
+        glow.setScale(
+          LIGHTING_TUNING.fixtureGlowScale,
+          LIGHTING_TUNING.fixtureGlowScale * LIGHTING_TUNING.fixtureGlowScaleY,
+        );
+        glow.setTint(LIGHTING_TUNING.fixtureConeTint);
+        glow.setAlpha(LIGHTING_TUNING.fixtureGlowAlpha * flicker);
+        glow.setVisible(true);
+        this.glowCursor += 1;
+      }
+    }
+
+    for (let index = coneCursor; index < this.fixtureConePool.length; index += 1) {
+      this.fixtureConePool[index]?.setVisible(false);
+    }
+  }
+
+  /** Emissivos com bloom HD: beacons, terminais, visores e clarões. */
+  private renderEmissives(): void {
+    const graphics = this.emissiveGraphics;
+    if (!graphics) {
+      return;
+    }
+
+    const pulse = this.pulse();
+    let visorCursor = 0;
+    const hasGlow = this.glowPool.length > 0;
+
+    const glow = (
+      x: number,
+      y: number,
+      radiusPx: number,
+      tint: number,
+      alpha: number,
+    ): void => {
+      const image = this.glowPool[this.glowCursor];
+      if (!image) {
+        return;
+      }
+      const diameter = Math.max(8, radiusPx * 2);
+      image.setPosition(x, y);
+      image.setDisplaySize(diameter, diameter);
+      image.setTint(tint);
+      image.setAlpha(clamp01(alpha));
+      image.setVisible(true);
+      this.glowCursor += 1;
+    };
 
     for (const beacon of this.beacons) {
-      const x = beacon.x;
       const y = beacon.y - 48;
       const radius = LIGHTING_TUNING.beaconGlowRadiusPx * pulse;
-      graphics.fillStyle(EMISSIVE_COLORS.cyan, 0.08);
-      graphics.fillCircle(x, y, radius * 1.6);
-      graphics.fillStyle(EMISSIVE_COLORS.cyan, 0.22);
-      graphics.fillCircle(x, y, radius);
+      glow(
+        beacon.x,
+        y,
+        radius * 2.1,
+        EMISSIVE_COLORS.cyan,
+        LIGHTING_TUNING.beaconGlowOuterAlpha,
+      );
+      glow(
+        beacon.x,
+        y,
+        radius * 1.1,
+        EMISSIVE_COLORS.cyanCore,
+        LIGHTING_TUNING.beaconGlowCoreAlpha,
+      );
+      if (!hasGlow) {
+        graphics.fillStyle(EMISSIVE_COLORS.cyan, 0.2);
+        graphics.fillCircle(beacon.x, y, radius);
+      }
       graphics.fillStyle(EMISSIVE_COLORS.cyanCore, 0.9);
-      graphics.fillCircle(x, y, 4);
+      graphics.fillCircle(beacon.x, y, 4);
+    }
+
+    for (const terminal of this.terminals) {
+      glow(
+        terminal.x,
+        terminal.y - 12,
+        34,
+        EMISSIVE_COLORS.cyan,
+        LIGHTING_TUNING.terminalGlowAlpha,
+      );
+      if (!hasGlow) {
+        graphics.fillStyle(EMISSIVE_COLORS.cyan, 0.14);
+        graphics.fillCircle(terminal.x, terminal.y - 12, 22);
+      }
+    }
+
+    for (const reader of this.readers) {
+      glow(
+        reader.x,
+        reader.y - 8,
+        28,
+        EMISSIVE_COLORS.cyan,
+        LIGHTING_TUNING.terminalGlowAlpha,
+      );
+      if (!hasGlow) {
+        graphics.fillStyle(EMISSIVE_COLORS.cyan, 0.14);
+        graphics.fillCircle(reader.x, reader.y - 8, 18);
+      }
     }
 
     for (const visor of this.visors) {
-      graphics.fillStyle(EMISSIVE_COLORS.red, 0.2);
-      graphics.fillCircle(visor.x, visor.y, LIGHTING_TUNING.visorRadiusPx * 2);
-      graphics.fillStyle(EMISSIVE_COLORS.red, 0.95);
-      graphics.fillCircle(visor.x, visor.y, LIGHTING_TUNING.visorRadiusPx);
+      const tint = visor.color ?? visorColorForFaction(visor.faction);
+      const alpha = visor.alpha ?? 1;
+      const image = this.visorPool[visorCursor];
+      if (image) {
+        image.setPosition(visor.x, visor.y);
+        image.setScale(
+          LIGHTING_TUNING.visorGlowScale,
+          LIGHTING_TUNING.visorGlowScale,
+        );
+        image.setTint(tint);
+        image.setAlpha(LIGHTING_TUNING.visorGlowAlpha * alpha);
+        image.setVisible(true);
+        visorCursor += 1;
+      } else {
+        graphics.fillStyle(tint, 0.22 * alpha);
+        graphics.fillCircle(visor.x, visor.y, LIGHTING_TUNING.visorRadiusPx * 2);
+        graphics.fillStyle(tint, 0.95 * alpha);
+        graphics.fillCircle(visor.x, visor.y, LIGHTING_TUNING.visorRadiusPx);
+      }
     }
 
     for (const flash of this.flashes) {
       if (!flash.active) {
         continue;
       }
-      const ratio = Math.max(0, Math.min(1, flash.remainingMs / flash.totalMs));
+      const ratio = clamp01(flash.remainingMs / flash.totalMs);
+      const cubic = ratio * ratio * ratio;
       const radius = flash.radiusPx * (0.4 + 0.6 * ratio);
-      graphics.fillStyle(flash.color, 0.08 * ratio);
-      graphics.fillCircle(flash.x, flash.y, radius * 1.5);
-      graphics.fillStyle(flash.color, 0.25 * ratio);
-      graphics.fillCircle(flash.x, flash.y, radius);
+      glow(flash.x, flash.y, radius * 1.5, flash.color, 0.35 * cubic + 0.1 * ratio);
+      if (!hasGlow) {
+        graphics.fillStyle(flash.color, 0.25 * ratio);
+        graphics.fillCircle(flash.x, flash.y, radius);
+      }
       graphics.fillStyle(EMISSIVE_COLORS.cyanCore, 0.6 * ratio);
       graphics.fillCircle(flash.x, flash.y, radius * 0.22);
     }
+
+    for (let index = this.glowCursor; index < this.glowPool.length; index += 1) {
+      this.glowPool[index]?.setVisible(false);
+    }
+    for (let index = visorCursor; index < this.visorPool.length; index += 1) {
+      this.visorPool[index]?.setVisible(false);
+    }
   }
 
-  /** Converte coordenada de mundo para a textura da tela, sem alocação. */
-  private worldToScreen(worldX: number, worldY: number, out: Phaser.Geom.Point): void {
+  /** Lavagem verde-fria abaixo do overlay (só aparece dentro dos furos). */
+  private renderAmbientTint(origin: Vec2 | null): void {
+    const tint = this.ambientTint;
+    if (!tint) {
+      return;
+    }
+
+    tint.clear();
+    if (!origin) {
+      return;
+    }
+    tint.fillStyle(EMISSIVE_COLORS.cold, LIGHTING_TUNING.ambientTintAlpha);
+    tint.fillCircle(
+      origin.x,
+      origin.y,
+      LIGHTING_TUNING.ambientGlowRadiusPx * 1.4,
+    );
+  }
+
+  /** Névoa rasteira determinística abaixo da escuridão (aparece na luz). */
+  private renderWisps(): void {
+    let cursor = 0;
+    const fallback = this.wispFallback;
+    fallback?.clear();
+
+    const count = Math.min(this.wisps.length, this.wispPool.length);
+    for (let index = 0; index < count; index += 1) {
+      const point = this.wisps[index];
+      const image = this.wispPool[index];
+      if (!point || !image) {
+        continue;
+      }
+      const drift =
+        Math.sin(this.elapsedMs * 0.0002 + index * 1.7) *
+        LIGHTING_TUNING.fogWispDriftPx;
+      image.setPosition(point.x + drift, point.y);
+      image.setScale(1.4, 0.9);
+      image.setTint(LIGHTING_TUNING.fogWispTint);
+      image.setAlpha(LIGHTING_TUNING.fogWispAlpha);
+      image.setVisible(true);
+      cursor += 1;
+    }
+
+    if (this.isWispPoolEmpty()) {
+      for (let index = 0; index < this.wisps.length; index += 1) {
+        const point = this.wisps[index];
+        if (!point) {
+          continue;
+        }
+        fallback?.fillStyle(LIGHTING_TUNING.fogWispTint, 0.055);
+        fallback?.fillEllipse(point.x, point.y, 200, 54);
+      }
+    }
+
+    for (let index = cursor; index < this.wispPool.length; index += 1) {
+      this.wispPool[index]?.setVisible(false);
+    }
+  }
+
+  private isWispPoolEmpty(): boolean {
+    return this.wispPool.length === 0;
+  }
+
+  /** Poeira suspensa em coordenadas de mundo, com wrap no viewport. */
+  private renderDust(deltaMs: number): void {
+    const camera = this.scene.cameras.main;
+    const view = camera.worldView;
+    const dt = Math.max(0, deltaMs) / 1000;
+    const fallback = this.dustFallback;
+    fallback?.clear();
+
+    for (let index = 0; index < this.dust.length; index += 1) {
+      const mote = this.dust[index];
+      if (!mote) {
+        continue;
+      }
+
+      if (!mote.initialized) {
+        mote.x = view.centerX + (hash01(`dust-x-${index}`) - 0.5) * view.width;
+        mote.y = view.centerY + (hash01(`dust-y-${index}`) - 0.5) * view.height;
+        mote.initialized = true;
+      }
+
+      mote.x +=
+        Math.sin(this.elapsedMs * 0.00035 + mote.phase) *
+        mote.speed *
+        LIGHTING_TUNING.dustMoteDriftPxPerSec *
+        dt;
+      mote.y +=
+        Math.cos(this.elapsedMs * 0.00022 + mote.phase * 1.6) *
+        mote.speed *
+        LIGHTING_TUNING.dustMoteDriftPxPerSec *
+        0.35 *
+        dt;
+
+      const margin = 72;
+      if (mote.x < view.x - margin) {
+        mote.x = view.right + margin;
+      } else if (mote.x > view.right + margin) {
+        mote.x = view.x - margin;
+      }
+      if (mote.y < view.y - margin) {
+        mote.y = view.bottom + margin;
+      } else if (mote.y > view.bottom + margin) {
+        mote.y = view.y - margin;
+      }
+
+      const image = this.dustPool[index];
+      if (image) {
+        image.setPosition(mote.x, mote.y);
+        image.setScale(0.9 + mote.speed * 0.25);
+        image.setTint(0xd8f5ea);
+        image.setAlpha(mote.alpha);
+        image.setVisible(true);
+      } else if (fallback) {
+        fallback.fillStyle(0xd8f5ea, mote.alpha);
+        fallback.fillCircle(mote.x, mote.y, 1.4);
+      }
+    }
+  }
+
+  private pulse(): number {
+    return (
+      0.85 +
+      0.15 * Math.sin((this.pulseMs / LIGHTING_TUNING.emissivePulseMs) * Math.PI * 2)
+    );
+  }
+
+  private isInView(x: number, y: number, pad: number): boolean {
+    const view = this.scene.cameras.main.worldView;
+    return (
+      x >= view.x - pad &&
+      x <= view.right + pad &&
+      y >= view.y - pad &&
+      y <= view.bottom + pad
+    );
+  }
+
+  /** Converte coordenada de mundo para a textura 1/2-res, sem alocação. */
+  private worldToRT(worldX: number, worldY: number, out: Phaser.Geom.Point): void {
     const camera = this.scene.cameras.main;
     const halfWidth = camera.width / 2;
     const halfHeight = camera.height / 2;
-    out.x = (worldX - camera.scrollX - halfWidth) * camera.zoomX + halfWidth + camera.x;
-    out.y = (worldY - camera.scrollY - halfHeight) * camera.zoomY + halfHeight + camera.y;
+    out.x =
+      ((worldX - camera.scrollX - halfWidth) * camera.zoomX +
+        halfWidth +
+        camera.x) *
+      LIGHTING_TUNING.rtScale;
+    out.y =
+      ((worldY - camera.scrollY - halfHeight) * camera.zoomY +
+        halfHeight +
+        camera.y) *
+      LIGHTING_TUNING.rtScale;
   }
 }
 

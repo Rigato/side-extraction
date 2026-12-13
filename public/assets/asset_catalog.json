@@ -1780,6 +1780,213 @@
         "tile"
       ],
       "available": true
+    },
+    "light_mask_radial": {
+      "key": "light_mask_radial",
+      "category": "world/props",
+      "path": "assets/world/props/light_mask_radial.png",
+      "width": 256,
+      "height": 256,
+      "pivot": {
+        "x": 128,
+        "y": 128
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "circle",
+        "color": "#ffffff",
+        "label": "RADIAL"
+      },
+      "tags": [
+        "fx",
+        "lighting",
+        "mask"
+      ],
+      "available": true
+    },
+    "light_mask_cone": {
+      "key": "light_mask_cone",
+      "category": "world/props",
+      "path": "assets/world/props/light_mask_cone.png",
+      "width": 512,
+      "height": 256,
+      "pivot": {
+        "x": 0,
+        "y": 128
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#ffffff",
+        "label": "CONE"
+      },
+      "tags": [
+        "fx",
+        "lighting",
+        "mask"
+      ],
+      "available": true
+    },
+    "light_beam_volumetric": {
+      "key": "light_beam_volumetric",
+      "category": "world/props",
+      "path": "assets/world/props/light_beam_volumetric.png",
+      "width": 512,
+      "height": 256,
+      "pivot": {
+        "x": 0,
+        "y": 128
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#b8f5e0",
+        "label": "BEAM"
+      },
+      "tags": [
+        "fx",
+        "lighting",
+        "emissive"
+      ],
+      "available": true
+    },
+    "light_fixture_cone": {
+      "key": "light_fixture_cone",
+      "category": "world/props",
+      "path": "assets/world/props/light_fixture_cone.png",
+      "width": 192,
+      "height": 160,
+      "pivot": {
+        "x": 96,
+        "y": 0
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#8ff0d2",
+        "label": "FIXTURE"
+      },
+      "tags": [
+        "fx",
+        "lighting",
+        "emissive"
+      ],
+      "available": true
+    },
+    "light_glow_soft": {
+      "key": "light_glow_soft",
+      "category": "world/props",
+      "path": "assets/world/props/light_glow_soft.png",
+      "width": 128,
+      "height": 128,
+      "pivot": {
+        "x": 64,
+        "y": 64
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "circle",
+        "color": "#ffffff",
+        "label": "GLOW"
+      },
+      "tags": [
+        "fx",
+        "lighting",
+        "emissive"
+      ],
+      "available": true
+    },
+    "light_visor_glow": {
+      "key": "light_visor_glow",
+      "category": "world/props",
+      "path": "assets/world/props/light_visor_glow.png",
+      "width": 48,
+      "height": 32,
+      "pivot": {
+        "x": 24,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "circle",
+        "color": "#ff5545",
+        "label": "VISOR"
+      },
+      "tags": [
+        "fx",
+        "lighting",
+        "emissive"
+      ],
+      "available": true
+    },
+    "fx_atmosphere_vignette": {
+      "key": "fx_atmosphere_vignette",
+      "category": "world/props",
+      "path": "assets/world/props/fx_atmosphere_vignette.png",
+      "width": 640,
+      "height": 360,
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#040907",
+        "label": "VIGNETTE"
+      },
+      "tags": [
+        "fx",
+        "lighting",
+        "atmosphere"
+      ],
+      "available": true
+    },
+    "fx_fog_wisp": {
+      "key": "fx_fog_wisp",
+      "category": "world/props",
+      "path": "assets/world/props/fx_fog_wisp.png",
+      "width": 256,
+      "height": 96,
+      "pivot": {
+        "x": 128,
+        "y": 48
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "capsule",
+        "color": "#8fb8aa",
+        "label": "FOG"
+      },
+      "tags": [
+        "fx",
+        "lighting",
+        "atmosphere"
+      ],
+      "available": true
+    },
+    "fx_dust_mote": {
+      "key": "fx_dust_mote",
+      "category": "world/props",
+      "path": "assets/world/props/fx_dust_mote.png",
+      "width": 16,
+      "height": 16,
+      "pivot": {
+        "x": 8,
+        "y": 8
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "circle",
+        "color": "#d8f5ea",
+        "label": "MOTE"
+      },
+      "tags": [
+        "fx",
+        "lighting",
+        "atmosphere"
+      ],
+      "available": true
     }
   }
 }

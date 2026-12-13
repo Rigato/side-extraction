@@ -44,8 +44,20 @@ describe('tuning da v0.4/D2', () => {
     expect(FOG_TUNING.rangePx).toBe(V04_LANTERN_CONE_RANGE_PX);
     expect(LIGHTING_TUNING.darknessAlpha).toBeGreaterThan(0.8);
     expect(LIGHTING_TUNING.darknessAlpha).toBeLessThan(1);
+    expect(LIGHTING_TUNING.rtScale).toBe(0.5);
+    expect(LIGHTING_TUNING.wallPenetrationPx).toBe(6);
+    expect(LIGHTING_TUNING.beamAlpha).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.fixtureLightRadiusPx).toBeGreaterThan(0);
     expect(EMISSIVE_COLORS.cyan).toBe(0x22d3ee);
     expect(EMISSIVE_COLORS.amber).not.toBe(EMISSIVE_COLORS.red);
+    expect(EMISSIVE_COLORS.visorAmber).not.toBe(EMISSIVE_COLORS.visorRed);
+  });
+
+  it('orçamento do FoW v2 é mais responsivo e tem percepção próxima', () => {
+    expect(FOG_TUNING.recomputeIntervalMs).toBe(50);
+    expect(FOG_TUNING.moveEpsilonPx).toBe(8);
+    expect(FOG_TUNING.aimEpsilonDeg).toBe(1.5);
+    expect(FOG_TUNING.nearRadiusPx).toBe(115);
   });
 });
 
@@ -167,6 +179,28 @@ describe('FogOfWarSystem', () => {
 
     fog.update(16, { x: 0, y: 0 }, 180);
     expect(fog.isVisible('ahead')).toBe(false);
+  });
+
+  it('percepção próxima 360° vê alvo colado atrás sem atravessar parede', () => {
+    const fog = new FogOfWarSystem({ nearRadiusPx: 115 });
+    fog.setTargets([
+      target('behind', -40, 0),
+      target('behindWall', -80, 0),
+      target('far', 300, 0),
+    ]);
+    fog.setBlockers([{ x: -60, y: -20, width: 10, height: 40, tile: 'wall' }]);
+    fog.update(16, { x: 0, y: 0 }, 0);
+
+    expect(fog.isVisible('behind')).toBe(true);
+    expect(fog.isVisible('behindWall')).toBe(false);
+    expect(fog.isVisible('far')).toBe(true);
+  });
+
+  it('nearRadiusPx = 0 desliga a percepção próxima', () => {
+    const fog = new FogOfWarSystem({ nearRadiusPx: 0 });
+    fog.setTargets([target('behind', -40, 0)]);
+    fog.update(16, { x: 0, y: 0 }, 0);
+    expect(fog.isVisible('behind')).toBe(false);
   });
 
   it('inativos ficam ocultos e shutdown é idempotente', () => {

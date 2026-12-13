@@ -167,6 +167,11 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite implements Damageable {
     this.visual.triggerRecoil(1);
   }
 
+  /** Alpha suave do Fog of War (0 = oculto, 1 = plenamente visível). */
+  setFogAlpha(alpha: number): void {
+    this.visual.setFogAlpha(alpha);
+  }
+
   setAiState(state: EnemyAiState): void {    if (this.aiState === state) {
       return;
     }

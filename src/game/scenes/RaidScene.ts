@@ -66,6 +66,7 @@ import { GrappleSystem } from '../systems/GrappleSystem';
 import { InteractionSystem, type Interactable } from '../systems/InteractionSystem';
 import { InventorySystem } from '../systems/InventorySystem';
 import { LightingSystem, type LightingPoint } from '../systems/LightingSystem';
+import { LIGHTING_TUNING } from '../systems/lightingTuning';
 import { LocomotionSystem } from '../systems/LocomotionSystem';
 import { LootSystem } from '../systems/LootSystem';
 import { NoiseSystem } from '../systems/NoiseSystem';
@@ -108,6 +109,25 @@ export interface RaidPopulationData {
   readonly enemySpawns: readonly EnemySpawnConfig[];
   readonly containers: readonly ContainerDefinition[];
 }
+
+/**
+ * Estado de fade do FoW v2 por alvo. O `setVisible` do FogOfWarSystem só
+ * dispara na transição; este estado interpola o alpha todo frame.
+ */
+interface FogFade {
+  readonly kind: 'enemy' | 'container';
+  readonly id: string;
+  alpha: number;
+  targetAlpha: number;
+  discovered: boolean;
+  readonly apply: (alpha: number) => void;
+}
+
+/** Fade-in rápido ao entrar no cone; fade-out suave ao sair (FoW v2). */
+const FOG_FADE_IN_MS = 120;
+const FOG_FADE_OUT_MS = 350;
+/** Memória tática de containers já descobertos (sob a escuridão). */
+const FOG_CONTAINER_MEMORY_ALPHA = 0.35;
 
 /** Dependências entregues ao plug de extração (WP5/WP7). */
 export interface RaidExtractionDeps {
@@ -247,8 +267,21 @@ export class RaidScene extends Phaser.Scene {
   /** Array mutável e com referência ESTÁVEL: luz, FoW e IA leem o mesmo. */
   private visionBlockers: FogBlocker[] = [];
   private beaconPoints: LightingPoint[] = [];
-  private visorPoints: Array<{ id: string; x: number; y: number }> = [];
+  private fixturePoints: LightingPoint[] = [];
+  private terminalPoints: LightingPoint[] = [];
+  private readerPoints: LightingPoint[] = [];
+  private wispPoints: LightingPoint[] = [];
+  private visorPoints: Array<{
+    id: string;
+    x: number;
+    y: number;
+    faction?: 'scavenger' | 'corporate';
+    alpha?: number;
+  }> = [];
   private fogTargets: FogTarget[] = [];
+  private fogFades: FogFade[] = [];
+  /** Origem da lanterna (muzzle recuado); reaproveitada por frame. */
+  private readonly lanternOriginScratch: Vec2 = { x: 0, y: 0 };
 
   /** v0.4/D3: granadas + explosões; `world` aponta os arrays compartilhados. */
   private explosions: ExplosionSystem | null = null;
@@ -338,8 +371,13 @@ export class RaidScene extends Phaser.Scene {
     this.fog = null;
     this.visionBlockers = [];
     this.beaconPoints = [];
+    this.fixturePoints = [];
+    this.terminalPoints = [];
+    this.readerPoints = [];
+    this.wispPoints = [];
     this.visorPoints = [];
     this.fogTargets = [];
+    this.fogFades = [];
     this.explosions = null;
     this.fragileEntries = [];
     this.destroyedFragileIndexes = new Set<number>();
@@ -390,6 +428,7 @@ export class RaidScene extends Phaser.Scene {
       x: point.x,
       y: point.y,
     }));
+    this.wispPoints = this.buildWispPoints();
 
     this.setupCamera();
 
@@ -702,6 +741,7 @@ export class RaidScene extends Phaser.Scene {
       this.player.rig.root.setPosition(this.player.x, this.player.y);
       this.aim.update();
       this.fog?.update(delta, this.player.eye, this.player.aimAngle);
+      this.updateFogFades(delta);
       this.lighting?.update(delta);
       this.weapon.update(delta);
       // Interação antes do grapple para o guard do `E` enxergar o alvo do
@@ -1148,7 +1188,49 @@ export class RaidScene extends Phaser.Scene {
           getCatalogDisplayScale(this, entry).y,
         )
         .setDepth(prop.depth);
+
+      // v2: luminárias de teto e terminais viram fontes de luz locais.
+      if (prop.key === 'prop_light_fixture') {
+        this.fixturePoints.push({
+          id: `fixture-${this.fixturePoints.length}-${prop.roomId}`,
+          x: prop.x,
+          y: prop.y,
+        });
+      } else if (prop.key === 'prop_terminal') {
+        this.terminalPoints.push({
+          id: `terminal-${this.terminalPoints.length}-${prop.roomId}`,
+          x: prop.x,
+          y: prop.y,
+        });
+      }
     }
+  }
+
+  /**
+   * Pontos de névoa rasteira: piso das salas grandes/poços, determinístico pelo
+   * layout. O LightingSystem limita ao pool e faz o drift horizontal.
+   */
+  private buildWispPoints(): LightingPoint[] {
+    const points: LightingPoint[] = [];
+    for (const room of this.layout.rooms) {
+      if (points.length >= 10) {
+        break;
+      }
+      if (
+        room.kind !== 'vault' &&
+        room.kind !== 'extraction' &&
+        room.kind !== 'shaft' &&
+        room.kind !== 'hall'
+      ) {
+        continue;
+      }
+      points.push({
+        id: `wisp-${room.id}`,
+        x: room.bounds.x + room.bounds.width / 2,
+        y: room.bounds.y + room.bounds.height - 34,
+      });
+    }
+    return points;
   }
 
   /** Frame-a-frame da explosão do lote v4 (F4). Sem arte, não faz nada. */
@@ -1240,17 +1322,21 @@ export class RaidScene extends Phaser.Scene {
     this.vaultDoorCollider = this.physics.add.collider(this.player, sprite);
 
     // Leitor de keycard ao lado da porta (socket `reader` da arte, na base).
+    const readerX = door.x + door.width - 2;
+    const readerY = door.y + door.height / 2 + 8;
+    this.readerPoints.push({
+      id: `reader-${door.id}`,
+      x: readerX,
+      y: readerY,
+    });
+
     const readerEntry = this.catalog.assets['prop_keycard_reader'];
     if (readerEntry) {
       if (!this.textures.exists(readerEntry.key)) {
         createFallbackTexture(this, readerEntry);
       }
       this.add
-        .image(
-          door.x + door.width - 2,
-          door.y + door.height / 2 + 8,
-          readerEntry.key,
-        )
+        .image(readerX, readerY, readerEntry.key)
         .setOrigin(
           readerEntry.pivot.x / readerEntry.width,
           readerEntry.pivot.y / readerEntry.height,
@@ -1387,82 +1473,171 @@ export class RaidScene extends Phaser.Scene {
     this.fog = new FogOfWarSystem();
     this.fog.setBlockers(this.visionBlockers);
 
-    this.fogTargets = [
-      ...this.enemyAi.getEnemies().map(
-        (enemy): FogTarget => ({
-          id: enemy.id,
-          get x() {
-            return enemy.center.x;
-          },
-          get y() {
-            return enemy.center.y;
-          },
-          radiusPx: 22,
-          isActive: () => enemy.isAlive(),
-          setVisible: (visible) => enemy.setVisible(visible),
-        }),
-      ),
-      ...this.containers.map(
-        (container): FogTarget => {
-          const visual = this.findContainerVisual(container);
-          return {
-            id: container.definition.id,
-            x: container.bounds.x + container.bounds.width / 2,
-            y: container.bounds.y + container.bounds.height / 2,
-            radiusPx: 24,
-            setVisible: (visible) => visual?.setVisible(visible),
-          };
+    this.fogFades = [];
+    const targets: FogTarget[] = [];
+
+    for (const enemy of this.enemyAi.getEnemies()) {
+      const fade = this.createFogFade('enemy', enemy.id, (alpha) =>
+        enemy.setFogAlpha(alpha),
+      );
+      fade.apply(0);
+      targets.push({
+        id: enemy.id,
+        get x() {
+          return enemy.center.x;
         },
-      ),
-    ];
+        get y() {
+          return enemy.center.y;
+        },
+        radiusPx: 22,
+        isActive: () => enemy.isAlive(),
+        setVisible: (visible) => this.setFogTargetVisible(fade, visible),
+      });
+    }
+
+    for (const container of this.containers) {
+      const fade = this.createFogFade('container', container.definition.id, (alpha) =>
+        container.setFogAlpha(alpha),
+      );
+      fade.apply(0);
+      targets.push({
+        id: container.definition.id,
+        x: container.bounds.x + container.bounds.width / 2,
+        y: container.bounds.y + container.bounds.height / 2,
+        radiusPx: 24,
+        setVisible: (visible) => this.setFogTargetVisible(fade, visible),
+      });
+    }
+
+    this.fogTargets = targets;
     this.fog.setTargets(this.fogTargets);
 
     this.lighting = new LightingSystem(this, {
-      getOrigin: () => this.player.eye,
+      getOrigin: () => this.getLanternOrigin(),
       getAimAngleDeg: () => this.player.aimAngle,
       getBlockers: () => this.visionBlockers,
       getBeaconPoints: () => this.beaconPoints,
       getVisorPoints: () => this.updateVisorPoints(),
+      getFixturePoints: () => this.fixturePoints,
+      getTerminalPoints: () => this.terminalPoints,
+      getReaderPoints: () => this.readerPoints,
+      getWispPoints: () => this.wispPoints,
     });
     this.lighting.init();
   }
 
-  /** O `Container` não expõe setter de visual; localizamos o GameObject pela AABB. */
-  private findContainerVisual(container: Container): Phaser.GameObjects.Image | Phaser.GameObjects.Rectangle | null {
-    const centerX = container.bounds.x + container.bounds.width / 2;
-    const centerY = container.bounds.y + container.bounds.height / 2;
-    for (const object of this.children.list) {
-      if ((object as { depth?: number }).depth !== 2) {
+  /** Cria e registra o estado de fade de um alvo do FoW. */
+  private createFogFade(
+    kind: FogFade['kind'],
+    id: string,
+    apply: (alpha: number) => void,
+  ): FogFade {
+    const fade: FogFade = {
+      kind,
+      id,
+      alpha: 0,
+      targetAlpha: 0,
+      discovered: false,
+      apply,
+    };
+    this.fogFades.push(fade);
+    return fade;
+  }
+
+  /** Callback do FoW: só transições; a interpolação roda em `updateFogFades`. */
+  private setFogTargetVisible(fade: FogFade, visible: boolean): void {
+    if (visible) {
+      fade.discovered = true;
+      fade.targetAlpha = 1;
+      return;
+    }
+    fade.targetAlpha =
+      fade.kind === 'container' && fade.discovered
+        ? FOG_CONTAINER_MEMORY_ALPHA
+        : 0;
+  }
+
+  /** Interpola o alpha dos alvos do FoW: rápido para entrar, lento para sair. */
+  private updateFogFades(deltaMs: number): void {
+    const delta = Math.min(Math.max(0, deltaMs), MAX_TICK_DELTA_MS);
+    for (const fade of this.fogFades) {
+      if (fade.alpha === fade.targetAlpha) {
         continue;
       }
-      if (
-        object instanceof Phaser.GameObjects.Image ||
-        object instanceof Phaser.GameObjects.Rectangle
-      ) {
-        if (object.x === centerX && object.y === centerY) {
-          return object;
-        }
+
+      const duration =
+        fade.targetAlpha > fade.alpha ? FOG_FADE_IN_MS : FOG_FADE_OUT_MS;
+      const step = delta / Math.max(1, duration);
+      fade.alpha =
+        fade.targetAlpha > fade.alpha
+          ? Math.min(fade.targetAlpha, fade.alpha + step)
+          : Math.max(fade.targetAlpha, fade.alpha - step);
+      fade.apply(fade.alpha);
+    }
+  }
+
+  /** Alpha atual de um alvo do FoW (para o visor acompanhar o fade). */
+  private fogAlphaFor(id: string): number {
+    for (const fade of this.fogFades) {
+      if (fade.id === id) {
+        return fade.alpha;
       }
     }
-    return null;
+    return 1;
+  }
+
+  /**
+   * Origem visual da lanterna: muzzle da arma, recuado 6 px em direção ao
+   * peito. Se o rig não expuser um muzzle válido, cai no olho do operador.
+   */
+  private getLanternOrigin(): Vec2 {
+    const eye = this.player.eye;
+    const muzzle = this.player.rig.getMuzzleWorldPoint();
+    if (!Number.isFinite(muzzle.x) || !Number.isFinite(muzzle.y)) {
+      return eye;
+    }
+
+    const dx = eye.x - muzzle.x;
+    const dy = eye.y - muzzle.y;
+    const distance = Math.hypot(dx, dy);
+    if (distance < 0.001) {
+      return muzzle;
+    }
+
+    const pullback = LIGHTING_TUNING.lanternMuzzlePullbackPx;
+    const origin = this.lanternOriginScratch;
+    origin.x = muzzle.x + (dx / distance) * pullback;
+    origin.y = muzzle.y + (dy / distance) * pullback;
+    return origin;
   }
 
   /** Pool mutável de visores; nenhum objeto novo é alocado por frame. */
   private updateVisorPoints(): readonly LightingPoint[] {
     let count = 0;
     for (const enemy of this.enemyAi.getEnemies()) {
-      if (!enemy.isAlive() || !this.fog?.isVisible(enemy.id)) {
+      if (!enemy.isAlive()) {
         continue;
       }
+
+      // O visor acompanha o MESMO alpha do fade do corpo: continua visível
+      // enquanto o inimigo desvanece (0.35 s), em vez de sumir no frame em
+      // que o FoW marca a saída do cone.
+      const alpha = this.fogAlphaFor(enemy.id);
+      if (alpha <= 0.15) {
+        continue;
+      }
+
       let point = this.visorPoints[count];
       if (!point) {
         point = { id: '', x: 0, y: 0 };
         this.visorPoints.push(point);
       }
-      const center = enemy.center;
       point.id = enemy.id;
-      point.x = center.x;
-      point.y = center.y - 28;
+      // Altura real do olho chibi e deslocamento de 4 px no facing.
+      point.x = enemy.x + enemy.facing * 4;
+      point.y = enemy.y - 34;
+      point.faction = enemy.faction === 'scavenger' ? 'scavenger' : 'corporate';
+      point.alpha = alpha;
       count += 1;
     }
     this.visorPoints.length = count;
@@ -1736,8 +1911,13 @@ export class RaidScene extends Phaser.Scene {
     this.vaultDoorInteractable = null;
     this.visionBlockers = [];
     this.beaconPoints = [];
+    this.fixturePoints = [];
+    this.terminalPoints = [];
+    this.readerPoints = [];
+    this.wispPoints = [];
     this.visorPoints = [];
     this.fogTargets = [];
+    this.fogFades = [];
     this.fragileEntries = [];
     this.destroyedFragileIndexes = new Set<number>();
     this.fragileRenderObjects = [];

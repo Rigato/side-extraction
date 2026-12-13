@@ -255,6 +255,18 @@ export class EnemyVisual {
     this.applyWeaponPose();
   }
 
+  /**
+   * Alpha do Fog of War: fade-in/fade-out da silhueta inteira (inclui arma e
+   * visor). Abaixo de 0.02 o root some para não custar render.
+   */
+  setFogAlpha(alpha: number): void {
+    const clamped = Number.isFinite(alpha)
+      ? Math.max(0, Math.min(1, alpha))
+      : 0;
+    this.root.setAlpha(clamped);
+    this.root.setVisible(clamped > 0.02);
+  }
+
   setState(state: EnemyAiState): void {
     this.state = state;
 

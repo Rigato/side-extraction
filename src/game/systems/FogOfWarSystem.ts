@@ -20,12 +20,15 @@ import type { Vec2 } from '../../shared/state';
 import {
   angleDeltaDeg,
   isEntityVisible,
+  isPointInNearRadius,
   isPointVisible,
-  tileBlocksVision,
+  raycastDistance,
   type VisionCone,
   type VisionRect,
 } from '../../shared/visibilityMath';
 import { FOG_TUNING } from './lightingTuning';
+
+export { raycastDistance } from '../../shared/visibilityMath';
 
 /** Alias semântico para os blockers consumidos pelo módulo. */
 export type FogBlocker = VisionRect;
@@ -51,6 +54,8 @@ export interface FogOfWarOptions {
   readonly aimEpsilonDeg?: number;
   readonly halfAngleDeg?: number;
   readonly rangePx?: number;
+  /** Percepção próxima 360° com LOS livre (default 115 px). */
+  readonly nearRadiusPx?: number;
 }
 
 /** Cone mutável reaproveitado (evita alocação por frame). */
@@ -98,91 +103,11 @@ export function visionBlockersFromSector(
   return blockers;
 }
 
-/**
- * Distância do ponto `from` até o primeiro blocker opaco ao longo de `angleDeg`.
- * Slab method (Liang–Barsky) com retorno de `tMin`; retorna `maxPx` se o raio
- * estiver livre. `metal` é ignorado: a laje fina não bloqueia visão/lanterna.
- */
-export function raycastDistance(
-  from: Vec2,
-  angleDeg: number,
-  maxPx: number,
-  blockers: readonly FogBlocker[],
-): number {
-  if (
-    !finiteVec(from) ||
-    !Number.isFinite(angleDeg) ||
-    !Number.isFinite(maxPx) ||
-    maxPx <= 0
-  ) {
-    return 0;
-  }
-
-  const radians = (angleDeg * Math.PI) / 180;
-  const dirX = Math.cos(radians);
-  const dirY = Math.sin(radians);
-  let nearest = maxPx;
-
-  for (const blocker of blockers) {
-    if (!tileBlocksVision(blocker.tile)) {
-      continue;
-    }
-
-    let tMin = 0;
-    let tMax = nearest;
-    const right = blocker.x + blocker.width;
-    const bottom = blocker.y + blocker.height;
-
-    if (dirX === 0) {
-      if (from.x < blocker.x || from.x > right) {
-        continue;
-      }
-    } else {
-      let t1 = (blocker.x - from.x) / dirX;
-      let t2 = (right - from.x) / dirX;
-      if (t1 > t2) {
-        const swap = t1;
-        t1 = t2;
-        t2 = swap;
-      }
-      tMin = Math.max(tMin, t1);
-      tMax = Math.min(tMax, t2);
-      if (tMin > tMax) {
-        continue;
-      }
-    }
-
-    if (dirY === 0) {
-      if (from.y < blocker.y || from.y > bottom) {
-        continue;
-      }
-    } else {
-      let t1 = (blocker.y - from.y) / dirY;
-      let t2 = (bottom - from.y) / dirY;
-      if (t1 > t2) {
-        const swap = t1;
-        t1 = t2;
-        t2 = swap;
-      }
-      tMin = Math.max(tMin, t1);
-      tMax = Math.min(tMax, t2);
-      if (tMin > tMax) {
-        continue;
-      }
-    }
-
-    if (tMin >= 0 && tMin <= nearest && tMax >= 0) {
-      nearest = Math.max(0, tMin);
-    }
-  }
-
-  return nearest;
-}
-
 export class FogOfWarSystem {
   private readonly intervalMs: number;
   private readonly moveEpsilonPx: number;
   private readonly aimEpsilonDeg: number;
+  private readonly nearRadiusPx: number;
   private readonly cone: MutableCone;
 
   private blockers: readonly FogBlocker[] = [];
@@ -208,6 +133,10 @@ export class FogOfWarSystem {
     this.aimEpsilonDeg = Math.max(
       0,
       options.aimEpsilonDeg ?? FOG_TUNING.aimEpsilonDeg,
+    );
+    this.nearRadiusPx = Math.max(
+      0,
+      options.nearRadiusPx ?? FOG_TUNING.nearRadiusPx,
     );
     this.cone = {
       angleDeg: 0,
@@ -312,14 +241,21 @@ export class FogOfWarSystem {
       if (target.isActive?.() === false) {
         continue;
       }
-      if (
-        isEntityVisible(
-          origin,
-          { x: target.x, y: target.y, radiusPx: target.radiusPx },
-          this.cone,
-          this.blockers,
-        )
-      ) {
+      const inCone = isEntityVisible(
+        origin,
+        { x: target.x, y: target.y, radiusPx: target.radiusPx },
+        this.cone,
+        this.blockers,
+      );
+      // Percepção próxima 360°: alvos colados (inclusive atrás do operador)
+      // seguem visíveis desde que a parede não corte a LOS. Resolve o ponto
+      // cego de combate sem abrir visão através de paredes.
+      const near =
+        !inCone &&
+        this.nearRadiusPx > 0 &&
+        isPointInNearRadius(origin, target, this.nearRadiusPx, this.blockers);
+
+      if (inCone || near) {
         this.nextIds.add(target.id);
       }
     }
