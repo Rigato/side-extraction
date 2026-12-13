@@ -123,7 +123,7 @@ function WeaponBench({
   const bench = buildWeaponBench(weapon);
 
   return (
-    <div className="space-y-2.5 border-t border-line pt-2">
+    <div className="space-y-2 border-t border-line pt-2">
       <div className="flex items-baseline justify-between gap-2">
         <p className="text-[8px] tracking-[0.2em] text-muted">BANCADA // ARMA</p>
         <span className="shrink-0 text-[8px] tracking-[0.1em] text-muted/80">
@@ -131,9 +131,9 @@ function WeaponBench({
         </span>
       </div>
 
-      <div className="tac-grid relative flex h-24 items-center justify-center overflow-hidden border border-line/80 px-2">
+      <div className="tac-grid relative flex h-20 items-center justify-center overflow-hidden border border-line/80 px-2">
         <span aria-hidden className="tac-scanlines absolute inset-0 opacity-50" />
-        <ItemIcon defId={weapon.defId} className="relative h-20 w-full" />
+        <ItemIcon defId={weapon.defId} className="relative h-16 w-full" />
 
         <div className="absolute inset-x-1.5 bottom-1.5 flex items-center gap-1">
           {EQUIP_SLOT_ORDER.map((slot) => {
@@ -177,7 +177,7 @@ function WeaponBench({
           return (
             <div
               key={view.slot}
-              className={`flex min-w-0 items-center gap-1.5 border p-1.5 ${
+              className={`flex min-w-0 items-center gap-1.5 border p-1 ${
                 view.mod
                   ? 'border-cyan/35 bg-cyan/[0.04]'
                   : 'border-line/70 bg-void/25'
@@ -200,7 +200,7 @@ function WeaponBench({
               </span>
 
               <span className="min-w-0 flex-1">
-                <span className="block text-[7px] tracking-[0.14em] text-muted">
+                <span className="block text-[6px] tracking-[0.1em] text-muted">
                   <span className="block truncate">{view.label}</span>
                 </span>
                 <span
@@ -243,7 +243,7 @@ function WeaponBench({
       </div>
 
       {bench && (
-        <div className="space-y-1.5 border-t border-line/70 pt-2">
+        <div className="space-y-1 border-t border-line/70 pt-1.5">
           {bench.bars.map((bar) => (
             <div key={bar.id}>
               <div className="flex items-baseline justify-between gap-2">

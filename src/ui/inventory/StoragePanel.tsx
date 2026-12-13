@@ -23,6 +23,8 @@ export interface StoragePanelProps {
   emptyHint?: string;
   /** Altura mínima do bloco vazio, em classes Tailwind. */
   emptyClassName?: string;
+  /** Altura mínima do bloco vazio em px (alinha ao grid equivalente). */
+  emptyMinHeight?: number;
   /** A grade em si (ou qualquer conteúdo do bloco). */
   children?: ReactNode;
   className?: string;
@@ -45,6 +47,7 @@ export function StoragePanel({
   emptyMessage,
   emptyHint,
   emptyClassName = 'min-h-[11.25rem]',
+  emptyMinHeight,
   children,
   className,
 }: StoragePanelProps) {
@@ -108,6 +111,7 @@ export function StoragePanel({
         children
       ) : (
         <div
+          style={emptyMinHeight === undefined ? undefined : { minHeight: emptyMinHeight }}
           className={`flex flex-col items-center justify-center gap-1.5 border border-dashed border-line/80 bg-void/30 px-3 py-6 text-center ${emptyClassName}`}
         >
           <p

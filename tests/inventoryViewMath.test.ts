@@ -28,6 +28,7 @@ import {
   hitTestGrid,
   instanceWeightKg,
   isCellInside,
+  responsiveCellSize,
   isModCompatible,
   isSameCell,
   itemBounds,
@@ -67,16 +68,22 @@ function gridItem(
 
 describe('inventoryViewMath — célula e pixel', () => {
   it('converte índice de célula em pixel com tamanho padrão e customizado', () => {
-    expect(DEFAULT_CELL_SIZE).toBe(30);
+    expect(DEFAULT_CELL_SIZE).toBe(40);
     expect(cellToPx(0)).toBe(0);
-    expect(cellToPx(3)).toBe(90);
+    expect(cellToPx(3)).toBe(120);
     expect(cellToPx(3, 24)).toBe(72);
+  });
+
+  it('escala a célula por viewport (44 / 38 / 34)', () => {
+    expect(responsiveCellSize(1920, 1080)).toBe(44);
+    expect(responsiveCellSize(1440, 900)).toBe(38);
+    expect(responsiveCellSize(1280, 720)).toBe(34);
   });
 
   it('calcula o tamanho em pixels de uma grade', () => {
     expect(gridPixelSize({ width: 12, height: 8 })).toEqual({
-      width: 360,
-      height: 240,
+      width: 480,
+      height: 320,
     });
     expect(gridPixelSize({ width: 8, height: 6 }, 24)).toEqual({
       width: 192,
@@ -88,16 +95,16 @@ describe('inventoryViewMath — célula e pixel', () => {
     const grid = { width: 12, height: 8 };
 
     expect(pointerToCell(0, 0, grid)).toEqual({ x: 0, y: 0 });
-    expect(pointerToCell(30, 60, grid)).toEqual({ x: 1, y: 2 });
-    expect(pointerToCell(89.9, 0, grid)).toEqual({ x: 2, y: 0 });
-    expect(pointerToCell(359, 239, grid)).toEqual({ x: 11, y: 7 });
+    expect(pointerToCell(40, 80, grid)).toEqual({ x: 1, y: 2 });
+    expect(pointerToCell(119.9, 0, grid)).toEqual({ x: 2, y: 0 });
+    expect(pointerToCell(479, 319, grid)).toEqual({ x: 11, y: 7 });
   });
 
   it('retorna null fora da grade ou com entrada inválida', () => {
     const grid = { width: 12, height: 8 };
 
-    expect(pointerToCell(360, 0, grid)).toBeNull();
-    expect(pointerToCell(0, 240, grid)).toBeNull();
+    expect(pointerToCell(480, 0, grid)).toBeNull();
+    expect(pointerToCell(0, 320, grid)).toBeNull();
     expect(pointerToCell(-1, 0, grid)).toBeNull();
     expect(pointerToCell(Number.NaN, 0, grid)).toBeNull();
     expect(pointerToCell(10, Number.POSITIVE_INFINITY, grid)).toBeNull();
@@ -336,7 +343,7 @@ describe('inventoryViewMath — drag e swap', () => {
   it('converte o offset agarrado de px para células', () => {
     expect(pixelOffsetToCell(0, 0)).toEqual({ x: 0, y: 0 });
     expect(pixelOffsetToCell(29, 59)).toEqual({ x: 0, y: 1 });
-    expect(pixelOffsetToCell(30, 60)).toEqual({ x: 1, y: 2 });
+    expect(pixelOffsetToCell(40, 80)).toEqual({ x: 1, y: 2 });
     expect(pixelOffsetToCell(-12, -1)).toEqual({ x: 0, y: 0 });
     expect(pixelOffsetToCell(Number.NaN, 15)).toEqual({ x: 0, y: 0 });
     expect(pixelOffsetToCell(48, 24, 24)).toEqual({ x: 2, y: 1 });

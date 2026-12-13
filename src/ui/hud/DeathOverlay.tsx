@@ -32,7 +32,7 @@ export function DeathOverlay({ className }: DeathOverlayProps) {
         title="OPERADOR MORTO"
         subtitle="LINK COM O SETOR ENCERRADO · RELATÓRIO EM PROCESSAMENTO"
         headerClassName="tac-hazard bg-rust/[0.07]"
-        className="max-w-[30rem]"
+        className="w-full max-h-[92dvh] max-w-[30rem]"
         bodyClassName="p-5"
         footer={
           <button

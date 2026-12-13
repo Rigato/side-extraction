@@ -1,0 +1,120 @@
+import { render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { AssetCatalog, AssetEntry } from '../../src/shared/assets';
+import { gameBus } from '../../src/shared/gameBus';
+import type { EquipmentState } from '../../src/shared/state';
+import { OperatorPreview } from '../../src/ui/equipment/OperatorPreview';
+import { makeItem } from './helpers';
+
+function portrait(key: string, path: string, label: string): AssetEntry {
+  return {
+    key,
+    category: 'ui/icons',
+    path,
+    width: 96,
+    height: 112,
+    pixelDensity: 3,
+    pivot: { x: 48, y: 112 },
+    sockets: {},
+    fallback: { shape: 'capsule', color: '#7b856b', label },
+    tags: ['ui', 'portrait', 'player'],
+    available: true,
+  };
+}
+
+function publishPortraits(): void {
+  const catalog: AssetCatalog = {
+    version: '0.2.0',
+    grid: { tileSize: 48, characterHeight: 52, unit: 'px' },
+    assets: {
+      ui_portrait_operator: portrait(
+        'ui_portrait_operator',
+        'assets/ui/icons/portrait_operator.png',
+        'OPERATOR',
+      ),
+      ui_portrait_operator_light: portrait(
+        'ui_portrait_operator_light',
+        'assets/ui/icons/portrait_operator_light.png',
+        'OP LIGHT',
+      ),
+    },
+  };
+
+  gameBus.publishCatalog({ catalog, fallbackKeys: [], failedKeys: [] });
+}
+
+function equipment(overrides: Partial<EquipmentState> = {}): EquipmentState {
+  return {
+    armor: null,
+    belt: null,
+    backpack: makeItem('bag', 'equip_backpack_basic'),
+    ...overrides,
+  };
+}
+
+describe('OperatorPreview — retrato hero único', () => {
+  beforeEach(() => {
+    publishPortraits();
+  });
+
+  it('usa o retrato com mochila e o light ao desequipar, sem remontar a cena', () => {
+    const loadout = {
+      weapons: [makeItem('w', 'weapon_smg'), null] as [
+        ReturnType<typeof makeItem>,
+        null,
+      ],
+      activeIndex: 0 as const,
+      equipment: equipment(),
+    };
+
+    const { rerender } = render(<OperatorPreview loadout={loadout} />);
+    expect(screen.getByAltText('Operador Chibi com mochila equipada')).toBeTruthy();
+
+    rerender(
+      <OperatorPreview
+        loadout={{ ...loadout, equipment: equipment({ backpack: null }) }}
+      />,
+    );
+
+    const light = screen.getByAltText('Operador Chibi sem mochila');
+    expect(light.getAttribute('src')).toContain(
+      'assets/ui/icons/portrait_operator_light.png',
+    );
+  });
+
+  it('mostra badges úteis e o nome real da arma, sem rótulo técnico', () => {
+    const loadout = {
+      weapons: [makeItem('w', 'weapon_smg'), null] as [
+        ReturnType<typeof makeItem>,
+        null,
+      ],
+      activeIndex: 0 as const,
+      equipment: equipment({
+        armor: makeItem('armor', 'equip_body_armor_basic'),
+        belt: makeItem('belt', 'equip_belt_basic'),
+      }),
+    };
+
+    render(<OperatorPreview loadout={loadout} />);
+
+    expect(document.body.textContent).toContain('BLINDADO -25%');
+    expect(document.body.textContent).toContain('CINTO 3×1');
+    expect(document.body.textContent).toContain('SMG 9mm');
+    expect(document.body.textContent).not.toContain('CHIBI 1.6H');
+  });
+
+  it('sem colete mostra SEM COLETE e sem arma mostra o estado desarmado', () => {
+    render(
+      <OperatorPreview
+        loadout={{
+          weapons: [null, null],
+          activeIndex: 0,
+          equipment: equipment({ backpack: null }),
+        }}
+      />,
+    );
+
+    expect(document.body.textContent).toContain('SEM COLETE');
+    expect(document.body.textContent).toContain('SEM ARMA EQUIPADA');
+  });
+});

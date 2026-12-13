@@ -1,11 +1,11 @@
-import type { CSSProperties } from 'react';
 import type { ItemInstance } from '../../shared/items';
-import { ItemIcon } from '../components/ItemIcon';
+import { ITEM_DEFS } from '../../shared/items';
 import { useCatalog } from '../hooks/useCatalog';
 import { uiAssetUrl } from '../inventory/itemAssetMap';
 import {
   attachedModCount,
   resolveEquipment,
+  resolveItemDef,
   type LoadoutEquipmentView,
 } from '../inventory/inventoryViewMath';
 
@@ -14,38 +14,14 @@ export interface OperatorPreviewProps {
   className?: string;
 }
 
-interface SpriteProps {
-  path: string | null;
-  width: number;
-  height: number;
-  className?: string;
-  style?: CSSProperties;
-  alt: string;
-}
-
-function Sprite({ path, width, height, className, style, alt }: SpriteProps) {
-  if (!path) {
-    return null;
-  }
-
-  return (
-    <img
-      src={uiAssetUrl(path)}
-      alt={alt}
-      draggable={false}
-      className={`pointer-events-none absolute select-none object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.55)] ${className ?? ''}`}
-      style={{ width, height, ...style }}
-    />
-  );
-}
-
 /**
- * Paper-doll do operador Chibi 1.6H montado ao vivo.
+ * Paper-doll do operador Chibi 1.6H com retrato hero coeso.
  *
- * Usa as imagens reais do catálogo (`char_operator_backpack`, `body`, `foot` e
- * a arma ativa). Desequipar a mochila esconde a mochila; trocar de arma troca
- * a silhueta em frente ao corpo. Sem catálogo (testes/boot), desenha um Chibi
- * geométrico limpo — nunca um quadro vazio.
+ * Usa um único retrato HD 3× do catálogo (`ui_portrait_operator` com mochila,
+ * `ui_portrait_operator_light` sem mochila), centralizado na linha de base com
+ * sombra elíptica. A arma ativa não flutua sobre o rosto: o nome real e os
+ * mods aparecem no rodapé do palco, e o card `ARMA 1/2` logo abaixo dá o
+ * destaque da silhueta. Sem catálogo (testes/boot), desenha o Chibi geométrico.
  */
 export function OperatorPreview({ loadout, className }: OperatorPreviewProps) {
   const catalog = useCatalog().catalog;
@@ -56,15 +32,21 @@ export function OperatorPreview({ loadout, className }: OperatorPreviewProps) {
     : null;
   const mods = weapon ? attachedModCount(weapon) : 0;
   const hasBackpack = equipment.backpack !== null;
-  const hasArmor = equipment.armor !== null;
   const hasBelt = equipment.belt !== null;
 
-  const body = assets?.char_operator_body?.path ?? null;
-  const foot = assets?.char_operator_foot?.path ?? null;
-  const backpack = assets?.char_operator_backpack?.path ?? null;
-  const weaponAsset = weapon
-    ? (assets?.[weapon.defId]?.path ?? null)
+  const armorDef = equipment.armor
+    ? resolveItemDef(ITEM_DEFS, equipment.armor.defId)
     : null;
+  const armorReduction = armorDef?.equipment?.damageReduction ?? null;
+  const weaponDef = weapon ? resolveItemDef(ITEM_DEFS, weapon.defId) : null;
+  const weaponLabel = weapon
+    ? `${weaponDef?.name ?? weapon.defId}${mods > 0 ? ` · M${mods}` : ''}`
+    : 'SEM ARMA';
+
+  const portraitKey = hasBackpack
+    ? 'ui_portrait_operator'
+    : 'ui_portrait_operator_light';
+  const portraitPath = assets?.[portraitKey]?.path ?? null;
 
   return (
     <section
@@ -80,102 +62,61 @@ export function OperatorPreview({ loadout, className }: OperatorPreviewProps) {
         <span aria-hidden className="h-px flex-1 bg-line/50" />
         <span
           className={`shrink-0 border px-1.5 py-0.5 text-[8px] tracking-[0.12em] ${
-            hasArmor ? 'border-ink/40 text-ink' : 'border-line/60 text-muted/60'
+            armorReduction !== null
+              ? 'border-ink/40 text-ink'
+              : 'border-line/60 text-muted/70'
           }`}
-          title={hasArmor ? 'Colete equipado' : 'Sem colete'}
+          title={
+            armorReduction !== null
+              ? `Colete equipado: reduz ${(armorReduction * 100).toFixed(0)}% do dano`
+              : 'Sem colete equipado'
+          }
         >
-          {hasArmor ? 'BLINDADO' : 'SEM COLETE'}
+          {armorReduction !== null
+            ? `BLINDADO -${(armorReduction * 100).toFixed(0)}%`
+            : 'SEM COLETE'}
         </span>
       </div>
 
-      <div className="tac-grid tac-crosshair relative h-[13.5rem] overflow-hidden border border-line/80">
+      <div className="tac-grid tac-crosshair relative flex h-[12.5rem] items-end justify-center overflow-hidden border border-line/80 pb-5">
         <span aria-hidden className="tac-scanlines absolute inset-0 opacity-60" />
 
-        {catalog ? (
-          <>
-            {hasBackpack && (
-              <Sprite
-                path={backpack}
-                width={44}
-                height={54}
-                alt="Mochila equipada"
-                className="left-[50%] top-[27%] -translate-x-[92%]"
-              />
-            )}
-
-            {foot && (
-              <>
-                <Sprite
-                  path={foot}
-                  width={30}
-                  height={22}
-                  alt="Pé esquerdo"
-                  className="bottom-[1.4rem] left-[36%]"
-                />
-                <Sprite
-                  path={foot}
-                  width={30}
-                  height={22}
-                  alt="Pé direito"
-                  className="bottom-[1.4rem] left-[56%]"
-                />
-              </>
-            )}
-
-            <Sprite
-              path={body}
-              width={76}
-              height={94}
-              alt="Corpo do operador"
-              className="bottom-[2.1rem] left-1/2 -translate-x-1/2"
-            />
-
-            {weapon ? (
-              weaponAsset ? (
-                <Sprite
-                  path={weaponAsset}
-                  width={96}
-                  height={48}
-                  alt="Arma ativa"
-                  className="bottom-[4.4rem] left-[54%]"
-                />
-              ) : (
-                <span className="absolute bottom-[4.6rem] left-[56%]">
-                  <ItemIcon defId={weapon.defId} className="h-10 w-20" />
-                </span>
-              )
-            ) : null}
-          </>
+        {portraitPath ? (
+          <img
+            src={uiAssetUrl(portraitPath)}
+            alt={
+              hasBackpack
+                ? 'Operador Chibi com mochila equipada'
+                : 'Operador Chibi sem mochila'
+            }
+            draggable={false}
+            className="pointer-events-none relative z-[1] h-[10.5rem] w-auto select-none object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.65)]"
+          />
         ) : (
-          <FallbackChibi hasBackpack={hasBackpack} hasWeapon={weapon !== null} />
+          <FallbackChibi hasBackpack={hasBackpack} />
         )}
 
         <span
           aria-hidden
-          className="absolute inset-x-4 bottom-4 h-px bg-line-hi/60"
+          className="absolute bottom-[1.05rem] left-1/2 z-0 h-2.5 w-24 -translate-x-1/2 rounded-full bg-black/55 blur-[4px]"
         />
         <span
           aria-hidden
-          className="absolute bottom-2 left-1/2 h-2 w-16 -translate-x-1/2 rounded-full bg-black/45 blur-[3px]"
+          className="absolute inset-x-4 bottom-4 h-px bg-line-hi/60"
         />
 
-        <div className="absolute left-2 top-2 flex flex-col gap-1">
-          <span className="border border-line/70 bg-void/70 px-1 py-0.5 text-[8px] tracking-[0.12em] text-muted">
-            CHIBI 1.6H
+        {hasBelt && (
+          <span className="absolute left-2 top-2 z-[2] border border-olive/40 bg-void/75 px-1 py-0.5 text-[8px] tracking-[0.12em] text-olive">
+            CINTO 3×1
           </span>
-          {hasBelt && (
-            <span className="border border-olive/40 bg-void/70 px-1 py-0.5 text-[8px] tracking-[0.12em] text-olive">
-              CINTO 3×1
-            </span>
-          )}
-        </div>
+        )}
 
-        <div className="absolute inset-x-2 bottom-2 flex items-end justify-between gap-2">
+        <div className="absolute inset-x-2 bottom-2 z-[2] flex items-end justify-between gap-2">
           <p
             className="min-w-0 truncate bg-void/75 px-1 py-0.5 text-[9px] tracking-[0.08em] text-ink"
-            title={weapon ? (catalog?.assets[weapon.defId]?.tags.join(' ') ?? weapon.defId) : 'Sem arma'}
+            title={weaponLabel}
           >
-            {weapon ? `ARMA ATIVA · M${mods}` : 'SEM ARMA EQUIPADA'}
+            {weapon ? weaponLabel : 'SEM ARMA EQUIPADA'}
           </p>
           <span className="shrink-0 border border-line/70 bg-void/75 px-1 py-0.5 text-[8px] tracking-[0.1em] text-muted">
             {weapon ? 'MONTADO' : 'DESARMADO'}
@@ -187,36 +128,24 @@ export function OperatorPreview({ loadout, className }: OperatorPreviewProps) {
 }
 
 /** Silhueta Chibi de fallback (sem catálogo): geométrica e legível. */
-function FallbackChibi({
-  hasBackpack,
-  hasWeapon,
-}: {
-  hasBackpack: boolean;
-  hasWeapon: boolean;
-}) {
+function FallbackChibi({ hasBackpack }: { hasBackpack: boolean }) {
   return (
     <svg
       aria-hidden
-      viewBox="0 0 120 170"
-      className="absolute bottom-8 left-1/2 h-[9.5rem] -translate-x-1/2 text-line-hi"
+      viewBox="0 0 120 160"
+      className="relative z-[1] mb-1 h-[9.5rem] text-line-hi"
       fill="none"
       stroke="currentColor"
       strokeWidth="1.5"
     >
       {hasBackpack && (
-        <rect x="34" y="62" width="24" height="44" rx="3" className="text-muted" />
+        <rect x="34" y="58" width="24" height="42" rx="3" className="text-muted" />
       )}
-      <circle cx="66" cy="44" r="18" className="text-ink/70" />
-      <rect x="52" y="62" width="30" height="50" rx="4" className="text-ink/60" />
-      <rect x="53" y="112" width="11" height="38" rx="3" className="text-muted" />
-      <rect x="68" y="112" width="11" height="38" rx="3" className="text-muted" />
-      <path d="M54 91h26" className="text-amber/60" />
-      {hasWeapon && (
-        <g className="text-amber/70">
-          <path d="M82 92h30v7H82z" />
-          <path d="M88 99v9M102 99v7" />
-        </g>
-      )}
+      <circle cx="66" cy="42" r="18" className="text-ink/70" />
+      <rect x="52" y="60" width="30" height="48" rx="4" className="text-ink/60" />
+      <rect x="53" y="108" width="11" height="38" rx="3" className="text-muted" />
+      <rect x="68" y="108" width="11" height="38" rx="3" className="text-muted" />
+      <path d="M54 89h26" className="text-amber/60" />
     </svg>
   );
 }

@@ -96,7 +96,7 @@ export function EquipmentSlotCard({
       aria-label={ariaLabel}
       title={item ? `${name} · ${weightLabel}${summary ? ` · ${summary}` : ''}` : `Slot vazio — ${emptyHint}`}
       className={`group/slot relative flex min-w-0 flex-col overflow-hidden border p-1.5 text-left transition-colors ${FOCUS_RING} ${
-        isWeapon ? 'min-h-[5.4rem]' : 'min-h-[6.4rem]'
+        isWeapon ? 'min-h-[6rem]' : 'min-h-[7rem]'
       } ${
         selected
           ? 'border-cyan bg-cyan/[0.06] ring-1 ring-cyan'
@@ -117,7 +117,7 @@ export function EquipmentSlotCard({
         <span className="flex min-w-0 items-center gap-1">
           <SlotGlyph entry={entry} />
           <span
-            className={`truncate text-[9px] tracking-[0.14em] ${
+            className={`truncate text-[8px] tracking-[0.1em] ${
               entry.active ? 'text-amber' : 'text-muted'
             }`}
           >
@@ -139,14 +139,15 @@ export function EquipmentSlotCard({
 
       <span
         className={`mt-1 flex items-center justify-center ${
-          isWeapon ? 'h-11' : 'h-10'
+          isWeapon ? 'h-12' : 'h-11'
         }`}
       >
         {item ? (
-          <ItemIcon
-            defId={item.defId}
-            className={isWeapon ? 'h-10 w-full' : 'h-10 w-10'}
-          />
+          isWeapon ? (
+            <ItemIcon defId={item.defId} className="h-11 w-full" />
+          ) : (
+            <ItemIcon defId={item.defId} size={40} />
+          )
         ) : (
           <SlotGlyph entry={entry} large />
         )}

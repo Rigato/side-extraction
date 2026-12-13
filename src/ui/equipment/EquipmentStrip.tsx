@@ -94,9 +94,6 @@ export function EquipmentStrip({
           OPERADOR
         </span>
         <span aria-hidden className="h-px flex-1 bg-line/50" />
-        <span className="shrink-0 text-[8px] tracking-[0.14em] text-muted/70">
-          CLIQUE PARA INSPECIONAR
-        </span>
       </div>
 
       <div className="grid grid-cols-2 gap-1.5">

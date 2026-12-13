@@ -2,6 +2,7 @@ import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { GridItem, ItemCategory, ItemDef } from '../../shared/items';
 import { ItemIcon } from '../components/ItemIcon';
 import {
+  DEFAULT_CELL_SIZE,
   attachedModCount,
   formatWeightKg,
   itemBounds,
@@ -108,7 +109,7 @@ export interface ItemCardProps {
 export function ItemCard({
   item,
   def,
-  cellSize = 30,
+  cellSize = DEFAULT_CELL_SIZE,
   selected = false,
   dragging = false,
   weightKg,
@@ -129,12 +130,17 @@ export function ItemCard({
       ? formatWeightKg(weightKg)
       : null;
   const smallCell = bounds.width <= cellSize * 1.5 && bounds.height <= cellSize * 1.5;
-  const showName = bounds.width >= cellSize * 2 || bounds.height >= cellSize * 2;
+  // Nome só em itens de 2+ colunas: 1×1/1×2 ficam só com a arte e os badges.
+  const showName = footprint.w >= 2;
+  // 2×1 (pistola, cinto) é estreito: mostra o nome curto; tooltip/ARIA mantêm
+  // o nome completo. 2×2+ tem espaço para o nome inteiro em duas linhas.
+  const visibleName =
+    footprint.w === 2 && footprint.h === 1 ? name.split(' ')[0] ?? name : name;
   const iconSize = Math.max(
     12,
     showName
-      ? Math.round(Math.min(bounds.width - 10, bounds.height - 16))
-      : Math.round(Math.min(bounds.width, bounds.height) * 0.72),
+      ? Math.round(Math.min(bounds.width * 0.76, (bounds.height - 18) * 0.76))
+      : Math.round(Math.min(bounds.width - 4, bounds.height - 4) * 0.84),
   );
 
   const details = [
@@ -190,8 +196,16 @@ export function ItemCard({
 
       <span className="relative flex h-full min-h-0 flex-col pl-0.5">
         {showName && (
-          <span className="block truncate text-[9px] leading-tight tracking-[0.04em] text-ink">
-            {name}
+          <span
+            className={`block leading-tight tracking-[0.04em] text-ink ${
+              footprint.w >= 3
+                ? 'truncate pr-5 text-[9px]'
+                : footprint.h === 1
+                  ? 'truncate pr-1 text-[8px]'
+                  : 'line-clamp-2 break-words pr-4 text-[8px]'
+            }`}
+          >
+            {visibleName}
           </span>
         )}
 

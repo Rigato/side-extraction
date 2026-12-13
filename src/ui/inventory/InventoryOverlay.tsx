@@ -5,6 +5,7 @@ import { useFocusTrap } from '../hooks/useFocusTrap';
 import { inventoryCommands, useInventory } from '../hooks/useInventory';
 import { InventoryWorkspace } from './InventoryWorkspace';
 import { ThinWeightBar } from './ThinWeightBar';
+import { useResponsiveCellSize } from './useResponsiveCellSize';
 import {
   activeLoadoutWeapon,
   beltStorageGrid,
@@ -45,6 +46,8 @@ export function InventoryOverlay({
   const hookState = useInventory();
   const state = stateOverride === undefined ? hookState : stateOverride;
   const dialogRef = useFocusTrap<HTMLElement>();
+  const autoCellSize = useResponsiveCellSize();
+  const size = cellSize ?? autoCellSize;
   const [confirmReset, setConfirmReset] = useState(false);
   const stashAvailable = state?.stashAvailable ?? true;
   const beltGrid = state ? beltStorageGrid(state) : null;
@@ -123,8 +126,12 @@ export function InventoryOverlay({
             )}
           </>
         }
-        className="h-[calc(100dvh-1rem)] max-w-[86rem] md:h-[calc(100dvh-1.5rem)]"
-        bodyClassName="p-2.5 md:p-3"
+        className={`h-auto max-h-[92dvh] w-fit ${
+          stashAvailable
+            ? 'max-w-[min(96vw,84rem)]'
+            : 'max-w-[min(94vw,66rem)]'
+        }`}
+        bodyClassName="p-2"
         footer={
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
@@ -188,7 +195,7 @@ export function InventoryOverlay({
         <InventoryWorkspace
           state={state}
           defs={defs}
-          cellSize={cellSize}
+          cellSize={size}
           stashAvailable={stashAvailable}
           allowUse
         />

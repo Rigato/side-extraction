@@ -7,6 +7,7 @@ import { useGameState } from '../hooks/useGameState';
 import { useInventory } from '../hooks/useInventory';
 import { InventoryWorkspace } from '../inventory/InventoryWorkspace';
 import { ThinWeightBar } from '../inventory/ThinWeightBar';
+import { useResponsiveCellSize } from '../inventory/useResponsiveCellSize';
 import type { ItemDefLookup } from '../inventory/inventoryViewMath';import { formatSeed } from '../raid/resultViewMath';
 import {
   baseLoadoutLabel,
@@ -57,6 +58,8 @@ export function BaseOverlay({
   const snapshot = useGameState();
   const defs = defsOverride ?? ITEM_DEFS;
   const dialogRef = useFocusTrap<HTMLElement>();
+  const autoCellSize = useResponsiveCellSize();
+  const size = cellSize ?? autoCellSize;
 
   const seed =
     seedOverride !== undefined
@@ -102,8 +105,8 @@ export function BaseOverlay({
             </TerminalBadge>
           </>
         }
-        className="h-[calc(100dvh-1rem)] max-w-[86rem] md:h-[calc(100dvh-1.5rem)]"
-        bodyClassName="p-2.5 md:p-3"
+        className="h-auto max-h-[92dvh] w-fit max-w-[min(96vw,84rem)]"
+        bodyClassName="p-2"
         footer={
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="min-w-0">
@@ -158,7 +161,7 @@ export function BaseOverlay({
           <InventoryWorkspace
             state={state}
             defs={defs}
-            cellSize={cellSize}
+            cellSize={size}
             stashAvailable
             allowUse={false}
           />

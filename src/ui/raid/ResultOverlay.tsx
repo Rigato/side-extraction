@@ -124,7 +124,7 @@ export function ResultOverlay({ result, className }: ResultOverlayProps) {
           accent="cyan"
           eyebrow="SIDE EXTRACTION // RESULTADO"
           title="AGUARDANDO RELATÓRIO"
-          className="max-w-[30rem]"
+          className="w-full max-h-[92dvh] max-w-[30rem]"
           bodyClassName="p-6 text-center"
         >
           <p
@@ -174,7 +174,7 @@ export function ResultOverlay({ result, className }: ResultOverlayProps) {
           </>
         }
         headerClassName={`${accentSurface} tac-hazard`}
-        className="max-h-[calc(100dvh-1rem)] max-w-[40rem] md:max-h-[calc(100dvh-1.5rem)]"
+        className="w-full max-h-[92dvh] max-w-[40rem]"
         bodyClassName="p-4"
         footer={
           <>

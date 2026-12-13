@@ -37,12 +37,12 @@ import {
   pixelOffsetToCell,
   pointerToCell,
   resolveItemDef,
-  responsiveCellSize,
   type Cell,
   type DropKind,
   type ItemDefLookup,
 } from '../inventory/inventoryViewMath';
 import { usePointerDrag, type DragSession } from '../inventory/usePointerDrag';
+import { useResponsiveCellSize } from '../inventory/useResponsiveCellSize';
 import {
   BACKPACK_DROP_GRID_ID,
   CONTAINER_DROP_GRID_ID,
@@ -196,11 +196,12 @@ export function ContainerOverlay({
   const [hover, setHover] = useState<HoverState | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);
   const rejectionId = useRef(0);
+  const dialogRef = useFocusTrap<HTMLElement>();
+  const autoCellSize = useResponsiveCellSize();
   const size =
     cellSize !== undefined && Number.isFinite(cellSize) && cellSize > 0
       ? cellSize
-      : responsiveCellSize();
-  const dialogRef = useFocusTrap<HTMLElement>();
+      : autoCellSize;
 
   const reject = (message: string) => {
     rejectionId.current += 1;
@@ -535,7 +536,7 @@ export function ContainerOverlay({
             )}
           </>
         }
-        className="h-[calc(100dvh-1rem)] max-w-[58rem] md:h-[calc(100dvh-1.5rem)]"
+        className="h-auto max-h-[92dvh] w-fit max-w-[min(95vw,76rem)]"
         bodyClassName="p-3"
         onKeyDown={handleKeyDown}
         footer={

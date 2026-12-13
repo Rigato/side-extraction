@@ -47,12 +47,12 @@ import {
   probeDrop,
   resolveEquipment,
   resolveItemDef,
-  responsiveCellSize,
   type Cell,
   type DropProbeResult,
   type ItemDefLookup,
 } from './inventoryViewMath';
 import { usePointerDrag, type DragSession } from './usePointerDrag';
+import { useResponsiveCellSize } from './useResponsiveCellSize';
 
 export interface InventoryWorkspaceProps {
   state: InventoryUiState;
@@ -174,10 +174,11 @@ export function InventoryWorkspace({
   className,
 }: InventoryWorkspaceProps) {
   const defs = defsOverride ?? ITEM_DEFS;
+  const autoCellSize = useResponsiveCellSize();
   const size =
     cellSize !== undefined && Number.isFinite(cellSize) && cellSize > 0
       ? cellSize
-      : responsiveCellSize();
+      : autoCellSize;
   // `stashAvailableOverride` vence; o snapshot legado sem o campo cai em `true`
   // (mesmo default do `InventorySystem` antes da v0.3.1).
   const stashAvailable = stashAvailableOverride ?? state.stashAvailable ?? true;
@@ -189,6 +190,17 @@ export function InventoryWorkspace({
   const activeWeaponSlot = state.loadout.activeIndex;
 
   const [selection, setSelection] = useState<SelectionRef | null>(null);
+  /**
+   * Seleção inicial útil: abre com a arma ativa na bancada em vez de um painel
+   * vazio. Clique do jogador continua vencendo; se a seleção for limpa (ex.:
+   * stash travada), volta para a arma ativa quando ela existe.
+   */
+  useEffect(() => {
+    if (selection !== null || !activeWeapon) {
+      return;
+    }
+    setSelection({ kind: 'weapon', index: activeWeaponSlot });
+  }, [activeWeapon, activeWeaponSlot, selection]);
   /**
    * Mod "em mãos": último mod selecionado na mochila/cinto/stash. É o alvo dos
    * sockets de mod da arma ativa — restaura o fluxo do antigo `LoadoutPanel`
@@ -734,6 +746,7 @@ export function InventoryWorkspace({
       defs={defs}
       emptyMessage="SEM MOCHILA EQUIPADA"
       emptyHint="Equipe uma mochila pela faixa de equipamento para carregar itens."
+      emptyMinHeight={state.backpack.height * size}
     >
       <InventoryGrid
         grid={state.backpack}
@@ -789,8 +802,8 @@ export function InventoryWorkspace({
 
   return (
     <div className={`space-y-3 ${className ?? ''}`}>
-      <div className="grid gap-3 xl:grid-cols-[17.5rem_minmax(0,1fr)_21rem] xl:items-start">
-        <aside className="flex min-w-0 flex-col gap-3">
+      <div className="grid gap-2 lg:grid-cols-[18.5rem_auto_21.5rem] lg:items-stretch">
+        <aside className="flex min-w-0 flex-col gap-2.5">
           <OperatorPreview loadout={state.loadout} />
           <EquipmentStrip
             loadout={state.loadout}
@@ -811,7 +824,7 @@ export function InventoryWorkspace({
           <ThinWeightBar weight={state.weight} />
         </aside>
 
-        <div className="flex min-w-0 flex-col gap-3">
+        <div className="flex min-w-0 flex-col justify-start gap-3 lg:justify-center">
           {beltBlock}
           {backpackBlock}
 
@@ -846,9 +859,9 @@ export function InventoryWorkspace({
           )}
         </div>
 
-        <aside className="min-w-0 min-h-[26rem] xl:h-[32rem]">
+        <aside className="min-w-0 min-h-[26rem] lg:self-stretch">
           <ItemDetails
-            className="h-full"
+            className="h-full max-h-full"
             item={detailsItem}
             def={selectedDef}
             container={selectedContainer}

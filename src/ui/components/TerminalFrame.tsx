@@ -103,7 +103,7 @@ export function TerminalFrame({
       aria-label={ariaLabel}
       aria-busy={ariaBusy || undefined}
       onKeyDown={onKeyDown}
-      className={`tac-chassis tac-topline pointer-events-auto relative flex max-h-full min-h-0 w-full flex-col ${className ?? ''}`}
+      className={`tac-chassis tac-topline pointer-events-auto relative flex min-h-0 flex-col ${className ?? ''}`}
     >
       <CornerBracket position="tl" />
       <CornerBracket position="tr" />

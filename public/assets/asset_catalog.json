@@ -2079,6 +2079,54 @@
         "icon"
       ],
       "available": true
+    },
+    "ui_portrait_operator": {
+      "key": "ui_portrait_operator",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/portrait_operator.png",
+      "width": 96,
+      "height": 112,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 48,
+        "y": 112
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "capsule",
+        "color": "#7b856b",
+        "label": "OPERATOR"
+      },
+      "tags": [
+        "ui",
+        "portrait",
+        "player"
+      ],
+      "available": true
+    },
+    "ui_portrait_operator_light": {
+      "key": "ui_portrait_operator_light",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/portrait_operator_light.png",
+      "width": 96,
+      "height": 112,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 48,
+        "y": 112
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "capsule",
+        "color": "#6f7862",
+        "label": "OP LIGHT"
+      },
+      "tags": [
+        "ui",
+        "portrait",
+        "player"
+      ],
+      "available": true
     }
   }
 }
