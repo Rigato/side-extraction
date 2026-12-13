@@ -16,11 +16,13 @@ import {
   FRAGILE_MARKER_COLOR,
   FRAGILE_TILE_TINT,
   FRAGILE_TEXTURE_KEY,
+  PLATFORM_ENDCAP_KEYS,
   TILE_SIZE,
   TILE_TEXTURE_KEYS,
   TILE_VARIANT_KEYS,
   assembleLevel,
   planLevelAssembly,
+  planPlatformEndcaps,
 } from '../src/game/scenes/raidLevelAssembly';
 import {
   PLATFORM_VISUAL_HEIGHT,
@@ -75,9 +77,23 @@ interface FakeGraphics {
   lineBetween(x1: number, y1: number, x2: number, y2: number): FakeGraphics;
 }
 
+/** Image de endcap: só o suficiente para validar posição/origem/escala/depth. */
+interface FakeImage {
+  readonly x: number;
+  readonly y: number;
+  readonly textureKey: string;
+  origin: readonly [number, number] | null;
+  scale: readonly [number, number] | null;
+  depth: number | null;
+  setOrigin(x: number, y: number): FakeImage;
+  setScale(x: number, y: number): FakeImage;
+  setDepth(depth: number): FakeImage;
+}
+
 interface FakeScene {
   readonly scene: SceneLike;
   readonly sprites: FakeSprite[];
+  readonly images: FakeImage[];
   readonly staticBodies: Array<{ sprite: FakeSprite; isStatic: boolean }>;
   readonly worldBounds: Array<{ x: number; y: number; width: number; height: number }>;
   readonly boundsRects: FakeBounds[];
@@ -112,7 +128,16 @@ function layoutFixture(solids: SectorSolid[]): SectorLayout {
 }
 
 function fakeCatalog(): CatalogLike {
-  const assets: Record<string, { key: string }> = {};
+  const assets: Record<
+    string,
+    {
+      key: string;
+      width?: number;
+      height?: number;
+      pixelDensity?: number;
+      pivot?: { x: number; y: number };
+    }
+  > = {};
 
   for (const key of Object.values(TILE_TEXTURE_KEYS)) {
     assets[key] = { key };
@@ -121,6 +146,20 @@ function fakeCatalog(): CatalogLike {
     assets[key] = { key };
   }
   assets[FRAGILE_TEXTURE_KEY] = { key: FRAGILE_TEXTURE_KEY };
+  assets[PLATFORM_ENDCAP_KEYS.left] = {
+    key: PLATFORM_ENDCAP_KEYS.left,
+    width: 6,
+    height: 12,
+    pixelDensity: 3,
+    pivot: { x: 6, y: 0 },
+  };
+  assets[PLATFORM_ENDCAP_KEYS.right] = {
+    key: PLATFORM_ENDCAP_KEYS.right,
+    width: 6,
+    height: 12,
+    pixelDensity: 3,
+    pivot: { x: 0, y: 0 },
+  };
 
   return { assets } as unknown as CatalogLike;
 }
@@ -181,6 +220,7 @@ function createFakeSprite(
  */
 function createFakeScene(): FakeScene {
   const sprites: FakeSprite[] = [];
+  const images: FakeImage[] = [];
   const staticBodies: Array<{ sprite: FakeSprite; isStatic: boolean }> = [];
   const worldBounds: Array<{ x: number; y: number; width: number; height: number }> =
     [];
@@ -230,6 +270,31 @@ function createFakeScene(): FakeScene {
         sprites.push(sprite);
         return sprite;
       },
+      image: (x: number, y: number, textureKey: string): FakeImage => {
+        let image: FakeImage;
+        image = {
+          x,
+          y,
+          textureKey,
+          origin: null,
+          scale: null,
+          depth: null,
+          setOrigin: (originX: number, originY: number): FakeImage => {
+            image.origin = [originX, originY];
+            return image;
+          },
+          setScale: (scaleX: number, scaleY: number): FakeImage => {
+            image.scale = [scaleX, scaleY];
+            return image;
+          },
+          setDepth: (depth: number): FakeImage => {
+            image.depth = depth;
+            return image;
+          },
+        };
+        images.push(image);
+        return image;
+      },
       graphics: (): FakeGraphics => {
         let strokes = 0;
         const lineColors: number[] = [];
@@ -269,6 +334,7 @@ function createFakeScene(): FakeScene {
   return {
     scene: scene as unknown as SceneLike,
     sprites,
+    images,
     staticBodies,
     worldBounds,
     boundsRects,
@@ -471,6 +537,44 @@ describe('planLevelAssembly — independência do layout', () => {
   });
 });
 
+describe('planPlatformEndcaps — suportes HD 3× (Lote 2B)', () => {
+  it('fecha as duas pontas livres de uma plataforma isolada', () => {
+    const solids: SectorSolid[] = [
+      { x: 96, y: 432, width: 192, height: 48, tile: 'metal' },
+    ];
+
+    expect(planPlatformEndcaps(solids)).toEqual([
+      { side: 'left', key: PLATFORM_ENDCAP_KEYS.left, x: 96, y: 432 },
+      { side: 'right', key: PLATFORM_ENDCAP_KEYS.right, x: 288, y: 432 },
+    ]);
+  });
+
+  it('omite o suporte quando há sólido encostado naquele lado', () => {
+    const solids: SectorSolid[] = [
+      { x: 0, y: 432, width: 96, height: 48, tile: 'wall' },
+      { x: 96, y: 432, width: 192, height: 48, tile: 'metal' },
+      { x: 288, y: 432, width: 96, height: 48, tile: 'metal' },
+      { x: 384, y: 432, width: 96, height: 48, tile: 'wall' },
+    ];
+
+    // A faixa metal contínua não recebe endcap no meio; as pontas já estão
+    // fechadas pelas paredes.
+    expect(planPlatformEndcaps(solids)).toEqual([]);
+  });
+
+  it('piso abaixo da laje não bloqueia o suporte da ponta', () => {
+    const solids: SectorSolid[] = [
+      { x: 96, y: 432, width: 96, height: 48, tile: 'metal' },
+      { x: 0, y: 480, width: 192, height: 48, tile: 'floor' },
+    ];
+
+    expect(planPlatformEndcaps(solids).map((cap) => cap.side)).toEqual([
+      'left',
+      'right',
+    ]);
+  });
+});
+
 describe('assembleLevel — montagem na cena (dublê, sem Phaser)', () => {
   it('cria um TileSprite estático por sólido, na ordem, e devolve solids/spawn', () => {
     const layout = buildSector(42);
@@ -524,6 +628,34 @@ describe('assembleLevel — montagem na cena (dublê, sem Phaser)', () => {
         width: solid.width,
         height: solid.height,
       });
+    });
+  });
+
+  it('cria endcaps visuais nas pontas livres, sem corpo estático', () => {
+    const layout = buildSector(42);
+    const fake = createFakeScene();
+    const result = assembleLevel(fake.scene, layout, fakeCatalog());
+    const expected = planPlatformEndcaps(layout.solids);
+
+    expect(expected.length).toBeGreaterThan(0);
+    expect(result.platformEndcaps).toHaveLength(expected.length);
+    expect(fake.images).toHaveLength(expected.length);
+    // Endcaps não entram em `staticBodies` nem em `solids`.
+    expect(fake.staticBodies).toHaveLength(layout.solids.length);
+    expect(result.solids).toHaveLength(layout.solids.length);
+
+    expected.forEach((placement, index) => {
+      const image = fake.images[index];
+      expect(image).toMatchObject({
+        x: placement.x,
+        y: placement.y,
+        textureKey: placement.key,
+        depth: 0,
+      });
+      expect(image?.scale).toEqual([1 / 3, 1 / 3]);
+      expect(image?.origin).toEqual(
+        placement.side === 'left' ? [1, 0] : [0, 0],
+      );
     });
   });
 

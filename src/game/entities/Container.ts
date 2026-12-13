@@ -19,8 +19,9 @@
  * listas de sólidos da cena (projéteis/grapple) e para a interação `E`.
  * `passable: false` restaura o corpo estático para usos futuros de cobertura.
  *
- * O visual usa a textura `prop_crate` quando ela existe na cena; caso
- * contrário, desenha um retângulo procedural (sem PNG novo).
+ * O visual usa a textura `prop_crate` quando ela existe na cena e fica LIMPO
+ * (sem overlay procedural). Só o fallback geométrico desenha a moldura/rebites
+ * legados em `Graphics`.
  */
 import type Phaser from 'phaser';
 import {
@@ -704,8 +705,9 @@ export class Container implements Interactable {
     const centerX = this.bounds.x + CONTAINER_SIZE / 2;
     const centerY = this.bounds.y + CONTAINER_SIZE / 2;
 
+    const hasTexture = textureKey !== '' && scene.textures.exists(textureKey);
     let visual: ContainerVisual;
-    if (textureKey !== '' && scene.textures.exists(textureKey)) {
+    if (hasTexture) {
       visual = scene.add
         .image(centerX, centerY, textureKey)
         .setDisplaySize(CONTAINER_SIZE, CONTAINER_SIZE);
@@ -735,6 +737,14 @@ export class Container implements Interactable {
     }
 
     this.visual = visual;
+    this.decoration = null;
+
+    // Com a arte HD 3× presente, a caixa fica LIMPA: o overlay procedural
+    // legado (moldura cinza + rebites) só existe no fallback geométrico. Isso
+    // também evita o antigo descompasso do decoration (sem fade) no FoW.
+    if (hasTexture) {
+      return;
+    }
 
     const decoration = scene.add.graphics().setDepth(2.5);
     decoration.lineStyle(2, 0x0b100e, 0.6);

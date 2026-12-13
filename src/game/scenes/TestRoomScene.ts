@@ -20,6 +20,7 @@ import { LocomotionSystem } from '../systems/LocomotionSystem';
 import { LootSystem } from '../systems/LootSystem';
 import { NoiseSystem } from '../systems/NoiseSystem';
 import { GAMEPLAY_CAMERA_ZOOM } from './cameraTuning';
+import { createPlatformEndcaps } from './raidLevelAssembly';
 import {
   ProjectileSystem,
   makeProjectileTarget,
@@ -717,6 +718,9 @@ export class TestRoomScene extends Phaser.Scene {
         new Phaser.Geom.Rectangle(spec.x, spec.y, spec.width, spec.height),
       );
     }
+
+    // Suportes HD 3× nas pontas livres das plataformas metal (sem colisão).
+    createPlatformEndcaps(this, SOLIDS, this.catalog);
   }
 
   private createCrate(): void {

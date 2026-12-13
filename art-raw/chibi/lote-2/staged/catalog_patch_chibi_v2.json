@@ -1,4 +1,317 @@
 {
+  "tile_industrial_floor": {
+    "key": "tile_industrial_floor",
+    "category": "world/tiles",
+    "path": "assets/world/tiles/industrial_floor.png",
+    "width": 48,
+    "height": 48,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 0,
+      "y": 0
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#343b34",
+      "label": "FLOOR"
+    },
+    "tags": [
+      "world",
+      "tile"
+    ],
+    "available": true
+  },
+  "tile_industrial_floor_b": {
+    "key": "tile_industrial_floor_b",
+    "category": "world/tiles",
+    "path": "assets/world/tiles/industrial_floor_b.png",
+    "width": 48,
+    "height": 48,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 0,
+      "y": 0
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#343b34",
+      "label": "FLOOR B"
+    },
+    "tags": [
+      "world",
+      "tile",
+      "variant"
+    ],
+    "available": true
+  },
+  "tile_grate_floor": {
+    "key": "tile_grate_floor",
+    "category": "world/tiles",
+    "path": "assets/world/tiles/grate_floor.png",
+    "width": 48,
+    "height": 48,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 0,
+      "y": 0
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#46504a",
+      "label": "GRATE B"
+    },
+    "tags": [
+      "world",
+      "tile"
+    ],
+    "available": true
+  },
+  "tile_industrial_wall": {
+    "key": "tile_industrial_wall",
+    "category": "world/tiles",
+    "path": "assets/world/tiles/industrial_wall.png",
+    "width": 48,
+    "height": 48,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 0,
+      "y": 0
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#2a312a",
+      "label": "WALL"
+    },
+    "tags": [
+      "world",
+      "tile"
+    ],
+    "available": true
+  },
+  "tile_industrial_wall_b": {
+    "key": "tile_industrial_wall_b",
+    "category": "world/tiles",
+    "path": "assets/world/tiles/industrial_wall_b.png",
+    "width": 48,
+    "height": 48,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 0,
+      "y": 0
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#2a312a",
+      "label": "WALL B"
+    },
+    "tags": [
+      "world",
+      "tile",
+      "variant"
+    ],
+    "available": true
+  },
+  "tile_metal_platform": {
+    "key": "tile_metal_platform",
+    "category": "world/tiles",
+    "path": "assets/world/tiles/metal_platform.png",
+    "width": 48,
+    "height": 48,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 0,
+      "y": 0
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#46504a",
+      "label": "GRATE"
+    },
+    "tags": [
+      "world",
+      "tile"
+    ],
+    "available": true
+  },
+  "tile_platform_endcap_l": {
+    "key": "tile_platform_endcap_l",
+    "category": "world/tiles",
+    "path": "assets/world/tiles/platform_endcap_l.png",
+    "width": 6,
+    "height": 12,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 6,
+      "y": 0
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#46504a",
+      "label": "CAP L"
+    },
+    "tags": [
+      "world",
+      "tile",
+      "platform"
+    ],
+    "available": true
+  },
+  "tile_platform_endcap_r": {
+    "key": "tile_platform_endcap_r",
+    "category": "world/tiles",
+    "path": "assets/world/tiles/platform_endcap_r.png",
+    "width": 6,
+    "height": 12,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 0,
+      "y": 0
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#46504a",
+      "label": "CAP R"
+    },
+    "tags": [
+      "world",
+      "tile",
+      "platform"
+    ],
+    "available": true
+  },
+  "prop_crate": {
+    "key": "prop_crate",
+    "category": "world/props",
+    "path": "assets/world/props/crate.png",
+    "width": 48,
+    "height": 48,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 24,
+      "y": 48
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#6b583c",
+      "label": "CRATE"
+    },
+    "tags": [
+      "world",
+      "prop"
+    ],
+    "available": true
+  },
+  "prop_barrel": {
+    "key": "prop_barrel",
+    "category": "world/props",
+    "path": "assets/world/props/barrel.png",
+    "width": 36,
+    "height": 48,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 18,
+      "y": 48
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#7b4e2b",
+      "label": "BARREL"
+    },
+    "tags": [
+      "world",
+      "prop",
+      "reactive"
+    ],
+    "available": true
+  },
+  "prop_barricade_fragile": {
+    "key": "prop_barricade_fragile",
+    "category": "world/props",
+    "path": "assets/world/props/barricade_fragile.png",
+    "width": 48,
+    "height": 48,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 24,
+      "y": 48
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#b08437",
+      "label": "FRAGILE"
+    },
+    "tags": [
+      "world",
+      "prop",
+      "destructible",
+      "emissive"
+    ],
+    "available": true
+  },
+  "prop_vault_door": {
+    "key": "prop_vault_door",
+    "category": "world/props",
+    "path": "assets/world/props/vault_door.png",
+    "width": 48,
+    "height": 96,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 24,
+      "y": 96
+    },
+    "sockets": {
+      "reader": {
+        "x": 46,
+        "y": 48
+      }
+    },
+    "fallback": {
+      "shape": "rect",
+      "color": "#4a524d",
+      "label": "VAULT"
+    },
+    "tags": [
+      "world",
+      "prop",
+      "vault",
+      "emissive"
+    ],
+    "available": true
+  },
+  "prop_locker": {
+    "key": "prop_locker",
+    "category": "world/props",
+    "path": "assets/world/props/locker.png",
+    "width": 48,
+    "height": 64,
+    "pixelDensity": 3,
+    "pivot": {
+      "x": 24,
+      "y": 64
+    },
+    "sockets": {},
+    "fallback": {
+      "shape": "rect",
+      "color": "#444c47",
+      "label": "LOCKER"
+    },
+    "tags": [
+      "world",
+      "prop"
+    ],
+    "available": true
+  },
   "prop_terminal": {
     "key": "prop_terminal",
     "category": "world/props",

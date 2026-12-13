@@ -20,6 +20,7 @@ import type { SectorLayout, SectorRoom } from '../../shared/sector';
 export const FLOOR_PROPS = [
   { key: 'prop_locker', width: 48 },
   { key: 'prop_terminal', width: 36 },
+  { key: 'prop_barrel', width: 36 },
   { key: 'prop_rubble', width: 48 },
   { key: 'prop_valve', width: 16 },
   { key: 'prop_pipes', width: 48 },

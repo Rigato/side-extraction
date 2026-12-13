@@ -67,6 +67,20 @@ export const TILE_VARIANT_KEYS = {
   grate: 'tile_grate_floor',
 } as const;
 
+/** Suportes rebitados do Lote 2B nas pontas livres das plataformas metal. */
+export const PLATFORM_ENDCAP_KEYS = {
+  left: 'tile_platform_endcap_l',
+  right: 'tile_platform_endcap_r',
+} as const;
+
+/** Colocação pura de um endcap visual (sem collider) em coordenadas de mundo. */
+export interface PlatformEndcapPlacement {
+  readonly side: 'left' | 'right';
+  readonly key: string;
+  readonly x: number;
+  readonly y: number;
+}
+
 /** Fração de salas que usa a variação B de piso/parede. */
 const TILE_VARIANT_CHANCE = 0.34;
 
@@ -211,6 +225,8 @@ export function planLevelAssembly(layout: SectorLayout): PlannedLevel {
 export interface AssembledLevel {
   /** TileSprites com corpo estático, na ordem de `layout.solids`. */
   readonly platformObjects: Phaser.GameObjects.TileSprite[];
+  /** Suportes HD 3× nas pontas livres das plataformas (somente visual). */
+  readonly platformEndcaps: Phaser.GameObjects.Image[];
   /**
    * Array compartilhado e mutável de sólidos (AABB em px de mundo).
    * A cena empurra os containers nele depois (WP7), como na Etapa 2.
@@ -254,6 +270,116 @@ function ensureTileTexture(
   if (!scene.textures.exists(key)) {
     createFallbackTexture(scene, entry);
   }
+}
+
+/**
+ * Há um sólido encostado naquele lado da plataforma, na faixa visual do topo?
+ * Um vizinho metal no mesmo nível também conta (não queremos endcap no meio de
+ * uma faixa contínua). Pisos abaixo da laje não bloqueiam o suporte.
+ */
+function hasSolidAtPlatformSide(
+  solids: readonly SectorSolid[],
+  index: number,
+  side: 'left' | 'right',
+): boolean {
+  const solid = solids[index];
+  if (!solid) {
+    return false;
+  }
+
+  const top = solid.y;
+  const bottom = solid.y + PLATFORM_VISUAL_HEIGHT;
+  for (let otherIndex = 0; otherIndex < solids.length; otherIndex += 1) {
+    if (otherIndex === index) {
+      continue;
+    }
+    const other = solids[otherIndex];
+    if (!other) {
+      continue;
+    }
+    if (other.y >= bottom || other.y + other.height <= top) {
+      continue;
+    }
+
+    if (side === 'left') {
+      if (Math.abs(other.x + other.width - solid.x) <= 0.5) {
+        return true;
+      }
+    } else if (Math.abs(other.x - (solid.x + solid.width)) <= 0.5) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Planeja os endcaps visuais (`tile_platform_endcap_l/r`) nas pontas livres
+ * de cada bloco `metal`. Função pura e determinística: a cena apenas consome.
+ */
+export function planPlatformEndcaps(
+  solids: readonly SectorSolid[],
+): PlatformEndcapPlacement[] {
+  const placements: PlatformEndcapPlacement[] = [];
+
+  for (let index = 0; index < solids.length; index += 1) {
+    const solid = solids[index];
+    if (!solid || !isPlatformTile(solidTileKind(solid))) {
+      continue;
+    }
+
+    if (!hasSolidAtPlatformSide(solids, index, 'left')) {
+      placements.push({
+        side: 'left',
+        key: PLATFORM_ENDCAP_KEYS.left,
+        x: solid.x,
+        y: solid.y,
+      });
+    }
+    if (!hasSolidAtPlatformSide(solids, index, 'right')) {
+      placements.push({
+        side: 'right',
+        key: PLATFORM_ENDCAP_KEYS.right,
+        x: solid.x + solid.width,
+        y: solid.y,
+      });
+    }
+  }
+
+  return placements;
+}
+
+/**
+ * Instancia os endcaps planejados (somente visual, depth 0, SEM corpo). Usa o
+ * pivô do catálogo e a escala HD 3× via `getCatalogDisplayScale`.
+ */
+export function createPlatformEndcaps(
+  scene: Phaser.Scene,
+  solids: readonly SectorSolid[],
+  catalog: AssetCatalog,
+): Phaser.GameObjects.Image[] {
+  const images: Phaser.GameObjects.Image[] = [];
+
+  for (const placement of planPlatformEndcaps(solids)) {
+    const entry = catalog.assets[placement.key];
+    if (!entry) {
+      continue;
+    }
+    if (!scene.textures.exists(placement.key)) {
+      createFallbackTexture(scene, entry);
+    }
+
+    const display = getCatalogDisplayScale(scene, entry);
+    images.push(
+      scene.add
+        .image(placement.x, placement.y, placement.key)
+        .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
+        .setScale(display.x, display.y)
+        .setDepth(0),
+    );
+  }
+
+  return images;
 }
 
 /**
@@ -341,8 +467,13 @@ export function assembleLevel(
 
   registerOneWayPlatforms(scene, oneWayPlatforms);
 
+  // Endcaps são criados DEPOIS dos tiles: mesma profundidade 0, por cima da
+  // faixa metal, sem entrar em `solids`/corpos estáticos.
+  const platformEndcaps = createPlatformEndcaps(scene, layout.solids, catalog);
+
   return {
     platformObjects,
+    platformEndcaps,
     solids,
     oneWayPlatforms,
     fragileMarkers,

@@ -527,6 +527,7 @@
       "path": "assets/world/tiles/industrial_floor.png",
       "width": 48,
       "height": 48,
+      "pixelDensity": 3,
       "pivot": {
         "x": 0,
         "y": 0
@@ -549,6 +550,7 @@
       "path": "assets/world/tiles/industrial_wall.png",
       "width": 48,
       "height": 48,
+      "pixelDensity": 3,
       "pivot": {
         "x": 0,
         "y": 0
@@ -571,6 +573,7 @@
       "path": "assets/world/tiles/metal_platform.png",
       "width": 48,
       "height": 48,
+      "pixelDensity": 3,
       "pivot": {
         "x": 0,
         "y": 0
@@ -593,6 +596,7 @@
       "path": "assets/world/props/crate.png",
       "width": 48,
       "height": 48,
+      "pixelDensity": 3,
       "pivot": {
         "x": 24,
         "y": 48
@@ -763,6 +767,7 @@
       "path": "assets/world/props/barrel.png",
       "width": 36,
       "height": 48,
+      "pixelDensity": 3,
       "pivot": {
         "x": 18,
         "y": 48
@@ -1253,6 +1258,7 @@
       "path": "assets/world/props/locker.png",
       "width": 48,
       "height": 64,
+      "pixelDensity": 3,
       "pivot": {
         "x": 24,
         "y": 64
@@ -1298,6 +1304,7 @@
       "path": "assets/world/props/barricade_fragile.png",
       "width": 48,
       "height": 48,
+      "pixelDensity": 3,
       "pivot": {
         "x": 24,
         "y": 48
@@ -1322,6 +1329,7 @@
       "path": "assets/world/props/vault_door.png",
       "width": 48,
       "height": 96,
+      "pixelDensity": 3,
       "pivot": {
         "x": 24,
         "y": 96
@@ -1673,6 +1681,7 @@
       "path": "assets/world/tiles/platform_endcap_l.png",
       "width": 6,
       "height": 12,
+      "pixelDensity": 3,
       "pivot": {
         "x": 6,
         "y": 0
@@ -1696,6 +1705,7 @@
       "path": "assets/world/tiles/platform_endcap_r.png",
       "width": 6,
       "height": 12,
+      "pixelDensity": 3,
       "pivot": {
         "x": 0,
         "y": 0
@@ -1719,6 +1729,7 @@
       "path": "assets/world/tiles/industrial_floor_b.png",
       "width": 48,
       "height": 48,
+      "pixelDensity": 3,
       "pivot": {
         "x": 0,
         "y": 0
@@ -1742,6 +1753,7 @@
       "path": "assets/world/tiles/industrial_wall_b.png",
       "width": 48,
       "height": 48,
+      "pixelDensity": 3,
       "pivot": {
         "x": 0,
         "y": 0
@@ -1765,6 +1777,7 @@
       "path": "assets/world/tiles/grate_floor.png",
       "width": 48,
       "height": 48,
+      "pixelDensity": 3,
       "pivot": {
         "x": 0,
         "y": 0
