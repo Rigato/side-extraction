@@ -1,11 +1,19 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
+import { validateCatalog } from '../../src/game/assets/catalogValidator';
 import { NEUTRAL_INPUT_UI_STATE } from '../../src/shared/gamepadMath';
 import { settingsStore } from '../../src/shared/settings';
 import type { GameEventMap } from '../../src/shared/events';
 import { gameBus } from '../../src/shared/gameBus';
 import { BaseHud } from '../../src/ui/base/BaseHud';
+import {
+  P3_KEYS,
+  catalogWithoutP3,
+  p3SyntheticCatalog,
+} from '../p3Contract';
 import { makeGrid, makeInventoryState, makeItem } from './helpers';
 
 afterEach(() => {
@@ -165,6 +173,37 @@ describe('BaseHud — barra de atalhos da Base 2D (WP3.1)', () => {
     expect(settingsEvents).toEqual([true]);
     expect(gameBus.getSettingsOpen()).toBe(true);
     unsubscribe();
+  });
+
+  it('P3: HUD permanece igual com catálogo sem e com as 24 chaves publicadas', () => {
+    const real = validateCatalog(
+      JSON.parse(
+        readFileSync(
+          join(process.cwd(), 'public/assets/asset_catalog.json'),
+          'utf8',
+        ),
+      ),
+    );
+    expect(P3_KEYS).toHaveLength(24);
+
+    gameBus.publishCatalog({
+      catalog: catalogWithoutP3(real),
+      fallbackKeys: [],
+      failedKeys: [],
+    });
+    const { rerender } = render(<BaseHud />);
+    expect(
+      screen.getByRole('button', { name: /\[I\] STASH & LOADOUT/ }),
+    ).toBeTruthy();
+
+    // O HUD é puramente GameBus/React: a publicação do lote P3 não muda nada.
+    gameBus.publishCatalog({
+      catalog: p3SyntheticCatalog(real),
+      fallbackKeys: [],
+      failedKeys: [],
+    });
+    rerender(<BaseHud />);
+    expect(screen.getByRole('button', { name: /\[T\] TALENTOS/ })).toBeTruthy();
   });
 
   it('WP3.4: promptMode força teclado/gamepad e o preset PlayStation usa (○)/(✕)', () => {

@@ -130,11 +130,18 @@ function pngSize(path: string): { width: number; height: number } {
 }
 
 describe('catálogo P1 — auditoria das 7 chaves', () => {
-  it('o catálogo real é válido e tem 160 assets (151 HD 3× + 9 texturas 1×)', () => {
-    expect(Object.keys(catalog.assets)).toHaveLength(160);
+  it('catálogo válido e forward-compatible: >=160 assets (>=151 HD 3× + 9 texturas 1×)', () => {
     const entries = Object.values(catalog.assets);
-    expect(entries.filter((entry) => entry.pixelDensity === 3)).toHaveLength(151);
-    expect(entries.filter((entry) => entry.pixelDensity === undefined)).toHaveLength(9);
+    const hd3 = entries.filter((entry) => entry.pixelDensity === 3);
+    const legacy = entries.filter(
+      (entry) => entry.pixelDensity === undefined || entry.pixelDensity === 1,
+    );
+    // Invariante: toda entrada é HD 3× ou textura legada 1× (o lote P3 só
+    // adiciona 24 entradas HD; o total passa de 160 para 184 sem quebrar).
+    expect(entries.length).toBe(hd3.length + legacy.length);
+    expect(entries.length).toBeGreaterThanOrEqual(160);
+    expect(hd3.length).toBeGreaterThanOrEqual(151);
+    expect(legacy).toHaveLength(9);
     for (const entry of entries) {
       expect(
         entry.pixelDensity === undefined || entry.pixelDensity === 3,

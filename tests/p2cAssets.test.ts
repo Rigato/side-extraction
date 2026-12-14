@@ -145,11 +145,18 @@ function emptyScene(): Pick<Phaser.Scene, 'textures'> {
 }
 
 describe('catálogo P2-C — contagem e validade', () => {
-  it('validateCatalog OK: 160 assets = 151 HD 3× + 9 texturas 1×', () => {
+  it('validateCatalog OK: >=160 assets = >=151 HD 3× + 9 texturas 1× (forward-compat P3)', () => {
     const entries = Object.values(catalog.assets);
-    expect(Object.keys(catalog.assets)).toHaveLength(160);
-    expect(entries.filter((entry) => entry.pixelDensity === 3)).toHaveLength(151);
-    expect(entries.filter((entry) => entry.pixelDensity === undefined)).toHaveLength(9);
+    const hd3 = entries.filter((entry) => entry.pixelDensity === 3);
+    const legacy = entries.filter(
+      (entry) => entry.pixelDensity === undefined || entry.pixelDensity === 1,
+    );
+    // As 24 chaves P2-C seguem obrigatórias; o total do catálogo só cresce
+    // quando o lote P3 for publicado (160 → 184, todos HD 3×).
+    expect(entries.length).toBe(hd3.length + legacy.length);
+    expect(entries.length).toBeGreaterThanOrEqual(160);
+    expect(hd3.length).toBeGreaterThanOrEqual(151);
+    expect(legacy).toHaveLength(9);
     for (const entry of entries) {
       expect(
         entry.pixelDensity === undefined || entry.pixelDensity === 3,

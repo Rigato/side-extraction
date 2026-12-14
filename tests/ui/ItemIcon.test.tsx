@@ -7,6 +7,7 @@ import { validateCatalog } from '../../src/game/assets/catalogValidator';
 import { gameBus } from '../../src/shared/gameBus';
 import { ITEM_ASSET_MAP } from '../../src/ui/inventory/itemAssetMap';
 import { ItemIcon } from '../../src/ui/components/ItemIcon';
+import { catalogWithoutP3, p3SyntheticCatalog } from '../p3Contract';
 
 describe('ItemIcon — arte HD 3× com fallback seguro', () => {
   it('renderiza o PNG do catálogo para um defId conhecido', () => {
@@ -183,5 +184,36 @@ describe('ItemIcon — grades P2-A com sprite real', () => {
       expect(container.querySelector('img')?.getAttribute('src'), defId).toContain(path);
       unmount();
     }
+  });
+});
+
+describe('ItemIcon — P3 icon_arena_pass (forward-compat)', () => {
+  const realCatalog = validateCatalog(
+    JSON.parse(
+      readFileSync(join(process.cwd(), 'public/assets/asset_catalog.json'), 'utf8'),
+    ),
+  );
+
+  it('sem a chave publicada cai no SVG; com o lote P3 usa o PNG do catálogo', () => {
+    gameBus.publishCatalog({
+      catalog: catalogWithoutP3(realCatalog),
+      fallbackKeys: [],
+      failedKeys: [],
+    });
+    const absent = render(<ItemIcon defId="item_arena_pass" />);
+    expect(absent.container.querySelector('img')).toBeNull();
+    expect(absent.container.querySelector('svg')).not.toBeNull();
+    absent.unmount();
+
+    gameBus.publishCatalog({
+      catalog: p3SyntheticCatalog(realCatalog),
+      fallbackKeys: [],
+      failedKeys: [],
+    });
+    const present = render(<ItemIcon defId="item_arena_pass" />);
+    expect(present.container.querySelector('img')?.getAttribute('src')).toContain(
+      'assets/ui/icons/icon_arena_pass.png',
+    );
+    present.unmount();
   });
 });

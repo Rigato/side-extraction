@@ -13,6 +13,10 @@ import {
   LAB_MOD_PRESET_LABEL,
   LAB_MOD_PRESET_ORDER,
 } from '../../src/ui/lab/labModPresets';
+import {
+  P3_KEYS,
+  p3SyntheticCatalog,
+} from '../p3Contract';
 
 const catalog = validateCatalog(
   JSON.parse(
@@ -168,6 +172,69 @@ describe('Asset Lab — cards das 7 chaves P1', () => {
         screen.getByTitle(`${key} — ${entry.width}×${entry.height}`),
         `card do Lab para ${key}`,
       ).toBeDefined();
+    }
+  });
+
+  it('com o catálogo real, renderiza todas as entradas atuais e declara o ramo P3 (sem skip)', () => {
+    publishRealCatalog();
+    render(<AssetLabOverlay />);
+
+    for (const entry of Object.values(catalog.assets)) {
+      expect(
+        screen.getByTitle(`${entry.key} — ${entry.width}×${entry.height}`),
+        `card do Lab para ${entry.key}`,
+      ).toBeDefined();
+    }
+
+    const present = P3_KEYS.filter((expected) => catalog.assets[expected.key]);
+    const absent = P3_KEYS.filter((expected) => !catalog.assets[expected.key]);
+    expect(present.length + absent.length).toBe(24);
+    for (const expected of present) {
+      expect(
+        screen.getByTitle(`${expected.key} — ${expected.width}×${expected.height}`),
+        `card P3 publicado: ${expected.key}`,
+      ).toBeDefined();
+    }
+    for (const expected of absent) {
+      expect(
+        screen.queryByTitle(`${expected.key} — ${expected.width}×${expected.height}`),
+        `card P3 ainda não publicado: ${expected.key}`,
+      ).toBeNull();
+    }
+
+    // Ramo que rodou, explícito e atrelado à contagem do catálogo:
+    if (present.length === 24) {
+      expect(Object.keys(catalog.assets).length).toBeGreaterThanOrEqual(184);
+    } else {
+      expect(Object.keys(catalog.assets).length).toBeLessThan(184);
+      expect(absent.length).toBe(24 - present.length);
+    }
+  });
+
+  it('com as 24 chaves P3 publicadas, o Lab mostra os cards e seleciona a chave canônica', () => {
+    const future = p3SyntheticCatalog(catalog);
+    gameBus.publishCatalog({ catalog: future, fallbackKeys: [], failedKeys: [] });
+    const onSelect = vi.fn<(payload: { key: string | null }) => void>();
+    const unsubscribe = gameBus.on('debug:selectAsset', onSelect);
+
+    try {
+      render(<AssetLabOverlay />);
+      for (const expected of P3_KEYS) {
+        const entry = future.assets[expected.key]!;
+        expect(entry, `entrada sintética P3: ${expected.key}`).toBeDefined();
+        expect(
+          screen.getByTitle(`${entry.key} — ${entry.width}×${entry.height}`),
+          `card do Lab para ${expected.key}`,
+        ).toBeDefined();
+      }
+
+      const first = future.assets[P3_KEYS[0]!.key]!;
+      fireEvent.click(
+        screen.getByTitle(`${first.key} — ${first.width}×${first.height}`),
+      );
+      expect(onSelect).toHaveBeenCalledWith({ key: first.key });
+    } finally {
+      unsubscribe();
     }
   });
 

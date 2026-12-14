@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
+import { validateCatalog } from '../../src/game/assets/catalogValidator';
 import {
   arenaReward,
   createInactiveArenaState,
@@ -11,6 +14,10 @@ import type { GameEventMap } from '../../src/shared/events';
 import { gameBus } from '../../src/shared/gameBus';
 import { ArenaHud } from '../../src/ui/arena/ArenaHud';
 import { ArenaOverlay } from '../../src/ui/arena/ArenaOverlay';
+import {
+  catalogWithoutP3,
+  p3SyntheticCatalog,
+} from '../p3Contract';
 
 function arenaState(overrides: Partial<ArenaHudState> = {}): ArenaHudState {
   return {
@@ -95,6 +102,48 @@ describe('ArenaOverlay — modal de perk (1 de 3)', () => {
     );
     expect(commands).toEqual([{ perkId: 'incendiary' }]);
     unsubscribe();
+  });
+});
+
+describe('ArenaOverlay — P3 (catálogo ausente/publicado)', () => {
+  it('modal de perk renderiza sem depender das chaves P3 do catálogo', () => {
+    const real = validateCatalog(
+      JSON.parse(
+        readFileSync(
+          join(process.cwd(), 'public/assets/asset_catalog.json'),
+          'utf8',
+        ),
+      ),
+    );
+    const state = arenaState({
+      phase: 'perk',
+      wave: 1,
+      wavesCleared: 1,
+      enemiesAlive: 0,
+      reward: arenaReward(1),
+      perkChoices: ['fire_rate', 'max_hp', 'incendiary'],
+    });
+
+    gameBus.publishCatalog({
+      catalog: catalogWithoutP3(real),
+      fallbackKeys: [],
+      failedKeys: [],
+    });
+    const absent = render(<ArenaOverlay state={state} />);
+    expect(
+      screen.getByRole('dialog', { name: 'Escolha de perk da Arena' }),
+    ).toBeTruthy();
+    absent.unmount();
+
+    gameBus.publishCatalog({
+      catalog: p3SyntheticCatalog(real),
+      fallbackKeys: [],
+      failedKeys: [],
+    });
+    render(<ArenaOverlay state={state} />);
+    expect(
+      screen.getByRole('dialog', { name: 'Escolha de perk da Arena' }),
+    ).toBeTruthy();
   });
 });
 

@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { validateCatalog } from '../../src/game/assets/catalogValidator';
 import type { AssetCatalog, AssetEntry } from '../../src/shared/assets';
 import type { GameEventMap } from '../../src/shared/events';
 import { gameBus } from '../../src/shared/gameBus';
@@ -11,6 +14,11 @@ import {
   type Progression,
 } from '../../src/shared/skills';
 import { SkillTreeOverlay } from '../../src/ui/skills/SkillTreeOverlay';
+import {
+  P3_KEYS,
+  p3SyntheticCatalog,
+  p3SyntheticEntry,
+} from '../p3Contract';
 import { makeInventoryState } from './helpers';
 
 function progressionWith(
@@ -106,6 +114,41 @@ describe('SkillTreeOverlay — progressão e árvore (WP3.2)', () => {
     expect(image.getAttribute('src')).toContain(
       'assets/ui/icons/icon_skill_combat.png',
     );
+  });
+
+  it('P3: os 3 ícones de ramo usam o PNG assim que o lote é publicado', () => {
+    const real = validateCatalog(
+      JSON.parse(
+        readFileSync(
+          join(process.cwd(), 'public/assets/asset_catalog.json'),
+          'utf8',
+        ),
+      ),
+    );
+    gameBus.publishCatalog({
+      catalog: p3SyntheticCatalog(real),
+      fallbackKeys: [],
+      failedKeys: [],
+    });
+    render(
+      <SkillTreeOverlay
+        state={makeInventoryState({ progression: createDefaultProgression() })}
+      />,
+    );
+
+    const expectedByBranch = [
+      ['Combate', 'icon_skill_combat'],
+      ['Logística', 'icon_skill_logistics'],
+      ['Sobrevivência & Mobilidade', 'icon_skill_survival'],
+    ] as const;
+    for (const [branch, key] of expectedByBranch) {
+      const image = screen.getByRole('img', { name: `Ícone do ramo ${branch}` });
+      expect(image.tagName.toLowerCase(), key).toBe('img');
+      const expected = P3_KEYS.find((entry) => entry.key === key)!;
+      expect((image as HTMLImageElement).getAttribute('src'), key).toContain(
+        p3SyntheticEntry(expected).path,
+      );
+    }
   });
 
   it('mostra estados disponível/bloqueado/alocado e ALOCAR emite cmd:allocateSkill', async () => {
