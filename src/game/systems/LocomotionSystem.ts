@@ -14,6 +14,7 @@ import {
   resolveJumpVelocity,
 } from './locomotionMath';
 import { getWeightProfile, type WeightProfile } from './WeightSystem';
+import type { GamepadInputReader } from './GamepadSystem';
 
 /**
  * Parâmetros de movimento do plano (seção 9.3).
@@ -126,6 +127,7 @@ export class LocomotionSystem {
     | ((x: number, y: number, radiusPx: number) => void)
     | undefined;
   private readonly getSpeedMultiplier: (() => number) | undefined;
+  private gamepad: GamepadInputReader | null = null;
 
   private profile: WeightProfile = getWeightProfile(0.5);
   private coyoteMs = 0;
@@ -170,6 +172,11 @@ export class LocomotionSystem {
   setWeightRatio(ratio: number): void {
     this.player.setWeightRatio(ratio);
     this.profile = getWeightProfile(this.player.weightRatio);
+  }
+
+  /** WP3.4: mescla stick/botões do gamepad com A/D/S/Espaço sem alterar teclado. */
+  setGamepadInput(gamepad: GamepadInputReader | null): void {
+    this.gamepad = gamepad;
   }
 
   update(delta: number): void {
@@ -217,8 +224,9 @@ export class LocomotionSystem {
       this.coyoteMs = Math.max(0, this.coyoteMs - deltaMs);
     }
 
+    const pad = this.gamepad?.getSnapshot() ?? null;
     const anchored = this.isAnchored?.() ?? false;
-    const crouchHeld = this.keys.crouch.isDown;
+    const crouchHeld = this.keys.crouch.isDown || (pad?.crouch ?? false);
     const wasCrouching = this.player.crouching;
 
     // Agachar é um estado do collider (24×50 ↔ 24×34). Ancorado nunca agacha
@@ -237,9 +245,15 @@ export class LocomotionSystem {
 
     const jumpPressed =
       Phaser.Input.Keyboard.JustDown(this.keys.jumpW) ||
-      Phaser.Input.Keyboard.JustDown(this.keys.jumpSpace);
-    const jumpHeld = this.keys.jumpW.isDown || this.keys.jumpSpace.isDown;
-    const axis = this.readAxis();
+      Phaser.Input.Keyboard.JustDown(this.keys.jumpSpace) ||
+      (this.gamepad?.wasPressed('jump') ?? false);
+    const jumpHeld =
+      this.keys.jumpW.isDown ||
+      this.keys.jumpSpace.isDown ||
+      (pad?.jump ?? false);
+    const axis: -1 | 0 | 1 = this.combinedAxis(
+      pad?.connected ? pad.moveX : 0,
+    );
 
     // Ledge climb (GDD §4.1): no ar, segurando W/Espaço + direção da parede,
     // uma quina superior próxima com espaço livre acima vira uma subida suave.
@@ -499,6 +513,27 @@ export class LocomotionSystem {
     }
 
     return right ? 1 : -1;
+  }
+
+  /** Quantiza um eixo numérico para o contrato discreto −1 | 0 | 1. */
+  private toAxis(value: number): -1 | 0 | 1 {
+    if (!Number.isFinite(value) || Math.abs(value) < 0.15) {
+      return 0;
+    }
+    return value > 0 ? 1 : -1;
+  }
+
+  /**
+   * Teclado (±1) + stick esquerdo analógico (−1..1), somados, limitados e
+   * quantizados para `-1 | 0 | 1` (contrato de `readAxis`, facing, ledge e
+   * velocity). Sem gamepad o resultado é exatamente `readAxis()`.
+   */
+  private combinedAxis(gamepadMoveX: number): -1 | 0 | 1 {
+    const keyboardAxis = this.readAxis();
+    if (!Number.isFinite(gamepadMoveX) || gamepadMoveX === 0) {
+      return keyboardAxis;
+    }
+    return this.toAxis(Math.min(1, Math.max(-1, keyboardAxis + gamepadMoveX)));
   }
 
   private canStand(): boolean {

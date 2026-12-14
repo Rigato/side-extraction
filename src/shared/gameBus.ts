@@ -1,5 +1,6 @@
 import type { CatalogReport, CatalogStatus } from './assets';
 import { DEFAULT_AUDIO_SETTINGS, type AudioChannelSettings } from './audio';
+import { NEUTRAL_INPUT_UI_STATE, type InputUiState } from './gamepadMath';
 import { TypedEventBus, type EventHandler, type Unsubscribe } from './eventBus';
 import type { GameEventMap } from './events';
 import type { BasePanelId } from './baseSceneMath';
@@ -44,6 +45,8 @@ export class GameBus {
   private basePanelRequestId = 0;
   private lastArenaState: ArenaHudState = createInactiveArenaState();
   private lastArenaEnded: ArenaEndedPayload | null = null;
+  private lastSettingsOpen = false;
+  private lastInputState: InputUiState = NEUTRAL_INPUT_UI_STATE;
 
   on<K extends keyof GameEventMap & string>(
     event: K,
@@ -92,6 +95,8 @@ export class GameBus {
     this.basePanelRequestId = 0;
     this.lastArenaState = createInactiveArenaState();
     this.lastArenaEnded = null;
+    this.lastSettingsOpen = false;
+    this.lastInputState = NEUTRAL_INPUT_UI_STATE;
   }
 
   publishState(state: GameState): void {
@@ -216,6 +221,27 @@ export class GameBus {
 
   getArenaEnded(): ArenaEndedPayload | null {
     return this.lastArenaEnded;
+  }
+
+  /** WP3.4: abre/fecha o painel de configurações (retido e reemitido). */
+  publishSettingsOpen(open: boolean): void {
+    const next = open === true;
+    this.lastSettingsOpen = next;
+    this.bus.emit('ui:settings', { open: next });
+  }
+
+  getSettingsOpen(): boolean {
+    return this.lastSettingsOpen;
+  }
+
+  /** WP3.4: `GamepadSystem` publica o snapshot discreto de input para a UI. */
+  publishInputState(state: InputUiState): void {
+    this.lastInputState = state;
+    this.bus.emit('input:state', state);
+  }
+
+  getInputState(): InputUiState {
+    return this.lastInputState;
   }
 
   getInventory(): InventoryUiState | null {

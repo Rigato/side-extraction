@@ -6,6 +6,7 @@ import type {
   ArenaPerkId,
 } from './arenaMath';
 import type { AudioBusId, AudioChannelSettings, SfxKey } from './audio';
+import type { GamepadNavAction, InputUiState } from './gamepadMath';
 import type {
   BaseWings,
   PreRaidBuff,
@@ -279,6 +280,20 @@ export interface GameEventMap {
   /** WP0.4: comandos da UI de áudio para o mixer. */
   'cmd:audio:setMute': { muted: boolean };
   'cmd:audio:setBusVolume': { bus: AudioBusId; volume: number };
+  /**
+   * WP3.4: estado discreto do input (último tipo usado, gamepad conectado e
+   * botões ativos) retido no GameBus para prompts dinâmicos e para o painel
+   * de configurações. Publicado pelo `GamepadSystem` quando muda (e a 10 Hz
+   * enquanto há controle conectado para o indicador de eixos/botões).
+   */
+  'input:state': InputUiState;
+  /** WP3.4: abertura/fechamento do `SettingsOverlay` (retido no GameBus). */
+  'ui:settings': { open: boolean };
+  /**
+   * WP3.4: navegação de menus emitida pelo `GamepadSystem` somente quando há
+   * overlay/modal aberto (D-pad/LB-RB/A-B). A UI interpreta foco/abas/fechar.
+   */
+  'ui:nav': { action: GamepadNavAction };
 
   // Estado publicado pelo Phaser para a UI.
   'inventory:state': InventoryUiState;

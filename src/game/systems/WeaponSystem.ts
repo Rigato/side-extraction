@@ -45,6 +45,7 @@ import {
 } from '../../shared/weaponMath';
 import type { Player } from '../entities/Player';
 import type { NoiseSystem } from './NoiseSystem';
+import type { GamepadInputReader } from './GamepadSystem';
 
 const MOD_SLOTS: readonly EquipSlot[] = [
   'muzzle',
@@ -138,6 +139,7 @@ export class WeaponSystem {
   private active: ActiveWeapon | null = null;
   private visualDefId: string | null | undefined = undefined;
   private recoilTarget: RecoilProviderTarget | null = null;
+  private gamepad: GamepadInputReader | null = null;
   private semiShotQueued = false;
   private nextDryFireAt = 0;
   private destroyed = false;
@@ -178,6 +180,11 @@ export class WeaponSystem {
     target?.setRecoilProvider(this.recoilProvider);
   }
 
+  /** WP3.4: RT/R2 held + borda para semi-auto + X recarrega. */
+  setGamepadInput(gamepad: GamepadInputReader | null): void {
+    this.gamepad = gamepad;
+  }
+
   /** Chamado na ordem 4.4, depois do AimSystem e antes do Grapple. */
   update(delta: number): void {
     if (this.destroyed) {
@@ -185,13 +192,17 @@ export class WeaponSystem {
     }
 
     const now = this.scene.time.now;
-    const reloadPressed = this.reloadKey
-      ? Phaser.Input.Keyboard.JustDown(this.reloadKey)
-      : false;
+    const reloadPressed =
+      (this.reloadKey
+        ? Phaser.Input.Keyboard.JustDown(this.reloadKey)
+        : false) || (this.gamepad?.wasPressed('reload') ?? false);
     const uiActive = this.uiModePort.isGameplayActive();
     const pointer = this.scene.input.activePointer;
-    const held = pointer.leftButtonDown();
-    const semiQueued = this.semiShotQueued;
+    const pad = this.gamepad?.getSnapshot() ?? null;
+    const held =
+      pointer.leftButtonDown() || (pad?.connected === true && pad.fire);
+    const semiQueued =
+      this.semiShotQueued || (this.gamepad?.wasPressed('fire') ?? false);
     this.semiShotQueued = false;
 
     const active = this.syncActiveWeapon();

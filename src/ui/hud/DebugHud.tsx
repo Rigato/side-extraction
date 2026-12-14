@@ -15,6 +15,7 @@ import {
   resolveItemDef,
 } from '../inventory/inventoryViewMath';
 import { AudioControls } from './AudioControls';
+import { usePromptPresentation } from '../hooks/useSettings';
 import { RaidStatus } from './RaidStatus';
 import { WeaponPanel } from './WeaponPanel';
 
@@ -321,6 +322,7 @@ function DebugDrawer({
   const run = state?.run;
   const status = useCatalog().status;
   const tactical = gameBus.getTacticalHud();
+  const presentation = usePromptPresentation();
   const [resetArmed, setResetArmed] = useState(false);
   const anchored =
     player?.grapple === 'attached' || player?.grapple === 'reeling';
@@ -413,21 +415,46 @@ function DebugDrawer({
       <div className="mt-1.5 border-t border-line/70 pt-1.5">
         <p className="text-[8px] tracking-[0.2em] text-muted">CONTROLES</p>
         <p className="mt-1 text-[9px] leading-snug tracking-[0.02em] text-muted">
-          <span className="text-ink">A/D</span> mover · <span className="text-ink">S</span>{' '}
-          agachar · <span className="text-ink">ESPAÇO</span> pular/soltar ·{' '}
-          <span className="text-ink">RMB/E</span> grapple · <span className="text-ink">R</span>{' '}
-          recarregar · <span className="text-ink">1/2</span> armas ·{' '}
-          <span className="text-ink">E</span> interagir ·{' '}
-          {mode === 'raid' ? (
+          {presentation.kind === 'gamepad' ? (
             <>
-              <span className="text-ink">G</span> granada ·{' '}
+              <span className="text-ink">STICK ESQ.</span> mover/agachar ·{' '}
+              <span className="text-ink">STICK DIR.</span> mira 360° ·{' '}
+              <span className="text-ink">{presentation.label('jump')}</span>{' '}
+              pular/soltar ·{' '}
+              <span className="text-ink">{presentation.label('grapple')}</span>{' '}
+              grapple ·{' '}
+              <span className="text-ink">{presentation.label('reload')}</span>{' '}
+              recarregar ·{' '}
+              <span className="text-ink">{presentation.label('swap')}</span>{' '}
+              armas ·{' '}
+              <span className="text-ink">{presentation.label('interact')}</span>{' '}
+              interagir ·{' '}
+              <span className="text-ink">{presentation.label('quickUse')}</span>{' '}
+              item rápido ·{' '}
+              <span className="text-ink">{presentation.label('inventory')}</span>{' '}
+              inventário
             </>
           ) : (
             <>
-              <span className="text-ink">BACKSPACE</span> reset ·{' '}
+              <span className="text-ink">A/D</span> mover ·{' '}
+              <span className="text-ink">S</span> agachar ·{' '}
+              <span className="text-ink">ESPAÇO</span> pular/soltar ·{' '}
+              <span className="text-ink">RMB/E</span> grapple ·{' '}
+              <span className="text-ink">R</span> recarregar ·{' '}
+              <span className="text-ink">1/2</span> armas ·{' '}
+              <span className="text-ink">E</span> interagir ·{' '}
+              {mode === 'raid' ? (
+                <>
+                  <span className="text-ink">G</span> granada ·{' '}
+                </>
+              ) : (
+                <>
+                  <span className="text-ink">BACKSPACE</span> reset ·{' '}
+                </>
+              )}
+              <span className="text-ink">TAB</span> inventário
             </>
           )}
-          <span className="text-ink">TAB</span> inventário
         </p>
       </div>
 
@@ -477,7 +504,10 @@ export function DebugHud() {
   const [mode] = useState<GameMode>(() => resolveMode(window.location.search));
   const [debugOpen, setDebugOpen] = useState(false);
   const state = useGameState();
-  const prompt = state?.run.interactPrompt ?? null;
+  const presentation = usePromptPresentation();
+  const rawPrompt = state?.run.interactPrompt ?? null;
+  const prompt =
+    rawPrompt === null ? null : presentation.format(rawPrompt);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

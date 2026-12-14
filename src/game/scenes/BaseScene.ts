@@ -32,6 +32,8 @@ import {
 import { resolveArenaGateDecision } from '../../shared/arenaMath';
 import { isWingUnlocked, type BaseWings } from '../../shared/baseExpansion';
 import { isBiomeId, type BiomeId } from '../../shared/biomes';
+import { resolvePromptKind, transformPrompt } from '../../shared/gamepadMath';
+import { settingsStore } from '../../shared/settings';
 import { gameBus } from '../../shared/gameBus';
 import type { SaveData, SaveV3 } from '../../shared/persistence';
 import { applyAbandonedRun } from '../../shared/raid';
@@ -39,6 +41,7 @@ import { sceneForCommand, SceneKeys } from '../../shared/routes';
 import type { UiMode } from '../../shared/state';
 import { getGameBootContext } from '../assets/bootstrap';
 import { Player } from '../entities/Player';
+import { GamepadSystem } from '../systems/GamepadSystem';
 import { InventorySystem } from '../systems/InventorySystem';
 import { LocomotionSystem } from '../systems/LocomotionSystem';
 import { SaveSystem } from '../systems/SaveSystem';
@@ -101,7 +104,9 @@ export class BaseScene extends Phaser.Scene {
   private wasPaused = false;
   private nearestStation: BaseStationDef | null = null;
   private lastPrompt: string | null = null;
+  private lastPromptDisplay: string | null = null;
   private wingsKey = '';
+  private gamepad: GamepadSystem | null = null;
 
   constructor() {
     super({ key: SceneKeys.Base });
@@ -119,6 +124,7 @@ export class BaseScene extends Phaser.Scene {
     this.wasPaused = false;
     this.nearestStation = null;
     this.lastPrompt = null;
+    this.lastPromptDisplay = null;
     this.wingsKey = '';
 
     this.cameras.main.setBackgroundColor('#140e09');
@@ -169,6 +175,8 @@ export class BaseScene extends Phaser.Scene {
       onReset: () => undefined,
     });
     this.locomotion.setWeightRatio(this.inventory.getWeightRatio());
+    this.gamepad = new GamepadSystem();
+    this.locomotion.setGamepadInput(this.gamepad);
 
     this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
     this.setupInput();
@@ -193,11 +201,20 @@ export class BaseScene extends Phaser.Scene {
   }
 
   override update(time: number, delta: number): void {
-    this.handleInput();
+    const uiModeBefore = gameBus.getUiMode();
+    const settingsWasOpen = gameBus.getSettingsOpen();
+    const skillTreeWasOpen = gameBus.getSkillTreeOpen();
+    this.gamepad?.update(delta);
+
+    const suppressGamepadGameplay =
+      (uiModeBefore !== 'game' && gameBus.getUiMode() === 'game') ||
+      (settingsWasOpen && !gameBus.getSettingsOpen()) ||
+      (skillTreeWasOpen && !gameBus.getSkillTreeOpen());
+    this.handleInput(suppressGamepadGameplay);
 
     const uiMode = gameBus.getUiMode();
     const skillTreeOpen = gameBus.getSkillTreeOpen();
-    const paused = uiMode !== 'game' || skillTreeOpen;
+    const paused = uiMode !== 'game' || skillTreeOpen || gameBus.getSettingsOpen();
 
     if (paused !== this.wasPaused) {
       this.wasPaused = paused;
@@ -470,21 +487,40 @@ export class BaseScene extends Phaser.Scene {
     }
   }
 
+  private promptPresentation(): { kind: 'keyboard' | 'gamepad'; preset: 'xbox' | 'playstation' } {
+    const prefs = settingsStore.getPreferences();
+    const input = gameBus.getInputState();
+    return {
+      kind: resolvePromptKind(prefs.promptMode, input.lastInputKind),
+      preset: input.preset,
+    };
+  }
+
   private setPrompt(station: BaseStationDef | null): void {
     const prompt = station?.prompt ?? null;
-    if (prompt === this.lastPrompt) {
+    if (prompt !== this.lastPrompt) {
+      this.lastPrompt = prompt;
+      gameBus.publishBaseScene({ active: true, prompt });
+    }
+    const presentation = this.promptPresentation();
+    const display =
+      prompt === null
+        ? null
+        : transformPrompt(prompt, presentation.kind, {
+            preset: presentation.preset,
+          });
+    if (display === this.lastPromptDisplay) {
       return;
     }
-    this.lastPrompt = prompt;
-    if (station && prompt) {
+    this.lastPromptDisplay = display;
+    if (station && display) {
       this.promptText
-        .setText(prompt)
+        .setText(display)
         .setPosition(station.x, station.y - 108)
         .setVisible(true);
     } else {
       this.promptText.setVisible(false);
     }
-    gameBus.publishBaseScene({ active: true, prompt });
   }
 
   /* ---------------------------------------------------------------------- */
@@ -512,7 +548,14 @@ export class BaseScene extends Phaser.Scene {
     this.keyEscape = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
   }
 
-  private handleInput(): void {
+  private handleInput(suppressGamepadGameplay = false): void {
+    if (this.gamepad?.wasPressed('select')) {
+      gameBus.publishSettingsOpen(!gameBus.getSettingsOpen());
+    }
+    if (gameBus.getSettingsOpen()) {
+      return;
+    }
+
     if (Phaser.Input.Keyboard.JustDown(this.keyEscape)) {
       if (gameBus.getSkillTreeOpen()) {
         gameBus.publishSkillTreeOpen(false);
@@ -525,10 +568,25 @@ export class BaseScene extends Phaser.Scene {
     }
 
     if (gameBus.getUiMode() !== 'game' || gameBus.getSkillTreeOpen()) {
+      if (this.gamepad?.wasPressed('menu')) {
+        if (gameBus.getSkillTreeOpen()) {
+          gameBus.publishSkillTreeOpen(false);
+        } else if (gameBus.getUiMode() === 'base') {
+          this.closeBaseOverlay();
+        }
+      }
       return;
     }
 
-    if (Phaser.Input.Keyboard.JustDown(this.keyE)) {
+    if (!suppressGamepadGameplay && this.gamepad?.wasPressed('menu')) {
+      this.openPanel('stash');
+      return;
+    }
+
+    if (
+      Phaser.Input.Keyboard.JustDown(this.keyE) ||
+      (!suppressGamepadGameplay && this.gamepad?.wasPressed('interact'))
+    ) {
       this.interactNearest();
     } else if (Phaser.Input.Keyboard.JustDown(this.keyI)) {
       this.openPanel('stash');
@@ -538,6 +596,14 @@ export class BaseScene extends Phaser.Scene {
       this.openPanel('trader');
     } else if (Phaser.Input.Keyboard.JustDown(this.keyR)) {
       this.openPanel('raid');
+    } else if (!suppressGamepadGameplay && this.gamepad?.wasPressed('swap')) {
+      gameBus.publishSkillTreeOpen(true);
+    } else if (!suppressGamepadGameplay && this.gamepad?.wasPressed('reload')) {
+      this.openPanel('trader');
+    } else if (!suppressGamepadGameplay && this.gamepad?.wasPressed('menuNext')) {
+      this.openPanel('raid');
+    } else if (!suppressGamepadGameplay && this.gamepad?.wasPressed('menuPrev')) {
+      this.openPanel('craft');
     }
   }
 
@@ -680,6 +746,8 @@ export class BaseScene extends Phaser.Scene {
       this.inventory.dispose();
     }
     this.saveSystem?.dispose();
+    this.gamepad?.destroy();
+    this.gamepad = null;
 
     gameBus.publishSkillTreeOpen(false);
     gameBus.publishBaseScene({ active: false, prompt: null });

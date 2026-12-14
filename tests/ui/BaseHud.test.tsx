@@ -1,10 +1,17 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { NEUTRAL_INPUT_UI_STATE } from '../../src/shared/gamepadMath';
+import { settingsStore } from '../../src/shared/settings';
 import type { GameEventMap } from '../../src/shared/events';
 import { gameBus } from '../../src/shared/gameBus';
 import { BaseHud } from '../../src/ui/base/BaseHud';
 import { makeGrid, makeInventoryState, makeItem } from './helpers';
+
+afterEach(() => {
+  settingsStore.resetPreferences();
+  gameBus.publishInputState(NEUTRAL_INPUT_UI_STATE);
+});
 
 describe('BaseHud — barra de atalhos da Base 2D (WP3.1)', () => {
   it('mostra os atalhos [I]/[T]/[B]/[R] e emite os comandos corretos', async () => {
@@ -104,5 +111,91 @@ describe('BaseHud — barra de atalhos da Base 2D (WP3.1)', () => {
     await user.click(unlocked);
     expect(commands).toEqual([{}]);
     unsubscribe();
+  });
+
+  it('WP3.4: exibe glyphs de gamepad no modo auto e botão CONFIG abre settings', async () => {
+    const user = userEvent.setup();
+    const settingsEvents: boolean[] = [];
+    const unsubscribe = gameBus.on('ui:settings', ({ open }) =>
+      settingsEvents.push(open),
+    );
+    gameBus.publishInputState({
+      lastInputKind: 'gamepad',
+      connected: true,
+      id: 'Xbox Wireless Controller',
+      preset: 'xbox',
+      activeButtons: [],
+      moveX: 0,
+      moveY: 0,
+      aimX: 0,
+      aimY: 0,
+    });
+
+    render(<BaseHud />);
+    act(() => {
+      gameBus.publishBaseScene({
+        active: true,
+        prompt: '[E] COMERCIANTE — NEGOCIAR',
+      });
+    });
+
+    expect(
+      screen.getByRole('status', { name: 'Interação disponível' }).textContent,
+    ).toContain('(B) COMERCIANTE — NEGOCIAR');
+    expect(
+      screen.getByRole('button', { name: /\(START\) STASH & LOADOUT/ }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: /\(Y\) TALENTOS/ }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('button', {
+        name: /\(X\) COMERCIANTE \/ BANCADA/,
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: /\(RB\) INICIAR RAID/ }),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: /\(LB\) ARENA/ })).toBeTruthy();
+    expect(document.body.textContent).toContain('STICK ESQ. MOVE');
+
+    await user.click(
+      screen.getByRole('button', { name: /\(SELECT\) CONFIG/ }),
+    );
+    expect(settingsEvents).toEqual([true]);
+    expect(gameBus.getSettingsOpen()).toBe(true);
+    unsubscribe();
+  });
+
+  it('WP3.4: promptMode força teclado/gamepad e o preset PlayStation usa (○)/(✕)', () => {
+    gameBus.publishInputState({
+      lastInputKind: 'gamepad',
+      connected: true,
+      id: 'DualSense Wireless Controller',
+      preset: 'playstation',
+      activeButtons: [],
+      moveX: 0,
+      moveY: 0,
+      aimX: 0,
+      aimY: 0,
+    });
+    settingsStore.setPromptMode('keyboard');
+    const { rerender } = render(<BaseHud />);
+    act(() => {
+      gameBus.publishBaseScene({
+        active: true,
+        prompt: '[E] MÉDICO — ATENDIMENTO',
+      });
+    });
+    expect(document.body.textContent).toContain('[E] MÉDICO — ATENDIMENTO');
+    expect(document.body.textContent).toContain('[I] STASH & LOADOUT');
+
+    act(() => {
+      settingsStore.setPromptMode('gamepad');
+    });
+    rerender(<BaseHud />);
+    expect(document.body.textContent).toContain('(○) MÉDICO — ATENDIMENTO');
+    expect(document.body.textContent).toContain('(OPTIONS) STASH & LOADOUT');
+    expect(document.body.textContent).toContain('(△) TALENTOS');
   });
 });

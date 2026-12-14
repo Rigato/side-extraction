@@ -67,6 +67,7 @@ import type { EnemySpawnConfig } from '../entities/enemies/enemyArchetypes';
 import { AimSystem } from '../systems/AimSystem';
 import { CombatSystem } from '../systems/CombatSystem';
 import { EnemyAiSystem } from '../systems/EnemyAiSystem';
+import { GamepadSystem } from '../systems/GamepadSystem';
 import { GrappleSystem } from '../systems/GrappleSystem';
 import { InventorySystem } from '../systems/InventorySystem';
 import { LocomotionSystem } from '../systems/LocomotionSystem';
@@ -183,6 +184,7 @@ export class ArenaScene extends Phaser.Scene {
   private keyEscape!: Phaser.Input.Keyboard.Key;
   private keySlot1!: Phaser.Input.Keyboard.Key;
   private keySlot2!: Phaser.Input.Keyboard.Key;
+  private gamepad: GamepadSystem | null = null;
 
   private wasPaused = false;
   private pausedAt: number | null = null;
@@ -360,6 +362,15 @@ export class ArenaScene extends Phaser.Scene {
       () => this.weapon.getSpreadDeg(),
     );
 
+    // WP3.4: mesma camada de gamepad da raid (no-op sem controle/API).
+    this.gamepad = new GamepadSystem();
+    this.locomotion.setGamepadInput(this.gamepad);
+    this.aim.setGamepadInput(this.gamepad);
+    this.weapon.setGamepadInput(this.gamepad);
+    this.grapple.setGamepadInput(this.gamepad);
+    this.grapple.setAimTargetProvider(() => this.getGamepadAimPoint());
+    this.reticle.setGamepadInput(this.gamepad);
+
     this.statePublisher = new StatePublisher(
       this,
       this.player,
@@ -398,11 +409,20 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   override update(time: number, delta: number): void {
+    const uiModeBefore = gameBus.getUiMode();
+    const settingsWasOpen = gameBus.getSettingsOpen();
+    this.gamepad?.update(delta);
     this.handleUiInput();
 
     const uiMode = gameBus.getUiMode();
+    const settingsOpen = gameBus.getSettingsOpen();
+    const closedByNav =
+      (uiModeBefore !== 'game' && uiMode === 'game') ||
+      (settingsWasOpen && !settingsOpen);
     const shouldPause =
       uiMode !== 'game' ||
+      settingsOpen ||
+      closedByNav ||
       this.phase !== 'combat' ||
       this.endRequested ||
       this.arenaEndHandled;
@@ -426,6 +446,8 @@ export class ArenaScene extends Phaser.Scene {
 
     const combatActive =
       uiMode === 'game' &&
+      !settingsOpen &&
+      !closedByNav &&
       this.phase === 'combat' &&
       !this.endRequested &&
       !this.arenaEndHandled &&
@@ -683,11 +705,80 @@ export class ArenaScene extends Phaser.Scene {
     return (
       !this.cleanedUp &&
       gameBus.getUiMode() === 'game' &&
+      !gameBus.getSettingsOpen() &&
       this.phase === 'combat' &&
       !this.endRequested &&
       !this.arenaEndHandled &&
       this.player.isAlive()
     );
+  }
+
+  /** Ponto de mira assistida do gamepad (null ⇒ mouse). */
+  private getGamepadAimPoint(): { x: number; y: number } | null {
+    const gamepad = this.gamepad;
+    if (!gamepad?.usesGamepadAim()) {
+      return null;
+    }
+    const shoulder = this.player.rig.getShoulderWorldPoint();
+    const aim = gamepad.getAimState();
+    const angle = (this.player.aimAngle * Math.PI) / 180;
+    return {
+      x: shoulder.x + Math.cos(angle) * aim.distancePx,
+      y: shoulder.y + Math.sin(angle) * aim.distancePx,
+    };
+  }
+
+  private findMedkit(): { container: 'backpack' | 'belt'; instanceId: string } | null {
+    const inBackpack = this.inventory
+      .getBackpack()
+      .items.find((cell) => cell.instance.defId === 'item_medkit');
+    if (inBackpack) {
+      return {
+        container: 'backpack',
+        instanceId: inBackpack.instance.instanceId,
+      };
+    }
+    const inBelt = this.inventory
+      .getBeltGrid()
+      ?.items.find((cell) => cell.instance.defId === 'item_medkit');
+    if (inBelt) {
+      return { container: 'belt', instanceId: inBelt.instance.instanceId };
+    }
+    return null;
+  }
+
+  /** LB/L1 na Arena: usa medkit da mochila/cinto (não há granadas aqui). */
+  private handleQuickUse(): void {
+    if (!this.isCombatActive()) {
+      return;
+    }
+    const medkit = this.findMedkit();
+    if (!medkit) {
+      gameBus.emit('ui:toast', {
+        tone: 'warning',
+        message: 'SEM MEDKIT — SOBREVIVA ATÉ O PRÓXIMO DROP.',
+      });
+      return;
+    }
+    let instanceId = medkit.instanceId;
+    if (medkit.container === 'belt') {
+      if (!this.inventory.moveItem('belt', 'backpack', instanceId)) {
+        gameBus.emit('ui:toast', {
+          tone: 'warning',
+          message: 'MOCHILA CHEIA — SEM ESPAÇO PARA O MEDKIT DO CINTO.',
+        });
+        return;
+      }
+    }
+    this.inventory.useItem(instanceId);
+  }
+
+  private switchWeaponFromGamepad(): void {
+    const active = this.inventory.getActiveWeaponSlot();
+    const next = active === 0 ? 1 : 0;
+    if (this.inventory.getWeaponSlots()[next]) {
+      gameBus.emit('cmd:switchWeapon', { index: next });
+    }
   }
 
   /* ---------------------------------------------------------------------- */
@@ -1039,18 +1130,41 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private handleUiInput(): void {
-    if (Phaser.Input.Keyboard.JustDown(this.keyTab)) {
-      this.toggleInventory();
+    if (this.gamepad?.wasPressed('select')) {
+      gameBus.publishSettingsOpen(!gameBus.getSettingsOpen());
     }
-    if (Phaser.Input.Keyboard.JustDown(this.keyEscape)) {
-      this.closeUi();
+    if (!gameBus.getSettingsOpen()) {
+      if (Phaser.Input.Keyboard.JustDown(this.keyTab)) {
+        this.toggleInventory();
+      }
+      if (Phaser.Input.Keyboard.JustDown(this.keyEscape)) {
+        this.closeUi();
+      }
+      if (this.gamepad?.wasPressed('menu')) {
+        const mode = gameBus.getUiMode();
+        if (mode === 'game') {
+          this.toggleInventory();
+        } else if (mode === 'inventory') {
+          this.closeUi();
+        }
+      }
     }
-    if (gameBus.getUiMode() === 'game' && this.phase === 'combat') {
+    if (
+      !gameBus.getSettingsOpen() &&
+      gameBus.getUiMode() === 'game' &&
+      this.phase === 'combat'
+    ) {
       if (Phaser.Input.Keyboard.JustDown(this.keySlot1)) {
         gameBus.emit('cmd:switchWeapon', { index: 0 });
       }
       if (Phaser.Input.Keyboard.JustDown(this.keySlot2)) {
         gameBus.emit('cmd:switchWeapon', { index: 1 });
+      }
+      if (this.gamepad?.wasPressed('swap')) {
+        this.switchWeaponFromGamepad();
+      }
+      if (this.gamepad?.wasPressed('quickUse')) {
+        this.handleQuickUse();
       }
     }
   }
@@ -1170,6 +1284,8 @@ export class ArenaScene extends Phaser.Scene {
     }
     this.saveSystem?.dispose();
 
+    this.gamepad?.destroy();
+    this.gamepad = null;
     this.weapon?.destroy();
     this.reticle?.destroy();
     this.projectiles?.destroy();

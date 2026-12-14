@@ -17,6 +17,13 @@ import { closeSkillTree, useSkillTreeOpen } from './skills/useSkillTree';
 import { useArenaState } from './hooks/useArena';
 import { useBaseScene } from './hooks/useBaseScene';
 import { useUiMode } from './hooks/useUiMode';
+import { useGamepadMenuNav } from './hooks/useGamepadMenuNav';
+import {
+  closeSettings,
+  toggleSettings,
+  useSettingsOpen,
+} from './hooks/useSettings';
+import { SettingsOverlay } from './settings/SettingsOverlay';
 
 export function App() {
   const [mode] = useState<GameMode>(() => resolveMode(window.location.search));
@@ -24,10 +31,30 @@ export function App() {
   const baseScene = useBaseScene();
   const arena = useArenaState();
   const skillTreeOpen = useSkillTreeOpen();
+  const settingsOpen = useSettingsOpen();
+  useGamepadMenuNav();
 
   useEffect(() => {
     document.title = mode === 'lab' ? 'Side Extraction — Asset Lab' : 'Side Extraction';
   }, [mode]);
+
+  // WP3.4: F10 abre/fecha as configurações de qualquer cena/overlay.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'F10' ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey
+      ) {
+        return;
+      }
+      event.preventDefault();
+      toggleSettings();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   return (
     <main className="relative h-dvh w-full overflow-hidden bg-void text-ink">
@@ -61,6 +88,9 @@ export function App() {
             {uiMode === 'result' && <ResultOverlay />}
             {uiMode === 'base' && <BaseOverlay />}
           </>
+        )}
+        {settingsOpen && (
+          <SettingsOverlay onClose={closeSettings} />
         )}
       </div>
     </main>

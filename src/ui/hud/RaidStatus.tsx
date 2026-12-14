@@ -10,6 +10,8 @@ import { RAID_CONFIG } from '../../shared/raid';
 import type { RunState, TacticalHudState } from '../../shared/state';
 import { SegmentedBar } from '../components/SegmentedBar';
 import { useGameState } from '../hooks/useGameState';
+import { toggleSettings, usePromptPresentation } from '../hooks/useSettings';
+import { emitUiClick } from '../audio/uiSfx';
 import { BossHealthBar } from './BossHealthBar';
 import {
   clockTone,
@@ -126,6 +128,7 @@ function AlertGlyph({ className }: { className?: string }) {
 export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
   const snapshot = useGameState();
   const tactical = useTacticalHud();
+  const presentation = usePromptPresentation();
   const run =
     runOverride === undefined ? (snapshot?.run ?? null) : runOverride;
   const seed = run?.raidSeed ?? null;
@@ -277,6 +280,18 @@ export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
             >
               SEED {formatSeed(seed)}
             </span>
+            <button
+              type="button"
+              aria-label="Abrir configurações"
+              title={`Configurações (${presentation.label('settings')})`}
+              onClick={() => {
+                emitUiClick(0.4);
+                toggleSettings();
+              }}
+              className="border border-line/80 px-1.5 py-0.5 text-[8px] tracking-[0.12em] text-muted transition-colors hover:border-cyan/60 hover:text-cyan focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+            >
+              {presentation.label('settings')} CFG
+            </button>
           </div>
         </div>
       </div>

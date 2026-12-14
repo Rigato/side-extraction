@@ -12,6 +12,7 @@ import { emitUiClick } from '../audio/uiSfx';
 import { useBaseScene } from '../hooks/useBaseScene';
 import { useInventory } from '../hooks/useInventory';
 import { toggleSkillTree } from '../skills/useSkillTree';
+import { toggleSettings, usePromptPresentation } from '../hooks/useSettings';
 
 const FOCUS_RING =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus';
@@ -38,6 +39,7 @@ export function BaseHud() {
   ).length;
   const arenaUnlocked = isArenaGateUnlocked(wings);
   const arenaPasses = countArenaPasses(state?.stash, state?.backpack);
+  const presentation = usePromptPresentation();
 
   const openPanel = (panel: 'stash' | 'trader' | 'raid') => {
     emitUiClick(0.6);
@@ -52,7 +54,10 @@ export function BaseHud() {
             SIDE EXTRACTION // BASE 2D
           </span>
           <span className="text-[10px] font-semibold tracking-[0.18em] text-amber">
-            ABRIGO SUBTERRÂNEO // ANDE COM A/D · PULE COM ESPAÇO
+            ABRIGO SUBTERRÂNEO //{' '}
+            {presentation.kind === 'gamepad'
+              ? `STICK ESQ. MOVE · ${presentation.label('jump')} PULAR`
+              : 'ANDE COM A/D · PULE COM ESPAÇO'}
           </span>
         </div>
 
@@ -87,7 +92,7 @@ export function BaseHud() {
           title="Abrir Stash & Loadout (BaseOverlay) [I]"
           className={`${HUD_ACTION} border-amber/60 bg-amber/10 text-amber hover:border-amber hover:bg-amber/20`}
         >
-          [I] STASH &amp; LOADOUT
+          {presentation.label('baseStash')} STASH &amp; LOADOUT
         </button>
         <button
           type="button"
@@ -98,7 +103,7 @@ export function BaseHud() {
           title="Abrir a Árvore de Talentos [T]"
           className={`${HUD_ACTION} border-cyan/50 text-cyan hover:border-cyan hover:bg-cyan/10`}
         >
-          [T] TALENTOS
+          {presentation.label('baseTalents')} TALENTOS
         </button>
         <button
           type="button"
@@ -106,7 +111,7 @@ export function BaseHud() {
           title="Abrir Comerciante/Bancada (BaseOverlay) [B]"
           className={`${HUD_ACTION} border-line/80 text-muted hover:border-amber/60 hover:text-amber`}
         >
-          [B] COMERCIANTE / BANCADA
+          {presentation.label('baseTrader')} COMERCIANTE / BANCADA
         </button>
         <button
           type="button"
@@ -114,7 +119,7 @@ export function BaseHud() {
           title="Abrir o seletor de bioma e iniciar a raid [R]"
           className={`${HUD_ACTION} border-amber/70 bg-amber/15 text-amber hover:border-amber hover:bg-amber/25`}
         >
-          [R] INICIAR RAID
+          {presentation.label('baseRaid')} INICIAR RAID
         </button>
         <button
           type="button"
@@ -136,7 +141,18 @@ export function BaseHud() {
               : 'cursor-not-allowed border-line bg-void/30 text-muted/60'
           }`}
         >
-          [A] ARENA {arenaUnlocked ? `(${arenaPasses}× PASSE)` : 'BLOQUEADA'}
+          {presentation.label('baseArena')} ARENA {arenaUnlocked ? `(${arenaPasses}× PASSE)` : 'BLOQUEADA'}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            emitUiClick(0.5);
+            toggleSettings();
+          }}
+          title={`Abrir configurações (${presentation.label('settings')})`}
+          className={`${HUD_ACTION} border-line/80 text-muted hover:border-cyan/60 hover:text-cyan`}
+        >
+          {presentation.label('settings')} CONFIG
         </button>
       </div>
 
@@ -146,7 +162,7 @@ export function BaseHud() {
           aria-label="Interação disponível"
           className="tac-hud pointer-events-none border border-amber/60 bg-void/85 px-2.5 py-1 text-[10px] tracking-[0.14em] text-amber"
         >
-          {baseScene.prompt}
+          {presentation.format(baseScene.prompt)}
         </div>
       )}
     </div>

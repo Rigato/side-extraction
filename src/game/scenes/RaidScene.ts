@@ -60,6 +60,8 @@ import type {
   Vec2,
 } from '../../shared/state';
 import { GRENADE_DEF, MEDKIT_HEAL_AMOUNT } from '../../shared/weapons';
+import { resolveQuickUse } from '../../shared/gamepadMath';
+import { degToRad } from '../../shared/math';
 import type { AssetCatalog } from '../../shared/assets';
 import { getGameBootContext } from '../assets/bootstrap';
 import {
@@ -114,6 +116,7 @@ import {
   type FogBlocker,
   type FogTarget,
 } from '../systems/FogOfWarSystem';
+import { GamepadSystem } from '../systems/GamepadSystem';
 import { GrappleSystem } from '../systems/GrappleSystem';
 import { InteractionSystem, type Interactable } from '../systems/InteractionSystem';
 import { InventorySystem } from '../systems/InventorySystem';
@@ -452,6 +455,9 @@ export class RaidScene extends Phaser.Scene {
   private keyEscape!: Phaser.Input.Keyboard.Key;
   private keySlot1!: Phaser.Input.Keyboard.Key;
   private keySlot2!: Phaser.Input.Keyboard.Key;
+  /** WP3.4: runtime de gamepad (null-safe; no-op sem controle/API). */
+  private gamepad: GamepadSystem | null = null;
+  private settingsPaused = false;
   private onPageHide: (() => void) | null = null;
   /** Instante da entrada na pausa de UI; `null` quando o gameplay está ativo. */
   private uiPausedAt: number | null = null;
@@ -819,6 +825,16 @@ export class RaidScene extends Phaser.Scene {
       () => this.weapon.getSpreadDeg(),
     );
 
+    // WP3.4: gamepad polling + mira 360°/reticular assistida. Sem controle,
+    // `usesGamepadAim()` é false e todos os sistemas seguem 100% teclado/mouse.
+    this.gamepad = new GamepadSystem();
+    this.locomotion.setGamepadInput(this.gamepad);
+    this.aim.setGamepadInput(this.gamepad);
+    this.weapon.setGamepadInput(this.gamepad);
+    this.grapple.setGamepadInput(this.gamepad);
+    this.grapple.setAimTargetProvider(() => this.getGamepadAimPoint());
+    this.reticle.setGamepadInput(this.gamepad);
+
     this.interaction = new InteractionSystem({
       getPlayerPosition: () => ({ x: this.player.x, y: this.player.y }),
       isGameplayActive: () => this.isGameplayActive(),
@@ -854,7 +870,8 @@ export class RaidScene extends Phaser.Scene {
       scene: this,
       getPlayerCenter: () => this.player.center,
       isGameplayActive: () => this.isGameplayActive(),
-      isHoldingInteract: () => this.keyE.isDown,
+      isHoldingInteract: () =>
+        this.keyE.isDown || (this.gamepad?.isDown('interact') ?? false),
       onComplete: (extractionId) => this.handleExtractionComplete(extractionId),
       onProximityChange: (distancePx) => {
         this.extractionProximityPx = distancePx;
@@ -1017,14 +1034,25 @@ export class RaidScene extends Phaser.Scene {
   }
 
   override update(time: number, delta: number): void {
+    const settingsWasOpen = gameBus.getSettingsOpen();
+    const uiModeBefore = gameBus.getUiMode();
+    this.gamepad?.update(delta);
     this.handleUiInput();
+    this.syncSettingsPause();
 
     const uiMode = gameBus.getUiMode();
+    const settingsOpen = gameBus.getSettingsOpen();
+    // B/Cancel de menu fechou um overlay neste frame: evita que a mesma borda
+    // vire "interagir" no gameplay recém-retomado.
+    const closedByNav =
+      (uiModeBefore !== 'game' && uiMode === 'game') ||
+      (settingsWasOpen && !settingsOpen);
+    const gameplayActive = uiMode === 'game' && !settingsOpen && !closedByNav;
 
     // Pausa de UI (qualquer modo != game) congela temporizadores das cargas.
-    this.breachCharges?.setPaused(uiMode !== 'game');
+    this.breachCharges?.setPaused(!gameplayActive);
 
-    if (uiMode === 'game') {
+    if (gameplayActive) {
       this.locomotion.update(delta);
       this.applyActiveSlow(delta);
       this.player.rig.root.setPosition(this.player.x, this.player.y);
@@ -1058,7 +1086,7 @@ export class RaidScene extends Phaser.Scene {
       if (this.raidClock && !this.runEndHandled) {
         this.raidClock.update(delta);
       }
-    } else if (uiMode === 'container') {
+    } else if (uiMode === 'container' && !settingsOpen && !closedByNav) {
       this.handleContainerCloseInput();
     }
 
@@ -1468,17 +1496,33 @@ export class RaidScene extends Phaser.Scene {
     this.keySlot2 = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.TWO);
   }
 
-  /** Input de UI roda mesmo pausado: Tab/Escape/slots. */
+  /** Input de UI roda mesmo pausado: Tab/Escape/slots/gamepad. */
   private handleUiInput(): void {
-    if (Phaser.Input.Keyboard.JustDown(this.keyTab)) {
-      this.toggleInventory();
+    if (this.gamepad?.wasPressed('select')) {
+      gameBus.publishSettingsOpen(!gameBus.getSettingsOpen());
     }
 
-    if (Phaser.Input.Keyboard.JustDown(this.keyEscape)) {
-      this.closeUi();
+    const settingsOpen = gameBus.getSettingsOpen();
+    if (!settingsOpen) {
+      if (Phaser.Input.Keyboard.JustDown(this.keyTab)) {
+        this.toggleInventory();
+      }
+
+      if (Phaser.Input.Keyboard.JustDown(this.keyEscape)) {
+        this.closeUi();
+      }
+
+      if (this.gamepad?.wasPressed('menu')) {
+        const mode = gameBus.getUiMode();
+        if (mode === 'game') {
+          this.toggleInventory();
+        } else if (mode === 'inventory') {
+          this.closeUi();
+        }
+      }
     }
 
-    if (gameBus.getUiMode() === 'game') {
+    if (!gameBus.getSettingsOpen() && gameBus.getUiMode() === 'game') {
       if (Phaser.Input.Keyboard.JustDown(this.keySlot1)) {
         gameBus.emit('cmd:switchWeapon', { index: 0 });
       }
@@ -1486,9 +1530,13 @@ export class RaidScene extends Phaser.Scene {
         gameBus.emit('cmd:switchWeapon', { index: 1 });
       }
       if (Phaser.Input.Keyboard.JustDown(this.keyG)) {
-        const pointer = this.input.activePointer;
-        pointer.updateWorldPoint(this.cameras.main);
-        gameBus.emit('cmd:throwGrenade', { x: pointer.worldX, y: pointer.worldY });
+        gameBus.emit('cmd:throwGrenade', this.getAimWorldPoint());
+      }
+      if (this.gamepad?.wasPressed('swap')) {
+        this.switchWeaponFromGamepad();
+      }
+      if (this.gamepad?.wasPressed('quickUse')) {
+        this.handleQuickUse();
       }
     }
 
@@ -1496,9 +1544,12 @@ export class RaidScene extends Phaser.Scene {
     // respawn nem reset de sala.
   }
 
-  /** `E` depois do update da interação, para ter prioridade sobre o grapple. */
+  /** `E`/B depois do update da interação, para ter prioridade sobre o grapple. */
   private handleInteractionInput(): void {
-    if (!Phaser.Input.Keyboard.JustDown(this.keyE)) {
+    const pressed =
+      Phaser.Input.Keyboard.JustDown(this.keyE) ||
+      (this.gamepad?.wasPressed('interact') ?? false);
+    if (!pressed) {
       return;
     }
 
@@ -1576,7 +1627,7 @@ export class RaidScene extends Phaser.Scene {
   }
 
   private isGameplayActive(): boolean {
-    return gameBus.getUiMode() === 'game';
+    return gameBus.getUiMode() === 'game' && !gameBus.getSettingsOpen();
   }
 
   /* ------------------------------------------------------------------------ */
@@ -2707,7 +2758,7 @@ export class RaidScene extends Phaser.Scene {
   }
 
   private findCarried(
-    defId: typeof GRENADE_DEF.id | typeof KEYCARD_ITEM_ID,
+    defId: string,
   ): { container: ContainerId; instance: ItemInstance } | null {
     const inBackpack = this.inventory
       .getBackpack()
@@ -2727,6 +2778,122 @@ export class RaidScene extends Phaser.Scene {
 
   private hasKeycard(): boolean {
     return this.inventory !== undefined && this.findCarried(KEYCARD_ITEM_ID) !== null;
+  }
+
+  /** Alvo de mira atual em mundo: ponto assistido do gamepad ou cursor. */
+  private getAimWorldPoint(): { x: number; y: number } {
+    const gamepadPoint = this.getGamepadAimPoint();
+    if (gamepadPoint) {
+      return gamepadPoint;
+    }
+    const pointer = this.input.activePointer;
+    pointer.updateWorldPoint(this.cameras.main);
+    return { x: pointer.worldX, y: pointer.worldY };
+  }
+
+  /** Ponto da retícula assistida quando o último input é gamepad (`null` no mouse). */
+  private getGamepadAimPoint(): { x: number; y: number } | null {
+    const gamepad = this.gamepad;
+    if (!gamepad?.usesGamepadAim()) {
+      return null;
+    }
+    const shoulder = this.player.rig.getShoulderWorldPoint();
+    const aim = gamepad.getAimState();
+    const angle = degToRad(this.player.aimAngle);
+    return {
+      x: shoulder.x + Math.cos(angle) * aim.distancePx,
+      y: shoulder.y + Math.sin(angle) * aim.distancePx,
+    };
+  }
+
+  /** Y/Triangle: alterna para o outro slot apenas se houver arma equipada nele. */
+  private switchWeaponFromGamepad(): void {
+    if (!this.inventory) {
+      return;
+    }
+    const active = this.inventory.getActiveWeaponSlot();
+    const next = active === 0 ? 1 : 0;
+    if (this.inventory.getWeaponSlots()[next]) {
+      gameBus.emit('cmd:switchWeapon', { index: next });
+    }
+  }
+
+  /**
+   * LB/L1 — item rápido por contexto: medkit se HP < 60% e houver medkit;
+   * senão granada; senão medkit; senão toast.
+   */
+  private handleQuickUse(): void {
+    if (!this.isGameplayActive() || this.runEndHandled) {
+      return;
+    }
+    const hpRatio =
+      this.player.maxHp > 0 ? this.player.hp / this.player.maxHp : 1;
+    const medkit = this.findCarried('item_medkit');
+    const grenade = this.findCarried(GRENADE_DEF.id);
+    const kind = resolveQuickUse({
+      hpRatio,
+      hasMedkit: medkit !== null,
+      hasGrenade: grenade !== null,
+    });
+
+    if (kind === 'medkit' && medkit) {
+      let instanceId = medkit.instance.instanceId;
+      if (medkit.container === 'belt') {
+        if (!this.inventory.moveItem('belt', 'backpack', instanceId)) {
+          gameBus.emit('ui:toast', {
+            tone: 'warning',
+            message: 'MOCHILA CHEIA — SEM ESPAÇO PARA O MEDKIT DO CINTO.',
+          });
+          return;
+        }
+      }
+      this.inventory.useItem(instanceId);
+      return;
+    }
+
+    if (kind === 'grenade') {
+      const target = this.getAimWorldPoint();
+      this.handleThrowGrenade(target.x, target.y);
+      return;
+    }
+
+    gameBus.emit('ui:toast', {
+      tone: 'warning',
+      message: 'SEM ITENS RÁPIDOS — PROCURE MEDKIT OU GRANADA.',
+    });
+  }
+
+  /** Pausa/retoma a cena quando o `SettingsOverlay` abre/fecha em gameplay. */
+  private syncSettingsPause(): void {
+    const open = gameBus.getSettingsOpen();
+    if (open === this.settingsPaused) {
+      return;
+    }
+    this.settingsPaused = open;
+    if (gameBus.getUiMode() !== 'game') {
+      return;
+    }
+    if (open) {
+      if (this.uiPausedAt === null) {
+        this.uiPausedAt = this.time.now;
+      }
+      this.player?.arcadeBody.setVelocity(0, 0);
+      this.physics?.world?.pause();
+      if (this.time) {
+        this.time.paused = true;
+      }
+    } else {
+      if (this.time) {
+        this.time.paused = false;
+      }
+      this.physics?.world?.resume();
+      if (this.uiPausedAt !== null) {
+        const pausedMs = Math.max(0, this.time.now - this.uiPausedAt);
+        this.uiPausedAt = null;
+        this.weapon?.shiftTimers(pausedMs);
+      }
+      this.weapon?.refreshEquipment();
+    }
   }
 
   /** `G` / `cmd:throwGrenade`: consome 1 unidade e cria a granada em voo. */
@@ -2982,6 +3149,9 @@ export class RaidScene extends Phaser.Scene {
     this.fragileRenderObjects = [];
     this.pendingGrenadeThrow = null;
 
+    this.gamepad?.destroy();
+    this.gamepad = null;
+    this.settingsPaused = false;
     this.weapon?.destroy();
     this.reticle?.destroy();
     this.projectiles?.destroy();

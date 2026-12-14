@@ -5,6 +5,7 @@ import { ARENA_REWARD_INFO } from './arenaViewMath';
 import { gameBus } from '../../shared/gameBus';
 import { emitUiClick } from '../audio/uiSfx';
 import { useArenaState } from '../hooks/useArena';
+import { toggleSettings, usePromptPresentation } from '../hooks/useSettings';
 
 const FOCUS_RING =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus';
@@ -49,6 +50,7 @@ export interface ArenaHudProps {
  */
 export function ArenaHud({ state: stateOverride, className }: ArenaHudProps) {
   const hookState = useArenaState();
+  const presentation = usePromptPresentation();
   const state = stateOverride === undefined ? hookState : stateOverride;
   if (!state || !state.active) {
     return null;
@@ -154,6 +156,18 @@ export function ArenaHud({ state: stateOverride, className }: ArenaHudProps) {
           }`}
         >
           EXTRAIR AGORA ({formatCredits(state.reward.credits)})
+        </button>
+        <button
+          type="button"
+          aria-label="Abrir configurações"
+          title={`Configurações (${presentation.label('settings')})`}
+          onClick={() => {
+            emitUiClick(0.4);
+            toggleSettings();
+          }}
+          className={`border border-line/80 px-2 py-1.5 text-[9px] tracking-[0.14em] text-muted transition-colors hover:border-cyan/60 hover:text-cyan ${FOCUS_RING}`}
+        >
+          {presentation.label('settings')} CONFIG
         </button>
       </div>
 

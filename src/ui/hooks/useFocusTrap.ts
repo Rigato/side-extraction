@@ -188,6 +188,16 @@ export function useFocusTrap<T extends HTMLElement>(
         return;
       }
 
+      // Pilha de modais (ex.: SettingsOverlay aberto sobre o Abrigo): só o
+      // dialog do topo (último no DOM) prende o Tab; os traps de baixo ignoram.
+      const dialogs = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="dialog"]'),
+      );
+      const top = dialogs[dialogs.length - 1];
+      if (top && top !== node && !node.contains(top) && !top.contains(node)) {
+        return;
+      }
+
       const current = document.activeElement;
 
       // O foco escapou (ex.: clique em área externa): puxa de volta.

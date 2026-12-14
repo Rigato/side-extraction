@@ -28,6 +28,7 @@ import {
   type SweptBox,
 } from './grappleMath';
 import { isGrappleAllowed } from './WeightSystem';
+import type { GamepadInputReader } from './GamepadSystem';
 
 export { GRAPPLE, raycastSolids } from './grappleMath';
 export type { GrappleRayHit } from './grappleMath';
@@ -82,6 +83,8 @@ export class GrappleSystem {
   private reelVisualUntil = 0;
   private reelEngaged = false;
   private reelSfxAt = 0;
+  private gamepad: GamepadInputReader | null = null;
+  private aimTargetProvider: (() => Point | null) | null = null;
   private skillModifiersProvider: () => {
     readonly grappleRangeMultiplier: number;
     readonly grappleSpeedMultiplier: number;
@@ -148,6 +151,19 @@ export class GrappleSystem {
     this.weightRatio = ratio;
   }
 
+  /** WP3.4: LT/L2/RB/R1 segurado ancora/recolhe; stick esquerdo balança. */
+  setGamepadInput(gamepad: GamepadInputReader | null): void {
+    this.gamepad = gamepad;
+  }
+
+  /**
+   * Alvo de mira assistida (gamepad) em coordenadas de mundo. Devolver `null`
+   * mantém o cursor do mouse — teclado/mouse ficam idênticos sem gamepad.
+   */
+  setAimTargetProvider(provider: (() => Point | null) | null): void {
+    this.aimTargetProvider = provider;
+  }
+
   /**
    * WP3.2: provider dos modificadores de talento do grapple (default neutro).
    * O RaidScene liga em `() => inventory.getSkillModifiers()`.
@@ -207,12 +223,14 @@ export class GrappleSystem {
     const attached = this.isAttached();
     const eDown = this.keyE.isDown;
     const guardActive = eDown && !attached && (this.interactionGuard?.() ?? false);
-    const { held, eBlocked } = resolveGrappleHold(
+    const { held: keyboardHeld, eBlocked } = resolveGrappleHold(
       attached,
       pointer.rightButtonDown(),
       eDown,
       guardActive,
     );
+    const gamepadHeld = this.gamepad?.isDown('grapple') ?? false;
+    const held = keyboardHeld || gamepadHeld;
 
     if (this.phase === 'cooldown' && time >= this.cooldownUntil) {
       this.phase = 'idle';
@@ -222,7 +240,9 @@ export class GrappleSystem {
     this.wasHeld = held || eBlocked;
 
     if (action === 'attach') {
-      this.tryAttach(pointer.worldX, pointer.worldY, time);
+      const aimTarget = this.aimTargetProvider?.() ?? null;
+      const target = aimTarget ?? { x: pointer.worldX, y: pointer.worldY };
+      this.tryAttach(target.x, target.y, time);
     } else if (action === 'busy') {
       this.showFeedback('RECARREGANDO', time);
     }
@@ -230,7 +250,8 @@ export class GrappleSystem {
     this.reelHeld = false;
 
     // Enquanto preso, A/D e a roda funcionam mesmo com o botão solto. RMB/E
-    // mantido recolhe; a corda só sai pelo pulo ancorado (Espaço).
+    // mantido recolhe; a corda só sai pelo pulo ancorado (Espaço no teclado,
+    // A/Cross no gamepad). Soltar o gatilho/bumper não desancora.
     if (this.isAttached()) {
       if (held) {
         this.reelHeld = true;
@@ -399,7 +420,7 @@ export class GrappleSystem {
 
     body.setAllowGravity(false);
 
-    const input = swingInput(this.keyA.isDown, this.keyD.isDown);
+    const input = this.readSwingInput();
     if (input !== 0) {
       this.player.setFacing(input);
     }
@@ -449,8 +470,15 @@ export class GrappleSystem {
    * força enquanto não está taut; no chão o jogador precisa soltar a corda
    * (Espaço) para o Locomotion voltar a andar.
    */
+  private readSwingInput(): -1 | 0 | 1 {
+    const pad = this.gamepad?.getSnapshot() ?? null;
+    const padLeft = pad?.connected === true && pad.moveX < -0.35;
+    const padRight = pad?.connected === true && pad.moveX > 0.35;
+    return swingInput(this.keyA.isDown || padLeft, this.keyD.isDown || padRight);
+  }
+
   private applySlackControl(delta: number): void {
-    const axis = swingInput(this.keyA.isDown, this.keyD.isDown);
+    const axis = this.readSwingInput();
     if (axis === 0) {
       return;
     }

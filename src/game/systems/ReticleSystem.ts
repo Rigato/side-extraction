@@ -6,6 +6,7 @@ import {
   reticleGapPx,
 } from '../../shared/weaponMath';
 import type { Player } from '../entities/Player';
+import type { GamepadInputReader } from './GamepadSystem';
 
 /** Acima do rig (10), do grapple (20) e dos projéteis (12). */
 const RETICLE_DEPTH = 1000;
@@ -34,6 +35,7 @@ export class ReticleSystem {
   private readonly uiMode: () => UiMode;
   private readonly getSpreadDeg: () => number;
   private readonly graphics: Phaser.GameObjects.Graphics;
+  private gamepad: GamepadInputReader | null = null;
   private destroyed = false;
 
   constructor(
@@ -57,6 +59,11 @@ export class ReticleSystem {
     scene.events.once(Phaser.Scenes.Events.DESTROY, this.destroy, this);
   }
 
+  /** WP3.4: usa a distância da retícula assistida do stick direito. */
+  setGamepadInput(gamepad: GamepadInputReader | null): void {
+    this.gamepad = gamepad;
+  }
+
   update(delta: number): void {
     if (this.destroyed) {
       return;
@@ -69,13 +76,19 @@ export class ReticleSystem {
       return;
     }
 
-    const pointer = this.scene.input.activePointer;
-    pointer.updateWorldPoint(this.scene.cameras.main);
-
     const shoulder = this.player.rig.getShoulderWorldPoint();
-    const distance = reticleDistancePx(
-      Math.hypot(pointer.worldX - shoulder.x, pointer.worldY - shoulder.y),
-    );
+    const pad = this.gamepad;
+    const padAim = pad && pad.usesGamepadAim() ? pad.getAimState() : null;
+    let distance: number;
+    if (padAim) {
+      distance = reticleDistancePx(padAim.distancePx);
+    } else {
+      const pointer = this.scene.input.activePointer;
+      pointer.updateWorldPoint(this.scene.cameras.main);
+      distance = reticleDistancePx(
+        Math.hypot(pointer.worldX - shoulder.x, pointer.worldY - shoulder.y),
+      );
+    }
     const angle = degToRad(this.player.aimAngle);
     const x = shoulder.x + Math.cos(angle) * distance;
     const y = shoulder.y + Math.sin(angle) * distance;

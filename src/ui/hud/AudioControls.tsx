@@ -14,6 +14,7 @@ import {
 } from '../../shared/audio';
 import { gameBus } from '../../shared/gameBus';
 import { emitUiClick } from '../audio/uiSfx';
+import { toggleSettings, usePromptPresentation } from '../hooks/useSettings';
 
 const subscribe = (onStoreChange: () => void) =>
   gameBus.on('audio:state', onStoreChange);
@@ -83,6 +84,7 @@ export interface AudioControlsProps {
 export function AudioControls({ className }: AudioControlsProps) {
   const settings = useSyncExternalStore(subscribe, getSettings, getSettings);
   const muted = settings.muted;
+  const presentation = usePromptPresentation();
 
   return (
     <div
@@ -92,6 +94,30 @@ export function AudioControls({ className }: AudioControlsProps) {
         className ?? ''
       }`}
     >
+      <button
+        type="button"
+        aria-label="Abrir configurações"
+        title={`Configurações (${presentation.label('settings')}) — áudio, gamepad, prompts e Hard Reset`}
+        onClick={() => {
+          emitUiClick(0.4);
+          toggleSettings();
+        }}
+        className="flex shrink-0 items-center justify-center border border-line/80 px-1.5 py-0.5 text-cyan transition-colors hover:border-cyan/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+      >
+        <svg
+          aria-hidden
+          viewBox="0 0 16 16"
+          width="13"
+          height="13"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3"
+          strokeLinecap="square"
+        >
+          <circle cx="8" cy="8" r="2.2" />
+          <path d="M8 1.5v2.2M8 12.3v2.2M1.5 8h2.2M12.3 8h2.2M3.4 3.4l1.6 1.6M11 11l1.6 1.6M12.6 3.4 11 5M5 11l-1.6 1.6" />
+        </svg>
+      </button>
       <button
         type="button"
         aria-label={muted ? 'Ativar áudio' : 'Silenciar áudio'}
