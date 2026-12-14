@@ -6,7 +6,11 @@
  * normalizado por tetos de leitura e um `delta` opcional quando um mod muda o
  * atributo em relação à arma "crua".
  */
-import type { EquipSlot, ItemInstance } from '../../shared/items';
+import {
+  getItemDurability,
+  getItemMaxDurability,
+} from '../../shared/durability';
+import { MOD_SLOTS, type EquipSlot, type ItemInstance } from '../../shared/items';
 import {
   getModDef,
   getWeaponDef,
@@ -14,6 +18,10 @@ import {
   type ModDef,
   type WeaponDef,
 } from '../../shared/weapons';
+import {
+  effectiveWeaponStats as effectiveWeaponStatsShared,
+  type WeaponDurabilityInput,
+} from '../../shared/weaponMath';
 
 /** Referências de escala das barras (apenas leitura visual). */
 const SCALE = {
@@ -52,41 +60,19 @@ function clampPercent(value: number): number {
 export function effectiveWeaponStats(
   weapon: WeaponDef,
   mods: Partial<Record<EquipSlot, ItemInstance>> | null | undefined,
+  durability?: WeaponDurabilityInput,
 ): EffectiveWeaponStats {
-  const applied: ModDef[] = [];
+  const applied: Partial<Record<EquipSlot, ModDef>> = {};
 
-  for (const slot of ['muzzle', 'optic', 'underbarrel', 'magazine'] as const) {
+  for (const slot of MOD_SLOTS) {
     const mod = mods?.[slot];
     const def = mod ? getModDef(mod.defId) : undefined;
     if (def) {
-      applied.push(def);
+      applied[slot] = def;
     }
   }
 
-  return applied.reduce<EffectiveWeaponStats>(
-    (stats, mod) => ({
-      damage: stats.damage * (mod.damageMultiplier ?? 1),
-      pellets: stats.pellets,
-      rpm: stats.rpm,
-      magazineSize: Math.max(
-        1,
-        Math.round(stats.magazineSize * (mod.magazineMultiplier ?? 1)),
-      ),
-      reloadMs: stats.reloadMs * (mod.reloadMultiplier ?? 1),
-      projectileSpeed: stats.projectileSpeed,
-      spreadBaseDeg: stats.spreadBaseDeg * (mod.spreadMultiplier ?? 1),
-      spreadPerShotDeg: stats.spreadPerShotDeg,
-      spreadMaxDeg: stats.spreadMaxDeg,
-      spreadRecoveryDegPerSec: stats.spreadRecoveryDegPerSec,
-      recoilKickDeg: stats.recoilKickDeg * (mod.recoilMultiplier ?? 1),
-      recoilLateralDeg: stats.recoilLateralDeg,
-      recoilRecoveryDegPerSec: stats.recoilRecoveryDegPerSec,
-      recoilLateralRecoveryDegPerSec: stats.recoilLateralRecoveryDegPerSec,
-      noiseRadius: stats.noiseRadius * (mod.noiseMultiplier ?? 1),
-      ttlMs: stats.ttlMs,
-    }),
-    { ...weapon },
-  );
+  return effectiveWeaponStatsShared(weapon, applied, durability);
 }
 
 function delta(base: number, effective: number): number | null {
@@ -117,7 +103,12 @@ export function buildWeaponBench(
     return null;
   }
 
-  const stats = effectiveWeaponStats(weapon, mods);
+  const maxDurability = getItemMaxDurability(item.defId);
+  const durability =
+    maxDurability > 0
+      ? { current: getItemDurability(item), max: maxDurability }
+      : undefined;
+  const stats = effectiveWeaponStats(weapon, mods, durability);
   const baseDamage = weapon.damage * weapon.pellets;
   const damage = stats.damage * stats.pellets;
   const baseStability =
@@ -126,7 +117,7 @@ export function buildWeaponBench(
     1 - Math.min(1, stats.recoilKickDeg / 12) * 0.6 - Math.min(1, stats.spreadBaseDeg / 12) * 0.4;
 
   const attached: Partial<Record<EquipSlot, ItemInstance>> = {};
-  for (const slot of ['muzzle', 'optic', 'underbarrel', 'magazine'] as const) {
+  for (const slot of MOD_SLOTS) {
     const mod = mods?.[slot];
     if (mod) {
       attached[slot] = mod;

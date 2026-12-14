@@ -8,10 +8,23 @@ import {
 
 const EXPECTED_IDS = [
   'ammo_12g',
+  'ammo_40mm',
+  'ammo_556',
+  'ammo_762',
   'ammo_9mm',
   'equip_backpack_basic',
+  'equip_backpack_large',
+  'equip_backpack_small',
   'equip_belt_basic',
+  'equip_belt_t2',
+  'equip_belt_t3',
   'equip_body_armor_basic',
+  'equip_body_armor_heavy',
+  'equip_body_armor_light',
+  'equip_body_armor_tactical',
+  'equip_gas_mask',
+  'equip_helmet_tactical',
+  'item_breach_charge',
   'item_grenade',
   'item_keycard',
   'item_medkit',
@@ -22,14 +35,20 @@ const EXPECTED_IDS = [
   'mod_extended_mag',
   'mod_foregrip',
   'mod_optic',
+  'mod_stock_heavy',
+  'mod_stock_light',
   'mod_suppressor',
+  'weapon_carbine',
+  'weapon_grenade_launcher',
   'weapon_pistol',
+  'weapon_rifle',
   'weapon_shotgun',
   'weapon_smg',
+  'weapon_sniper',
 ] as const;
 
 describe('ITEM_DEFS', () => {
-  it('contém exatamente os 19 itens (15 da v0.2 + 3 de equipamento + keycard)', () => {
+  it('contém exatamente os 38 itens (29 do P2.0 + 9 equipamentos/ tiers P2.1)', () => {
     expect(Object.keys(ITEM_DEFS).sort()).toEqual([...EXPECTED_IDS]);
   });
 
@@ -70,13 +89,42 @@ describe('ITEM_DEFS', () => {
     });
   });
 
-  it('define os cinco mods como 1×1, não empilháveis', () => {
+  it('define as quatro novas armas do WP2.1 com calibre e porte coerentes', () => {
+    expect(requireItemDef('weapon_carbine')).toMatchObject({
+      category: 'weapon',
+      grid: { w: 4, h: 2 },
+      weightKg: 3.1,
+      stackMax: 1,
+    });
+    expect(requireItemDef('weapon_rifle')).toMatchObject({
+      category: 'weapon',
+      grid: { w: 4, h: 2 },
+      weightKg: 3.8,
+      stackMax: 1,
+    });
+    expect(requireItemDef('weapon_sniper')).toMatchObject({
+      category: 'weapon',
+      grid: { w: 5, h: 2 },
+      weightKg: 5.4,
+      stackMax: 1,
+    });
+    expect(requireItemDef('weapon_grenade_launcher')).toMatchObject({
+      category: 'weapon',
+      grid: { w: 5, h: 2 },
+      weightKg: 6.8,
+      stackMax: 1,
+    });
+  });
+
+  it('define os sete mods como 1×1, não empilháveis, incluindo as coronhas', () => {
     const modIds = [
       'mod_suppressor',
       'mod_compensator',
       'mod_optic',
       'mod_foregrip',
       'mod_extended_mag',
+      'mod_stock_light',
+      'mod_stock_heavy',
     ] as const;
 
     for (const id of modIds) {
@@ -92,6 +140,21 @@ describe('ITEM_DEFS', () => {
     expect(requireItemDef('mod_optic').weightKg).toBe(0.25);
     expect(requireItemDef('mod_foregrip').weightKg).toBe(0.3);
     expect(requireItemDef('mod_extended_mag').weightKg).toBe(0.35);
+    expect(requireItemDef('mod_stock_light').weightKg).toBe(0.25);
+    expect(requireItemDef('mod_stock_heavy').weightKg).toBe(0.55);
+  });
+
+  it('define a carga de demolição como explosivo 1×1 não empilhável', () => {
+    expect(requireItemDef('item_breach_charge')).toMatchObject({
+      category: 'explosive',
+      grid: { w: 1, h: 1 },
+      weightKg: 0.8,
+      stackMax: 1,
+      value: 120,
+    });
+    expect(requireItemDef('item_breach_charge').description).toContain(
+      'detonação temporizada',
+    );
   });
 
   it('define medkit e granada com as categorias corretas', () => {
@@ -127,7 +190,7 @@ describe('ITEM_DEFS', () => {
     expect(keycard.ammoType).toBeUndefined();
   });
 
-  it('define as munições com pilha 120/40 e peso por unidade', () => {
+  it('define as munições com pilhas, pesos e valores por calibre', () => {
     expect(requireItemDef('ammo_9mm')).toMatchObject({
       category: 'ammo',
       grid: { w: 1, h: 1 },
@@ -142,6 +205,31 @@ describe('ITEM_DEFS', () => {
       stackMax: 40,
       ammoType: '12g',
     });
+    expect(requireItemDef('ammo_556')).toMatchObject({
+      category: 'ammo',
+      weightKg: 0.015,
+      stackMax: 90,
+      ammoType: '5.56',
+    });
+    expect(requireItemDef('ammo_762')).toMatchObject({
+      category: 'ammo',
+      weightKg: 0.025,
+      stackMax: 60,
+      ammoType: '7.62',
+    });
+    expect(requireItemDef('ammo_40mm')).toMatchObject({
+      category: 'ammo',
+      weightKg: 0.25,
+      stackMax: 10,
+      ammoType: '40mm',
+    });
+    // 40mm é raro e mais caro que os calibres convencionais.
+    expect(requireItemDef('ammo_40mm').value).toBeGreaterThan(
+      requireItemDef('ammo_762').value,
+    );
+    expect(requireItemDef('ammo_40mm').value).toBeGreaterThan(
+      requireItemDef('ammo_12g').value,
+    );
   });
 
   it('define os três itens de equipamento vestível da v0.3.2', () => {
@@ -174,6 +262,68 @@ describe('ITEM_DEFS', () => {
     });
   });
 
+  it('define os tiers de armadura (leve 20%, tática 35%, pesada 50%) com peso crescente', () => {
+    expect(requireItemDef('equip_body_armor_light')).toMatchObject({
+      category: 'equipment',
+      weightKg: 2.5,
+      stackMax: 1,
+      equipment: { slot: 'armor', damageReduction: 0.2 },
+    });
+    expect(requireItemDef('equip_body_armor_tactical')).toMatchObject({
+      category: 'equipment',
+      weightKg: 5.0,
+      stackMax: 1,
+      equipment: { slot: 'armor', damageReduction: 0.35 },
+    });
+    expect(requireItemDef('equip_body_armor_heavy')).toMatchObject({
+      category: 'equipment',
+      weightKg: 9.0,
+      stackMax: 1,
+      equipment: { slot: 'armor', damageReduction: 0.5 },
+    });
+    // O básico legado continua 25%, sem migração de saves.
+    expect(requireItemDef('equip_body_armor_basic').equipment?.damageReduction).toBe(0.25);
+  });
+
+  it('define cintos T2/T3 (4/5 slots) e mochilas compacta/grande (6×5 / 10×7)', () => {
+    expect(requireItemDef('equip_belt_t2')).toMatchObject({
+      category: 'equipment',
+      equipment: { slot: 'belt', beltSlots: 4 },
+    });
+    expect(requireItemDef('equip_belt_t3')).toMatchObject({
+      category: 'equipment',
+      equipment: { slot: 'belt', beltSlots: 5 },
+    });
+    expect(requireItemDef('equip_backpack_small')).toMatchObject({
+      category: 'equipment',
+      equipment: { slot: 'backpack', backpackGrid: { w: 6, h: 5 } },
+    });
+    expect(requireItemDef('equip_backpack_large')).toMatchObject({
+      category: 'equipment',
+      equipment: { slot: 'backpack', backpackGrid: { w: 10, h: 7 } },
+    });
+    expect(requireItemDef('equip_backpack_basic').equipment?.backpackGrid).toEqual({ w: 8, h: 6 });
+  });
+
+  it('define capacete tático e máscara de gás no slot helmet com gasResistance', () => {
+    expect(requireItemDef('equip_helmet_tactical')).toMatchObject({
+      category: 'equipment',
+      stackMax: 1,
+      equipment: { slot: 'helmet', damageReduction: 0.08 },
+    });
+    expect(requireItemDef('equip_helmet_tactical').equipment?.gasResistance).toBeUndefined();
+
+    const mask = requireItemDef('equip_gas_mask');
+    expect(mask).toMatchObject({
+      category: 'equipment',
+      stackMax: 1,
+      equipment: { slot: 'helmet', damageReduction: 0.05, gasResistance: 0.85 },
+    });
+    expect(mask.equipment?.gasResistance).toBeGreaterThan(
+      mask.equipment?.damageReduction ?? 0,
+    );
+  });
+
   it('define o loot com valores da seção 7.1', () => {
     expect(requireItemDef('loot_scrap')).toMatchObject({
       category: 'loot',
@@ -201,6 +351,9 @@ describe('ITEM_DEFS', () => {
   it('só considera empilháveis os itens com stackMax > 1', () => {
     expect(isStackable(requireItemDef('ammo_9mm'))).toBe(true);
     expect(isStackable(requireItemDef('ammo_12g'))).toBe(true);
+    expect(isStackable(requireItemDef('ammo_556'))).toBe(true);
+    expect(isStackable(requireItemDef('ammo_762'))).toBe(true);
+    expect(isStackable(requireItemDef('ammo_40mm'))).toBe(true);
 
     for (const id of EXPECTED_IDS) {
       const def = requireItemDef(id);

@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import type { AssetCatalog, AssetEntry, Point } from '../../shared/assets';
 import { gameBus } from '../../shared/gameBus';
 import { clamp } from '../../shared/math';
+import type { EquipSlot } from '../../shared/items';
 import { SceneKeys } from '../../shared/routes';
 import { getGameBootContext } from '../assets/bootstrap';
 import { catalogPivotOrigin, getCatalogDisplayScale } from '../assets/catalogDisplay';
@@ -81,9 +82,7 @@ export class LabScene extends Phaser.Scene {
   private markersEnabled = true;
   private selectedKey: string | null = null;
   private faction: RigFaction = 'operator';
-  private weaponMods: Partial<
-    Record<'muzzle' | 'optic' | 'underbarrel' | 'magazine', string>
-  > = {};
+  private weaponMods: Partial<Record<EquipSlot, string>> = {};
   private unsubscribers: Array<() => void> = [];
 
   constructor() {

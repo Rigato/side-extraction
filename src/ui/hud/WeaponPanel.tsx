@@ -1,16 +1,18 @@
-import { ITEM_DEFS, type EquipSlot } from '../../shared/items';
+import { ITEM_DEFS, type AmmoType, type EquipSlot } from '../../shared/items';
 import type { WeaponHudState, WeaponSlotHud } from '../../shared/state';
 import { ItemIcon } from '../components/ItemIcon';
 import { SegmentedBar } from '../components/SegmentedBar';
 import { useGameState } from '../hooks/useGameState';
 import { useInventory } from '../hooks/useInventory';
 import { activeLoadoutWeapon } from '../inventory/inventoryViewMath';
+import { getWeaponDef } from '../../shared/weapons';
 
 const SLOT_ORDER: readonly EquipSlot[] = [
   'muzzle',
   'optic',
   'underbarrel',
   'magazine',
+  'stock',
 ];
 
 const SLOT_SHORT: Record<EquipSlot, string> = {
@@ -18,6 +20,7 @@ const SLOT_SHORT: Record<EquipSlot, string> = {
   optic: 'OPT',
   underbarrel: 'GRP',
   magazine: 'MAG',
+  stock: 'COR',
 };
 
 const SPREAD_BAR_MAX_DEG = 12;
@@ -46,7 +49,7 @@ function defIdForItemName(name: string | null | undefined): string | null {
 /**
  * Dock de arma do HUD in-raid (inferior direito).
  *
- * Silhueta HD da arma ativa, quatro pips de mods luminosos, munição grande
+ * Silhueta HD da arma ativa, cinco pips de mods luminosos, munição grande
  * tabular com mini-barra segmentada e as duas abas `[1]`/`[2]`. Só apresenta
  * o snapshot de 10 Hz — tiro, recarga e troca continuam input da cena.
  */
@@ -118,6 +121,26 @@ function WeaponBody({
   const safeMagazine = Math.max(1, weapon.magazineSize);
   const lowAmmo =
     weapon.ammoInMagazine <= Math.max(1, Math.ceil(safeMagazine * 0.25));
+  const fallbackDef = activeDefId ? getWeaponDef(activeDefId) : undefined;
+  const caliber: AmmoType | null =
+    weapon.ammoType ?? fallbackDef?.ammoType ?? null;
+  const durabilityMax = weapon.maxDurability ?? 0;
+  const hasDurability =
+    durabilityMax > 0 && typeof weapon.durability === 'number';
+  const durabilityCurrent = hasDurability
+    ? Math.min(durabilityMax, Math.max(0, weapon.durability ?? durabilityMax))
+    : 0;
+  const durabilityBroken = hasDurability && durabilityCurrent <= 0;
+  const durabilityLow =
+    hasDurability && durabilityCurrent / durabilityMax < 0.25;
+  const durabilityPercent = hasDurability
+    ? Math.round((durabilityCurrent / durabilityMax) * 100)
+    : 0;
+  const durabilityTone = durabilityBroken
+    ? 'rust'
+    : durabilityLow
+      ? 'amber'
+      : 'olive';
 
   return (
     <>
@@ -131,14 +154,24 @@ function WeaponBody({
         </div>
 
         <div className="min-w-0 flex-1">
-          <p
-            className="truncate text-[11px] font-semibold leading-tight tracking-[0.06em] text-ink"
-            title={weapon.name}
-          >
-            {weapon.name}
-          </p>
+          <div className="flex items-baseline justify-between gap-1">
+            <p
+              className="truncate text-[11px] font-semibold leading-tight tracking-[0.06em] text-ink"
+              title={weapon.name}
+            >
+              {weapon.name}
+            </p>
+            {caliber && (
+              <span
+                className="shrink-0 border border-line/70 px-1 text-[7px] tracking-[0.08em] text-muted"
+                title={`Calibre ${caliber}`}
+              >
+                {caliber}
+              </span>
+            )}
+          </div>
 
-          <div className="mt-1 grid grid-cols-4 gap-0.5">
+          <div className="mt-1 grid grid-cols-5 gap-0.5">
             {SLOT_ORDER.map((slot) => {
               const modName = weapon.attachedMods[slot];
               const modDefId = defIdForItemName(modName);
@@ -208,6 +241,49 @@ function WeaponBody({
         pulse={weapon.reloading}
       />
 
+      {hasDurability && (
+        <div className="mt-1.5">
+          <div className="flex items-baseline justify-between gap-2 text-[8px] tracking-[0.12em]">
+            <span className="text-muted">DURABILIDADE</span>
+            <span
+              className={`tabular-nums ${
+                durabilityBroken
+                  ? 'text-rust'
+                  : durabilityLow
+                    ? 'text-amber'
+                    : 'text-ink'
+              }`}
+            >
+              {durabilityBroken
+                ? 'TRAVADA'
+                : `${durabilityCurrent}/${durabilityMax} · ${durabilityPercent}%`}
+            </span>
+          </div>
+          <SegmentedBar
+            className="mt-0.5"
+            bare
+            size="sm"
+            segments={10}
+            tone={durabilityTone}
+            value={durabilityCurrent}
+            max={durabilityMax}
+            ariaLabel="Durabilidade da arma"
+            pulse={durabilityBroken || durabilityLow}
+          />
+          {(durabilityBroken || durabilityLow) && (
+            <p
+              className={`mt-0.5 text-[8px] leading-tight tracking-[0.08em] ${
+                durabilityBroken ? 'text-rust' : 'text-amber'
+              }`}
+            >
+              {durabilityBroken
+                ? 'ARMA TRAVADA — REPARE NO ABRIGO'
+                : 'DESGASTE CRÍTICO · DISPERSÃO ×1,5'}
+            </p>
+          )}
+        </div>
+      )}
+
       <div className="mt-1.5 flex items-center gap-1">
         {weapon.slots.map((slot, index) => (
           <WeaponTab
@@ -240,7 +316,7 @@ function WeaponTab({
   const empty = slot.name === null;
   const shortName = empty
     ? 'VAZIA'
-    : (slot.name ?? '').replace(/\s*9mm$|\s*12g$/i, '');
+    : (slot.name ?? '').replace(/\s*(?:9mm|12g|5\.56|7\.62|40mm)$/i, '');
 
   return (
     <span

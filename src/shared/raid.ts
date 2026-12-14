@@ -242,9 +242,15 @@ export function buildBasicKitGrant(
     return emptyGrant();
   }
 
-  return ammoType === '9mm'
-    ? { equipPistol: false, ammo9mm: BASIC_KIT.ammo9mm, ammo12g: 0, medkits: 0 }
-    : { equipPistol: false, ammo9mm: 0, ammo12g: BASIC_KIT.ammo12g, medkits: 0 };
+  // O kit básico só fornece os calibres legados (9mm/12g). Armas dos novos
+  // calibres (5.56/7.62/40mm) não recebem munição de outro calibre.
+  if (ammoType === '9mm') {
+    return { equipPistol: false, ammo9mm: BASIC_KIT.ammo9mm, ammo12g: 0, medkits: 0 };
+  }
+  if (ammoType === '12g') {
+    return { equipPistol: false, ammo9mm: 0, ammo12g: BASIC_KIT.ammo12g, medkits: 0 };
+  }
+  return emptyGrant();
 }
 
 /** Valor de uma instância, incluindo mods acoplados recursivamente. */
@@ -342,6 +348,21 @@ function collectTakenIds(save: SaveV3): Set<string> {
     }
   }
 
+  // v4/P2.1: equipamento vestível também reserva instanceIds (inclui helmet).
+  const equipment = (
+    save.loadout as unknown as {
+      equipment?: Partial<Record<string, ItemInstance | null>>;
+    }
+  ).equipment;
+  if (equipment) {
+    for (const slot of ['armor', 'helmet', 'belt', 'backpack']) {
+      const instance = equipment[slot];
+      if (instance) {
+        collectInstanceIds(instance, taken);
+      }
+    }
+  }
+
   return taken;
 }
 
@@ -375,12 +396,25 @@ export function applyAbandonedRun(
   // WP1.4: o cofre do Pet SOBREVIVE ao abandono (assim como à morte). `belt`
   // não é preservado: o conteúdo do cinto da run se perde, como antes.
   const safeGrid = save.safeGrid;
+  // P2.1: a mochila recriada acompanha a grade da mochila equipada (6×5/8×6/10×7).
+  const equipment = (
+    save.loadout as unknown as {
+      equipment?: { backpack?: ItemInstance | null };
+    }
+  ).equipment;
+  const equippedBackpackDef = equipment?.backpack
+    ? getItemDef(equipment.backpack.defId)
+    : undefined;
+  const backpackGrid = equippedBackpackDef?.equipment?.backpackGrid;
 
   return {
     version: save.version,
     savedAt: now.toISOString(),
     stash: save.stash,
-    backpack: createDefaultBackpack({ takenIds: collectTakenIds(save) }),
+    backpack: createDefaultBackpack({
+      takenIds: collectTakenIds(save),
+      ...(backpackGrid ? { grid: backpackGrid } : {}),
+    }),
     loadout: save.loadout,
     raidWasActive: false,
     ...(credits === undefined ? {} : { credits }),

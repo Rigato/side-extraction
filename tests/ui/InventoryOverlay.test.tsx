@@ -113,7 +113,9 @@ describe('InventoryOverlay — cofre do Pet (WP1.4)', () => {
 
     expect(document.body.textContent).toContain('COFRE PET (SEGURO)');
     expect(document.body.textContent).toContain('PROTEGIDO NA MORTE');
-    expect(document.body.textContent).toContain('0/2 CÉLULAS');
+    expect(document.body.textContent).toContain('0/4 CÉLULAS');
+    // Grade e contador derivam das dimensões do cofre (2×2 = 4 células).
+    expect(document.body.textContent).toContain('2×2 · 0/4 CÉLULAS');
     // Sem catálogo publicado nos testes, o ícone cai no SVG do PetSafeIcon.
     expect(
       screen.getByRole('img', { name: 'Cofre seguro do companion' }).tagName,
@@ -134,15 +136,22 @@ describe('InventoryOverlay — cofre do Pet (WP1.4)', () => {
     expect(commands).toEqual([{ direction: 'toSafe', instanceId: 'ui-scrap' }]);
   });
 
-  it('item 1×2 (medkit) mantém GUARDAR NO PET desabilitado', async () => {
+  it('item 1×2 (medkit) entra no cofre 2×2 sem rotação', async () => {
     const user = userEvent.setup();
+    const commands: GameEventMap['cmd:moveSafeItem'][] = [];
+    gameBus.on('cmd:moveSafeItem', (payload) => {
+      commands.push(payload);
+    });
+
     render(<InventoryOverlay state={makeInventoryState()} />);
 
     await user.click(screen.getByRole('button', { name: /^Medkit,/ }));
     const button = screen.getByRole('button', { name: 'GUARDAR NO PET' });
 
-    expect((button as HTMLButtonElement).disabled).toBe(true);
-    expect(button.getAttribute('title')).toContain('2×1');
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    await user.click(button);
+
+    expect(commands).toEqual([{ direction: 'toSafe', instanceId: 'ui-medkit' }]);
   });
 
   it('cofre cheio desabilita GUARDAR NO PET', async () => {
@@ -150,7 +159,7 @@ describe('InventoryOverlay — cofre do Pet (WP1.4)', () => {
     const state = makeInventoryState({
       safeGrid: {
         width: 2,
-        height: 1,
+        height: 2,
         items: [
           {
             instance: {
@@ -169,6 +178,24 @@ describe('InventoryOverlay — cofre do Pet (WP1.4)', () => {
             },
             x: 1,
             y: 0,
+          },
+          {
+            instance: {
+              instanceId: 'ui-safe-keycard',
+              defId: 'item_keycard',
+              quantity: 1,
+            },
+            x: 0,
+            y: 1,
+          },
+          {
+            instance: {
+              instanceId: 'ui-safe-meds-2',
+              defId: 'loot_medsupplies',
+              quantity: 1,
+            },
+            x: 1,
+            y: 1,
           },
         ],
       },
@@ -192,7 +219,7 @@ describe('InventoryOverlay — cofre do Pet (WP1.4)', () => {
     const state = makeInventoryState({
       safeGrid: {
         width: 2,
-        height: 1,
+        height: 2,
         items: [
           {
             instance: { instanceId: 'ui-safe-keycard', defId: 'item_keycard', quantity: 1 },

@@ -1,4 +1,5 @@
 import type {
+  AmmoType,
   EquipSlot,
   EquipmentSlotId,
   InventoryGrid,
@@ -37,10 +38,16 @@ export interface InventorySummary {
 
 export interface WeaponSlotHud {
   name: string | null;
+  /** Calibre consumido pela arma (`ammoType` da definição). */
+  ammoType?: AmmoType | null;
   ammoInMagazine: number;
   magazineSize: number;
   reserveAmmo: number;
   attachedMods: Record<EquipSlot, string | null>;
+  /** WP2.1: durabilidade atual (ausente em snapshots legados/itens sem). */
+  durability?: number;
+  /** WP2.1: durabilidade máxima da definição (0/ausente = sem durabilidade). */
+  maxDurability?: number;
 }
 
 export type WeaponSlotIndex = 0 | 1;
@@ -48,12 +55,17 @@ export type WeaponSlotIndex = 0 | 1;
 export interface WeaponHudState {
   activeIndex: WeaponSlotIndex;
   name: string;
+  /** Calibre da arma ativa (exibido no HUD/WeaponPanel). */
+  ammoType?: AmmoType | null;
   ammoInMagazine: number;
   magazineSize: number;
   reserveAmmo: number;
   reloading: boolean;
   spreadDeg: number;
   attachedMods: Record<EquipSlot, string | null>;
+  /** WP2.1: durabilidade da arma ativa (ausente em snapshots legados). */
+  durability?: number;
+  maxDurability?: number;
   /** Estado resumido dos dois slots (0 e 1) para o HUD. */
   slots: [WeaponSlotHud, WeaponSlotHud];
 }
@@ -63,7 +75,7 @@ export type EquipmentState = Record<EquipmentSlotId, ItemInstance | null>;
 
 /** Cria um conjunto de equipamento vazio (todos os slots `null`). */
 export function createEmptyEquipment(): EquipmentState {
-  return { armor: null, belt: null, backpack: null };
+  return { armor: null, helmet: null, belt: null, backpack: null };
 }
 
 export interface LoadoutState {
@@ -72,7 +84,7 @@ export interface LoadoutState {
   weapons: [ItemInstance | null, ItemInstance | null];
   activeIndex: WeaponSlotIndex;
   /**
-   * Armadura/cinto/mochila equipados (v0.3.2, E3).
+   * Armadura/capacete/cinto/mochila equipados (v0.3.2, E3 + P2.1).
    *
    * Opcional no tipo apenas para os writers/leitores de `src/game` compilarem
    * antes da integração (padrão do projeto, como `InventoryUiState.belt`).
@@ -103,7 +115,7 @@ export interface InventoryUiState {
    */
   belt?: BeltUiState | null;
   /**
-   * WP1.4: cofre seguro do Pet/Drone (grade 2×1 persistente).
+   * WP1.4: cofre seguro do Pet/Drone (grade 2×2 persistente).
    *
    * Opcional no tipo apenas para snapshots/fixtures antigos continuarem
    * compilando (mesmo padrão de `belt`/`credits`). O `InventorySystem` publica

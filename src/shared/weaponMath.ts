@@ -5,7 +5,8 @@
  * relógio da cena (ms) e aplica o estado mutado ao runtime.
  */
 import type { RectLike } from './combat';
-import type { EquipSlot } from './items';
+import { durabilitySpreadMultiplier } from './durability';
+import { getItemDef, type EquipSlot } from './items';
 import { clamp, degToRad } from './math';
 import type { Vec2 } from './state';
 import type {
@@ -70,10 +71,24 @@ function effectiveMagazineSize(stats: EffectiveWeaponStats): number {
   return Math.max(1, Math.floor(stats.magazineSize));
 }
 
-/** Atributos base da arma com os multiplicadores de todos os mods acoplados. */
+/** Estado opcional de durabilidade aplicado à dispersão efetiva (P2.1). */
+export interface WeaponDurabilityInput {
+  readonly current: number;
+  readonly max: number;
+}
+
+/**
+ * Atributos base da arma com os multiplicadores de todos os mods acoplados.
+ *
+ * Com `durability` abaixo de 25% (`LOW_DURABILITY_RATIO`), a dispersão base,
+ * por tiro e máxima é multiplicada por `LOW_DURABILITY_SPREAD_MULTIPLIER`
+ * (×1,5). Sem durabilidade informada (ou em arma sem durabilidade), os stats
+ * ficam idênticos ao produto dos mods.
+ */
 export function effectiveWeaponStats(
   weapon: WeaponDef,
   mods: Partial<Record<EquipSlot, ModDef | undefined>>,
+  durability?: WeaponDurabilityInput,
 ): EffectiveWeaponStats {
   let damage = weapon.damage;
   let spreadBaseDeg = weapon.spreadBaseDeg;
@@ -84,6 +99,8 @@ export function effectiveWeaponStats(
   let noiseRadius = weapon.noiseRadius;
   let reloadMs = weapon.reloadMs;
   let magazineMultiplier = 1;
+  let weightKg = weapon.weightKg ?? getItemDef(weapon.id)?.weightKg ?? 0;
+  let aimMs = weapon.aimMs ?? 0;
 
   for (const mod of Object.values(mods)) {
     if (!mod) {
@@ -99,7 +116,16 @@ export function effectiveWeaponStats(
     noiseRadius *= modifier(mod.noiseMultiplier);
     reloadMs *= modifier(mod.reloadMultiplier);
     magazineMultiplier *= modifier(mod.magazineMultiplier);
+    weightKg *= modifier(mod.weightMultiplier);
+    aimMs *= modifier(mod.aimTimeMultiplier);
   }
+
+  const durabilitySpread = durability
+    ? durabilitySpreadMultiplier(durability.current, durability.max)
+    : 1;
+  spreadBaseDeg *= durabilitySpread;
+  spreadPerShotDeg *= durabilitySpread;
+  spreadMaxDeg *= durabilitySpread;
 
   return {
     damage,
@@ -122,6 +148,10 @@ export function effectiveWeaponStats(
       weapon.recoilLateralRecoveryDegPerSec,
     noiseRadius,
     ttlMs: weapon.ttlMs,
+    weightKg,
+    aimMs,
+    penetration: weapon.penetration ?? 0,
+    explosion: weapon.explosion ? { ...weapon.explosion } : null,
   };
 }
 

@@ -7,9 +7,11 @@ import {
   Projectile,
   ProjectilePool,
 } from '../src/game/entities/Projectile';
+import type Phaser from 'phaser';
 import {
   canProjectileHit,
   makeProjectileTarget,
+  ProjectileSystem,
 } from '../src/game/systems/ProjectileSystem';
 const BEAM_16: RectLike = { x: 20, y: -50, width: 16, height: 100 };
 
@@ -286,5 +288,144 @@ describe('TTL do projétil', () => {
     expect(projectile.remainingTtlMs).toBe(0);
     expect(calls).toContain('visible:false');
     expect(calls).toContain('active:false');
+  });
+});
+
+
+describe('WP2.1 — projétil explosivo do lança-granadas (40mm)', () => {
+  function fakeScene(): Phaser.Scene {
+    const visual = {
+      setPosition: () => visual,
+      setRotation: () => visual,
+      setVisible: () => visual,
+      setActive: () => visual,
+      setFillStyle: () => visual,
+      setScale: () => visual,
+      setOrigin: () => visual,
+      setDepth: () => visual,
+      destroy: () => undefined,
+    };
+    return {
+      add: {
+        rectangle: () => visual,
+      },
+    } as unknown as Phaser.Scene;
+  }
+
+  it('guarda explosão/penetração no projétil e limpa ao desativar', () => {
+    const projectile = new Projectile(0);
+    projectile.activate({
+      x: 0,
+      y: 0,
+      angleDeg: 0,
+      speed: 850,
+      damage: 70,
+      faction: 'player',
+      ownerId: 'player',
+      ttlMs: 1800,
+      penetration: 0.8,
+      explosion: { damage: 70, radiusPx: 130 },
+    });
+
+    expect(projectile.penetration).toBe(0.8);
+    expect(projectile.explosion).toEqual({ damage: 70, radiusPx: 130 });
+
+    projectile.deactivate();
+    expect(projectile.explosion).toBeNull();
+    expect(projectile.penetration).toBe(0);
+  });
+
+  it('detona via callback ao atingir sólido/alvo e não aplica dano direto de bala', () => {
+    const detonations: {
+      x: number;
+      y: number;
+      damage: number;
+      radiusPx: number;
+      faction: string;
+    }[] = [];
+    const hits: string[] = [];
+    const solid: RectLike = { x: 100, y: -50, width: 20, height: 100 };
+    const system = new ProjectileSystem(fakeScene(), {
+      getSolids: () => [solid],
+      getTargets: () => [],
+      onTargetHit: (hit) => hits.push(hit.targetId),
+      onExplosion: (center, spec, faction) => {
+        detonations.push({
+          x: center.x,
+          y: center.y,
+          damage: spec.damage,
+          radiusPx: spec.radiusPx,
+          faction,
+        });
+      },
+    });
+
+    // Spawn longe do sólido e avança em passos até o impacto.
+    system.spawn({
+      x: 0,
+      y: 0,
+      angleDeg: 0,
+      speed: 850,
+      damage: 70,
+      faction: 'player',
+      ownerId: 'player',
+      ttlMs: 1800,
+      explosion: { damage: 70, radiusPx: 130 },
+    });
+
+    for (let step = 0; step < 20 && detonations.length === 0; step += 1) {
+      system.update(20);
+    }
+
+    expect(detonations).toHaveLength(1);
+    expect(detonations[0]).toMatchObject({
+      x: 100,
+      damage: 70,
+      radiusPx: 130,
+      faction: 'player',
+    });
+    expect(hits).toEqual([]);
+    expect(system.getActiveCount()).toBe(0);
+    system.destroy();
+  });
+
+  it('projetil balístico comum não chama onExplosion e informa penetração no hit', () => {
+    const explosions: string[] = [];
+    const hits: { targetId: string; penetration?: number }[] = [];
+    const target = {
+      id: 'enemy',
+      faction: 'corporate' as const,
+      x: 100,
+      y: -20,
+      width: 40,
+      height: 40,
+    };
+    const system = new ProjectileSystem(fakeScene(), {
+      getSolids: () => [],
+      getTargets: () => [target],
+      onTargetHit: (hit) =>
+        hits.push({ targetId: hit.targetId, penetration: hit.penetration }),
+      onExplosion: () => explosions.push('boom'),
+    });
+
+    system.spawn({
+      x: 0,
+      y: 0,
+      angleDeg: 0,
+      speed: 2200,
+      damage: 85,
+      faction: 'player',
+      ownerId: 'player',
+      ttlMs: 1000,
+      penetration: 0.8,
+    });
+
+    for (let step = 0; step < 10 && hits.length === 0; step += 1) {
+      system.update(10);
+    }
+
+    expect(hits).toEqual([{ targetId: 'enemy', penetration: 0.8 }]);
+    expect(explosions).toEqual([]);
+    system.destroy();
   });
 });

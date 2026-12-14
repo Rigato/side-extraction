@@ -85,7 +85,13 @@ describe('baseViewMath — munição da mochila', () => {
       ],
     });
 
-    expect(totals).toEqual({ '9mm': 45, '12g': 6 });
+    expect(totals).toEqual({
+      '9mm': 45,
+      '12g': 6,
+      '5.56': 0,
+      '7.62': 0,
+      '40mm': 0,
+    });
   });
 
   it('ignora itens sem ammoType e entradas ausentes', () => {
@@ -96,9 +102,21 @@ describe('baseViewMath — munição da mochila', () => {
           ammoItem('def_desconhecida', 5),
         ],
       }),
-    ).toEqual({ '9mm': 0, '12g': 0 });
-    expect(collectBackpackAmmo(null)).toEqual({ '9mm': 0, '12g': 0 });
-    expect(collectBackpackAmmo(undefined)).toEqual({ '9mm': 0, '12g': 0 });
+    ).toEqual({ '9mm': 0, '12g': 0, '5.56': 0, '7.62': 0, '40mm': 0 });
+    expect(collectBackpackAmmo(null)).toEqual({
+      '9mm': 0,
+      '12g': 0,
+      '5.56': 0,
+      '7.62': 0,
+      '40mm': 0,
+    });
+    expect(collectBackpackAmmo(undefined)).toEqual({
+      '9mm': 0,
+      '12g': 0,
+      '5.56': 0,
+      '7.62': 0,
+      '40mm': 0,
+    });
   });
 });
 
@@ -304,11 +322,36 @@ describe('baseViewMath — munição do cinto (WP0.2)', () => {
         { items: [ammoItem('ammo_9mm', 30), ammoItem('ammo_12g', 4)] },
         { items: [ammoItem('ammo_9mm', 12), ammoItem('ammo_12g', 6)] },
       ),
-    ).toEqual({ '9mm': 42, '12g': 10 });
+    ).toEqual({ '9mm': 42, '12g': 10, '5.56': 0, '7.62': 0, '40mm': 0 });
 
     expect(
       collectCarriedAmmo({ items: [ammoItem('ammo_9mm', 5)] }, null),
-    ).toEqual({ '9mm': 5, '12g': 0 });
+    ).toEqual({ '9mm': 5, '12g': 0, '5.56': 0, '7.62': 0, '40mm': 0 });
+
+    expect(
+      collectCarriedAmmo(
+        {
+          items: [
+            ammoItem('ammo_556', 30),
+            ammoItem('ammo_762', 12),
+            ammoItem('ammo_40mm', 2),
+          ],
+        },
+        { items: [ammoItem('ammo_556', 15), ammoItem('ammo_40mm', 1)] },
+      ),
+    ).toEqual({ '9mm': 0, '12g': 0, '5.56': 45, '7.62': 12, '40mm': 3 });
+  });
+
+  it('arma de calibre novo sem munição não recebe kit 9mm/12g', () => {
+    const carbine: ItemInstance = {
+      instanceId: 'test-carbine',
+      defId: 'weapon_carbine',
+      quantity: 1,
+    };
+    const view = makeView({ weapons: [carbine, null] });
+
+    expect(computeBasicKitGrant(view)).toEqual(emptyGrant);
+    expect(isBasicKitNeeded(view)).toBe(false);
   });
 
   it('o grant do kit conta munição no cinto', () => {

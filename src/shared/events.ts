@@ -2,6 +2,7 @@ import type { CatalogReport, CatalogStatus } from './assets';
 import type { AudioBusId, AudioChannelSettings, SfxKey } from './audio';
 import type { FactionId } from './combat';
 import type { CraftRecipeId } from './crafting';
+import type { RepairPayment } from './durability';
 import type {
   ExtractionPhase,
   ExtractionVariant,
@@ -37,7 +38,7 @@ export interface GameEventMap {
   'debug:selectAsset': { key: string | null };
   'debug:setFaction': { faction: 'operator' | 'scavenger' | 'corporate' };
   'debug:setWeaponMods': {
-    mods: Partial<Record<'muzzle' | 'optic' | 'underbarrel' | 'magazine', string>>;
+    mods: Partial<Record<EquipSlot, string>>;
   };
   'debug:resetRoom': undefined;
 
@@ -76,8 +77,8 @@ export interface GameEventMap {
   };
   'cmd:closeContainer': undefined;
   /**
-   * WP1.4: move uma instância entre Mochila ↔ cofre do Pet (`safeGrid` 2×1).
-   * O backend valida elegibilidade (cabe em 2×1, nunca arma), espaço no
+   * WP1.4: move uma instância entre Mochila ↔ cofre do Pet (`safeGrid` 2×2).
+   * O backend valida elegibilidade (cabe em 2×2, nunca arma), espaço no
    * destino e o teto de 48 kg na volta para a mochila. Falha = nada muda.
    * O cofre é persistente e eterno: sobrevive à morte e ao abandono da run.
    */
@@ -113,6 +114,12 @@ export interface GameEventMap {
    * nunca itens equipados, e recusa se o resultado não couber (item preservado).
    */
   'cmd:disassembleItem': { instanceId: string };
+  /**
+   * WP2.1: reparar arma/armadura/capacete no Abrigo (fora de raid, stash
+   * destravada) pagando com créditos ou sucata (Stash + Mochila, sem cinto).
+   * O backend valida pagamento e atomicidade antes de restaurar a durabilidade.
+   */
+  'cmd:repairItem': { instanceId: string; payment: RepairPayment };
   'cmd:resetSave': undefined;
   'cmd:simulateDeath': undefined;
   'cmd:startRun': { seed?: number };
@@ -188,6 +195,16 @@ export interface GameEventMap {
   'combat:shot': { x: number; y: number; faction: FactionId };
   'combat:hit': { targetId: string; damage: number; x: number; y: number };
   'enemy:died': { archetypeId: string; x: number; y: number; seed: number };
+  /**
+   * WP2.1: desgaste de armadura/capacete equipado após dano absorvido.
+   * O CombatSystem publica e o InventorySystem aplica à instância equipada
+   * (persistindo e republicando o inventário).
+   */
+  'equipment:wear': {
+    slot: 'armor' | 'helmet';
+    instanceId: string;
+    amount: number;
+  };
 }
 
 export type GameEventName = keyof GameEventMap & string;

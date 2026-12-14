@@ -48,10 +48,13 @@ function integratePendulum(
   return state;
 }
 
+/** Altura do collider em pé do Chibi (espelha `PLAYER_PHYSICS.height`). */
+const PLAYER_PHYSICS_HEIGHT = 50;
+
 describe('GRAPPLE', () => {
   it('usa o rebalanceamento WP0.1: alcance 504, recolhimento 580, swing 880', () => {
     expect(GRAPPLE.maxRange).toBe(504);
-    expect(GRAPPLE.minRopeLength).toBe(160);
+    expect(GRAPPLE.minRopeLength).toBe(80);
     expect(GRAPPLE.cooldownMs).toBe(150);
     expect(GRAPPLE.swingAcceleration).toBe(880);
     expect(GRAPPLE.reelSpeed).toBe(580);
@@ -69,12 +72,23 @@ describe('GRAPPLE', () => {
     expect(GRAPPLE.reelSpeed).toBeGreaterThanOrEqual(540);
     expect(GRAPPLE.reelSpeed).toBeLessThanOrEqual(620);
   });
+
+  it('usa o mínimo de 80 px (faixa 72–84) para puxar junto de tetos/paredes', () => {
+    expect(GRAPPLE.minRopeLength).toBeGreaterThanOrEqual(72);
+    expect(GRAPPLE.minRopeLength).toBeLessThanOrEqual(84);
+    // 80 px de corda - 50 px de collider = 30 px de folga para a cabeça.
+    expect(GRAPPLE.minRopeLength - PLAYER_PHYSICS_HEIGHT).toBeGreaterThanOrEqual(
+      24,
+    );
+  });
 });
 
 describe('initialRopeLength', () => {
-  it('mantém a distância dentro de [160, 504]', () => {
+  it('mantém a distância dentro de [minRopeLength, maxRange]', () => {
     expect(initialRopeLength(500)).toBe(500);
-    expect(initialRopeLength(100)).toBe(GRAPPLE.minRopeLength);
+    expect(initialRopeLength(GRAPPLE.minRopeLength - 10)).toBe(
+      GRAPPLE.minRopeLength,
+    );
     expect(initialRopeLength(2000)).toBe(GRAPPLE.maxRange);
     expect(initialRopeLength(GRAPPLE.maxRange)).toBe(GRAPPLE.maxRange);
   });

@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import type { EquipSlot } from '../../shared/items';
 import type { AssetCatalog, AssetEntry, Point } from '../../shared/assets';
 import { clamp } from '../../shared/math';
 import type { Facing } from '../../shared/state';
@@ -313,7 +314,7 @@ export class PlayerRig implements IRigPreview {
   }
 
   /** Define os mods visuais equipados na arma ativa. */
-  setWeaponMods(mods: Partial<Record<'muzzle' | 'optic' | 'underbarrel' | 'magazine', string>>): void {
+  setWeaponMods(mods: Partial<Record<EquipSlot, string>>): void {
     this.weaponMount.setMods(mods);
   }
 

@@ -22,7 +22,7 @@ export interface EquipmentStripProps {
    * overlay decide se seleciona a arma nos detalhes.
    */
   onSelectWeapon?: (index: WeaponSlotIndex) => void;
-  /** Clique em ARMADURA/CINTO/MOCHILA: seleciona o slot nos detalhes. */
+  /** Clique em ARMADURA/CAPACETE/CINTO/MOCHILA: seleciona o slot nos detalhes. */
   onSelectEquipment?: (slot: EquipmentSlotId) => void;
   className?: string;
 }
@@ -30,8 +30,8 @@ export interface EquipmentStripProps {
 /**
  * Faixa de equipamento da coluna do operador.
  *
- * Armas em dois cards largos (`ARMA 1` / `ARMA 2`) e vestíveis em três cards
- * quadrados (`ARMADURA` / `CINTO` / `MOCHILA`), sempre os cinco slots. A arma
+ * Armas em dois cards largos (`ARMA 1` / `ARMA 2`) e vestíveis em quatro cards
+ * (`ARMADURA` / `CAPACETE` / `CINTO` / `MOCHILA`), sempre os seis slots. A arma
  * ativa recebe o destaque âmbar; slots vazios mostram silhueta tracejada.
  */
 export function EquipmentStrip({
@@ -100,7 +100,7 @@ export function EquipmentStrip({
         {entries.filter((entry) => entry.kind === 'weapon').map(renderEntry)}
       </div>
 
-      <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+      <div className="mt-1.5 grid grid-cols-2 gap-1.5">
         {entries.filter((entry) => entry.kind === 'wearable').map(renderEntry)}
       </div>
     </section>

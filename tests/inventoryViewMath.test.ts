@@ -753,13 +753,14 @@ describe('inventoryViewMath — faixa de equipamento (E2)', () => {
     activeIndex: 0 as const,
   };
 
-  it('ordena ARMA 1 · ARMA 2 · ARMADURA · CINTO · MOCHILA', () => {
+  it('ordena ARMA 1 · ARMA 2 · ARMADURA · CAPACETE · CINTO · MOCHILA', () => {
     const entries = equipmentStripEntries(bareLoadout);
 
     expect(entries.map((entry) => entry.id)).toEqual([
       'weapon-1',
       'weapon-2',
       'armor',
+      'helmet',
       'belt',
       'backpack',
     ]);
@@ -767,6 +768,7 @@ describe('inventoryViewMath — faixa de equipamento (E2)', () => {
       'ARMA 1',
       'ARMA 2',
       'ARMADURA',
+      'CAPACETE',
       'CINTO',
       'MOCHILA',
     ]);
@@ -774,6 +776,7 @@ describe('inventoryViewMath — faixa de equipamento (E2)', () => {
     expect(entries.map((entry) => entry.kind)).toEqual([
       'weapon',
       'weapon',
+      'wearable',
       'wearable',
       'wearable',
       'wearable',
@@ -788,21 +791,24 @@ describe('inventoryViewMath — faixa de equipamento (E2)', () => {
     expect(entries[0]?.item?.instanceId).toBe('fixture-loadout-smg');
     expect(entries[1]?.item).toBeNull();
     expect(entries[2]?.item).toBe(ARMOR_INSTANCE);
-    expect(entries[3]?.item).toBe(BELT_INSTANCE);
-    expect(entries[4]?.item).toBe(BACKPACK_INSTANCE);
+    expect(entries[3]?.item).toBeNull();
+    expect(entries[4]?.item).toBe(BELT_INSTANCE);
+    expect(entries[5]?.item).toBe(BACKPACK_INSTANCE);
     expect(entries[2]?.slot).toBe('armor');
+    expect(entries[3]?.slot).toBe('helmet');
     expect(entries[0]?.weaponIndex).toBe(0);
   });
 
   it('lê equipamento ausente como vazio (default documentado)', () => {
     expect(resolveEquipment(bareLoadout)).toEqual({
       armor: null,
+      helmet: null,
       belt: null,
       backpack: null,
     });
     expect(hasBackpackEquipped(bareLoadout)).toBe(false);
     expect(hasBeltEquipped(bareLoadout)).toBe(false);
-    expect(equipmentStripEntries(null)).toHaveLength(5);
+    expect(equipmentStripEntries(null)).toHaveLength(6);
     expect(equipmentStripEntries(null).every((entry) => entry.item === null)).toBe(
       true,
     );
@@ -883,6 +889,8 @@ describe('inventoryViewMath — regras do cinto e mods contextuais (E2/E3)', () 
 
   it('descobre o slot vestível declarado pela definição', () => {
     expect(equipmentSlotForDef(ITEM_DEFS.equip_body_armor_basic)).toBe('armor');
+    expect(equipmentSlotForDef(ITEM_DEFS.equip_helmet_tactical)).toBe('helmet');
+    expect(equipmentSlotForDef(ITEM_DEFS.equip_gas_mask)).toBe('helmet');
     expect(equipmentSlotForDef(ITEM_DEFS.equip_belt_basic)).toBe('belt');
     expect(equipmentSlotForDef(ITEM_DEFS.equip_backpack_basic)).toBe('backpack');
     expect(equipmentSlotForDef(ITEM_DEFS.weapon_pistol)).toBeNull();
@@ -975,7 +983,7 @@ describe('inventoryViewMath — sockets de mod da arma (v0.3.2)', () => {
     });
   }
 
-  it('lista os quatro sockets na ordem canônica', () => {
+  it('lista os cinco sockets na ordem canônica', () => {
     const views = modSocketViews({ weapon: makeInstance('fixture_rifle') });
 
     expect(views.map((view) => view.slot)).toEqual([
@@ -983,14 +991,17 @@ describe('inventoryViewMath — sockets de mod da arma (v0.3.2)', () => {
       'optic',
       'underbarrel',
       'magazine',
+      'stock',
     ]);
     expect(views.map((view) => view.label)).toEqual([
       'MUZZLE',
       'OPTIC',
       'UNDERBARREL',
       'MAGAZINE',
+      'CORONHA',
     ]);
     expect(views.map((view) => view.action)).toEqual([
+      'attach',
       'attach',
       'attach',
       'attach',
@@ -1139,5 +1150,40 @@ describe('inventoryViewMath — EMPILHAR no arraste (WP0.2)', () => {
         grabOffset: { x: 0, y: 0 },
       }).kind,
     ).not.toBe('merge');
+  });
+});
+
+describe('inventoryViewMath — coronha (5º slot) no WP2.1', () => {
+  it('reconhece mods de coronha e habilita só o socket stock', () => {
+    const weapon = makeInstance('fixture_rifle');
+    const stock = makeInstance('mod_stock_heavy');
+
+    expect(modSlotForDef('mod_stock_heavy')).toBe('stock');
+    expect(modSlotForDef('mod_stock_light')).toBe('stock');
+    expect(compatibleSlots(weapon, 'mod_stock_heavy')).toEqual(['stock']);
+    expect(slotAcceptsMod('stock', 'mod_stock_heavy')).toBe(true);
+    expect(slotAcceptsMod('stock', 'mod_optic')).toBe(false);
+
+    const views = modSocketViews({ weapon, modInHands: stock });
+    const stockView = views.find((view) => view.slot === 'stock');
+    expect(stockView).toMatchObject({
+      label: 'CORONHA',
+      short: 'COR',
+      compatible: true,
+      enabled: true,
+      action: 'attach',
+      reason: 'ACOPLAR CORONHA',
+    });
+    expect(views.filter((view) => view.enabled)).toHaveLength(1);
+  });
+
+  it('conta a coronha no resumo de mods acoplados', () => {
+    const weapon = makeInstance('fixture_rifle', 1, {
+      mods: {
+        optic: makeInstance('mod_optic'),
+        stock: makeInstance('mod_stock_light'),
+      },
+    });
+    expect(attachedModCount(weapon)).toBe(2);
   });
 });

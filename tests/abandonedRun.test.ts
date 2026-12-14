@@ -341,7 +341,7 @@ describe('applyAbandonedRun — cofre do Pet (WP1.4)', () => {
       raidWasActive: true,
       safeGrid: {
         width: 2,
-        height: 1,
+        height: 2,
         items: [
           {
             instance: { instanceId: 'safe-keycard', defId: 'item_keycard', quantity: 1 },
@@ -352,6 +352,16 @@ describe('applyAbandonedRun — cofre do Pet (WP1.4)', () => {
             instance: { instanceId: 'safe-ammo', defId: 'ammo_9mm', quantity: 20 },
             x: 1,
             y: 0,
+          },
+          {
+            instance: { instanceId: 'safe-scrap', defId: 'loot_scrap', quantity: 1 },
+            x: 0,
+            y: 1,
+          },
+          {
+            instance: { instanceId: 'safe-meds', defId: 'loot_medsupplies', quantity: 1 },
+            x: 1,
+            y: 1,
           },
         ],
       },
@@ -374,7 +384,7 @@ describe('applyAbandonedRun — cofre do Pet (WP1.4)', () => {
     expect(stored.save.raidWasActive).toBe(false);
     expect(
       stored.save.safeGrid.items.map((entry) => entry.instance.instanceId),
-    ).toEqual(['safe-keycard', 'safe-ammo']);
+    ).toEqual(['safe-keycard', 'safe-ammo', 'safe-scrap', 'safe-meds']);
     // A mochila da run continua sendo perdida/restaurada pelo kit.
     expect(stored.save.backpack.items.map((entry) => entry.instance.defId).sort()).toEqual(
       KIT_CONTENTS.map((item) => item.defId).sort(),
@@ -397,7 +407,82 @@ describe('applyAbandonedRun — cofre do Pet (WP1.4)', () => {
 
     expect(stored.ok).toBe(true);
     if (stored.ok) {
-      expect(stored.save.safeGrid).toEqual({ width: 2, height: 1, items: [] });
+      expect(stored.save.safeGrid).toEqual({ width: 2, height: 2, items: [] });
     }
+  });
+
+  it('cofre legado 2×1 sobrevive ao abandono e é promovido a 2×2 ao regravar', () => {
+    const legacyItems = [
+      {
+        instance: { instanceId: 'legacy-safe-keycard', defId: 'item_keycard', quantity: 1 },
+        x: 0,
+        y: 0,
+      },
+      {
+        instance: { instanceId: 'legacy-safe-ammo', defId: 'ammo_9mm', quantity: 15 },
+        x: 1,
+        y: 0,
+      },
+    ];
+    const source = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as SaveV4;
+    const save: SaveV3 = {
+      version: 3,
+      savedAt: source.savedAt,
+      stash: source.stash,
+      backpack: source.backpack,
+      loadout: source.loadout,
+      raidWasActive: true,
+      safeGrid: { width: 2, height: 1, items: legacyItems },
+    };
+
+    const recovered = applyAbandonedRun(save, NOW);
+    // A política preserva o campo por referência; a promoção acontece na
+    // persistência, sem perder conteúdo nem posições.
+    expect(recovered.safeGrid).toEqual(save.safeGrid);
+
+    const stored = parseSave(serializeSave(recovered));
+
+    expect(stored.ok).toBe(true);
+    if (stored.ok) {
+      expect(stored.save.safeGrid).toEqual({ width: 2, height: 2, items: legacyItems });
+    }
+  });
+});
+
+
+describe('applyAbandonedRun — mochila de tier P2.1', () => {
+  it('recria o kit na grade da mochila grande 10×7 equipada (parse v4 continua válido)', () => {
+    const source = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as SaveV4;
+    const withLarge: SaveV4 = {
+      ...source,
+      raidWasActive: true,
+      backpack: { width: 10, height: 7, items: [] },
+      loadout: {
+        ...source.loadout,
+        equipment: {
+          ...source.loadout.equipment,
+          helmet: null,
+          backpack: {
+            instanceId: 'large-bag-eq',
+            defId: 'equip_backpack_large',
+            quantity: 1,
+          },
+        },
+      },
+    };
+    const recovered = applyAbandonedRun(withLarge as unknown as SaveV3, NOW);
+    const stored = parseSave(serializeSave(recovered));
+
+    expect(stored.ok).toBe(true);
+    if (!stored.ok) {
+      return;
+    }
+    expect(stored.save.backpack.width).toBe(10);
+    expect(stored.save.backpack.height).toBe(7);
+    expect(
+      stored.save.backpack.items.map((entry) => entry.instance.defId).sort(),
+    ).toEqual(['ammo_9mm', 'item_medkit', 'loot_scrap']);
+    expect(stored.save.loadout.equipment.backpack?.defId).toBe('equip_backpack_large');
+    expect(stored.save.loadout.equipment.helmet).toBeNull();
   });
 });

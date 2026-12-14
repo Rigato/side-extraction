@@ -113,7 +113,7 @@ function withArmor(armor: typeof ARMOR_INSTANCE | null) {
     ...base,
     loadout: {
       ...base.loadout,
-      equipment: { armor, belt: null, backpack: null },
+      equipment: { armor, helmet: null, belt: null, backpack: null },
     },
   };
 }

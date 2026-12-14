@@ -46,6 +46,7 @@ function publishPortraits(): void {
 function equipment(overrides: Partial<EquipmentState> = {}): EquipmentState {
   return {
     armor: null,
+    helmet: null,
     belt: null,
     backpack: makeItem('bag', 'equip_backpack_basic'),
     ...overrides,
@@ -116,5 +117,41 @@ describe('OperatorPreview — retrato hero único', () => {
 
     expect(document.body.textContent).toContain('SEM COLETE');
     expect(document.body.textContent).toContain('SEM ARMA EQUIPADA');
+  });
+});
+
+
+describe('OperatorPreview — capacete e cinto de tier (P2.1)', () => {
+  it('mostra capacete tático, máscara e cinto 4×1', () => {
+    const loadout = {
+      weapons: [makeItem('w2', 'weapon_rifle'), null] as [
+        ReturnType<typeof makeItem>,
+        null,
+      ],
+      activeIndex: 0 as const,
+      equipment: equipment({
+        armor: makeItem('armor2', 'equip_body_armor_heavy'),
+        helmet: makeItem('helmet2', 'equip_helmet_tactical'),
+        belt: makeItem('belt2', 'equip_belt_t2'),
+      }),
+    };
+    const { rerender } = render(<OperatorPreview loadout={loadout} />);
+    expect(document.body.textContent).toContain('BLINDADO -50%');
+    expect(document.body.textContent).toContain('CAPACETE -8%');
+    expect(document.body.textContent).toContain('CINTO 4×1');
+
+    rerender(
+      <OperatorPreview
+        loadout={{
+          ...loadout,
+          equipment: equipment({
+            helmet: makeItem('mask2', 'equip_gas_mask'),
+            belt: makeItem('belt3', 'equip_belt_t3'),
+          }),
+        }}
+      />,
+    );
+    expect(document.body.textContent).toContain('MÁSCARA GÁS 85%');
+    expect(document.body.textContent).toContain('CINTO 5×1');
   });
 });

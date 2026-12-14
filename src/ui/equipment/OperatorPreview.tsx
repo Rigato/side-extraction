@@ -38,6 +38,15 @@ export function OperatorPreview({ loadout, className }: OperatorPreviewProps) {
     ? resolveItemDef(ITEM_DEFS, equipment.armor.defId)
     : null;
   const armorReduction = armorDef?.equipment?.damageReduction ?? null;
+  const helmetDef = equipment.helmet
+    ? resolveItemDef(ITEM_DEFS, equipment.helmet.defId)
+    : null;
+  const helmetReduction = helmetDef?.equipment?.damageReduction ?? null;
+  const gasResistance = helmetDef?.equipment?.gasResistance ?? null;
+  const beltDef = equipment.belt
+    ? resolveItemDef(ITEM_DEFS, equipment.belt.defId)
+    : null;
+  const beltSlots = beltDef?.equipment?.beltSlots ?? 3;
   const weaponDef = weapon ? resolveItemDef(ITEM_DEFS, weapon.defId) : null;
   const weaponLabel = weapon
     ? `${weaponDef?.name ?? weapon.defId}${mods > 0 ? ` · M${mods}` : ''}`
@@ -105,10 +114,23 @@ export function OperatorPreview({ loadout, className }: OperatorPreviewProps) {
           className="absolute inset-x-4 bottom-4 h-px bg-line-hi/60"
         />
 
-        {hasBelt && (
-          <span className="absolute left-2 top-2 z-[2] border border-olive/40 bg-void/75 px-1 py-0.5 text-[8px] tracking-[0.12em] text-olive">
-            CINTO 3×1
-          </span>
+        {(hasBelt || helmetDef) && (
+          <div className="absolute left-2 top-2 z-[2] flex flex-col items-start gap-1">
+            {hasBelt && (
+              <span className="border border-olive/40 bg-void/75 px-1 py-0.5 text-[8px] tracking-[0.12em] text-olive">
+                CINTO {beltSlots}×1
+              </span>
+            )}
+            {helmetDef && (
+              <span className="border border-cyan/40 bg-void/75 px-1 py-0.5 text-[8px] tracking-[0.12em] text-cyan">
+                {gasResistance !== null
+                  ? `MÁSCARA GÁS ${(gasResistance * 100).toFixed(0)}%`
+                  : helmetReduction !== null
+                    ? `CAPACETE -${(helmetReduction * 100).toFixed(0)}%`
+                    : 'CAPACETE'}
+              </span>
+            )}
+          </div>
         )}
 
         <div className="absolute inset-x-2 bottom-2 z-[2] flex items-end justify-between gap-2">

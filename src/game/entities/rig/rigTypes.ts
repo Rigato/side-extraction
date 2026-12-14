@@ -1,5 +1,6 @@
 import type Phaser from 'phaser';
 import type { AssetCatalog } from '../../../shared/assets';
+import type { EquipSlot } from '../../../shared/items';
 import type { Facing } from '../../../shared/state';
 
 /**
@@ -13,7 +14,7 @@ export interface IRigPreview {
   setMarkersVisible(visible: boolean): void;
   setSelectedAsset(key: string | null): void;
   setWeaponMods?(
-    mods: Partial<Record<'muzzle' | 'optic' | 'underbarrel' | 'magazine', string>>,
+    mods: Partial<Record<EquipSlot, string>>,
   ): void;
   update(time: number, delta: number): void;
   destroy(): void;

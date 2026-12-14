@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { InventorySystem } from '../../src/game/systems/InventorySystem';
@@ -317,5 +317,253 @@ describe('InventoryWorkspace — desmontagem em campo (WP1.3)', () => {
 
     await user.click(cardIn(/^STASH,/, /^Pistola 9mm, ARMA/));
     expect(screen.queryByRole('button', { name: /Desmontar Pistola/ })).toBeNull();
+  });
+});
+
+describe('InventoryWorkspace — reparo só no Abrigo (WP2.1)', () => {
+  it('InventoryOverlay do TAB não mostra REPARAR mesmo com arma danificada', async () => {
+    const damaged = { ...makeItem('ws-damaged', 'weapon_smg'), durability: 100 };
+    const { system } = setup({
+      loadout: {
+        weapons: [damaged, null],
+        activeIndex: 0,
+        equipment: {
+          armor: null,
+          helmet: null,
+          belt: null,
+          backpack: makeItem('ws-bag', 'equip_backpack_basic'),
+        },
+      },
+    });
+    render(<InventoryOverlay />);
+
+    expect(await screen.findByText('DURABILIDADE')).toBeTruthy();
+    expect(screen.getByText('100/300 · 33%')).toBeTruthy();
+    expect(screen.queryByText('REPARO // ABRIGO')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Reparar/ })).toBeNull();
+    expect(system.getEquippedWeapon()?.durability).toBe(100);
+  });
+});
+
+describe('InventoryWorkspace — WP2.1 5º slot stock e arma 7.62', () => {
+  it('mostra 5 sockets no arma, acopla e desacopla coronha pela UI', async () => {
+    const user = userEvent.setup();
+    const { system } = setup({
+      loadout: {
+        weapons: [makeItem('workspace-rifle', 'weapon_rifle'), null],
+        activeIndex: 0,
+        equipment: {
+          armor: null,
+          belt: makeItem('workspace-belt', 'equip_belt_basic'),
+          backpack: makeItem('workspace-backpack', 'equip_backpack_basic'),
+        },
+      },
+      belt: makeGrid(3, 1, []),
+      backpack: makeGrid(8, 6, [
+        { instance: makeItem('workspace-stock', 'mod_stock_light'), x: 0, y: 0 },
+      ]),
+    });
+    render(<InventoryOverlay />);
+
+    await user.click(
+      screen.getByRole('button', { name: /^ARMA 1: Rifle de Assalto 7.62/ }),
+    );
+    expect(screen.getByText('7.62')).toBeTruthy();
+    expect(screen.getByText('0/5 MODS')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: /^Acoplar em / })).toHaveLength(5);
+
+    // Seleciona a coronha na mochila e acopla no socket CORONHA.
+    await user.click(cardIn(/^MOCHILA,/, /Coronha Leve, MOD/));
+    const attachStock = screen.getByRole('button', {
+      name: 'Acoplar em CORONHA',
+    }) as HTMLButtonElement;
+    expect(attachStock.disabled).toBe(false);
+    await user.click(attachStock);
+
+    expect(system.getAttachedMods().stock?.defId).toBe('mod_stock_light');
+    await user.click(
+      screen.getByRole('button', { name: /^ARMA 1: Rifle de Assalto 7.62/ }),
+    );
+    expect(screen.getByText('1/5 MODS')).toBeTruthy();
+    const detachStock = screen.getByRole('button', { name: 'Remover CORONHA' });
+    await user.click(detachStock);
+    expect(system.getAttachedMods().stock).toBeNull();
+  });
+
+  it('exibe calibre 40mm e ícone com fallback para o lança-granadas', async () => {
+    const user = userEvent.setup();
+    setup({
+      loadout: {
+        weapons: [makeItem('workspace-launcher', 'weapon_grenade_launcher'), null],
+        activeIndex: 0,
+        equipment: {
+          armor: null,
+          belt: makeItem('workspace-belt', 'equip_belt_basic'),
+          backpack: makeItem('workspace-backpack', 'equip_backpack_basic'),
+        },
+      },
+      belt: makeGrid(3, 1, []),
+      backpack: makeGrid(8, 6, []),
+    });
+    const { container } = render(<InventoryOverlay />);
+
+    await user.click(
+      screen.getByRole('button', { name: /^ARMA 1: Lança-Granadas 40mm/ }),
+    );
+    const details = screen.getByRole('region', { name: 'Item e detalhes' });
+    expect(details.textContent).toContain('CALIBRE');
+    expect(details.textContent).toContain('40mm');
+
+    const imgs = details.querySelectorAll('img');
+    expect(imgs.length).toBeGreaterThan(0);
+    for (const img of imgs) {
+      fireEvent.error(img);
+    }
+    expect(details.querySelector('img')).toBeNull();
+    expect(details.querySelector('svg')).not.toBeNull();
+    expect(details.textContent).toContain('40mm');
+    expect(container.textContent).toContain('CINTO');
+  });
+});
+
+
+describe('InventoryWorkspace — P2.1 capacete, tiers e ícones', () => {
+  it('equipa e desequipa capacete tático pelo slot CAPACETE', async () => {
+    const user = userEvent.setup();
+    const { system } = setup({
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('ws-helmet', 'equip_helmet_tactical'), x: 0, y: 0 },
+      ]),
+      backpack: makeGrid(8, 6, []),
+    });
+    render(<InventoryOverlay />);
+
+    expect(screen.getByRole('button', { name: 'CAPACETE: vazio' })).toBeTruthy();
+    await user.click(cardIn(/^STASH,/, /^Capacete Tático, EQUIP/));
+    await user.click(screen.getByRole('button', { name: /^Equipar CAPACETE$/i }));
+
+    expect(system.getEquipment().helmet?.defId).toBe('equip_helmet_tactical');
+    const helmetCard = screen.getByRole('button', {
+      name: /^CAPACETE: Capacete Tático/,
+    });
+    await user.click(helmetCard);
+    await user.click(screen.getByRole('button', { name: 'DESEQUIPAR CAPACETE' }));
+    expect(system.getEquipment().helmet).toBeNull();
+  });
+
+  it('máscara de gás mostra resistência a gás no detalhe', async () => {
+    const user = userEvent.setup();
+    setup({
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('ws-mask', 'equip_gas_mask'), x: 0, y: 0 },
+      ]),
+      backpack: makeGrid(8, 6, []),
+    });
+    render(<InventoryOverlay />);
+
+    await user.click(cardIn(/^STASH,/, /^Máscara de Gás, EQUIP/));
+    const details = screen.getByRole('region', { name: 'Item e detalhes' });
+    expect(details.textContent).toContain('GÁS');
+    expect(details.textContent).toContain('85% RESIST.');
+    expect(screen.getByRole('button', { name: /^Equipar CAPACETE$/i })).toBeTruthy();
+  });
+
+  it('cinto T2 equipado pela UI cresce a grade para 4×1', async () => {
+    const user = userEvent.setup();
+    const { system } = setup({
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('ws-belt-t2', 'equip_belt_t2'), x: 0, y: 0 },
+      ]),
+      backpack: makeGrid(8, 6, []),
+    });
+    render(<InventoryOverlay />);
+
+    await user.click(cardIn(/^STASH,/, /^Cinto Reforçado, EQUIP/));
+    await user.click(screen.getByRole('button', { name: /^Equipar CINTO$/i }));
+
+    expect(system.getEquipment().belt?.defId).toBe('equip_belt_t2');
+    expect(screen.getByRole('group', { name: /^CINTO, grade 4 por 1$/ })).toBeTruthy();
+  });
+
+  it('armadura pesada usa ícone do catálogo e cai em SVG no erro', async () => {
+    const user = userEvent.setup();
+    setup({
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('ws-heavy', 'equip_body_armor_heavy'), x: 0, y: 0 },
+      ]),
+      backpack: makeGrid(8, 6, []),
+    });
+    const { container } = render(<InventoryOverlay />);
+
+    await user.click(cardIn(/^STASH,/, /^Armadura Pesada, EQUIP/));
+    const details = screen.getByRole('region', { name: 'Item e detalhes' });
+    expect(details.textContent).toContain('50% DANO');
+
+    const imgs = details.querySelectorAll('img');
+    expect(imgs.length).toBeGreaterThan(0);
+    expect(imgs[0]?.getAttribute('src')).toContain('assets/ui/icons/icon_armor_heavy.png');
+    for (const img of imgs) {
+      fireEvent.error(img);
+    }
+    expect(details.querySelector('img')).toBeNull();
+    expect(details.querySelector('svg')).not.toBeNull();
+    expect(container.textContent).toContain('STASH');
+  });
+});
+
+describe('InventoryWorkspace — WP2.1 carga de demolição em raid', () => {
+  it('mostra PLANTAR na mochila e emite cmd:useItem por teclado/ponteiro', async () => {
+    const user = userEvent.setup();
+    const { system } = setup({
+      backpack: makeGrid(8, 6, [
+        { instance: makeItem('ws-breach', 'item_breach_charge'), x: 0, y: 0 },
+      ]),
+    });
+    system.setStashAvailable(false);
+
+    const commands: GameEventMap['cmd:useItem'][] = [];
+    const unsubscribe = gameBus.on('cmd:useItem', (payload) => {
+      commands.push(payload);
+    });
+
+    try {
+      render(<InventoryOverlay />);
+      await user.click(cardIn(/^MOCHILA,/, /^Carga de Demolição, EXPL/));
+
+      const details = screen.getByRole('region', { name: 'Item e detalhes' });
+      expect(details.textContent).toContain('TEMPORIZADOR');
+      expect(details.textContent).toContain('4,0 s');
+
+      const plant = screen.getByRole('button', { name: 'PLANTAR' });
+      plant.focus();
+      await user.keyboard('{Enter}');
+
+      expect(commands).toEqual([{ instanceId: 'ws-breach' }]);
+      expect(system.getBackpack().items).toHaveLength(0);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('clicar em PLANTAR também envia o comando da carga', async () => {
+    const user = userEvent.setup();
+    setup({
+      backpack: makeGrid(8, 6, [
+        { instance: makeItem('ws-breach-click', 'item_breach_charge'), x: 0, y: 0 },
+      ]),
+    });
+    const commands: GameEventMap['cmd:useItem'][] = [];
+    const unsubscribe = gameBus.on('cmd:useItem', (payload) => {
+      commands.push(payload);
+    });
+
+    try {
+      render(<InventoryOverlay />);
+      await user.click(cardIn(/^MOCHILA,/, /^Carga de Demolição, EXPL/));
+      await user.click(screen.getByRole('button', { name: 'PLANTAR' }));
+      expect(commands).toEqual([{ instanceId: 'ws-breach-click' }]);
+    } finally {
+      unsubscribe();
+    }
   });
 });

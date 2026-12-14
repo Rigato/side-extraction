@@ -1,5 +1,12 @@
 import Phaser from 'phaser';
 import type { SfxKey } from '../../shared/audio';
+import {
+  WEAPON_DURABILITY_WEAR_PER_SHOT,
+  canFireWithDurability,
+  getItemDurability,
+  getItemMaxDurability,
+  type WeaponDurabilityPort,
+} from '../../shared/durability';
 import { gameBus } from '../../shared/gameBus';
 import type { EquipSlot, ItemInstance } from '../../shared/items';
 import { getItemDef } from '../../shared/items';
@@ -39,6 +46,7 @@ const MOD_SLOTS: readonly EquipSlot[] = [
   'optic',
   'underbarrel',
   'magazine',
+  'stock',
 ];
 
 const MAX_RECOVERY_STEP_MS = 250;
@@ -55,6 +63,24 @@ const WEAPON_SHOT_SFX: Readonly<
   },
   weapon_smg: { normal: 'smg_shot', suppressed: 'smg_shot_suppressed' },
   weapon_shotgun: {
+    normal: 'shotgun_shot',
+    suppressed: 'shotgun_shot_suppressed',
+  },
+  // Novas classes reutilizam as famílias de SFX existentes (som fechado por
+  // `SfxKey`); o calibre define o peso do coice no shake/recuo.
+  weapon_carbine: {
+    normal: 'smg_shot',
+    suppressed: 'smg_shot_suppressed',
+  },
+  weapon_rifle: {
+    normal: 'smg_shot',
+    suppressed: 'smg_shot_suppressed',
+  },
+  weapon_sniper: {
+    normal: 'shotgun_shot',
+    suppressed: 'shotgun_shot_suppressed',
+  },
+  weapon_grenade_launcher: {
     normal: 'shotgun_shot',
     suppressed: 'shotgun_shot_suppressed',
   },
@@ -191,7 +217,15 @@ export class WeaponSystem {
     }
 
     const wantsFire = active.def.fireMode === 'auto' ? held : semiQueued;
-    if (wantsFire && canFire(state, now, stats)) {
+    const equipped = this.inventoryPort.getEquippedWeapon();
+    const jammed = !canFireWithDurability(equipped);
+    if (wantsFire && jammed) {
+      // Durabilidade 0: arma travada — clique seco, sem projétil/consumo.
+      if (now >= this.nextDryFireAt) {
+        this.nextDryFireAt = now + DRY_FIRE_INTERVAL_MS;
+        gameBus.emit('audio:sfx', { key: 'dry_fire', volume: 0.6 });
+      }
+    } else if (wantsFire && canFire(state, now, stats)) {
       this.fire(active, now);
     } else if (
       wantsFire &&
@@ -300,10 +334,17 @@ export class WeaponSystem {
     if (!weapon) {
       return {
         name: null,
+        ammoType: null,
         ammoInMagazine: 0,
         magazineSize: 0,
         reserveAmmo: 0,
-        attachedMods: { muzzle: null, optic: null, underbarrel: null, magazine: null },
+        attachedMods: {
+          muzzle: null,
+          optic: null,
+          underbarrel: null,
+          magazine: null,
+          stock: null,
+        },
       };
     }
 
@@ -314,6 +355,7 @@ export class WeaponSystem {
       optic: null,
       underbarrel: null,
       magazine: null,
+      stock: null,
     };
 
     for (const slot of MOD_SLOTS) {
@@ -324,9 +366,14 @@ export class WeaponSystem {
     }
 
     const state = this.states.get(weapon.instanceId);
+    const maxDurability = getItemMaxDurability(weapon.defId);
+    const durabilityStats =
+      maxDurability > 0
+        ? { current: getItemDurability(weapon), max: maxDurability }
+        : undefined;
     const stats =
       active && weaponDef
-        ? effectiveWeaponStats(weaponDef, this.readMods(weapon))
+        ? effectiveWeaponStats(weaponDef, this.readMods(weapon), durabilityStats)
         : null;
     const magazineSize = stats?.magazineSize ?? weaponDef?.magazineSize ?? 0;
     const ammoInMagazine = active
@@ -338,10 +385,17 @@ export class WeaponSystem {
 
     return {
       name: def?.name ?? weapon.defId,
+      ammoType: weaponDef?.ammoType ?? null,
       ammoInMagazine,
       magazineSize,
       reserveAmmo: weaponDef ? this.inventoryPort.countAmmo(weaponDef.ammoType) : 0,
       attachedMods,
+      ...(durabilityStats
+        ? {
+            durability: getItemDurability(weapon),
+            maxDurability,
+          }
+        : {}),
     };
   }
 
@@ -433,7 +487,16 @@ export class WeaponSystem {
       return null;
     }
 
-    const stats = effectiveWeaponStats(def, this.readMods(equipped));
+    const maxDurability = getItemMaxDurability(equipped.defId);
+    const durabilityStats =
+      maxDurability > 0
+        ? { current: getItemDurability(equipped), max: maxDurability }
+        : undefined;
+    const stats = effectiveWeaponStats(
+      def,
+      this.readMods(equipped),
+      durabilityStats,
+    );
     let active = this.active;
 
     if (
@@ -545,6 +608,15 @@ export class WeaponSystem {
 
     registerShot(active.state, now, stats, this.rng);
 
+    // WP2.1: cada disparo consome durabilidade da arma equipada (a instância
+    // vive no InventorySystem, que persiste e publica o novo estado).
+    const durabilityPort = this.inventoryPort as InventoryPort &
+      WeaponDurabilityPort;
+    durabilityPort.wearWeaponDurability?.(
+      active.instanceId,
+      WEAPON_DURABILITY_WEAR_PER_SHOT,
+    );
+
     const angles = pelletAngles(aimAngle, spread, stats.pellets, this.rng);
 
     for (const angle of angles) {
@@ -557,6 +629,8 @@ export class WeaponSystem {
         faction: 'player',
         ownerId: 'player',
         ttlMs: stats.ttlMs,
+        penetration: stats.penetration,
+        ...(stats.explosion ? { explosion: stats.explosion } : {}),
       });
     }
 

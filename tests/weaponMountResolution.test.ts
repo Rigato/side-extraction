@@ -177,3 +177,84 @@ describe('resolveWeaponMount — fallback procedural e casos limites', () => {
     });
   });
 });
+
+describe('WP2.1 — sockets de coronha e fallback geométrico das novas armas', () => {
+  it('mapeia os mods de coronha para as chaves de arte do catálogo', () => {
+    expect(modCatalogKey('mod_stock_light')).toBe('mod_stock_light');
+    expect(modCatalogKey('mod_stock_heavy')).toBe('mod_stock_heavy');
+  });
+
+  it('novas armas ausentes do catálogo caem em spec procedural com muzzle e stock', () => {
+    const empty = minimalCatalog({});
+    for (const defId of [
+      'weapon_carbine',
+      'weapon_rifle',
+      'weapon_sniper',
+      'weapon_grenade_launcher',
+    ]) {
+      const result = resolveWeaponMount(defId, empty);
+      expect(result.kind, defId).toBe('procedural');
+      if (result.kind !== 'procedural') {
+        continue;
+      }
+      expect(result.spec.muzzle.x).toBeGreaterThan(0);
+      expect(result.modSockets.muzzle).toEqual(result.spec.muzzle);
+      expect(result.modSockets.stock).toBeDefined();
+      expect(result.modSockets.optic).toBeDefined();
+      expect(result.spec.shapes.length).toBeGreaterThanOrEqual(4);
+    }
+  });
+
+  it('lança-granadas procedural tem porte mais alto/maciço e muzzle próprio', () => {
+    const smg = resolveWeaponMount('weapon_smg', minimalCatalog({}));
+    const launcher = resolveWeaponMount(
+      'weapon_grenade_launcher',
+      minimalCatalog({}),
+    );
+    expect(smg.kind).toBe('procedural');
+    expect(launcher.kind).toBe('procedural');
+    if (smg.kind !== 'procedural' || launcher.kind !== 'procedural') {
+      return;
+    }
+    const smgBottom = Math.max(
+      ...smg.spec.shapes.map((shape) => shape.y + shape.height),
+    );
+    const launcherBottom = Math.max(
+      ...launcher.spec.shapes.map((shape) => shape.y + shape.height),
+    );
+    expect(launcherBottom).toBeGreaterThan(smgBottom);
+  });
+
+  it('entrada available:false continua resolvendo pelo catálogo (fallback proporcional)', () => {
+    const carbine = requireEntry('weapon_carbine');
+    const entry: AssetEntry = { ...carbine, available: false };
+    const result = resolveWeaponMount('weapon_carbine', minimalCatalog({ [entry.key]: entry }));
+    expect(result.kind).toBe('catalog');
+    if (result.kind !== 'catalog') {
+      return;
+    }
+    expect(result.entry.available).toBe(false);
+    expect(result.muzzleLocal.x).toBeGreaterThan(0);
+    expect(result.stockLocal).not.toBeNull();
+  });
+
+  it('novas armas do catálogo real expõem socket stock quando presentes', () => {
+    for (const defId of [
+      'weapon_carbine',
+      'weapon_rifle',
+      'weapon_sniper',
+      'weapon_grenade_launcher',
+    ]) {
+      const result = resolveWeaponMount(defId, catalog);
+      if (result.kind === 'catalog') {
+        expect(result.muzzleLocal.x, defId).toBeGreaterThan(0);
+        if (catalog.assets[defId]?.sockets.stock) {
+          expect(result.stockLocal, defId).not.toBeNull();
+          expect(result.modSockets.stock, defId).toEqual(result.stockLocal);
+        }
+      } else {
+        expect(result.kind, defId).toBe('procedural');
+      }
+    }
+  });
+});

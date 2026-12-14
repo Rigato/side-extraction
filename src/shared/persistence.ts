@@ -18,9 +18,10 @@
  * `raidWasActive`). Saves antigos/v1..v4 sem o campo — e writers legados que
  * ainda não o gravam — recebem `STARTING_CREDITS` (500 CR) no parse/serialize.
  *
- * WP1.4: `safeGrid` (cofre do Pet/Drone, 2×1) também é ADITIVO dentro da v4.
- * Save antigo/v1..v4 sem o campo recebe uma grade 2×1 vazia; o conteúdo é
- * preservado na morte e no abandono da run (regra de exceção do cofre).
+ * WP1.4: `safeGrid` (cofre do Pet/Drone, 2×2) também é ADITIVO dentro da v4.
+ * Save antigo/v1..v4 sem o campo recebe uma grade 2×2 vazia; um save com a
+ * forma legada 2×1 é promovido a 2×2 mantendo os itens nas mesmas posições.
+ * O conteúdo é preservado na morte e no abandono (regra de exceção do cofre).
  */
 import {
   BACKPACK_GRID,
@@ -34,13 +35,18 @@ import type {
   EquipmentSlotId,
   EquipSlot,
   GridItem,
+  GridSize,
   InventoryGrid,
   ItemId,
   ItemInstance,
 } from './items';
 import { STARTING_CREDITS } from './economy';
 import { addItem, autoPlace, canPlace, placeItem } from './inventoryMath';
-import { isSafeEligibleDef } from './safeContainer';
+import {
+  isSafeEligibleDef,
+  LEGACY_SAFE_GRID,
+  resolveSafeGridDimensions,
+} from './safeContainer';
 import type { WeaponSlotIndex } from './state';
 import { getModDef, getWeaponDef } from './weapons';
 
@@ -75,11 +81,18 @@ export interface SerializedLoadoutV2 {
 /** Alias de compatibilidade: o loadout de dois slots (v2/v3). */
 export type SerializedLoadout = SerializedLoadoutV2;
 
-/** Equipamento vestível serializado (v0.3.2, E3). */
+/** Equipamento vestível serializado (v0.3.2, E3 + capacete P2.1). */
 export interface SerializedEquipment {
   readonly armor: ItemInstance | null;
+  /** Capacete/máscara (P2.1). Ausente em saves v4 antigos ⇒ null no parse. */
+  readonly helmet?: ItemInstance | null;
   readonly belt: ItemInstance | null;
   readonly backpack: ItemInstance | null;
+}
+
+/** Equipamento normalizado com todos os slots presentes. */
+export interface NormalizedSerializedEquipment extends SerializedEquipment {
+  readonly helmet: ItemInstance | null;
 }
 
 /** Loadout v4: dois slots de arma + equipamento vestível. */
@@ -111,7 +124,8 @@ export interface SaveV3 {
   /** `true` enquanto uma run está ativa; no boot, indica run abandonada. */
   readonly raidWasActive: boolean;
   /**
-   * WP1.4: cofre do Pet (2×1). Ausente em saves v1..v3 antigos.
+   * WP1.4: cofre do Pet (2×2; legado 2×1 é promovido no parse). Ausente em
+   * saves v1..v3 antigos.
    *
    * Opcional no tipo da v3 apenas para os writers legados; `parseSave` sempre
    * devolve o campo (vazio quando ausente) e `applyAbandonedRun` o preserva.
@@ -126,7 +140,7 @@ export interface SaveV3 {
  * como a mochila. A política de morte continua: o cinto esvazia ao morrer,
  * mas um reload no abrigo preserva o que estava nele.
  *
- * WP1.4: `safeGrid` é o cofre do Pet (2×1, só itens pequenos e nunca armas).
+ * WP1.4: `safeGrid` é o cofre do Pet (2×2, até itens 1×2 e nunca armas).
  * Diferente do cinto, ele NÃO é limpo na morte/abandono.
  */
 export interface SaveV4 {
@@ -136,7 +150,7 @@ export interface SaveV4 {
   readonly backpack: SerializedGrid;
   /** Conteúdo do cinto vestível (3×1; vazio sem cinto equipado). */
   readonly belt: SerializedGrid;
-  /** Cofre seguro do Pet (2×1; sobrevive à morte). */
+  /** Cofre seguro do Pet (2×2; sobrevive à morte). */
   readonly safeGrid: SerializedGrid;
   readonly loadout: SerializedLoadoutV4;
   readonly raidWasActive: boolean;
@@ -163,7 +177,7 @@ export type SaveData = Omit<
   readonly version: number;
   readonly backpack?: SerializedGrid;
   readonly belt?: SerializedGrid;
-  /** WP1.4: ausente em saves/writers antigos ⇒ grade 2×1 vazia no parse. */
+  /** WP1.4: ausente em saves/writers antigos ⇒ grade 2×2 vazia no parse. */
   readonly safeGrid?: SerializedGrid;
   readonly raidWasActive?: boolean;
   /** Ausente em saves/writers antigos ⇒ `STARTING_CREDITS` no parse. */
@@ -199,12 +213,17 @@ export interface DefaultBackpackOptions {
   readonly nextInstanceId?: (index: number) => string;
   /** IDs já usados em outras grades/loadout; a mochila nunca os repete. */
   readonly takenIds?: ReadonlySet<string>;
+  /** Tamanho da grade (default 8×6); acompanha a mochila equipada. */
+  readonly grid?: GridSize;
 }
 
-function buildDefaultBackpackGrid(nextId: () => string): SerializedGrid {
+function buildDefaultBackpackGrid(
+  nextId: () => string,
+  size: GridSize = BACKPACK_GRID,
+): SerializedGrid {
   const grid: InventoryGrid = {
-    width: BACKPACK_GRID.w,
-    height: BACKPACK_GRID.h,
+    width: size.w,
+    height: size.h,
     items: [],
   };
 
@@ -251,7 +270,7 @@ export function createDefaultBackpack(
     }
   };
 
-  return buildDefaultBackpackGrid(nextId);
+  return buildDefaultBackpackGrid(nextId, options.grid ?? BACKPACK_GRID);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -265,8 +284,8 @@ export function createDefaultBackpack(
  * o writer legado o omite; o conteúdo REAL é responsabilidade do
  * `InventorySystem` (WP1).
  */
-export function createEmptyBelt(): SerializedGrid {
-  return { width: BELT_GRID.w, height: BELT_GRID.h, items: [] };
+export function createEmptyBelt(width: number = BELT_GRID.w): SerializedGrid {
+  return { width, height: BELT_GRID.h, items: [] };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -274,7 +293,7 @@ export function createEmptyBelt(): SerializedGrid {
 /* -------------------------------------------------------------------------- */
 
 /**
- * Grade vazia do cofre do Pet (2×1). Formato idêntico ao da mochila.
+ * Grade vazia do cofre do Pet (2×2). Formato idêntico ao da mochila.
  *
  * Save antigo/sem o campo é migrado para esta grade VAZIA; o conteúdo real é
  * responsabilidade do `InventorySystem` (e sobrevive à morte).
@@ -283,11 +302,37 @@ export function createEmptySafeGrid(): SerializedGrid {
   return { width: SAFE_GRID.w, height: SAFE_GRID.h, items: [] };
 }
 
+/**
+ * Normaliza o cofre na escrita: a forma legada 2×1 é promovida para 2×2 sem
+ * tocar nas coordenadas dos itens (o retângulo antigo cabe na grade nova).
+ * Dimensões desconhecidas são preservadas para que o `parseSave` seguinte as
+ * rejeite como corrupção, em vez de acatar um save inventado.
+ */
+function normalizeSerializedSafeGrid(
+  grid: SerializedGrid | undefined,
+): SerializedGrid {
+  if (!grid) {
+    return createEmptySafeGrid();
+  }
+
+  const dims = resolveSafeGridDimensions(grid.width, grid.height);
+  if (dims.w === grid.width && dims.h === grid.height) {
+    return grid;
+  }
+
+  return { width: dims.w, height: dims.h, items: grid.items };
+}
+
 /* -------------------------------------------------------------------------- */
 /* Equipamento vestível (v0.3.2)                                              */
 /* -------------------------------------------------------------------------- */
 
-const EQUIPMENT_SLOTS: readonly EquipmentSlotId[] = ['armor', 'belt', 'backpack'];
+const EQUIPMENT_SLOTS: readonly EquipmentSlotId[] = [
+  'armor',
+  'helmet',
+  'belt',
+  'backpack',
+];
 
 /** Itens devolvidos à stash na migração v1/v2/v3→v4 (E5), se ausentes. */
 const MIGRATION_STASH_EQUIPMENT: readonly ItemId[] = [
@@ -310,7 +355,7 @@ export interface DefaultEquipmentOptions {
  */
 export function createDefaultEquipment(
   options: DefaultEquipmentOptions = {},
-): SerializedEquipment {
+): NormalizedSerializedEquipment {
   const makeId =
     options.nextInstanceId ??
     ((index: number): string => `equip-${index.toString().padStart(4, '0')}`);
@@ -330,6 +375,7 @@ export function createDefaultEquipment(
 
   return {
     armor: null,
+    helmet: null,
     belt: null,
     backpack: {
       instanceId: nextId(),
@@ -390,7 +436,13 @@ function ensureStashEquipment(
 /* Utilitários internos de validação                                          */
 /* -------------------------------------------------------------------------- */
 
-const EQUIP_SLOTS: readonly EquipSlot[] = ['muzzle', 'optic', 'underbarrel', 'magazine'];
+const EQUIP_SLOTS: readonly EquipSlot[] = [
+  'muzzle',
+  'optic',
+  'underbarrel',
+  'magazine',
+  'stock',
+];
 
 type Parsed<T> =
   | { readonly ok: true; readonly value: T }
@@ -447,6 +499,28 @@ function parseItemInstance(
     return fail(`${context}: quantidade inválida (${String(quantity)})`);
   }
 
+  // P2.1: durabilidade é aditiva e opcional; ausente equivale a cheia. Quando
+  // presente, precisa ser inteira em [0, maxDurability] do próprio item.
+  let durability: number | undefined;
+  const rawDurability = raw['durability'];
+  if (rawDurability !== undefined) {
+    const maxDurability = def.maxDurability;
+    if (maxDurability === undefined) {
+      return fail(`${context}: item sem durabilidade não aceita durability`);
+    }
+    if (
+      typeof rawDurability !== 'number' ||
+      !Number.isInteger(rawDurability) ||
+      rawDurability < 0 ||
+      rawDurability > maxDurability
+    ) {
+      return fail(
+        `${context}: durabilidade inválida (${String(rawDurability)}; esperado inteiro 0..${maxDurability})`,
+      );
+    }
+    durability = rawDurability;
+  }
+
   const rawMods = raw['mods'];
   let mods: Partial<Record<EquipSlot, ItemInstance>> | undefined;
 
@@ -496,6 +570,9 @@ function parseItemInstance(
   }
 
   const instance: ItemInstance = { instanceId, defId, quantity };
+  if (durability !== undefined) {
+    instance.durability = durability;
+  }
   if (mods) {
     instance.mods = mods;
   }
@@ -565,8 +642,9 @@ function parseGrid(
 function parseBeltGrid(
   raw: unknown,
   seenIds: Set<string>,
+  width: number = BELT_GRID.w,
 ): Parsed<SerializedGrid> {
-  const gridResult = parseGrid(raw, BELT_GRID.w, BELT_GRID.h, 'save.belt', seenIds);
+  const gridResult = parseGrid(raw, width, BELT_GRID.h, 'save.belt', seenIds);
   if (!gridResult.ok) {
     return gridResult;
   }
@@ -588,8 +666,13 @@ function parseBeltGrid(
 }
 
 /**
- * Valida a grade do cofre do Pet (WP1.4): 2×1, sem sobreposição e só itens
- * elegíveis (`isSafeEligibleDef`: cabe na grade e não é arma).
+ * Valida a grade do cofre do Pet: 2×2, sem sobreposição e só itens elegíveis
+ * (`isSafeEligibleDef`: cabe na grade e não é arma).
+ *
+ * Migração retrocompatível: um save com a forma legada 2×1 é validado com as
+ * dimensões antigas (para detectar sobreposição/limites corretamente) e só
+ * depois promovido para 2×2. Como o retângulo 2×1 cabe inteiro no 2×2, os
+ * itens mantêm exatamente as mesmas coordenadas — nada é deslocado ou perdido.
  *
  * Reusa o `parseGrid` (defIds/quantidade/limites) e devolve mensagem dedicada
  * para arma/oversized, como o cinto faz.
@@ -598,7 +681,14 @@ function parseSafeGrid(
   raw: unknown,
   seenIds: Set<string>,
 ): Parsed<SerializedGrid> {
-  const gridResult = parseGrid(raw, SAFE_GRID.w, SAFE_GRID.h, 'save.safeGrid', seenIds);
+  const rawWidth = isRecord(raw) ? raw['width'] : undefined;
+  const rawHeight = isRecord(raw) ? raw['height'] : undefined;
+  const legacy =
+    rawWidth === LEGACY_SAFE_GRID.w && rawHeight === LEGACY_SAFE_GRID.h;
+  const width = legacy ? LEGACY_SAFE_GRID.w : SAFE_GRID.w;
+  const height = legacy ? LEGACY_SAFE_GRID.h : SAFE_GRID.h;
+
+  const gridResult = parseGrid(raw, width, height, 'save.safeGrid', seenIds);
   if (!gridResult.ok) {
     return gridResult;
   }
@@ -614,7 +704,23 @@ function parseSafeGrid(
     }
   }
 
-  return gridResult;
+  if (!legacy) {
+    return gridResult;
+  }
+
+  const promoted = resolveSafeGridDimensions(
+    gridResult.value.width,
+    gridResult.value.height,
+  );
+
+  return {
+    ok: true,
+    value: {
+      width: promoted.w,
+      height: promoted.h,
+      items: gridResult.value.items,
+    },
+  };
 }
 
 function parseWeapon(
@@ -710,13 +816,14 @@ function parseEquipment(
   raw: unknown,
   seenIds: Set<string>,
   context: string,
-): Parsed<SerializedEquipment> {
+): Parsed<NormalizedSerializedEquipment> {
   if (!isRecord(raw)) {
     return fail(`${context}: equipamento inválido`);
   }
 
   const slots: Record<EquipmentSlotId, ItemInstance | null> = {
     armor: null,
+    helmet: null,
     belt: null,
     backpack: null,
   };
@@ -877,7 +984,8 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
     return stashResult;
   }
 
-  // WP1.4: cofre do Pet é aditivo em TODAS as versões. Ausente ⇒ 2×1 vazia.
+  // WP1.4: cofre do Pet é aditivo em TODAS as versões. Ausente ⇒ 2×2 vazia;
+  // a forma legada 2×1 é promovida pelo `parseSafeGrid`.
   let safeGrid = createEmptySafeGrid();
   const rawSafeGrid = raw['safeGrid'];
   if (rawSafeGrid !== undefined) {
@@ -940,17 +1048,24 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
     return loadoutResult;
   }
 
+  // P2.1: a grade persistida acompanha a mochila equipada (6×5/8×6/10×7).
+  // Saves antigos (v3/básico/equipamento ausente) continuam em 8×6.
+  const equippedBackpackDef = loadoutResult.value.equipment?.backpack
+    ? getItemDef(loadoutResult.value.equipment.backpack.defId)
+    : undefined;
+  const backpackSize: GridSize =
+    equippedBackpackDef?.equipment?.backpackGrid ?? BACKPACK_GRID;
   const rawBackpack = raw['backpack'];
   let backpack: SerializedGrid;
 
   if (rawBackpack === undefined) {
     // Compatibilidade com um writer legado incompleto (pré-WP7/pré-WP1).
-    backpack = createDefaultBackpack({ takenIds: seenIds });
+    backpack = createDefaultBackpack({ takenIds: seenIds, grid: backpackSize });
   } else {
     const backpackResult = parseGrid(
       rawBackpack,
-      BACKPACK_GRID.w,
-      BACKPACK_GRID.h,
+      backpackSize.w,
+      backpackSize.h,
       'save.backpack',
       seenIds,
     );
@@ -960,11 +1075,15 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
     backpack = backpackResult.value;
   }
 
-  let belt = createEmptyBelt();
+  const equippedBeltDef = loadoutResult.value.equipment?.belt
+    ? getItemDef(loadoutResult.value.equipment.belt.defId)
+    : undefined;
+  const beltSlots = equippedBeltDef?.equipment?.beltSlots ?? BELT_GRID.w;
+  let belt = createEmptyBelt(beltSlots);
   if (version === 4) {
     const rawBelt = raw['belt'];
     if (rawBelt !== undefined) {
-      const beltResult = parseBeltGrid(rawBelt, seenIds);
+      const beltResult = parseBeltGrid(rawBelt, seenIds, beltSlots);
       if (!beltResult.ok) {
         return beltResult;
       }
@@ -1100,9 +1219,11 @@ export function serializeSave(save: SaveData): string {
   }
 
   const backpack = save.backpack ?? createDefaultBackpack({ takenIds });
+  const resolvedEquipment: NormalizedSerializedEquipment = equipment
+    ? { ...equipment, helmet: equipment.helmet ?? null }
+    : createDefaultEquipment({ takenIds });
   const belt = save.belt ?? createEmptyBelt();
-  const safeGrid = save.safeGrid ?? createEmptySafeGrid();
-  const resolvedEquipment = equipment ?? createDefaultEquipment({ takenIds });
+  const safeGrid = normalizeSerializedSafeGrid(save.safeGrid);
   const raidWasActive = save.raidWasActive ?? false;
   const credits = save.credits ?? STARTING_CREDITS;
 

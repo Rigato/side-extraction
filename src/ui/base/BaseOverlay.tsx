@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { formatCredits } from '../../shared/economy';
 import { gameBus } from '../../shared/gameBus';
-import { ITEM_DEFS } from '../../shared/items';
+import { ITEM_DEFS, SAFE_GRID } from '../../shared/items';
 import type { InventoryUiState } from '../../shared/state';
 import { TerminalBadge, TerminalFrame } from '../components/TerminalFrame';
 import { useFocusTrap } from '../hooks/useFocusTrap';
@@ -131,7 +131,8 @@ export function BaseOverlay({
               COFRE PET {state?.safeGrid?.items.length ?? 0}/
               {Math.max(
                 0,
-                (state?.safeGrid?.width ?? 2) * (state?.safeGrid?.height ?? 1),
+                (state?.safeGrid?.width ?? SAFE_GRID.w) *
+                  (state?.safeGrid?.height ?? SAFE_GRID.h),
               )}
             </TerminalBadge>
           </>
@@ -277,6 +278,7 @@ export function BaseOverlay({
               stashAvailable
               allowUse={false}
               allowDisassemble={false}
+              allowRepair
             />
           ) : tab === 'craft' ? (
             <CraftingPanel state={state} defs={defs} />

@@ -37,6 +37,18 @@ import {
   type CraftFailure,
   type DisassemblyPlan,
 } from '../../shared/crafting';
+import {
+  LOW_DURABILITY_RATIO,
+  REPAIR_SCRAP_ITEM_ID,
+  WEAPON_DURABILITY_WEAR_PER_SHOT,
+  getItemDurability,
+  getItemMaxDurability,
+  getRepairCosts,
+  repairCostCredits,
+  repairCostScrap,
+  weaponDurabilitySpreadMultiplier,
+  type RepairPayment,
+} from '../../shared/durability';
 import type { ToastPayload } from '../../shared/events';
 import { GameBus, gameBus } from '../../shared/gameBus';
 import {
@@ -92,6 +104,7 @@ import {
 } from '../../shared/raid';
 import {
   isSafeEligibleDef,
+  resolveSafeGridDimensions,
   safeRejectionReason,
 } from '../../shared/safeContainer';
 import { createEmptyEquipment } from '../../shared/state';
@@ -108,17 +121,35 @@ import { getModDef, getWeaponDef } from '../../shared/weapons';
 import type { SaveSink } from './SaveSystem';
 import { getWeightBand, kgToWeightRatio } from './WeightSystem';
 
-const EQUIP_SLOTS: readonly EquipSlot[] = ['muzzle', 'optic', 'underbarrel', 'magazine'];
-const EQUIPMENT_SLOTS: readonly EquipmentSlotId[] = ['armor', 'belt', 'backpack'];
+const EQUIP_SLOTS: readonly EquipSlot[] = [
+  'muzzle',
+  'optic',
+  'underbarrel',
+  'magazine',
+  'stock',
+];
+const EQUIPMENT_SLOTS: readonly EquipmentSlotId[] = [
+  'armor',
+  'helmet',
+  'belt',
+  'backpack',
+];
 const WEIGHT_EPSILON = 1e-9;
 
 function emptyWeaponSlot(): WeaponSlotHud {
   return {
     name: null,
+    ammoType: null,
     ammoInMagazine: 0,
     magazineSize: 0,
     reserveAmmo: 0,
-    attachedMods: { muzzle: null, optic: null, underbarrel: null, magazine: null },
+    attachedMods: {
+      muzzle: null,
+      optic: null,
+      underbarrel: null,
+      magazine: null,
+      stock: null,
+    },
   };
 }
 
@@ -190,6 +221,12 @@ function cloneInstance(instance: ItemInstance): ItemInstance {
     clone.mods = mods;
   }
 
+  // P2.1: durabilidade só é copiada quando explícita; ausente continua
+  // significando "cheia" (compatibilidade com saves/fixtures antigos).
+  if (typeof instance.durability === 'number') {
+    clone.durability = instance.durability;
+  }
+
   return clone;
 }
 
@@ -205,11 +242,14 @@ function cloneGrid(grid: InventoryGrid): InventoryGrid {
   };
 }
 
-function cloneEquipment(equipment: EquipmentState): EquipmentState {
+function cloneEquipment(
+  equipment: Partial<Record<EquipmentSlotId, ItemInstance | null>> | null | undefined,
+): EquipmentState {
   return {
-    armor: equipment.armor ? cloneInstance(equipment.armor) : null,
-    belt: equipment.belt ? cloneInstance(equipment.belt) : null,
-    backpack: equipment.backpack ? cloneInstance(equipment.backpack) : null,
+    armor: equipment?.armor ? cloneInstance(equipment.armor) : null,
+    helmet: equipment?.helmet ? cloneInstance(equipment.helmet) : null,
+    belt: equipment?.belt ? cloneInstance(equipment.belt) : null,
+    backpack: equipment?.backpack ? cloneInstance(equipment.backpack) : null,
   };
 }
 
@@ -228,7 +268,13 @@ function isBeltItem(instance: ItemInstance): boolean {
 }
 
 function emptyModSlots(): Record<EquipSlot, ItemInstance | null> {
-  return { muzzle: null, optic: null, underbarrel: null, magazine: null };
+  return {
+    muzzle: null,
+    optic: null,
+    underbarrel: null,
+    magazine: null,
+    stock: null,
+  };
 }
 
 export class InventorySystem implements InventoryPort {
@@ -244,7 +290,7 @@ export class InventorySystem implements InventoryPort {
   private stash: InventoryGrid;
   private backpack: InventoryGrid;
   /**
-   * v0.3.2 (E3): itens vestíveis equipados (armadura/cinto/mochila).
+   * v0.3.2 (E3) + P2.1: itens vestíveis equipados (armadura/capacete/cinto/mochila).
    * Sempre preenchido; `createEmptyEquipment()` como base.
    */
   private equipment: EquipmentState;
@@ -254,8 +300,9 @@ export class InventorySystem implements InventoryPort {
    */
   private beltGrid: InventoryGrid | null;
   /**
-   * WP1.4: cofre seguro do Pet (2×1) — persistente e fora do peso carregado.
-   * Diferente do cinto, NÃO é limpo na morte/abandono.
+   * WP1.4: cofre seguro do Pet (2×2; saves legados 2×1 são promovidos) —
+   * persistente e fora do peso carregado. Diferente do cinto, NÃO é limpo na
+   * morte/abandono.
    */
   private safeGrid: InventoryGrid;
   private weapons: [ItemInstance | null, ItemInstance | null];
@@ -314,7 +361,7 @@ export class InventorySystem implements InventoryPort {
     this.beltGrid = this.equipment.belt ? this.loadBeltGrid(initialSave) : null;
 
     // WP1.4: cofre do Pet. Parse sempre publica a grade; SaveData legado sem o
-    // campo cai numa grade 2×1 vazia. `items` do formato serializado é
+    // campo cai numa grade 2×2 vazia. `items` do formato serializado é
     // readonly — a desserialização abaixo devolve a grade mutável do sistema.
     this.safeGrid = this.loadSafeGrid(initialSave);
 
@@ -411,6 +458,16 @@ export class InventorySystem implements InventoryPort {
       }),
       this.bus.on('cmd:disassembleItem', (payload) => {
         this.disassembleItem(payload.instanceId);
+      }),
+      this.bus.on('cmd:repairItem', (payload) => {
+        this.repairItem(payload.instanceId, payload.payment);
+      }),
+      this.bus.on('equipment:wear', (payload) => {
+        this.wearEquippedDurability(
+          payload.slot,
+          payload.instanceId,
+          payload.amount,
+        );
       }),
       this.bus.on('cmd:moveSafeItem', (payload) => {
         this.moveSafeItem(payload.direction, payload.instanceId);
@@ -1543,7 +1600,7 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * Mochila → cofre. Só itens elegíveis (`isSafeEligibleDef`: cabe em 2×1 e
+   * Mochila → cofre. Só itens elegíveis (`isSafeEligibleDef`: cabe em 2×2 e
    * nunca arma) e que não estejam equipados como arma/armadura.
    */
   private storeInSafe(instanceId: string): boolean {
@@ -1972,6 +2029,307 @@ export class InventorySystem implements InventoryPort {
     }
   }
 
+  /* ---------------------------------------------------------------------- */
+  /* Durabilidade e reparo (WP2.1 / P2.1)                                    */
+  /* ---------------------------------------------------------------------- */
+
+  /**
+   * Consome durabilidade da arma equipada (chamado pelo WeaponSystem a cada
+   * disparo via porta opcional). Piso em 0; publica e persiste o loadout.
+   */
+  wearWeaponDurability(
+    instanceId: string,
+    amount: number = WEAPON_DURABILITY_WEAR_PER_SHOT,
+  ): boolean {
+    const slot = this.findEquippedWeaponSlot(instanceId);
+    if (slot === null) {
+      return false;
+    }
+
+    const weapon = this.weapons[slot];
+    if (!weapon) {
+      return false;
+    }
+
+    const def = getItemDef(weapon.defId);
+    const max = getItemMaxDurability(def ?? weapon.defId);
+    const wear =
+      Number.isFinite(amount) && amount > 0 ? Math.max(1, Math.round(amount)) : 0;
+    if (max <= 0 || wear <= 0) {
+      return false;
+    }
+
+    const current = getItemDurability(weapon, def);
+    if (current <= 0) {
+      if (weapon.durability !== 0) {
+        weapon.durability = 0;
+        this.commit(false, true);
+      }
+      return false;
+    }
+
+    const next = Math.max(0, current - wear);
+    weapon.durability = next;
+    this.reportDurabilityChange(
+      current,
+      next,
+      max,
+      def?.name ?? weapon.defId,
+      'weapon',
+    );
+    this.commit(false, true);
+    return true;
+  }
+
+  /**
+   * Consome durabilidade da armadura/capacete equipado (evento
+   * `equipment:wear` publicado pelo CombatSystem após dano absorvido).
+   */
+  wearEquippedDurability(
+    slot: EquipmentSlotId,
+    instanceId: string,
+    amount: number,
+  ): boolean {
+    if (!isEquipmentSlotId(slot)) {
+      return false;
+    }
+
+    const equipped = this.equipment[slot];
+    if (!equipped || equipped.instanceId !== instanceId) {
+      return false;
+    }
+
+    const def = getItemDef(equipped.defId);
+    const max = getItemMaxDurability(def ?? equipped.defId);
+    const wear =
+      Number.isFinite(amount) && amount > 0 ? Math.max(1, Math.ceil(amount)) : 0;
+    if (max <= 0 || wear <= 0) {
+      return false;
+    }
+
+    const current = getItemDurability(equipped, def);
+    if (current <= 0) {
+      return false;
+    }
+
+    const next = Math.max(0, current - wear);
+    equipped.durability = next;
+    this.reportDurabilityChange(
+      current,
+      next,
+      max,
+      def?.name ?? equipped.defId,
+      'armor',
+    );
+    this.commit(false, true);
+    return true;
+  }
+
+  private reportDurabilityChange(
+    before: number,
+    after: number,
+    max: number,
+    label: string,
+    kind: 'weapon' | 'armor',
+  ): void {
+    if (max <= 0) {
+      return;
+    }
+    if (before > 0 && after <= 0) {
+      this.toast(
+        'warning',
+        kind === 'weapon'
+          ? `Arma travada: ${label} sem durabilidade.`
+          : `${label} sem durabilidade: proteção zerada.`,
+      );
+      return;
+    }
+    if (
+      before / max >= LOW_DURABILITY_RATIO &&
+      after / max < LOW_DURABILITY_RATIO
+    ) {
+      this.toast(
+        'warning',
+        `${label} com durabilidade baixa (${Math.round((after / max) * 100)}%).`,
+      );
+    }
+  }
+
+  /**
+   * REPARAR (WP2.1): restaura a durabilidade ao máximo no Abrigo, fora de raid
+   * e com a stash destravada.
+   *
+   * Alvo: instância durável na Stash, Mochila ou equipada (armas do loadout,
+   * armadura/capacete). Custo determinístico:
+   * - `credits`: `max(1, ceil(fraçãoFaltante × def.value × 0,6))` CR;
+   * - `scrap`: `ceil(1 + fraçãoFaltante × 3)` × `loot_scrap` consumidas da
+   *   Stash primeiro e depois da Mochila (sem cinto).
+   *
+   * Atômico: valida pagamento antes; no caso de sucata o consumo roda em
+   * grades clonadas e só é aplicado junto com a restauração. Falha = nada muda.
+   */
+  repairItem(instanceId: string, payment: RepairPayment): boolean {
+    if (this.raidWasActive || !this.stashAvailable) {
+      this.toast('warning', 'O reparo só funciona no abrigo, fora da incursão.');
+      return false;
+    }
+
+    if (payment !== 'credits' && payment !== 'scrap') {
+      this.toast('error', 'Forma de pagamento inválida para reparo.');
+      return false;
+    }
+
+    const target = this.findRepairTarget(instanceId);
+    if (!target) {
+      this.toast('error', 'Item não encontrado no inventário.');
+      return false;
+    }
+
+    const def = getItemDef(target.defId);
+    if (!def) {
+      this.toast('error', 'Item desconhecido.');
+      return false;
+    }
+
+    const max = getItemMaxDurability(def);
+    if (max <= 0) {
+      this.toast('error', 'Este item não pode ser reparado.');
+      return false;
+    }
+
+    const current = getItemDurability(target, def);
+    if (current >= max) {
+      this.toast('info', 'Durabilidade já está no máximo.');
+      return false;
+    }
+
+    const costs = getRepairCosts(target, def);
+    const creditsCost =
+      costs?.creditsCost ?? repairCostCredits(current, max, def.value);
+    const scrapCost = costs?.scrapCost ?? repairCostScrap(current, max);
+    const name = def.name;
+
+    if (payment === 'credits') {
+      if (this.credits < creditsCost) {
+        this.toast(
+          'warning',
+          `Créditos insuficientes: reparo de ${name} custa ${formatCredits(creditsCost)}.`,
+        );
+        return false;
+      }
+
+      target.durability = max;
+      this.credits -= creditsCost;
+      this.commit(false, true);
+      this.toast('success', `Reparado: ${name} · -${formatCredits(creditsCost)}.`);
+      return true;
+    }
+
+    const weightBefore = this.getCarriedWeightKg();
+    const simStash = cloneGrid(this.stash);
+    const simBackpack = cloneGrid(this.backpack);
+    const fromStash = this.consumeDefFromGrid(
+      simStash,
+      REPAIR_SCRAP_ITEM_ID,
+      scrapCost,
+    );
+    const fromBackpack = this.consumeDefFromGrid(
+      simBackpack,
+      REPAIR_SCRAP_ITEM_ID,
+      scrapCost - fromStash,
+    );
+    if (fromStash + fromBackpack < scrapCost) {
+      this.toast(
+        'warning',
+        `Sucata insuficiente: reparo de ${name} exige ${scrapCost}× Sucata.`,
+      );
+      return false;
+    }
+
+    const simTarget = this.findRepairTarget(instanceId, {
+      stash: simStash,
+      backpack: simBackpack,
+    });
+    if (!simTarget) {
+      this.toast('error', 'Item não encontrado no inventário.');
+      return false;
+    }
+
+    simTarget.durability = max;
+    this.stash = simStash;
+    this.backpack = simBackpack;
+    const weightChanged =
+      Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+    this.commit(weightChanged, true);
+    this.toast('success', `Reparado: ${name} · -${scrapCost}× Sucata.`);
+    return true;
+  }
+
+  /** Busca a instância no escopo de reparo (Stash, Mochila, armas, equipamento). */
+  private findRepairTarget(
+    instanceId: string,
+    grids?: { readonly stash: InventoryGrid; readonly backpack: InventoryGrid },
+  ): ItemInstance | null {
+    const stash = grids?.stash ?? this.stash;
+    const backpack = grids?.backpack ?? this.backpack;
+    const fromStash = findItem(stash, instanceId);
+    if (fromStash) {
+      return fromStash.instance;
+    }
+    const fromBackpack = findItem(backpack, instanceId);
+    if (fromBackpack) {
+      return fromBackpack.instance;
+    }
+    for (const weapon of this.weapons) {
+      if (weapon?.instanceId === instanceId) {
+        return weapon;
+      }
+    }
+    for (const slot of EQUIPMENT_SLOTS) {
+      const equipped = this.equipment[slot];
+      if (equipped?.instanceId === instanceId) {
+        return equipped;
+      }
+    }
+    return null;
+  }
+
+  /** Remove até `amount` unidades de `defId` de uma grade (consumo atômico). */
+  private consumeDefFromGrid(
+    grid: InventoryGrid,
+    defId: ItemId,
+    amount: number,
+  ): number {
+    if (amount <= 0) {
+      return 0;
+    }
+
+    let remaining = amount;
+    const nextItems: GridItem[] = [];
+
+    for (const entry of grid.items) {
+      if (remaining <= 0) {
+        nextItems.push(entry);
+        continue;
+      }
+      if (entry.instance.defId !== defId) {
+        nextItems.push(entry);
+        continue;
+      }
+
+      const taken = Math.min(entry.instance.quantity, remaining);
+      entry.instance.quantity -= taken;
+      remaining -= taken;
+
+      if (entry.instance.quantity > 0) {
+        nextItems.push(entry);
+      }
+    }
+
+    grid.items = nextItems;
+    return amount - remaining;
+  }
+
   /** Peso fora da mochila (cinto) usado pelas simulações de WP1.3. */
   private beltWeightKg(): number {
     return Math.max(0, this.getCarriedWeightKg() - this.getBackpackWeightKg());
@@ -1995,6 +2353,9 @@ export class InventorySystem implements InventoryPort {
     const grant = buildBasicKitGrant(this.weapons, {
       '9mm': this.countAmmo('9mm'),
       '12g': this.countAmmo('12g'),
+      '5.56': this.countAmmo('5.56'),
+      '7.62': this.countAmmo('7.62'),
+      '40mm': this.countAmmo('40mm'),
     });
 
     const empty =
@@ -2293,7 +2654,7 @@ export class InventorySystem implements InventoryPort {
     return this.beltGrid ? cloneGrid(this.beltGrid) : null;
   }
 
-  /** WP1.4: cofre seguro do Pet (cópia; sempre 2×1). */
+  /** WP1.4: cofre seguro do Pet (cópia; sempre 2×2). */
   getSafeGrid(): InventoryGrid {
     return cloneGrid(this.safeGrid);
   }
@@ -2413,7 +2774,10 @@ export class InventorySystem implements InventoryPort {
       ...slotHud,
       name: slotHud.name ?? activeWeapon.defId,
       reloading: runtime.reloading ?? false,
-      spreadDeg: runtime.spreadDeg ?? weaponDef?.spreadBaseDeg ?? 0,
+      spreadDeg:
+        runtime.spreadDeg ??
+        (weaponDef?.spreadBaseDeg ?? 0) *
+          weaponDurabilitySpreadMultiplier(activeWeapon),
       slots,
     };
   }
@@ -2433,6 +2797,7 @@ export class InventorySystem implements InventoryPort {
       optic: null,
       underbarrel: null,
       magazine: null,
+      stock: null,
     };
 
     if (weapon.mods) {
@@ -2444,12 +2809,20 @@ export class InventorySystem implements InventoryPort {
       }
     }
 
+    const maxDurability = getItemMaxDurability(def ?? weapon.defId);
     return {
       name: def?.name ?? weapon.defId,
+      ammoType: weaponDef?.ammoType ?? null,
       ammoInMagazine: runtime?.ammoInMagazine ?? 0,
       magazineSize: runtime?.magazineSize ?? weaponDef?.magazineSize ?? 0,
       reserveAmmo: weaponDef ? this.countAmmo(weaponDef.ammoType) : 0,
       attachedMods,
+      ...(maxDurability > 0
+        ? {
+            durability: getItemDurability(weapon, def ?? null),
+            maxDurability,
+          }
+        : {}),
     };
   }
 
@@ -2590,9 +2963,11 @@ export class InventorySystem implements InventoryPort {
   /**
    * Grade do cofre do Pet para o boot (WP1.4).
    *
-   * Desserializa `SerializedGrid` (whose `items` é readonly) para a grade
+   * Desserializa `SerializedGrid` (cujo `items` é readonly) para a grade
    * MUTÁVEL do sistema, clonando instâncias/mods. Sem o campo no save, começa
-   * vazia 2×1. `createSaveData()` faz o caminho inverso.
+   * vazia 2×2. Um cofre legado 2×1 é promovido a 2×2 mantendo as coordenadas
+   * dos itens — o retângulo antigo cabe inteiro na grade nova.
+   * `createSaveData()` faz o caminho inverso.
    */
   private loadSafeGrid(initialSave: SaveData): InventoryGrid {
     const saved = initialSave.safeGrid;
@@ -2600,9 +2975,11 @@ export class InventorySystem implements InventoryPort {
       return { width: SAFE_GRID.w, height: SAFE_GRID.h, items: [] };
     }
 
+    const dims = resolveSafeGridDimensions(saved.width, saved.height);
+
     return {
-      width: saved.width,
-      height: saved.height,
+      width: dims.w,
+      height: dims.h,
       items: saved.items.map((entry): GridItem => ({
         instance: cloneInstance(entry.instance),
         x: entry.x,

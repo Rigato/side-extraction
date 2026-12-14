@@ -1,5 +1,7 @@
 import { fireEvent, render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import type { AssetCatalog, AssetEntry } from '../../src/shared/assets';
+import { gameBus } from '../../src/shared/gameBus';
 import { ITEM_ASSET_MAP } from '../../src/ui/inventory/itemAssetMap';
 import { ItemIcon } from '../../src/ui/components/ItemIcon';
 
@@ -12,7 +14,7 @@ describe('ItemIcon — arte HD 3× com fallback seguro', () => {
     expect(img?.getAttribute('draggable')).toBe('false');
   });
 
-  it('cobre todos os 19 itens mapeados com uma imagem', () => {
+  it('cobre todos os 38 itens mapeados com uma imagem', () => {
     for (const entry of Object.values(ITEM_ASSET_MAP)) {
       const { container, unmount } = render(<ItemIcon defId={entry.defId} />);
       expect(
@@ -43,5 +45,104 @@ describe('ItemIcon — arte HD 3× com fallback seguro', () => {
     fireEvent.error(img as HTMLImageElement);
     expect(container.querySelector('img')).toBeNull();
     expect(container.querySelector('svg')).not.toBeNull();
+  });
+});
+
+describe('ItemIcon — WP2.1 novos calibres e fallback sem asset', () => {
+  it('renderiza os ícones dos novos calibres e da carga de demolição', () => {
+    const expected: Array<[string, string]> = [
+      ['ammo_556', 'assets/ui/icons/icon_ammo_556.png'],
+      ['ammo_762', 'assets/ui/icons/icon_ammo_762.png'],
+      ['ammo_40mm', 'assets/ui/icons/icon_ammo_40mm.png'],
+      ['item_breach_charge', 'assets/ui/icons/icon_breach_charge.png'],
+    ];
+    for (const [defId, path] of expected) {
+      const { container, unmount } = render(<ItemIcon defId={defId} />);
+      expect(container.querySelector('img')?.getAttribute('src')).toContain(path);
+      unmount();
+    }
+  });
+
+  it('sem asset (erro de imagem ou fallback forçado) desenha o SVG proporcional', () => {
+    const broken = render(<ItemIcon defId="ammo_40mm" />);
+    const img = broken.container.querySelector('img');
+    expect(img).not.toBeNull();
+    fireEvent.error(img as HTMLImageElement);
+    expect(broken.container.querySelector('img')).toBeNull();
+    expect(broken.container.querySelector('svg')).not.toBeNull();
+    broken.unmount();
+
+    const forced = render(<ItemIcon defId="weapon_grenade_launcher" forceFallback />);
+    expect(forced.container.querySelector('img')).toBeNull();
+    expect(forced.container.querySelector('svg')).not.toBeNull();
+  });
+});
+
+
+describe('ItemIcon — catálogo/available (P2.1)', () => {
+  function publishCatalogEntry(overrides: Partial<AssetEntry>): void {
+    const entry: AssetEntry = {
+      key: 'icon_helmet_tactical',
+      category: 'ui/icons',
+      path: 'assets/ui/icons/icon_helmet_tactical.png',
+      width: 32,
+      height: 32,
+      pixelDensity: 3,
+      pivot: { x: 16, y: 16 },
+      sockets: {},
+      fallback: { shape: 'rect', color: '#8aa0c8', label: 'HELMET' },
+      tags: ['ui', 'icon'],
+      available: true,
+      ...overrides,
+    };
+    const catalog: AssetCatalog = {
+      version: '0.2.0',
+      grid: { tileSize: 48, characterHeight: 52, unit: 'px' },
+      assets: { [entry.key]: entry },
+    };
+    gameBus.publishCatalog({ catalog, fallbackKeys: [], failedKeys: [] });
+  }
+
+  it('usa o path do catálogo quando a chave está available:true', () => {
+    publishCatalogEntry({
+      path: 'assets/ui/icons/icon_helmet_alt.png',
+    });
+    const { container } = render(<ItemIcon defId="equip_helmet_tactical" />);
+    expect(container.querySelector('img')?.getAttribute('src')).toContain(
+      'assets/ui/icons/icon_helmet_alt.png',
+    );
+  });
+
+  it('cai no SVG quando available:false ou quando a chave não existe no catálogo', () => {
+    publishCatalogEntry({ available: false });
+    const unavailable = render(<ItemIcon defId="equip_helmet_tactical" />);
+    expect(unavailable.container.querySelector('img')).toBeNull();
+    expect(unavailable.container.querySelector('svg')).not.toBeNull();
+    unavailable.unmount();
+
+    // Catálogo publicado sem a chave de gás: também é fallback.
+    publishCatalogEntry({ key: 'icon_other', path: 'assets/ui/icons/other.png' });
+    const missing = render(<ItemIcon defId="equip_gas_mask" />);
+    expect(missing.container.querySelector('img')).toBeNull();
+    expect(missing.container.querySelector('svg')).not.toBeNull();
+  });
+
+  it('renderiza os ícones dos novos tiers de equipamento', () => {
+    const expected: Array<[string, string]> = [
+      ['equip_body_armor_light', 'assets/ui/icons/icon_armor_light.png'],
+      ['equip_body_armor_tactical', 'assets/ui/icons/icon_body_armor.png'],
+      ['equip_body_armor_heavy', 'assets/ui/icons/icon_armor_heavy.png'],
+      ['equip_belt_t2', 'assets/ui/icons/icon_belt_t2.png'],
+      ['equip_belt_t3', 'assets/ui/icons/icon_belt_t3.png'],
+      ['equip_backpack_small', 'assets/ui/icons/icon_backpack_small.png'],
+      ['equip_backpack_large', 'assets/ui/icons/icon_backpack_large.png'],
+      ['equip_helmet_tactical', 'assets/ui/icons/icon_helmet_tactical.png'],
+      ['equip_gas_mask', 'assets/ui/icons/icon_gas_mask.png'],
+    ];
+    for (const [defId, path] of expected) {
+      const { container, unmount } = render(<ItemIcon defId={defId} />);
+      expect(container.querySelector('img')?.getAttribute('src')).toContain(path);
+      unmount();
+    }
   });
 });

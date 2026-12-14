@@ -30,10 +30,10 @@ function snapshot(value: unknown): string {
 }
 
 describe('crafting — tabela de receitas', () => {
-  it('tem 9 receitas válidas, únicas, todas na Bancada', () => {
-    expect(CRAFT_RECIPES).toHaveLength(9);
+  it('tem 14 receitas válidas, únicas, todas na Bancada', () => {
+    expect(CRAFT_RECIPES).toHaveLength(14);
     expect(validateCraftRecipes(CRAFT_RECIPES)).toEqual([]);
-    expect(new Set(CRAFT_RECIPES.map((recipe) => recipe.recipeId)).size).toBe(9);
+    expect(new Set(CRAFT_RECIPES.map((recipe) => recipe.recipeId)).size).toBe(14);
     for (const recipe of CRAFT_RECIPES) {
       expect(recipe.station).toBe('workbench');
       expect(recipe.iconKey).not.toBeNull();
@@ -57,8 +57,34 @@ describe('crafting — tabela de receitas', () => {
       { defId: 'loot_scrap', quantity: 1 },
     ]);
     const mods = CRAFT_RECIPES.filter((recipe) => recipe.outputDefId.startsWith('mod_'));
-    expect(mods).toHaveLength(5);
+    expect(mods).toHaveLength(7);
     expect(getCraftRecipe('receita-inexistente')).toBeUndefined();
+  });
+
+  it('cobre os novos calibres (5.56/7.62/40mm) e as coronhas com custos coerentes', () => {
+    const ammo556 = getCraftRecipe('craft_ammo_556');
+    const ammo762 = getCraftRecipe('craft_ammo_762');
+    const ammo40 = getCraftRecipe('craft_ammo_40mm');
+    expect(ammo556?.outputDefId).toBe('ammo_556');
+    expect(ammo762?.outputDefId).toBe('ammo_762');
+    expect(ammo40?.outputDefId).toBe('ammo_40mm');
+    expect(ammo556?.iconKey).toBe('icon_ammo_556');
+    expect(ammo762?.iconKey).toBe('icon_ammo_762');
+    expect(ammo40?.iconKey).toBe('icon_ammo_40mm');
+
+    const cost = (recipe: CraftRecipe | undefined): number =>
+      (recipe?.ingredients ?? []).reduce((total, item) => total + item.quantity, 0);
+    expect(cost(ammo40)).toBeGreaterThan(cost(ammo556));
+    expect(cost(ammo40)).toBeGreaterThan(cost(ammo762));
+    expect(ammo40?.ingredients.some((item) => item.defId === 'loot_electronics')).toBe(true);
+
+    expect(getCraftRecipe('craft_mod_stock_light')?.outputDefId).toBe('mod_stock_light');
+    expect(getCraftRecipe('craft_mod_stock_heavy')?.outputDefId).toBe('mod_stock_heavy');
+    for (const id of ['craft_mod_stock_light', 'craft_mod_stock_heavy']) {
+      const ingredients = getCraftRecipe(id)?.ingredients.map((item) => item.defId) ?? [];
+      expect(ingredients).toContain('loot_scrap');
+      expect(ingredients).toContain('loot_electronics');
+    }
   });
 
   it('detecta tabelas inválidas (quantidade fracionária, destino desconhecido)', () => {
@@ -173,6 +199,31 @@ describe('crafting — plano atômico', () => {
     expect(simBackpack.items).toHaveLength(0);
     expect(stash.items).toHaveLength(2);
     expect(backpack.items).toHaveLength(1);
+  });
+
+  it('planeja craft de 5.56 e coronha pesada consumindo sucata + eletrônicos', () => {
+    const stash = grid(6, 2, [
+      { instance: item('s-1', 'loot_scrap'), x: 0, y: 0 },
+      { instance: item('s-2', 'loot_scrap'), x: 1, y: 0 },
+      { instance: item('s-3', 'loot_scrap'), x: 2, y: 0 },
+      { instance: item('s-4', 'loot_scrap'), x: 3, y: 0 },
+      { instance: item('e-1', 'loot_electronics'), x: 4, y: 0 },
+      { instance: item('e-2', 'loot_electronics'), x: 5, y: 0 },
+    ]);
+    const backpack = grid(6, 3);
+
+    const stock = planCraft('craft_mod_stock_heavy', stash, backpack);
+    expect(stock.ok).toBe(true);
+    expect(stock.output).toEqual({ defId: 'mod_stock_heavy', quantity: 1 });
+    expect(stock.steps).toHaveLength(6);
+
+    const ammo = planCraft('craft_ammo_556', stash, backpack);
+    expect(ammo.ok).toBe(true);
+    expect(ammo.output).toEqual({ defId: 'ammo_556', quantity: 30 });
+
+    const ammo40 = planCraft('craft_ammo_40mm', stash, backpack);
+    expect(ammo40.ok).toBe(false);
+    expect(ammo40.reason).toBe('missing-ingredients');
   });
 
   it('receita desconhecida e faltas parciais não geram passos de consumo', () => {

@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   angleDeltaDeg,
   applyArmorReduction,
+  applyGasResistance,
   canDamage,
+  clampReduction,
+  combineDamageReduction,
+  MAX_PLAYER_DAMAGE_REDUCTION,
   coneContains,
   ENEMY_ARCHETYPES,
   FACTION_RELATIONS,
@@ -246,5 +250,33 @@ describe('segmentIntersectsRect', () => {
     expect(segmentIntersectsRect({ x: 20, y: 0 }, { x: 20, y: 40 }, rect)).toBe(true);
     expect(segmentIntersectsRect({ x: 0, y: 20 }, { x: 40, y: 20 }, rect)).toBe(true);
     expect(segmentIntersectsRect({ x: 0, y: 5 }, { x: 40, y: 5 }, rect)).toBe(false);
+  });
+});
+
+
+describe('redução combinada armadura + capacete (P2.1)', () => {
+  it('soma reduções e aplica clamp no teto de 0,65', () => {
+    expect(MAX_PLAYER_DAMAGE_REDUCTION).toBe(0.65);
+    expect(combineDamageReduction(0.35, 0.08)).toBeCloseTo(0.43, 10);
+    expect(combineDamageReduction(0.5, 0.08)).toBeCloseTo(0.58, 10);
+    expect(combineDamageReduction(0.55, 0.4)).toBe(0.65);
+    expect(combineDamageReduction(0.8, 0.2)).toBe(0.65);
+    expect(combineDamageReduction(-0.2, 0.1)).toBeCloseTo(0.1, 10);
+    expect(combineDamageReduction(Number.NaN, 0.1)).toBeCloseTo(0.1, 10);
+  });
+
+  it('aplica a fração uma vez com penetração linear', () => {
+    const combined = combineDamageReduction(0.35, 0.08);
+    const penetrated = combined * (1 - 0.5);
+    expect(applyArmorReduction(20, penetrated)).toBeCloseTo(15.7, 10);
+    expect(clampReduction(2)).toBe(1);
+    expect(clampReduction(-1)).toBe(0);
+  });
+
+  it('resistência a gás reduz dano sem ficar negativo', () => {
+    expect(applyGasResistance(20, 0.85)).toBeCloseTo(3, 10);
+    expect(applyGasResistance(20, 0)).toBe(20);
+    expect(applyGasResistance(20, 1)).toBe(0);
+    expect(applyGasResistance(20, 5)).toBe(0);
   });
 });

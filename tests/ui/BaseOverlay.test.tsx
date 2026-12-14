@@ -112,6 +112,71 @@ describe('BaseOverlay — abrigo (T1/T3)', () => {
   });
 });
 
+describe('BaseOverlay — REPARAR (WP2.1)', () => {
+  it('mostra durabilidade e reparo no detalhe do Abrigo e emite cmd:repairItem', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:repairItem'][] = [];
+    const unsubscribe = gameBus.on('cmd:repairItem', (payload) => {
+      commands.push(payload);
+    });
+    const base = makeInventoryState();
+    const damagedWeapon = {
+      ...makeItem('ui-weapon', 'weapon_smg'),
+      durability: 50,
+    };
+    const state = makeInventoryState({
+      loadout: {
+        ...base.loadout,
+        weapon: damagedWeapon,
+        weapons: [damagedWeapon, null],
+        activeIndex: 0,
+      },
+      credits: 200,
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('rep-scrap-1', 'loot_scrap'), x: 0, y: 0 },
+        { instance: makeItem('rep-scrap-2', 'loot_scrap'), x: 1, y: 0 },
+        { instance: makeItem('rep-scrap-3', 'loot_scrap'), x: 2, y: 0 },
+      ]),
+      backpack: makeGrid(8, 6, []),
+    });
+
+    render(<BaseOverlay state={state} seed={null} />);
+
+    expect(await screen.findByText('50/300 · 17%')).toBeTruthy();
+    expect(screen.getByText('DESGASTE CRÍTICO · DISPERSÃO ×1,5')).toBeTruthy();
+    expect(screen.getByText('REPARO // ABRIGO')).toBeTruthy();
+
+    const creditsButton = screen.getByRole('button', {
+      name: 'Reparar SMG 9mm com créditos (160 CR)',
+    }) as HTMLButtonElement;
+    const scrapButton = screen.getByRole('button', {
+      name: 'Reparar SMG 9mm com sucata (4× Sucata)',
+    }) as HTMLButtonElement;
+    // 200 CR cobre os 160 CR; há só 3 sucatas na Stash+Mochila para custo 4.
+    expect(creditsButton.disabled).toBe(false);
+    expect(scrapButton.disabled).toBe(true);
+
+    await user.click(creditsButton);
+    expect(commands).toEqual([{ instanceId: 'ui-weapon', payment: 'credits' }]);
+    unsubscribe();
+  });
+
+  it('mantém REPARAR desabilitado quando o item está com durabilidade cheia', async () => {
+    render(<BaseOverlay state={makeInventoryState()} seed={null} />);
+
+    const creditsButton = (await screen.findByRole('button', {
+      name: 'Reparar SMG 9mm com créditos (0 CR)',
+    })) as HTMLButtonElement;
+    const scrapButton = screen.getByRole('button', {
+      name: 'Reparar SMG 9mm com sucata (0× Sucata)',
+    }) as HTMLButtonElement;
+
+    expect(creditsButton.disabled).toBe(true);
+    expect(scrapButton.disabled).toBe(true);
+    expect(screen.getByText('DURABILIDADE NO MÁXIMO')).toBeTruthy();
+  });
+});
+
 describe('BaseOverlay — Bancada (WP1.3)', () => {
   it('abre a aba BANCADA com as receitas da tabela canônica', async () => {
     const user = userEvent.setup();
@@ -126,7 +191,7 @@ describe('BaseOverlay — Bancada (WP1.3)', () => {
     expect(screen.getByRole('region', { name: 'Bancada' })).toBeTruthy();
     expect(screen.getByText(/RECURSOS: STASH \+ MOCHILA/)).toBeTruthy();
     expect(screen.getByText('Granada', { exact: false })).toBeTruthy();
-    expect(screen.queryAllByRole('button', { name: /^Fabricar / })).toHaveLength(9);
+    expect(screen.queryAllByRole('button', { name: /^Fabricar / })).toHaveLength(14);
   });
 
   it('FABRICAR desabilitado sem recursos (1 sucata no fixture)', async () => {
@@ -256,7 +321,8 @@ describe('BaseOverlay — cofre do Pet (WP1.4)', () => {
 
     expect(document.body.textContent).toContain('COFRE PET (SEGURO)');
     expect(document.body.textContent).toContain('PROTEGIDO NA MORTE');
-    expect(document.body.textContent).toContain('0/2 CÉLULAS');
+    expect(document.body.textContent).toContain('0/4 CÉLULAS');
+    expect(document.body.textContent).toContain('2×2 · 0/4 CÉLULAS');
     expect(
       screen.getByRole('img', { name: 'Cofre seguro do companion' }).tagName,
     ).toBe('svg');
@@ -274,5 +340,59 @@ describe('BaseOverlay — cofre do Pet (WP1.4)', () => {
     await user.click(screen.getByRole('button', { name: 'GUARDAR NO PET' }));
 
     expect(commands).toEqual([{ direction: 'toSafe', instanceId: 'ui-scrap' }]);
+  });
+});
+
+
+describe('BaseOverlay — P2.1 tiers, capacete e novas receitas', () => {
+  it('mostra o slot vazio CAPACETE na faixa de equipamento', () => {
+    render(<BaseOverlay state={makeInventoryState()} seed={null} />);
+    expect(screen.getByRole('button', { name: 'CAPACETE: vazio' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^ARMADURA:/ })).toBeTruthy();
+  });
+
+  it('mostra o capacete equipado e aceita selecionar o slot', async () => {
+    const user = userEvent.setup();
+    const state = makeInventoryState();
+    const withHelmet = {
+      ...state,
+      loadout: {
+        ...state.loadout,
+        equipment: {
+          ...state.loadout.equipment!,
+          helmet: makeItem('ui-helmet', 'equip_helmet_tactical'),
+        },
+      },
+    };
+    render(<BaseOverlay state={withHelmet} seed={null} />);
+
+    expect(
+      screen.getByRole('button', { name: /^CAPACETE: Capacete Tático/ }),
+    ).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: /^CAPACETE: Capacete Tático/ }));
+    expect(screen.getByRole('button', { name: 'DESEQUIPAR CAPACETE' })).toBeTruthy();
+    expect(document.body.textContent).toContain('SLOT');
+    expect(document.body.textContent).toContain('CAPACETE');
+  });
+
+  it('exibe receitas P2.1 de calibres e coronhas na Bancada', async () => {
+    const user = userEvent.setup();
+    render(<BaseOverlay state={makeInventoryState()} seed={null} />);
+    await user.click(screen.getByRole('tab', { name: 'BANCADA' }));
+
+    expect(screen.getByRole('button', { name: 'Fabricar Munição 5.56 ×30' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Fabricar Munição 7.62 ×20' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Fabricar Munição 40mm ×3' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Fabricar Coronha Leve ×1' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Fabricar Coronha Pesada ×1' })).toBeTruthy();
+  });
+
+  it('mostra o cabeçalho de ofertas P2.1 no comerciante', async () => {
+    const user = userEvent.setup();
+    render(<BaseOverlay state={makeInventoryState()} seed={null} />);
+    await user.click(screen.getByRole('tab', { name: 'COMERCIANTE' }));
+
+    expect(screen.getByText('33 OFERTAS')).toBeTruthy();
+    expect(screen.getByText('Máscara de Gás')).toBeTruthy();
   });
 });

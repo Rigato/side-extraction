@@ -19,6 +19,7 @@ import {
   raycastInDirection,
   reelAngularVelocity,
   reelRopeLength,
+  resolveGrappleHold,
   stepPendulum,
   swingInput,
   wheelRopeLength,
@@ -144,7 +145,8 @@ export class GrappleSystem {
 
   /**
    * Prioridade do `E` para interação (WP9): enquanto o guard devolver `true`,
-   * o `E` não ancora nem recolhe a corda. O botão direito não é afetado.
+   * o `E` não INICIA a corda. Com a corda já ancorada o guard é ignorado e
+   * `E` recolhe normalmente (o botão direito nunca é afetado).
    */
   setInteractionGuard(guard: (() => boolean) | null): void {
     this.interactionGuard = guard;
@@ -166,12 +168,21 @@ export class GrappleSystem {
     const pointer = this.scene.input.activePointer;
     pointer.updateWorldPoint(this.scene.cameras.main);
 
-    // O guard bloqueia a borda do `E` quando há interação. A tecla bloqueada
-    // continua contando como "held" para o edge detector: soltar a interação
-    // ainda com `E` pressionado não ancora a corda no frame seguinte.
+    // O guard bloqueia a borda do `E` somente quando a corda NÃO está presa
+    // (impede iniciar o hook sobre um interativo). Já ancorado, RMB/E valem
+    // como `held` incondicionalmente: qualquer botão de hook recolhe e nunca
+    // solta. A tecla bloqueada em `idle` continua contando como "held" para o
+    // edge detector: soltar a interação com `E` ainda pressionado não ancora
+    // a corda no frame seguinte.
+    const attached = this.isAttached();
     const eDown = this.keyE.isDown;
-    const eBlocked = eDown && (this.interactionGuard?.() ?? false);
-    const held = pointer.rightButtonDown() || (eDown && !eBlocked);
+    const guardActive = eDown && !attached && (this.interactionGuard?.() ?? false);
+    const { held, eBlocked } = resolveGrappleHold(
+      attached,
+      pointer.rightButtonDown(),
+      eDown,
+      guardActive,
+    );
 
     if (this.phase === 'cooldown' && time >= this.cooldownUntil) {
       this.phase = 'idle';

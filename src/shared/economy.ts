@@ -139,25 +139,48 @@ function offer(defId: ItemId, quantity: number): TraderOffer {
 }
 
 /**
- * Catálogo v0.1: munição 9mm/12g, Medkit, Granada, três armas base, os cinco
- * mods e os três itens de equipamento básico. 15 ofertas no total.
+ * Catálogo do comerciante: 15 ofertas da v0.1 + 18 do P2.1 (4 armas, 3
+ * calibres, 2 coronhas, 3 armaduras de tier, 2 cintos, 2 mochilas e 2
+ * capacetes/máscara). 33 ofertas no total.
+ *
+ * Preço = `def.value × quantidade × TRADER_PRICE_MULTIPLIER` (1,0). A
+ * progressão de preço vem do `value` crescente dos itens (armadura pesada,
+ * sniper, lança-granadas e munição 40mm são os mais caros).
  */
 export const TRADER_OFFERS: readonly TraderOffer[] = [
   offer('ammo_9mm', 60),
   offer('ammo_12g', 20),
+  offer('ammo_556', 45),
+  offer('ammo_762', 30),
+  offer('ammo_40mm', 5),
   offer('item_medkit', 1),
   offer('item_grenade', 1),
   offer('weapon_pistol', 1),
   offer('weapon_smg', 1),
   offer('weapon_shotgun', 1),
+  offer('weapon_carbine', 1),
+  offer('weapon_rifle', 1),
+  offer('weapon_sniper', 1),
+  offer('weapon_grenade_launcher', 1),
   offer('mod_suppressor', 1),
   offer('mod_compensator', 1),
   offer('mod_optic', 1),
   offer('mod_foregrip', 1),
   offer('mod_extended_mag', 1),
+  offer('mod_stock_light', 1),
+  offer('mod_stock_heavy', 1),
   offer('equip_body_armor_basic', 1),
+  offer('equip_body_armor_light', 1),
+  offer('equip_body_armor_tactical', 1),
+  offer('equip_body_armor_heavy', 1),
   offer('equip_belt_basic', 1),
+  offer('equip_belt_t2', 1),
+  offer('equip_belt_t3', 1),
+  offer('equip_backpack_small', 1),
   offer('equip_backpack_basic', 1),
+  offer('equip_backpack_large', 1),
+  offer('equip_helmet_tactical', 1),
+  offer('equip_gas_mask', 1),
 ];
 
 /** Busca uma oferta por ID; `undefined` para IDs desconhecidos. */
@@ -216,7 +239,7 @@ function cloneGridForPlan(grid: InventoryGrid): InventoryGrid {
     const instance: ItemInstance = { ...entry.instance };
     if (entry.instance.mods) {
       const mods: Partial<Record<EquipSlot, ItemInstance>> = {};
-      for (const slot of ['muzzle', 'optic', 'underbarrel', 'magazine'] as const) {
+      for (const slot of ['muzzle', 'optic', 'underbarrel', 'magazine', 'stock'] as const) {
         const mod = entry.instance.mods[slot];
         if (mod) {
           mods[slot] = { ...mod };

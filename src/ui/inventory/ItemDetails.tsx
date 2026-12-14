@@ -1,4 +1,17 @@
 import {
+  getItemDurability,
+  getItemMaxDurability,
+  durabilityRatio,
+  isDurabilityLow,
+  type RepairPayment,
+} from '../../shared/durability';
+import {
+  BREACH_CHARGE_EXPLOSION,
+  BREACH_CHARGE_ITEM_ID,
+  BREACH_CHARGE_TIMER_MS,
+} from '../../shared/breachMath';
+import { formatCredits } from '../../shared/economy';
+import {
   ITEM_DEFS,
   type ContainerId,
   type EquipmentSlotId,
@@ -8,6 +21,7 @@ import {
   type ItemInstance,
 } from '../../shared/items';
 import type { WeaponSlotIndex } from '../../shared/state';
+import { getWeaponDef } from '../../shared/weapons';
 import { ITEM_CATEGORY_LABEL } from './ItemCard';
 import { ItemIcon } from '../components/ItemIcon';
 import { SegmentedBar } from '../components/SegmentedBar';
@@ -90,6 +104,12 @@ export interface ItemDetailsProps {
   /** Item selecionado está no cofre do Pet (mostra RETIRAR DO PET). */
   safeItem?: boolean;
   onRetrieveFromSafe?: () => void;
+  /**
+   * WP2.1: custos e disponibilidade de pagamento para REPARAR no Abrigo.
+   * Presente apenas na aba do abrigo para itens duráveis elegíveis.
+   */
+  repair?: RepairActionView | null;
+  onRepair?: (payment: RepairPayment) => void;
   emptyTitle?: string;
   emptyHint?: string;
   className?: string;
@@ -99,6 +119,80 @@ export interface ItemDetailsProps {
 export interface SafeStoreAction {
   readonly enabled: boolean;
   readonly reason: string;
+}
+
+/** Estado da ação REPARAR no Abrigo (custo em CR/sucata + saldo atual). */
+export interface RepairActionView {
+  readonly full: boolean;
+  readonly current: number;
+  readonly max: number;
+  readonly creditsCost: number;
+  readonly scrapCost: number;
+  readonly creditsAvailable: number;
+  readonly scrapAvailable: number;
+  readonly canRepairCredits: boolean;
+  readonly canRepairScrap: boolean;
+}
+
+/** Barra de durabilidade com percentual e cor de alerta (Noir Industrial). */
+function DurabilityBlock({
+  instance,
+  def,
+}: {
+  instance: ItemInstance;
+  def?: ItemDef | null;
+}) {
+  const resolvedDef = def ?? ITEM_DEFS[instance.defId] ?? null;
+  const max = getItemMaxDurability(resolvedDef ?? instance.defId);
+  if (max <= 0) {
+    return null;
+  }
+
+  const current = getItemDurability(instance, resolvedDef);
+  const broken = current <= 0;
+  const low = isDurabilityLow(current, max);
+  const percent = Math.round(durabilityRatio(current, max) * 100);
+  const tone = broken ? 'rust' : low ? 'amber' : 'olive';
+  const toneText = broken ? 'text-rust' : low ? 'text-amber' : 'text-ink';
+  const isWeapon = resolvedDef?.category === 'weapon';
+  const hint = broken
+    ? isWeapon
+      ? 'ARMA TRAVADA — REPARE NO ABRIGO'
+      : 'PROTEÇÃO ZERADA — REPARE NO ABRIGO'
+    : low
+      ? isWeapon
+        ? 'DESGASTE CRÍTICO · DISPERSÃO ×1,5'
+        : 'DESGASTE CRÍTICO · PROTEÇÃO REDUZIDA'
+      : null;
+
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[8px] tracking-[0.16em] text-muted">
+          DURABILIDADE
+        </span>
+        <span className={`text-[9px] tabular-nums ${toneText}`}>
+          {`${current}/${max} · ${percent}%`}
+        </span>
+      </div>
+      <SegmentedBar
+        className="mt-0.5"
+        bare
+        size="sm"
+        segments={12}
+        tone={tone}
+        value={current}
+        max={max}
+        ariaLabel="Durabilidade"
+        pulse={broken || low}
+      />
+      {hint && (
+        <p className={`mt-0.5 text-[8px] leading-tight tracking-[0.08em] ${toneText}`}>
+          {hint}
+        </p>
+      )}
+    </div>
+  );
 }
 
 const FOCUS_RING =
@@ -128,6 +222,7 @@ function StatRow({ label, value }: { label: string; value: string }) {
 
 function WeaponBench({
   weapon,
+  itemDef,
   weaponIsActive,
   modHint,
   socketViews,
@@ -136,6 +231,7 @@ function WeaponBench({
   onDetachMod,
 }: {
   weapon: ItemInstance;
+  itemDef?: ItemDef | null;
   weaponIsActive: boolean;
   modHint: string;
   socketViews: ReturnType<typeof modSocketViews>;
@@ -144,15 +240,51 @@ function WeaponBench({
   onDetachMod?: (slot: EquipSlot) => void;
 }) {
   const bench = buildWeaponBench(weapon);
+  const weaponDef = getWeaponDef(weapon.defId);
 
   return (
     <div className="space-y-2 border-t border-line pt-2">
       <div className="flex items-baseline justify-between gap-2">
         <p className="text-[8px] tracking-[0.2em] text-muted">BANCADA // ARMA</p>
         <span className="shrink-0 text-[8px] tracking-[0.1em] text-muted/80">
-          {attachedModCount(weapon)}/4 MODS
+          {attachedModCount(weapon)}/5 MODS
         </span>
       </div>
+
+      <DurabilityBlock instance={weapon} def={itemDef} />
+
+      {weaponDef && (
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[8px] tracking-[0.1em] text-muted">
+          <span>
+            CALIBRE <span className="text-amber">{weaponDef.ammoType}</span>
+          </span>
+          <span>
+            MODO{' '}
+            <span className="text-ink">
+              {weaponDef.fireMode === 'auto' ? 'AUTO' : 'SEMI'}
+            </span>
+          </span>
+          <span>
+            CARREGADOR{' '}
+            <span className="text-ink">{bench?.stats.magazineSize ?? weaponDef.magazineSize}</span>
+          </span>
+          {bench && (
+            <>
+              <span>
+                PESO <span className="text-ink">{bench.stats.weightKg.toFixed(1)} KG</span>
+              </span>
+              <span>
+                MIRA <span className="text-ink">{Math.round(bench.stats.aimMs)} MS</span>
+              </span>
+            </>
+          )}
+          {weaponDef.explosion && (
+            <span className="text-rust">
+              EXPLOSIVO {weaponDef.explosion.damage} / {weaponDef.explosion.radiusPx}PX
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="tac-grid relative flex h-20 items-center justify-center overflow-hidden border border-line/80 px-2">
         <span aria-hidden className="tac-scanlines absolute inset-0 opacity-50" />
@@ -348,6 +480,8 @@ export function ItemDetails({
   onStoreInSafe,
   safeItem = false,
   onRetrieveFromSafe,
+  repair = null,
+  onRepair,
   emptyTitle = 'SELECIONE UM ITEM',
   emptyHint = 'Clique em um item da mochila ou do cinto para inspecionar e agir.',
   className,
@@ -370,6 +504,7 @@ export function ItemDetails({
   const canUse = Boolean(
     item && (category === 'consumable' || category === 'explosive') && onUse && !safeItem,
   );
+  const useLabel = def?.id === BREACH_CHARGE_ITEM_ID ? 'PLANTAR' : 'USAR';
   const weight = item ? instanceWeightKg(item.instance, defs) : 0;
   const value = item ? (def?.value ?? 0) * item.instance.quantity : 0;
   const modSlot =
@@ -387,7 +522,7 @@ export function ItemDetails({
     : null;
   const modHint = !weaponIsActive
     ? 'SÓ A ARMA ATIVA RECEBE MODS · ATIVE O SLOT NA FAIXA'
-    : attachedCount >= 4
+    : attachedCount >= EQUIP_SLOT_ORDER.length
       ? 'TODOS OS SLOTS OCUPADOS'
       : heldModName
         ? `MOD EM MÃOS: ${heldModName} · CLIQUE EM ACOPLAR`
@@ -461,6 +596,7 @@ export function ItemDetails({
           {isWeapon && weapon ? (
             <WeaponBench
               weapon={weapon}
+              itemDef={def}
               weaponIsActive={weaponIsActive}
               modHint={modHint}
               socketViews={socketViews}
@@ -469,7 +605,13 @@ export function ItemDetails({
               onDetachMod={onDetachMod}
             />
           ) : (
-            <dl className="space-y-1 border-t border-line pt-2 text-[10px]">
+            <>
+              {item && def?.maxDurability !== undefined && (
+                <div className="border-t border-line pt-2">
+                  <DurabilityBlock instance={item.instance} def={def} />
+                </div>
+              )}
+              <dl className="space-y-1 border-t border-line pt-2 text-[10px]">
               <StatRow label="PESO" value={formatWeightKg(weight)} />
               <StatRow label="VALOR" value={`${value.toFixed(0)} CR`} />
               <StatRow label="GRADE" value={`${footprint.w}×${footprint.h}`} />
@@ -481,6 +623,9 @@ export function ItemDetails({
                     : `${item.instance.quantity}`
                 }
               />
+              {def?.ammoType && (
+                <StatRow label="CALIBRE" value={def.ammoType} />
+              )}
               {wearableSlot && (
                 <StatRow label="SLOT" value={WEARABLE_SLOT_LABEL[wearableSlot]} />
               )}
@@ -488,6 +633,12 @@ export function ItemDetails({
                 <StatRow
                   label="REDUÇÃO"
                   value={`-${(def.equipment.damageReduction * 100).toFixed(0)}% DANO`}
+                />
+              )}
+              {def?.equipment?.gasResistance !== undefined && (
+                <StatRow
+                  label="GÁS"
+                  value={`${(def.equipment.gasResistance * 100).toFixed(0)}% RESIST.`}
                 />
               )}
               {def?.equipment?.beltSlots !== undefined && (
@@ -502,7 +653,20 @@ export function ItemDetails({
                   value={`grade ${def.equipment.backpackGrid.w}×${def.equipment.backpackGrid.h}`}
                 />
               )}
-            </dl>
+              {def?.id === BREACH_CHARGE_ITEM_ID && (
+                <>
+                  <StatRow
+                    label="TEMPORIZADOR"
+                    value={`${(BREACH_CHARGE_TIMER_MS / 1000).toFixed(1).replace('.', ',')} s`}
+                  />
+                  <StatRow
+                    label="EXPLOSÃO"
+                    value={`${BREACH_CHARGE_EXPLOSION.damage} DANO / ${BREACH_CHARGE_EXPLOSION.radiusPx}PX`}
+                  />
+                </>
+              )}
+              </dl>
+            </>
           )}
 
           {category === 'mod' && onAttachMod && !safeItem && (
@@ -521,7 +685,7 @@ export function ItemDetails({
                   {activeWeaponName ?? 'SEM ARMA ATIVA'}
                 </p>
               </div>
-              <div className="mt-1.5 grid grid-cols-4 gap-1">
+              <div className="mt-1.5 grid grid-cols-5 gap-1">
                 {EQUIP_SLOT_ORDER.map((slot) => {
                   const compatible = slotAcceptsMod(slot, item.instance.defId);
                   const enabled = Boolean(
@@ -627,7 +791,7 @@ export function ItemDetails({
 
                 {canUse && (
                   <button type="button" onClick={onUse} className={PRIMARY_ACTION}>
-                    USAR
+                    {useLabel}
                   </button>
                 )}
 
@@ -667,6 +831,57 @@ export function ItemDetails({
               >
                 GUARDAR NO PET
               </button>
+            </div>
+          )}
+
+          {repair && item && onRepair && (
+            <div className="border-t border-line pt-2">
+              <p className="text-[8px] tracking-[0.18em] text-muted">
+                REPARO // ABRIGO
+              </p>
+              <p className="mt-0.5 text-[8px] leading-relaxed tracking-[0.06em] text-muted/85">
+                {repair.full
+                  ? 'DURABILIDADE NO MÁXIMO'
+                  : `RESTAURA ${repair.current}/${repair.max} → ${repair.max} · PAGUE EM CR OU SUCATA`}
+              </p>
+              <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  disabled={!repair.canRepairCredits}
+                  title={
+                    repair.full
+                      ? 'Durabilidade já está no máximo.'
+                      : !repair.canRepairCredits
+                        ? `Créditos insuficientes (saldo ${formatCredits(repair.creditsAvailable)}).`
+                        : `Pagar ${formatCredits(repair.creditsCost)} e restaurar a durabilidade.`
+                  }
+                  aria-label={`Reparar ${name} com créditos (${repair.creditsCost} CR)`}
+                  onClick={() => onRepair('credits')}
+                  className={PRIMARY_ACTION}
+                >
+                  REPARAR · {repair.creditsCost} CR
+                </button>
+                <button
+                  type="button"
+                  disabled={!repair.canRepairScrap}
+                  title={
+                    repair.full
+                      ? 'Durabilidade já está no máximo.'
+                      : !repair.canRepairScrap
+                        ? `Sucata insuficiente (tem ${repair.scrapAvailable}, precisa ${repair.scrapCost}).`
+                        : `Consumir ${repair.scrapCost}× Sucata da Stash + Mochila e restaurar a durabilidade.`
+                  }
+                  aria-label={`Reparar ${name} com sucata (${repair.scrapCost}× Sucata)`}
+                  onClick={() => onRepair('scrap')}
+                  className={ACTION}
+                >
+                  REPARAR · {repair.scrapCost} SUCATA
+                </button>
+              </div>
+              <p className="mt-1 text-[8px] leading-relaxed tracking-[0.04em] text-muted/75">
+                SALDO {formatCredits(repair.creditsAvailable)} · SUCATA{' '}
+                {repair.scrapAvailable}× NA STASH+MOCHILA
+              </p>
             </div>
           )}
 

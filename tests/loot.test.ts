@@ -28,57 +28,159 @@ const TABLE_IDS: readonly LootTableId[] = [
 ];
 
 describe('LOOT_TABLES', () => {
-  it('common_crate: 2 rolagens e pesos normalizados com o cinto básico', () => {
+  it('common_crate: 2 rolagens e pesos P2.1 somando 100', () => {
     expect(LOOT_TABLES.common_crate.rolls).toBe(2);
     expectWeights(LOOT_TABLES.common_crate, [
-      ['ammo_9mm', 32],
-      ['loot_scrap', 28],
-      ['loot_medsupplies', 18],
-      ['item_medkit', 9],
-      ['mod_compensator', 5],
-      ['equip_belt_basic', 8],
+      ['ammo_9mm', 26],
+      ['ammo_556', 8],
+      ['loot_scrap', 24],
+      ['loot_medsupplies', 14],
+      ['item_medkit', 8],
+      ['mod_compensator', 4],
+      ['mod_stock_light', 3],
+      ['equip_belt_basic', 7],
+      ['equip_backpack_small', 6],
     ]);
   });
 
-  it('rare_crate: 3 rolagens e pesos normalizados com o colete básico', () => {
+  it('rare_crate: 3 rolagens e pesos P2.1 somando 100', () => {
     expect(LOOT_TABLES.rare_crate.rolls).toBe(3);
     expectWeights(LOOT_TABLES.rare_crate, [
-      ['loot_electronics', 28],
-      ['ammo_12g', 18],
-      ['item_medkit', 18],
-      ['mod_optic', 14],
-      ['mod_extended_mag', 9],
-      ['weapon_pistol', 5],
-      ['equip_body_armor_basic', 8],
+      ['loot_electronics', 22],
+      ['ammo_12g', 10],
+      ['ammo_556', 8],
+      ['ammo_762', 6],
+      ['item_medkit', 12],
+      ['mod_optic', 10],
+      ['mod_extended_mag', 6],
+      ['mod_stock_heavy', 4],
+      ['weapon_pistol', 4],
+      ['weapon_carbine', 4],
+      ['equip_body_armor_basic', 5],
+      ['equip_body_armor_light', 5],
+      ['equip_belt_t2', 4],
     ]);
   });
 
-  it('scavenger_loot: 1 rolagem e pesos normalizados com o cinto básico', () => {
+  it('scavenger_loot: 1 rolagem e pesos P2.1 somando 100', () => {
     expect(LOOT_TABLES.scavenger_loot.rolls).toBe(1);
     expectWeights(LOOT_TABLES.scavenger_loot, [
-      ['loot_scrap', 47],
-      ['ammo_9mm', 28],
-      ['loot_medsupplies', 14],
-      ['mod_foregrip', 5],
-      ['equip_belt_basic', 6],
+      ['loot_scrap', 40],
+      ['ammo_9mm', 22],
+      ['ammo_556', 8],
+      ['loot_medsupplies', 12],
+      ['mod_foregrip', 4],
+      ['mod_stock_light', 2],
+      ['equip_belt_basic', 5],
+      ['equip_backpack_small', 4],
+      ['equip_body_armor_light', 3],
     ]);
   });
 
-  it('corporate_loot: 2 rolagens e pesos normalizados com o colete básico', () => {
+  it('corporate_loot: 2 rolagens e pesos P2.1 somando 100', () => {
     expect(LOOT_TABLES.corporate_loot.rolls).toBe(2);
     expectWeights(LOOT_TABLES.corporate_loot, [
-      ['loot_electronics', 37],
-      ['ammo_9mm', 23],
-      ['item_medkit', 14],
-      ['mod_optic', 9],
-      ['mod_extended_mag', 7],
+      ['loot_electronics', 28],
+      ['ammo_9mm', 14],
+      ['ammo_556', 8],
+      ['ammo_762', 8],
+      ['item_medkit', 10],
+      ['mod_optic', 7],
+      ['mod_extended_mag', 5],
+      ['mod_stock_heavy', 3],
       ['weapon_shotgun', 3],
-      ['equip_body_armor_basic', 7],
+      ['weapon_carbine', 2],
+      ['weapon_rifle', 1],
+      ['equip_body_armor_basic', 4],
+      ['equip_body_armor_tactical', 2],
+      ['equip_belt_t2', 2],
+      ['equip_helmet_tactical', 2],
+      ['equip_gas_mask', 1],
     ]);
+  });
+
+  it('vault_crate: cofre concentra tiers altos e capacetes/máscaras', () => {
+    expect(LOOT_TABLES.vault_crate.rolls).toBe(3);
+    expectWeights(LOOT_TABLES.vault_crate, [
+      ['loot_electronics', 20],
+      ['weapon_shotgun', 8],
+      ['weapon_carbine', 5],
+      ['weapon_rifle', 4],
+      ['weapon_sniper', 2],
+      ['weapon_grenade_launcher', 1],
+      ['mod_optic', 9],
+      ['mod_stock_light', 3],
+      ['mod_stock_heavy', 4],
+      ['ammo_12g', 8],
+      ['ammo_556', 6],
+      ['ammo_762', 6],
+      ['ammo_40mm', 3],
+      ['item_medkit', 7],
+      ['mod_extended_mag', 6],
+      ['equip_body_armor_tactical', 2],
+      ['equip_body_armor_heavy', 1],
+      ['equip_belt_t3', 1],
+      ['equip_backpack_large', 1],
+      ['equip_helmet_tactical', 2],
+      ['equip_gas_mask', 1],
+    ]);
+  });
+
+  it('distribui todos os itens P2.1 em tabelas existentes com raridade progressiva', () => {
+    const defsIn = (table: LootTable): string[] =>
+      table.entries.map((item) => item.defId);
+    const all = [
+      ...defsIn(LOOT_TABLES.common_crate),
+      ...defsIn(LOOT_TABLES.rare_crate),
+      ...defsIn(LOOT_TABLES.scavenger_loot),
+      ...defsIn(LOOT_TABLES.corporate_loot),
+      ...defsIn(LOOT_TABLES.vault_crate),
+    ];
+    for (const defId of [
+      'weapon_carbine',
+      'weapon_rifle',
+      'weapon_sniper',
+      'weapon_grenade_launcher',
+      'ammo_556',
+      'ammo_762',
+      'ammo_40mm',
+      'mod_stock_light',
+      'mod_stock_heavy',
+      'equip_body_armor_light',
+      'equip_body_armor_tactical',
+      'equip_body_armor_heavy',
+      'equip_belt_t2',
+      'equip_belt_t3',
+      'equip_backpack_small',
+      'equip_backpack_large',
+      'equip_helmet_tactical',
+      'equip_gas_mask',
+    ]) {
+      expect(all, defId).toContain(defId);
+    }
+
+    // Tier alto não aparece em caixa comum; cofre concentra capetes/máscaras.
+    const common = defsIn(LOOT_TABLES.common_crate);
+    expect(common).not.toContain('weapon_sniper');
+    expect(common).not.toContain('equip_body_armor_heavy');
+    expect(common).not.toContain('equip_helmet_tactical');
+    const vault = defsIn(LOOT_TABLES.vault_crate);
+    expect(vault).toEqual(
+      expect.arrayContaining([
+        'weapon_sniper',
+        'weapon_grenade_launcher',
+        'equip_body_armor_heavy',
+        'equip_belt_t3',
+        'equip_backpack_large',
+        'equip_helmet_tactical',
+        'equip_gas_mask',
+      ]),
+    );
   });
 
   it('os pesos somam 100 em todas as tabelas', () => {
-    for (const id of TABLE_IDS) {
+    const allTables: readonly LootTableId[] = [...TABLE_IDS, 'vault_crate'];
+    for (const id of allTables) {
       const total = LOOT_TABLES[id].entries.reduce((sum, item) => sum + item.weight, 0);
       expect(total, id).toBe(100);
     }
@@ -287,7 +389,12 @@ describe('tabelas inválidas', () => {
   });
 
   it('validateLootTable aceita as tabelas canônicas', () => {
-    for (const id of TABLE_IDS) {
+    const allTables: readonly LootTableId[] = [
+      ...TABLE_IDS,
+      'vault_crate',
+      'keycard_crate',
+    ];
+    for (const id of allTables) {
       expect(() => validateLootTable(LOOT_TABLES[id])).not.toThrow();
     }
   });

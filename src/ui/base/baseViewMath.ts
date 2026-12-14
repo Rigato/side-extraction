@@ -8,6 +8,7 @@
  * ao backend. Munição parada na stash não conta: não é utilizável na raid.
  */
 import {
+  AMMO_TYPES,
   getItemDef,
   type AmmoType,
   type GridItem,
@@ -69,7 +70,13 @@ export function countArmedSlots(
 export function collectBackpackAmmo(
   backpack: GridItemsView | null | undefined,
 ): Readonly<Record<AmmoType, number>> {
-  const totals: Record<AmmoType, number> = { '9mm': 0, '12g': 0 };
+  const totals: Record<AmmoType, number> = {
+    '9mm': 0,
+    '12g': 0,
+    '5.56': 0,
+    '7.62': 0,
+    '40mm': 0,
+  };
 
   if (!backpack) {
     return totals;
@@ -97,8 +104,9 @@ export function collectCarriedAmmo(
 
   if (belt) {
     const beltTotals = collectBackpackAmmo(belt);
-    totals['9mm'] += beltTotals['9mm'];
-    totals['12g'] += beltTotals['12g'];
+    for (const type of AMMO_TYPES) {
+      totals[type] += beltTotals[type];
+    }
   }
 
   return totals;

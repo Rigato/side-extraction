@@ -818,3 +818,448 @@ describe('InventorySystem — getters do equipamento', () => {
     expect(system.getBeltGrid()?.items).toHaveLength(1);
   });
 });
+
+/* -------------------------------------------------------------------------- */
+/* WP2.1 — 5º slot (stock): acople, desacople e persistência                  */
+/* -------------------------------------------------------------------------- */
+
+describe('InventorySystem — mod de coronha (stock) e persistência', () => {
+  it('acopla coronha no slot stock, grava no save e restaura no boot', async () => {
+    const { parseSave, serializeSave } = await import('../src/shared/persistence');
+    const { system } = makeSystem(
+      saveWith({
+        backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, [
+          { instance: item('stock-heavy', 'mod_stock_heavy'), x: 0, y: 0 },
+        ]),
+      }),
+    );
+
+    expect(system.attachMod('stock-heavy', 'stock')).toBe(true);
+    expect(system.getAttachedMods().stock?.defId).toBe('mod_stock_heavy');
+    expect(system.getWeaponHudState()?.attachedMods.stock).toBe('Coronha Pesada');
+    expect(findEntry(system.getBackpack(), 'mod_stock_heavy')).toBeUndefined();
+
+    const saved = system.createSaveData();
+    expect(saved.loadout.weapons[0]?.mods?.stock?.defId).toBe('mod_stock_heavy');
+
+    const parsed = parseSave(JSON.parse(serializeSave(saved)));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) {
+      return;
+    }
+    const restored = new InventorySystem({
+      initialSave: parsed.save,
+      now: FIXED_NOW,
+    });
+    expect(restored.getAttachedMods().stock?.defId).toBe('mod_stock_heavy');
+    expect(restored.getWeaponHudState()?.attachedMods.stock).toBe('Coronha Pesada');
+  });
+
+  it('desacopla a coronha devolvendo o mod à mochila e atualizando o save', () => {
+    const { system } = makeSystem(
+      saveWith({
+        backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, [
+          { instance: item('stock-light', 'mod_stock_light'), x: 0, y: 0 },
+        ]),
+      }),
+    );
+
+    expect(system.attachMod('stock-light', 'stock')).toBe(true);
+    expect(system.detachMod('stock')).toBe(true);
+
+    expect(system.getAttachedMods().stock).toBeNull();
+    expect(findEntry(system.getBackpack(), 'mod_stock_light')?.instance.instanceId).toBe(
+      'stock-light',
+    );
+    const saved = system.createSaveData();
+    expect(saved.loadout.weapons[0]?.mods?.stock).toBeUndefined();
+  });
+
+  it('recusa coronha no slot errado e mantém os 5 slots vazios por padrão', () => {
+    const { system } = makeSystem(
+      saveWith({
+        backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, [
+          { instance: item('stock-light', 'mod_stock_light'), x: 0, y: 0 },
+        ]),
+      }),
+    );
+
+    expect(Object.keys(system.getAttachedMods()).sort()).toEqual([
+      'magazine',
+      'muzzle',
+      'optic',
+      'stock',
+      'underbarrel',
+    ]);
+    expect(system.attachMod('stock-light', 'muzzle')).toBe(false);
+    expect(system.getAttachedMods().muzzle).toBeNull();
+    expect(findEntry(system.getBackpack(), 'mod_stock_light')).toBeDefined();
+  });
+
+  it('aceita arma nova (lança-granadas/carbina) no save e no loadout', async () => {
+    const { parseSave, serializeSave } = await import('../src/shared/persistence');
+    const { system } = makeSystem(
+      saveWith({
+        stash: grid(STASH_GRID.w, STASH_GRID.h, [
+          { instance: item('stash-carbine', 'weapon_carbine'), x: 0, y: 0 },
+          { instance: item('stash-launcher', 'weapon_grenade_launcher'), x: 0, y: 2 },
+        ]),
+      }),
+    );
+
+    expect(system.equipWeapon('stash-carbine')).toBe(true);
+    expect(system.getEquippedWeapon()?.defId).toBe('weapon_carbine');
+    expect(system.equipWeapon('stash-launcher')).toBe(true);
+    expect(system.getEquippedWeapon()?.defId).toBe('weapon_grenade_launcher');
+
+    const parsed = parseSave(JSON.parse(serializeSave(system.createSaveData())));
+    expect(parsed.ok).toBe(true);
+  });
+});
+
+
+/* -------------------------------------------------------------------------- */
+/* P2.1 — tiers de armadura/cinto/mochila, capacete e compra                   */
+/* -------------------------------------------------------------------------- */
+
+describe('InventorySystem — capacete/máscara (P2.1)', () => {
+  it('equipa capacete tático da stash, publica/salva e desequipa para a mochila', () => {
+    const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
+    const save = saveWith({
+      stash: grid(STASH_GRID.w, STASH_GRID.h, [
+        { instance: item('helm-1', 'equip_helmet_tactical'), x: 0, y: 0 },
+      ]),
+      backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, []),
+    });
+    const { system, bus } = makeSystem(save, sink);
+    const weightBefore = system.getCarriedWeightKg();
+
+    expect(system.equipEquipment('helm-1', 'helmet')).toBe(true);
+    expect(system.getEquipment().helmet?.instanceId).toBe('helm-1');
+    expect(system.getInventoryUiState().loadout.equipment?.helmet?.defId).toBe(
+      'equip_helmet_tactical',
+    );
+    expect(system.getCarriedWeightKg()).toBeCloseTo(weightBefore, 6);
+    expect(bus.getInventory()?.loadout.equipment?.helmet?.defId).toBe(
+      'equip_helmet_tactical',
+    );
+
+    const saved = vi.mocked(sink.schedule).mock.calls.at(-1)?.[0];
+    expect(saved?.loadout.equipment?.helmet?.instanceId).toBe('helm-1');
+
+    expect(system.unequipEquipment('helmet')).toBe(true);
+    expect(system.getEquipment().helmet).toBeNull();
+    expect(
+      findEntry(system.getBackpack(), 'equip_helmet_tactical')?.instance.instanceId,
+    ).toBe('helm-1');
+  });
+
+  it('equipa máscara de gás e recusa item no slot errado sem mutar', () => {
+    const save = saveWith({
+      stash: grid(STASH_GRID.w, STASH_GRID.h, [
+        { instance: item('mask-1', 'equip_gas_mask'), x: 0, y: 0 },
+        { instance: item('armor-1', 'equip_body_armor_light'), x: 2, y: 0 },
+      ]),
+      backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, []),
+    });
+    const { system, bus } = makeSystem(save);
+    const toasts = captureToasts(bus);
+
+    expect(system.equipEquipment('armor-1', 'helmet')).toBe(false);
+    expect(toasts.at(-1)?.tone).toBe('error');
+    expect(system.getEquipment().helmet).toBeNull();
+
+    expect(system.equipEquipment('mask-1', 'helmet')).toBe(true);
+    expect(system.getEquipment().helmet?.defId).toBe('equip_gas_mask');
+
+    expect(system.equipEquipment('mask-1', 'armor')).toBe(false);
+    expect(system.getEquipment().helmet?.defId).toBe('equip_gas_mask');
+    expect(system.getEquipment().armor).toBeNull();
+  });
+
+  it('troca capacete devolvendo o anterior para a mochila', () => {
+    const save = saveWith({
+      stash: grid(STASH_GRID.w, STASH_GRID.h, [
+        { instance: item('helm-a', 'equip_helmet_tactical'), x: 0, y: 0 },
+        { instance: item('mask-b', 'equip_gas_mask'), x: 2, y: 0 },
+      ]),
+      backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, []),
+    });
+    const { system } = makeSystem(save);
+
+    expect(system.equipEquipment('helm-a', 'helmet')).toBe(true);
+    expect(system.equipEquipment('mask-b', 'helmet')).toBe(true);
+    expect(system.getEquipment().helmet?.instanceId).toBe('mask-b');
+    expect(
+      findEntry(system.getBackpack(), 'equip_helmet_tactical')?.instance.instanceId,
+    ).toBe('helm-a');
+  });
+
+  it('morte preserva o capacete equipado e o save recarrega o slot', () => {
+    const save = saveWith({
+      stash: grid(STASH_GRID.w, STASH_GRID.h, [
+        { instance: item('helm-death', 'equip_helmet_tactical'), x: 0, y: 0 },
+      ]),
+      backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, []),
+    });
+    const { system } = makeSystem(save);
+    expect(system.equipEquipment('helm-death', 'helmet')).toBe(true);
+
+    system.handleDeath();
+    expect(system.getEquipment().helmet?.instanceId).toBe('helm-death');
+
+    const restored = new InventorySystem({
+      initialSave: system.createSaveData(),
+      now: FIXED_NOW,
+    });
+    expect(restored.getEquipment().helmet?.instanceId).toBe('helm-death');
+  });
+});
+
+describe('InventorySystem — tiers de cinto (P2.1)', () => {
+  it('equipar cinto T2 cria grade 4×1 preservando itens do cinto básico', () => {
+    const save: SaveData = {
+      ...saveWithBelt({
+        beltItems: [
+          { instance: item('b-scrap', 'loot_scrap'), x: 0, y: 0 },
+          { instance: item('b-ammo', 'ammo_9mm', 12), x: 1, y: 0 },
+          { instance: item('b-med', 'loot_medsupplies'), x: 2, y: 0 },
+        ],
+        backpackItems: [],
+        equipment: {},
+      }),
+      stash: grid(STASH_GRID.w, STASH_GRID.h, [
+        { instance: item('belt-t2', 'equip_belt_t2'), x: 0, y: 0 },
+      ]),
+    };
+    const { system, bus } = makeSystem(save);
+    const previousId = system.getEquipment().belt?.instanceId;
+
+    expect(system.equipEquipment('belt-t2', 'belt')).toBe(true);
+
+    expect(system.getEquipment().belt?.defId).toBe('equip_belt_t2');
+    expect(system.getBeltGrid()).toMatchObject({ width: 4, height: 1 });
+    expect(system.getBeltGrid()?.items).toHaveLength(3);
+    expect(bus.getInventory()?.belt?.slots).toBe(4);
+    expect(
+      system.getBackpack().items.some((entry) => entry.instance.instanceId === previousId),
+    ).toBe(true);
+    expect(system.getStash().items).toHaveLength(0);
+  });
+
+  it('trocar T3 (5 slots) por T2 (4 slots) com item no 5º slot recusa sem perda', () => {
+    const beltT3 = item('belt-t3-eq', 'equip_belt_t3');
+    const fiveItems: GridItem[] = Array.from({ length: 5 }, (_, index) => ({
+      instance: item(`t3-item-${index}`, 'loot_scrap'),
+      x: index,
+      y: 0,
+    }));
+    const save: SaveData = {
+      ...baseSave(),
+      stash: grid(STASH_GRID.w, STASH_GRID.h, [
+        { instance: item('belt-t2-new', 'equip_belt_t2'), x: 0, y: 0 },
+      ]),
+      backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, []),
+      belt: grid(5, 1, fiveItems),
+      loadout: {
+        ...baseSave().loadout,
+        equipment: { ...baseSave().loadout.equipment, helmet: null, belt: beltT3, backpack: null },
+      },
+    };
+    const { system, bus } = makeSystem(save);
+    const toasts = captureToasts(bus);
+    const beltBefore = JSON.stringify(system.getBeltGrid());
+
+    expect(system.equipEquipment('belt-t2-new', 'belt')).toBe(false);
+    expect(toasts.at(-1)?.tone).toBe('warning');
+    expect(system.getEquipment().belt?.defId).toBe('equip_belt_t3');
+    expect(JSON.stringify(system.getBeltGrid())).toBe(beltBefore);
+    expect(system.getBeltGrid()?.items).toHaveLength(5);
+    expect(findEntry(system.getStash(), 'equip_belt_t2')).toBeDefined();
+  });
+
+  it('trocar T3 por T2 com 4 itens realoca via autoPlace e preserva conteúdo', () => {
+    const beltT3 = item('belt-t3-eq2', 'equip_belt_t3');
+    const fourItems: GridItem[] = Array.from({ length: 4 }, (_, index) => ({
+      instance: item(`t3b-item-${index}`, 'loot_scrap'),
+      x: index,
+      y: 0,
+    }));
+    const save: SaveData = {
+      ...baseSave(),
+      stash: grid(STASH_GRID.w, STASH_GRID.h, [
+        { instance: item('belt-t2-new2', 'equip_belt_t2'), x: 0, y: 0 },
+      ]),
+      backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, []),
+      belt: grid(5, 1, fourItems),
+      loadout: {
+        ...baseSave().loadout,
+        equipment: { ...baseSave().loadout.equipment, helmet: null, belt: beltT3, backpack: null },
+      },
+    };
+    const { system } = makeSystem(save);
+
+    expect(system.equipEquipment('belt-t2-new2', 'belt')).toBe(true);
+    expect(system.getBeltGrid()).toMatchObject({ width: 4, height: 1 });
+    expect(system.getBeltGrid()?.items).toHaveLength(4);
+    expect(system.getEquipment().belt?.defId).toBe('equip_belt_t2');
+  });
+});
+
+describe('InventorySystem — tiers de mochila (P2.1)', () => {
+  it('mochila grande 10×7 expande a grade preservando conteúdo e devolve a básica', () => {
+    const save = saveWith({
+      stash: grid(STASH_GRID.w, STASH_GRID.h, [
+        { instance: item('bag-large', 'equip_backpack_large'), x: 0, y: 0 },
+      ]),
+      backpack: grid(8, 6, [
+        { instance: item('keep-scrap', 'loot_scrap'), x: 7, y: 5 },
+      ]),
+    });
+    const { system } = makeSystem(save);
+    const previousId = system.getEquipment().backpack?.instanceId;
+
+    expect(system.equipEquipment('bag-large', 'backpack')).toBe(true);
+    expect(system.getBackpack()).toMatchObject({ width: 10, height: 7 });
+    expect(
+      system.getBackpack().items.some((entry) => entry.instance.instanceId === 'keep-scrap'),
+    ).toBe(true);
+    expect(
+      system.getBackpack().items.some((entry) => entry.instance.instanceId === previousId),
+    ).toBe(true);
+    expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_large');
+  });
+
+  it('mochila compacta 6×5 recusa downgrade quando o conteúdo não cabe (sem perda)', () => {
+    // 31 itens 1×1 não cabem na grade 6×5 (30 células), mesmo com autoPlace.
+    const tooMany: GridItem[] = Array.from({ length: 31 }, (_, index) => ({
+      instance: item(`far-scrap-${index}`, 'loot_scrap'),
+      x: index % 10,
+      y: Math.floor(index / 10),
+    }));
+    const save = saveWith({
+      stash: grid(STASH_GRID.w, STASH_GRID.h, [
+        { instance: item('bag-small', 'equip_backpack_small'), x: 0, y: 0 },
+      ]),
+      backpack: grid(10, 7, tooMany),
+      loadout: {
+        ...baseSave().loadout,
+        equipment: {
+          armor: null,
+          helmet: null,
+          belt: null,
+          backpack: item('bag-large-eq', 'equip_backpack_large'),
+        },
+      },
+    });
+    const { system, bus } = makeSystem(save);
+    const toasts = captureToasts(bus);
+    const before = JSON.stringify(system.getBackpack());
+
+    expect(system.equipEquipment('bag-small', 'backpack')).toBe(false);
+    expect(toasts.at(-1)?.message).toContain('Esvazie a mochila');
+    expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_large');
+    expect(JSON.stringify(system.getBackpack())).toBe(before);
+    expect(system.getBackpack().items).toHaveLength(31);
+    expect(findEntry(system.getStash(), 'equip_backpack_small')).toBeDefined();
+  });
+
+  it('mochila compacta 6×5 aceita downgrade quando o conteúdo cabe', () => {
+    const save = saveWith({
+      stash: grid(STASH_GRID.w, STASH_GRID.h, [
+        { instance: item('bag-small-ok', 'equip_backpack_small'), x: 0, y: 0 },
+      ]),
+      backpack: grid(10, 7, [
+        { instance: item('near-scrap', 'loot_scrap'), x: 0, y: 0 },
+      ]),
+      loadout: {
+        ...baseSave().loadout,
+        equipment: {
+          armor: null,
+          helmet: null,
+          belt: null,
+          backpack: item('bag-large-eq2', 'equip_backpack_large'),
+        },
+      },
+    });
+    const { system } = makeSystem(save);
+
+    expect(system.equipEquipment('bag-small-ok', 'backpack')).toBe(true);
+    expect(system.getBackpack()).toMatchObject({ width: 6, height: 5 });
+    expect(
+      system.getBackpack().items.some(
+        (entry) => entry.instance.instanceId === 'near-scrap',
+      ),
+    ).toBe(true);
+    expect(
+      system.getBackpack().items.some(
+        (entry) => entry.instance.instanceId === 'bag-large-eq2',
+      ),
+    ).toBe(true);
+    expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_small');
+  });
+});
+
+describe('InventorySystem — compra de equipamento/capacete (P2.1)', () => {
+  function shopSave(overrides: Partial<SaveData> = {}): SaveData {
+    const base = createDefaultSave({ now: FIXED_NOW });
+    return {
+      ...base,
+      stash: grid(STASH_GRID.w, STASH_GRID.h, []),
+      backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, []),
+      loadout: {
+        ...base.loadout,
+        equipment: { ...base.loadout.equipment, helmet: null },
+      },
+      ...overrides,
+    };
+  }
+
+  it('compra capacete e armadura de tier para a stash e equipa normalmente', () => {
+    const { system } = makeSystem(shopSave());
+
+    expect(system.buyItem('offer_equip_helmet_tactical')).toBe(true);
+    expect(system.getCredits()).toBe(500 - 150);
+    expect(findEntry(system.getStash(), 'equip_helmet_tactical')).toBeDefined();
+
+    expect(system.buyItem('offer_equip_body_armor_light')).toBe(true);
+    expect(system.getCredits()).toBe(500 - 150 - 90);
+    const helmId = idOf(system.getStash(), 'equip_helmet_tactical');
+    expect(system.equipEquipment(helmId, 'helmet')).toBe(true);
+    expect(system.getEquipment().helmet?.defId).toBe('equip_helmet_tactical');
+  });
+
+  it('compra sem espaço não debita créditos nem altera grades', () => {
+    const fullStash: GridItem[] = [];
+    for (let y = 0; y < STASH_GRID.h; y += 1) {
+      for (let x = 0; x < STASH_GRID.w; x += 1) {
+        fullStash.push({
+          instance: item(`full-s-${x}-${y}`, 'loot_scrap'),
+          x,
+          y,
+        });
+      }
+    }
+    const fullBag: GridItem[] = [];
+    for (let y = 0; y < BACKPACK_GRID.h; y += 1) {
+      for (let x = 0; x < BACKPACK_GRID.w; x += 1) {
+        fullBag.push({
+          instance: item(`full-b-${x}-${y}`, 'loot_scrap'),
+          x,
+          y,
+        });
+      }
+    }
+    const { system } = makeSystem(
+      shopSave({
+        stash: grid(STASH_GRID.w, STASH_GRID.h, fullStash),
+        backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, fullBag),
+      }),
+    );
+
+    expect(system.buyItem('offer_equip_body_armor_heavy')).toBe(false);
+    expect(system.getCredits()).toBe(500);
+    expect(system.getStash().items).toHaveLength(STASH_GRID.w * STASH_GRID.h);
+    expect(system.getBackpack().items).toHaveLength(BACKPACK_GRID.w * BACKPACK_GRID.h);
+  });
+});

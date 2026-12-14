@@ -888,7 +888,7 @@ export function slotAcceptsMod(
 
 /**
  * Slots que podem receber o mod na arma ativa. Sem arma equipada, ou com mod
- * desconhecido, a lista fica vazia e a UI desabilita os quatro sockets.
+ * desconhecido, a lista fica vazia e a UI desabilita os cinco sockets.
  */
 export function compatibleSlots(
   weapon: ItemInstance | null,
@@ -908,7 +908,7 @@ export function isModCompatible(
   return compatibleSlots(weapon, defId, mods).length > 0;
 }
 
-/** Quantidade de mods acoplados (0..4) para o resumo do card de arma. */
+/** Quantidade de mods acoplados (0..5) para o resumo do card de arma. */
 export function attachedModCount(weapon: ItemInstance | null): number {
   if (!weapon?.mods) {
     return 0;
@@ -946,26 +946,29 @@ export function containerLabel(container: ContainerId): string {
   return CONTAINER_LABEL[container];
 }
 
-/** Ordem fixa da faixa de equipamento (E2): armas, armadura, cinto, mochila. */
+/** Ordem fixa da faixa de equipamento (P2.1): armas, armadura, capacete, cinto, mochila. */
 export const EQUIPMENT_STRIP_ORDER = [
   'weapon-1',
   'weapon-2',
   'armor',
+  'helmet',
   'belt',
   'backpack',
 ] as const;
 
 export type EquipmentStripSlotId = (typeof EQUIPMENT_STRIP_ORDER)[number];
 
-/** Ordem canônica dos slots vestíveis (armadura, cinto, mochila). */
+/** Ordem canônica dos slots vestíveis (armadura, capacete, cinto, mochila). */
 export const WEARABLE_SLOT_ORDER: readonly EquipmentSlotId[] = [
   'armor',
+  'helmet',
   'belt',
   'backpack',
 ];
 
 export const WEARABLE_SLOT_LABEL: Record<EquipmentSlotId, string> = {
   armor: 'ARMADURA',
+  helmet: 'CAPACETE',
   belt: 'CINTO',
   backpack: 'MOCHILA',
 };
@@ -973,8 +976,9 @@ export const WEARABLE_SLOT_LABEL: Record<EquipmentSlotId, string> = {
 /** Descrição curta do que o slot guarda (usada nos placeholders vazios). */
 export const WEARABLE_SLOT_HINT: Record<EquipmentSlotId, string> = {
   armor: 'REDUZ O DANO RECEBIDO',
-  belt: '3 SLOTS 1×1',
-  backpack: '8×6 DE ARMAZENAMENTO',
+  helmet: 'PROTEÇÃO EXTRA / GÁS',
+  belt: 'SLOTS 1×1 VESTÍVEIS',
+  backpack: 'ARMAZENAMENTO EXTRA',
 };
 
 export const WEAPON_SLOT_LABEL: Record<WeaponSlotIndex, string> = {
@@ -988,6 +992,7 @@ export const EQUIP_SLOT_ORDER: readonly EquipSlot[] = [
   'optic',
   'underbarrel',
   'magazine',
+  'stock',
 ];
 
 export const EQUIP_SLOT_LABEL: Record<EquipSlot, string> = {
@@ -995,6 +1000,7 @@ export const EQUIP_SLOT_LABEL: Record<EquipSlot, string> = {
   optic: 'OPTIC',
   underbarrel: 'UNDERBARREL',
   magazine: 'MAGAZINE',
+  stock: 'CORONHA',
 };
 
 export const EQUIP_SLOT_SHORT: Record<EquipSlot, string> = {
@@ -1002,6 +1008,7 @@ export const EQUIP_SLOT_SHORT: Record<EquipSlot, string> = {
   optic: 'OPT',
   underbarrel: 'UND',
   magazine: 'MAG',
+  stock: 'COR',
 };
 
 /** Visão mínima do loadout para a faixa de equipamento. */
@@ -1026,7 +1033,18 @@ export interface LoadoutEquipmentView {
 export function resolveEquipment(
   loadout: LoadoutEquipmentView | null | undefined,
 ): EquipmentState {
-  return loadout?.equipment ?? createEmptyEquipment();
+  const equipment = loadout?.equipment;
+  if (!equipment) {
+    return createEmptyEquipment();
+  }
+
+  // Saves/snapshots antigos podem omitir `helmet`; normaliza para `null`.
+  return {
+    armor: equipment.armor ?? null,
+    helmet: equipment.helmet ?? null,
+    belt: equipment.belt ?? null,
+    backpack: equipment.backpack ?? null,
+  };
 }
 
 export function hasBackpackEquipped(
@@ -1045,7 +1063,7 @@ export function hasBeltEquipped(
 export interface EquipmentStripEntry {
   readonly id: EquipmentStripSlotId;
   readonly kind: 'weapon' | 'wearable';
-  /** `ARMA 1` | `ARMA 2` | `ARMADURA` | `CINTO` | `MOCHILA`. */
+  /** `ARMA 1` | `ARMA 2` | `ARMADURA` | `CAPACETE` | `CINTO` | `MOCHILA`. */
   readonly label: string;
   readonly item: ItemInstance | null;
   /** Arma do slot ativo (índice destacado na faixa). */
@@ -1055,8 +1073,8 @@ export interface EquipmentStripEntry {
 }
 
 /**
- * Faixa de equipamento na ordem fixa de E2: ARMA1 · ARMA2 · ARMADURA · CINTO ·
- * MOCHILA. Puro: não lê estado global nem o GameBus.
+ * Faixa de equipamento na ordem fixa: ARMA1 · ARMA2 · ARMADURA · CAPACETE ·
+ * CINTO · MOCHILA. Puro: não lê estado global nem o GameBus.
  */
 export function equipmentStripEntries(
   loadout: LoadoutEquipmentView | null | undefined,
@@ -1159,7 +1177,7 @@ export interface SafeStorageView {
 
 /**
  * Grade do cofre do Pet. Publicada pelo `InventorySystem`; ausência em
- * snapshots antigos cai na grade 2×1 VAZIA (o bloco continua visível para o
+ * snapshots antigos cai na grade 2×2 VAZIA (o bloco continua visível para o
  * jogador saber que o recurso existe).
  */
 export function safeStorageGrid(
@@ -1181,7 +1199,8 @@ export function safeStorageGrid(
 
 /**
  * O cofre aceita a instância? Espelha o backend (`isSafeEligibleDef`): cabe em
- * 2×1 sem rotação e nunca é arma. Previews com fixtures usam o próprio lookup.
+ * 2×2 sem rotação (inclusive 1×2) e nunca é arma. Previews com fixtures usam o
+ * próprio lookup.
  */
 export function safeAcceptsInstance(
   instance: ItemInstance,

@@ -36,9 +36,9 @@ function catalogAsset(key: string): CatalogAsset {
 }
 
 describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
-  it('mapeia os 19 defIds canônicos, sem sobra nem falta', () => {
-    expect(defIds).toHaveLength(19);
-    expect(mapped).toHaveLength(19);
+  it('mapeia os 38 defIds canônicos, sem sobra nem falta', () => {
+    expect(defIds).toHaveLength(38);
+    expect(mapped).toHaveLength(38);
     expect(new Set(mapped.map((entry) => entry.defId))).toEqual(new Set(defIds));
   });
 
@@ -53,9 +53,9 @@ describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
     }
   });
 
-  it('as 11 entradas de ui/icons são HD 3× de 96×96 e os itens de arma/mods existem', () => {
+  it('as 24 entradas de ui/icons são HD 3× de 96×96 e os itens de arma/mods existem', () => {
     const icons = mapped.filter((entry) => entry.path.startsWith('assets/ui/icons/'));
-    expect(icons).toHaveLength(11);
+    expect(icons).toHaveLength(24);
 
     for (const entry of icons) {
       const asset = catalogAsset(entry.key);
@@ -70,6 +70,25 @@ describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
 
     for (const entry of mapped.filter((item) => item.defId.startsWith('mod_'))) {
       expect(catalogAsset(entry.key).available).toBe(true);
+    }
+  });
+
+  it('mapeia os novos tiers de equipamento e capacetes para as chaves do catálogo', () => {
+    const expected: Array<[string, string, string]> = [
+      ['equip_body_armor_light', 'icon_armor_light', 'assets/ui/icons/icon_armor_light.png'],
+      ['equip_body_armor_tactical', 'icon_body_armor', 'assets/ui/icons/icon_body_armor.png'],
+      ['equip_body_armor_heavy', 'icon_armor_heavy', 'assets/ui/icons/icon_armor_heavy.png'],
+      ['equip_belt_t2', 'icon_belt_t2', 'assets/ui/icons/icon_belt_t2.png'],
+      ['equip_belt_t3', 'icon_belt_t3', 'assets/ui/icons/icon_belt_t3.png'],
+      ['equip_backpack_small', 'icon_backpack_small', 'assets/ui/icons/icon_backpack_small.png'],
+      ['equip_backpack_large', 'icon_backpack_large', 'assets/ui/icons/icon_backpack_large.png'],
+      ['equip_helmet_tactical', 'icon_helmet_tactical', 'assets/ui/icons/icon_helmet_tactical.png'],
+      ['equip_gas_mask', 'icon_gas_mask', 'assets/ui/icons/icon_gas_mask.png'],
+    ];
+    for (const [defId, key, path] of expected) {
+      const entry = itemAssetEntry(defId);
+      expect(entry, defId).toMatchObject({ defId, key, path });
+      expect(catalogAsset(key).path).toBe(path);
     }
   });
 

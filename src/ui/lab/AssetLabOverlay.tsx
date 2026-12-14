@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { AssetEntry, CatalogStatus, Point } from '../../shared/assets';
+import type { EquipSlot } from '../../shared/items';
 import { gameBus } from '../../shared/gameBus';
 import { useCatalog } from '../hooks/useCatalog';
 import { CatalogGrid } from './CatalogGrid';
@@ -15,7 +16,7 @@ type ModPreset = 'off' | 'kit' | 'comp';
 const MOD_PRESETS: Readonly<
   Record<
     ModPreset,
-    Partial<Record<'muzzle' | 'optic' | 'underbarrel' | 'magazine', string>>
+    Partial<Record<EquipSlot, string>>
   >
 > = {
   off: {},

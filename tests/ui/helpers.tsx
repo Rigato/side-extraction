@@ -64,6 +64,7 @@ export function makeInventoryState(
       activeIndex: 0,
       equipment: {
         armor: null,
+        helmet: null,
         belt: makeItem('ui-equipped-belt', 'equip_belt_basic'),
         backpack: makeItem('ui-equipped-backpack', 'equip_backpack_basic'),
       },

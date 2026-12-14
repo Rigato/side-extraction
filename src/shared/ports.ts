@@ -5,6 +5,7 @@
  * uns dos outros. WP0 congela; nenhum WP pode editar este arquivo.
  */
 import type { FactionId } from './combat';
+import type { ExplosionSpec } from './explosionMath';
 import type { AmmoType, EquipSlot, ItemId, ItemInstance } from './items';
 import type { Vec2, WeaponSlotIndex } from './state';
 
@@ -30,6 +31,10 @@ export interface ProjectileSpawnOptions {
   readonly faction: FactionId;
   readonly ownerId: string;
   readonly ttlMs: number;
+  /** Penetração de armadura (0..1); omitida equivale a 0. */
+  readonly penetration?: number;
+  /** Projétil explosivo: dano/raio da explosão ao impactar (ex.: 40mm). */
+  readonly explosion?: ExplosionSpec;
 }
 
 /** Implementada por ProjectileSystem (WP6); usada por WeaponSystem e EnemyAiSystem. */

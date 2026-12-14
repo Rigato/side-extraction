@@ -5,6 +5,11 @@ import {
   formatDisassemblyYield,
 } from '../../shared/crafting';
 import {
+  REPAIR_SCRAP_ITEM_ID,
+  getRepairCosts,
+  type RepairPayment,
+} from '../../shared/durability';
+import {
   ITEM_DEFS,
   type ContainerId,
   type EquipmentSlotId,
@@ -27,7 +32,7 @@ import { EquipmentStrip } from '../equipment/EquipmentStrip';
 import { OperatorPreview } from '../equipment/OperatorPreview';
 import { DragGhost } from './DragGhost';
 import { InventoryGrid, type CellPreview } from './InventoryGrid';
-import { ItemDetails } from './ItemDetails';
+import { ItemDetails, type RepairActionView } from './ItemDetails';
 import { PetSafePanel } from './PetSafePanel';
 import { StoragePanel } from './StoragePanel';
 import { ThinWeightBar } from './ThinWeightBar';
@@ -84,6 +89,11 @@ export interface InventoryWorkspaceProps {
    * (sempre Mochila) e itens equipados de qualquer forma.
    */
   allowDisassemble?: boolean;
+  /**
+   * WP2.1: habilita REPARAR no painel de detalhes. Só o Abrigo liga — o
+   * backend também exige fora de raid e stash destravada.
+   */
+  allowRepair?: boolean;
   className?: string;
 }
 
@@ -151,15 +161,28 @@ type ResolvedSelection =
 
 const EMPTY_COPY: Record<EquipmentSlotId, string> = {
   armor: 'SEM ARMADURA EQUIPADA',
+  helmet: 'SEM CAPACETE EQUIPADO',
   belt: 'SEM CINTO EQUIPADO',
   backpack: 'SEM MOCHILA EQUIPADA',
 };
 
 const EMPTY_HINT: Record<EquipmentSlotId, string> = {
   armor: 'Selecione um colete na mochila e clique em EQUIPAR.',
-  belt: 'Equipe um cinto para ganhar 3 slots 1×1 de armazenamento vestível.',
+  helmet: 'Selecione um capacete ou máscara na mochila e clique em EQUIPAR.',
+  belt: 'Equipe um cinto para ganhar slots 1×1 de armazenamento vestível.',
   backpack: 'Sem mochila não há grade de carga: equipe uma para carregar itens.',
 };
+
+function countGridDefQuantity(
+  grid: InventoryGridState,
+  defId: string,
+): number {
+  return grid.items.reduce(
+    (total, entry) =>
+      entry.instance.defId === defId ? total + entry.instance.quantity : total,
+    0,
+  );
+}
 
 function gridFor(
   state: InventoryUiState,
@@ -196,6 +219,7 @@ export function InventoryWorkspace({
   stashAvailable: stashAvailableOverride,
   allowUse = true,
   allowDisassemble = true,
+  allowRepair = false,
   className,
 }: InventoryWorkspaceProps) {
   const defs = defsOverride ?? ITEM_DEFS;
@@ -584,6 +608,55 @@ export function InventoryWorkspace({
       : null;
 
   const safeItemSelected = resolved?.kind === 'safe';
+
+  /**
+   * WP2.1: reparo disponível no Abrigo para itens duráveis na Stash, Mochila
+   * ou equipados (armas/armadura/capacete). Cinto e cofre ficam de fora da
+   * origem aceita pelo backend.
+   */
+  const repairView: RepairActionView | null = (() => {
+    if (!allowRepair || !resolved?.item) {
+      return null;
+    }
+    if (resolved.kind === 'safe') {
+      return null;
+    }
+    if (resolved.kind === 'container' && resolved.container === 'belt') {
+      return null;
+    }
+
+    const itemDef =
+      resolved.def ?? resolveItemDef(defs, resolved.item.defId) ?? null;
+    const costs = getRepairCosts(resolved.item, itemDef);
+    if (!costs) {
+      return null;
+    }
+
+    const creditsAvailable = state.credits ?? 0;
+    const scrapAvailable =
+      countGridDefQuantity(state.stash, REPAIR_SCRAP_ITEM_ID) +
+      countGridDefQuantity(state.backpack, REPAIR_SCRAP_ITEM_ID);
+
+    return {
+      full: costs.full,
+      current: costs.current,
+      max: costs.max,
+      creditsCost: costs.creditsCost,
+      scrapCost: costs.scrapCost,
+      creditsAvailable,
+      scrapAvailable,
+      canRepairCredits: !costs.full && creditsAvailable >= costs.creditsCost,
+      canRepairScrap: !costs.full && scrapAvailable >= costs.scrapCost,
+    };
+  })();
+
+  const handleRepair = (payment: RepairPayment) => {
+    if (!resolved?.item) {
+      return;
+    }
+    inventoryCommands.repairItem(resolved.item.instanceId, payment);
+    emitUiSfx('ui_click', 0.6);
+  };
 
   /**
    * WP1.3: só a Mochila oferece desmontagem — stash/cinto e equipados ficam
@@ -1095,6 +1168,8 @@ export function InventoryWorkspace({
             onRetrieveFromSafe={
               safeItemSelected ? handleRetrieveFromSafe : undefined
             }
+            repair={repairView}
+            onRepair={repairView ? handleRepair : undefined}
             emptyTitle={emptyCopy.title}
             emptyHint={emptyCopy.hint}
           />

@@ -1,10 +1,10 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { GameEventMap } from '../../src/shared/events';
 import { gameBus } from '../../src/shared/gameBus';
 import { ITEM_DEFS } from '../../src/shared/items';
-import { ItemDetails } from '../../src/ui/inventory/ItemDetails';
+import { ItemDetails, type RepairActionView } from '../../src/ui/inventory/ItemDetails';
 import { makeItem } from './helpers';
 
 function details(instanceId: string, defId: 'weapon_pistol' | 'weapon_smg') {
@@ -76,5 +76,274 @@ describe('ItemDetails — DESMONTAR (WP1.3)', () => {
     );
 
     expect(screen.queryByRole('button', { name: /Desmontar Pistola/ })).toBeNull();
+  });
+});
+
+describe('ItemDetails — WP2.1 calibre, 5 slots de mod e fallback de ícone', () => {
+  it('mostra calibre, 0/5 mods e os 5 sockets incluindo CORONHA; acopla stock', async () => {
+    const user = userEvent.setup();
+    const weapon = makeItem('details-carbine', 'weapon_carbine');
+    const stock = makeItem('details-stock', 'mod_stock_light');
+    const attached: string[] = [];
+    const { container } = render(
+      <ItemDetails
+        item={{ instance: weapon, x: 0, y: 0 }}
+        def={ITEM_DEFS.weapon_carbine}
+        equippedWeapon={weapon}
+        equipped
+        weaponIsActive
+        modInHands={stock}
+        onAttachMod={(slot) => attached.push(slot)}
+      />,
+    );
+
+    expect(screen.getByText('CALIBRE')).toBeTruthy();
+    expect(screen.getByText('5.56')).toBeTruthy();
+    expect(screen.getByText('0/5 MODS')).toBeTruthy();
+    expect(container.textContent).toContain('CARREGADOR 15');
+
+    const socketButtons = screen.getAllByRole('button', { name: /^Acoplar em / });
+    expect(socketButtons).toHaveLength(5);
+    for (const label of ['MUZZLE', 'OPTIC', 'UNDERBARREL', 'MAGAZINE', 'CORONHA']) {
+      expect(
+        screen.getByRole('button', { name: `Acoplar em ${label}` }),
+      ).toBeTruthy();
+    }
+
+    const stockButton = screen.getByRole('button', {
+      name: 'Acoplar em CORONHA',
+    }) as HTMLButtonElement;
+    expect(stockButton.disabled).toBe(false);
+    await user.click(stockButton);
+    expect(attached).toEqual(['stock']);
+  });
+
+  it('lança-granadas mostra calibre 40mm e info de explosivo', () => {
+    render(
+      <ItemDetails
+        item={{ instance: makeItem('details-launcher', 'weapon_grenade_launcher'), x: 0, y: 0 }}
+        def={ITEM_DEFS.weapon_grenade_launcher}
+      />,
+    );
+    expect(screen.getByText('40mm')).toBeTruthy();
+    expect(screen.getByText('EXPLOSIVO 70 / 130PX')).toBeTruthy();
+  });
+
+  it('munição 40mm mostra calibre e cai no SVG quando o ícone falha', () => {
+    const { container } = render(
+      <ItemDetails
+        item={{ instance: makeItem('details-ammo-40', 'ammo_40mm', 5), x: 0, y: 0 }}
+        def={ITEM_DEFS.ammo_40mm}
+      />,
+    );
+
+    expect(screen.getByText('CALIBRE')).toBeTruthy();
+    expect(screen.getByText('40mm')).toBeTruthy();
+    const img = container.querySelector('img');
+    expect(img?.getAttribute('src')).toContain('assets/ui/icons/icon_ammo_40mm.png');
+
+    fireEvent.error(img as HTMLImageElement);
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('svg')).not.toBeNull();
+    expect(screen.getByText('40mm')).toBeTruthy();
+  });
+});
+
+describe('ItemDetails — durabilidade e reparo (WP2.1)', () => {
+  it('mostra barra/percentual de durabilidade e alerta abaixo de 25% na arma', () => {
+    const weapon = { ...makeItem('dur-pistol', 'weapon_pistol'), durability: 40 };
+    render(
+      <ItemDetails
+        item={{ instance: weapon, x: 0, y: 0 }}
+        def={ITEM_DEFS.weapon_pistol}
+      />,
+    );
+
+    expect(screen.getByText('DURABILIDADE')).toBeTruthy();
+    expect(screen.getByText('40/200 · 20%')).toBeTruthy();
+    expect(screen.getByText('DESGASTE CRÍTICO · DISPERSÃO ×1,5')).toBeTruthy();
+    const meter = screen.getByRole('meter', { name: 'Durabilidade' });
+    expect(meter.getAttribute('aria-valuenow')).toBe('40');
+    expect(meter.getAttribute('aria-valuemax')).toBe('200');
+  });
+
+  it('mostra alerta de proteção zerada em armadura com durabilidade 0', () => {
+    const armor = {
+      ...makeItem('dur-armor', 'equip_body_armor_basic'),
+      durability: 0,
+    };
+    render(
+      <ItemDetails
+        item={{ instance: armor, x: 0, y: 0 }}
+        def={ITEM_DEFS.equip_body_armor_basic}
+      />,
+    );
+
+    expect(screen.getByText('DURABILIDADE')).toBeTruthy();
+    expect(screen.getByText('0/180 · 0%')).toBeTruthy();
+    expect(screen.getByText('PROTEÇÃO ZERADA — REPARE NO ABRIGO')).toBeTruthy();
+  });
+
+  it('exibe REPARAR com custos em CR e sucata e emite o pagamento escolhido', async () => {
+    const user = userEvent.setup();
+    const payments: Array<'credits' | 'scrap'> = [];
+    const weapon = { ...makeItem('rep-pistol', 'weapon_pistol'), durability: 100 };
+    const repair: RepairActionView = {
+      full: false,
+      current: 100,
+      max: 200,
+      creditsCost: 54,
+      scrapCost: 3,
+      creditsAvailable: 100,
+      scrapAvailable: 3,
+      canRepairCredits: true,
+      canRepairScrap: true,
+    };
+    render(
+      <ItemDetails
+        item={{ instance: weapon, x: 0, y: 0 }}
+        def={ITEM_DEFS.weapon_pistol}
+        container="stash"
+        repair={repair}
+        onRepair={(payment) => payments.push(payment)}
+      />,
+    );
+
+    expect(screen.getByText('REPARO // ABRIGO')).toBeTruthy();
+    expect(screen.getByText('100/200 · 50%')).toBeTruthy();
+    expect(screen.getByText(/SALDO 100 CR · SUCATA 3×/)).toBeTruthy();
+
+    const creditsButton = screen.getByRole('button', {
+      name: 'Reparar Pistola 9mm com créditos (54 CR)',
+    }) as HTMLButtonElement;
+    const scrapButton = screen.getByRole('button', {
+      name: 'Reparar Pistola 9mm com sucata (3× Sucata)',
+    }) as HTMLButtonElement;
+    expect(creditsButton.disabled).toBe(false);
+    expect(scrapButton.disabled).toBe(false);
+    expect(creditsButton.textContent).toContain('54 CR');
+    expect(scrapButton.textContent).toContain('3 SUCATA');
+
+    await user.click(creditsButton);
+    await user.click(scrapButton);
+    expect(payments).toEqual(['credits', 'scrap']);
+  });
+
+  it('desabilita REPARAR quando cheio ou sem pagamento', async () => {
+    const user = userEvent.setup();
+    const onRepair = vi.fn();
+    const fullWeapon = makeItem('full-pistol', 'weapon_pistol');
+    const { rerender } = render(
+      <ItemDetails
+        item={{ instance: fullWeapon, x: 0, y: 0 }}
+        def={ITEM_DEFS.weapon_pistol}
+        repair={{
+          full: true,
+          current: 200,
+          max: 200,
+          creditsCost: 0,
+          scrapCost: 0,
+          creditsAvailable: 100,
+          scrapAvailable: 0,
+          canRepairCredits: false,
+          canRepairScrap: false,
+        }}
+        onRepair={onRepair}
+      />,
+    );
+
+    expect(screen.getByText('DURABILIDADE NO MÁXIMO')).toBeTruthy();
+    const fullCredits = screen.getByRole('button', {
+      name: 'Reparar Pistola 9mm com créditos (0 CR)',
+    }) as HTMLButtonElement;
+    const fullScrap = screen.getByRole('button', {
+      name: 'Reparar Pistola 9mm com sucata (0× Sucata)',
+    }) as HTMLButtonElement;
+    expect(fullCredits.disabled).toBe(true);
+    expect(fullScrap.disabled).toBe(true);
+    await user.click(fullCredits);
+    expect(onRepair).not.toHaveBeenCalled();
+
+    const damaged = { ...makeItem('poor-pistol', 'weapon_pistol'), durability: 100 };
+    rerender(
+      <ItemDetails
+        item={{ instance: damaged, x: 0, y: 0 }}
+        def={ITEM_DEFS.weapon_pistol}
+        repair={{
+          full: false,
+          current: 100,
+          max: 200,
+          creditsCost: 54,
+          scrapCost: 3,
+          creditsAvailable: 10,
+          scrapAvailable: 1,
+          canRepairCredits: false,
+          canRepairScrap: false,
+        }}
+        onRepair={onRepair}
+      />,
+    );
+    const poorCredits = screen.getByRole('button', {
+      name: 'Reparar Pistola 9mm com créditos (54 CR)',
+    }) as HTMLButtonElement;
+    const poorScrap = screen.getByRole('button', {
+      name: 'Reparar Pistola 9mm com sucata (3× Sucata)',
+    }) as HTMLButtonElement;
+    expect(poorCredits.disabled).toBe(true);
+    expect(poorScrap.disabled).toBe(true);
+  });
+});
+
+describe('ItemDetails — WP2.1 carga de demolição (PLANTAR)', () => {
+  it('mostra PLANTAR com timer/explosão e dispara por ponteiro e teclado', async () => {
+    const user = userEvent.setup();
+    const onUse = vi.fn();
+    render(
+      <ItemDetails
+        item={{ instance: makeItem('details-breach', 'item_breach_charge'), x: 0, y: 0 }}
+        def={ITEM_DEFS.item_breach_charge}
+        container="backpack"
+        onUse={onUse}
+      />,
+    );
+
+    expect(screen.getByText('TEMPORIZADOR')).toBeTruthy();
+    expect(screen.getByText('4,0 s')).toBeTruthy();
+    expect(screen.getByText('40 DANO / 110PX')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'USAR' })).toBeNull();
+
+    const plant = screen.getByRole('button', { name: 'PLANTAR' });
+    await user.click(plant);
+    expect(onUse).toHaveBeenCalledTimes(1);
+
+    plant.focus();
+    await user.keyboard('{Enter}');
+    expect(onUse).toHaveBeenCalledTimes(2);
+  });
+
+  it('mantém USAR para medkit e granada sem quebrar o fluxo existente', async () => {
+    const user = userEvent.setup();
+    const onUse = vi.fn();
+    const { rerender } = render(
+      <ItemDetails
+        item={{ instance: makeItem('details-medkit', 'item_medkit'), x: 0, y: 0 }}
+        def={ITEM_DEFS.item_medkit}
+        container="backpack"
+        onUse={onUse}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'USAR' }));
+    expect(onUse).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ItemDetails
+        item={{ instance: makeItem('details-grenade', 'item_grenade'), x: 0, y: 0 }}
+        def={ITEM_DEFS.item_grenade}
+        container="backpack"
+        onUse={onUse}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'USAR' }));
+    expect(onUse).toHaveBeenCalledTimes(2);
   });
 });

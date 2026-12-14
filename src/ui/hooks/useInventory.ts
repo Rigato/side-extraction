@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import type { RepairPayment } from '../../shared/durability';
 import type { GameEventMap } from '../../shared/events';
 import { gameBus } from '../../shared/gameBus';
 import type {
@@ -84,6 +85,14 @@ export const inventoryCommands = {
 
   useItem(instanceId: string): void {
     gameBus.emit('cmd:useItem', { instanceId });
+  },
+
+  /**
+   * WP2.1: repara arma/armadura no Abrigo pagando com créditos ou sucata.
+   * O backend valida a origem, o custo e a atomicidade.
+   */
+  repairItem(instanceId: string, payment: RepairPayment): void {
+    gameBus.emit('cmd:repairItem', { instanceId, payment });
   },
 
   /**

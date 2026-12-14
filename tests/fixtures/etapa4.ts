@@ -51,6 +51,7 @@ export const EQUIPMENT_ITEMS: readonly ItemInstance[] = [
 /** Equipamento completo: armadura, cinto e mochila equipados. */
 export const EQUIPMENT_STATE_FULL: EquipmentState = {
   armor: ARMOR_INSTANCE,
+  helmet: null,
   belt: BELT_INSTANCE,
   backpack: BACKPACK_INSTANCE,
 };
@@ -170,7 +171,7 @@ export const SAVE_V4_FIXTURE: SaveV4 = {
   stash: STASH_V4,
   backpack: BACKPACK_V4,
   belt: BELT_V4,
-  safeGrid: { width: 2, height: 1, items: [] },
+  safeGrid: { width: 2, height: 2, items: [] },
   loadout: {
     weapons: [
       { instanceId: 'fixture-v4-weapon-smg', defId: 'weapon_smg', quantity: 1 },
@@ -179,6 +180,7 @@ export const SAVE_V4_FIXTURE: SaveV4 = {
     activeIndex: 0,
     equipment: {
       armor: { instanceId: 'fixture-v4-armor', defId: 'equip_body_armor_basic', quantity: 1 },
+      helmet: null,
       belt: { instanceId: 'fixture-v4-belt', defId: 'equip_belt_basic', quantity: 1 },
       backpack: {
         instanceId: 'fixture-v4-backpack',
@@ -194,6 +196,7 @@ export const SAVE_V4_FIXTURE: SaveV4 = {
 /** Nomes de slot na ordem canônica (útil em asserts). */
 export const EQUIPMENT_SLOT_IDS: readonly EquipmentSlotId[] = [
   'armor',
+  'helmet',
   'belt',
   'backpack',
 ];

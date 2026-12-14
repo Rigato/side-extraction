@@ -5,10 +5,21 @@ import type { InventorySystemOptions } from '../src/game/systems/InventorySystem
 import type { SaveSink } from '../src/game/systems/SaveSystem';
 import type { ToastPayload } from '../src/shared/events';
 import { GameBus } from '../src/shared/gameBus';
-import { BACKPACK_GRID, STASH_GRID } from '../src/shared/items';
-import type { GridItem, InventoryGrid, ItemDef, ItemInstance } from '../src/shared/items';
+import { BACKPACK_GRID, ITEM_DEFS, STASH_GRID } from '../src/shared/items';
+import type {
+  GridItem,
+  InventoryGrid,
+  ItemCategory,
+  ItemDef,
+  ItemInstance,
+} from '../src/shared/items';
 import type { SaveData } from '../src/shared/persistence';
 import { createDefaultSave } from '../src/shared/persistence';
+import {
+  fitsSafeGrid,
+  isSafeEligibleDef,
+  safeRejectionReason,
+} from '../src/shared/safeContainer';
 
 function makeSystem(options: Partial<InventorySystemOptions> = {}): {
   system: InventorySystem;
@@ -173,15 +184,22 @@ describe('InventorySystem — estado inicial', () => {
     expect(ui?.loadout.activeIndex).toBe(0);
   });
 
-  it('devolve os quatro slots de mods, todos vazios no início', () => {
+  it('devolve os cinco slots de mods, todos vazios no início', () => {
     const { system } = makeSystem();
     const mods = system.getAttachedMods();
 
-    expect(Object.keys(mods).sort()).toEqual(['magazine', 'muzzle', 'optic', 'underbarrel']);
+    expect(Object.keys(mods).sort()).toEqual([
+      'magazine',
+      'muzzle',
+      'optic',
+      'stock',
+      'underbarrel',
+    ]);
     expect(mods.muzzle).toBeNull();
     expect(mods.optic).toBeNull();
     expect(mods.underbarrel).toBeNull();
     expect(mods.magazine).toBeNull();
+    expect(mods.stock).toBeNull();
   });
 });
 
@@ -1541,7 +1559,7 @@ describe('InventorySystem — cofre seguro do Pet (WP1.4)', () => {
         items: options.backpack ?? [],
       },
       belt: { width: 3, height: 1, items: [] },
-      safeGrid: { width: 2, height: 1, items: options.safeGrid ?? [] },
+      safeGrid: { width: 2, height: 2, items: options.safeGrid ?? [] },
       loadout: {
         ...base.loadout,
         equipment: {
@@ -1567,7 +1585,7 @@ describe('InventorySystem — cofre seguro do Pet (WP1.4)', () => {
 
     const safe = system.getSafeGrid();
     expect(safe.width).toBe(2);
-    expect(safe.height).toBe(1);
+    expect(safe.height).toBe(2);
     expect(safe.items.map((entry) => entry.instance.defId)).toEqual(['ammo_9mm']);
     expect(findEntry(system.getBackpack(), 'ammo_9mm')).toBeUndefined();
     expect(system.getInventoryUiState().safeGrid?.items).toHaveLength(1);
@@ -1576,7 +1594,7 @@ describe('InventorySystem — cofre seguro do Pet (WP1.4)', () => {
     expect(system.getCarriedWeightKg()).toBe(0);
   });
 
-  it('recusa armas e itens maiores que 2×1 sem mover nada', () => {
+  it('recusa armas mesmo quando o footprint cabe, sem mover nada', () => {
     const bus = new GameBus();
     const toasts = captureToasts(bus);
     const { system } = makeSystem({
@@ -1584,29 +1602,53 @@ describe('InventorySystem — cofre seguro do Pet (WP1.4)', () => {
       initialSave: safeSave({
         backpack: [
           gridItem('bp-pistol', 'weapon_pistol'),
-          gridItem('bp-medkit', 'item_medkit', 3, 0),
-          gridItem('bp-armor', 'equip_body_armor_basic', 5, 0),
+          gridItem('bp-smg', 'weapon_smg', 3, 0),
+          gridItem('bp-shotgun', 'weapon_shotgun', 0, 2),
         ],
       }),
     });
 
+    // Pistola 2×1 caberia na grade 2×2: a categoria arma basta para a recusa.
     expect(system.moveSafeItem('toSafe', 'bp-pistol')).toBe(false);
     expect(toasts.at(-1)?.message).toContain('armas');
-
-    expect(system.moveSafeItem('toSafe', 'bp-medkit')).toBe(false);
-    expect(toasts.at(-1)?.message).toContain('2×1');
-
-    // Item 2×2 também excede a grade (mesma regra, sem caso especial).
-    expect(system.moveSafeItem('toSafe', 'bp-armor')).toBe(false);
-    expect(toasts.at(-1)?.message).toContain('2×1');
+    expect(system.moveSafeItem('toSafe', 'bp-smg')).toBe(false);
+    expect(toasts.at(-1)?.message).toContain('armas');
+    expect(system.moveSafeItem('toSafe', 'bp-shotgun')).toBe(false);
+    expect(toasts.at(-1)?.message).toContain('armas');
 
     expect(system.getSafeGrid().items).toEqual([]);
     expect(findEntry(system.getBackpack(), 'weapon_pistol')).toBeTruthy();
-    expect(findEntry(system.getBackpack(), 'item_medkit')).toBeTruthy();
-    expect(findEntry(system.getBackpack(), 'equip_body_armor_basic')).toBeTruthy();
+    expect(findEntry(system.getBackpack(), 'weapon_smg')).toBeTruthy();
+    expect(findEntry(system.getBackpack(), 'weapon_shotgun')).toBeTruthy();
   });
 
-  it('recusa quando as 2 células do cofre já estão ocupadas', () => {
+  it('aceita itens 1×2 (medkit/eletrônicos) no cofre 2×2 sem rotação', () => {
+    const { system } = makeSystem({
+      initialSave: safeSave({
+        backpack: [
+          gridItem('bp-medkit', 'item_medkit', 0, 0),
+          gridItem('bp-electronics', 'loot_electronics', 2, 0),
+        ],
+      }),
+    });
+
+    expect(system.moveSafeItem('toSafe', 'bp-medkit')).toBe(true);
+    expect(system.moveSafeItem('toSafe', 'bp-electronics')).toBe(true);
+
+    const safe = system.getSafeGrid();
+    expect(safe.width).toBe(2);
+    expect(safe.height).toBe(2);
+    expect(safe.items.map((entry) => entry.instance.defId)).toEqual([
+      'item_medkit',
+      'loot_electronics',
+    ]);
+    // Cada 1×2 ocupa uma coluna inteira, sem precisar girar.
+    expect(safe.items[0]).toMatchObject({ x: 0, y: 0 });
+    expect(safe.items[1]).toMatchObject({ x: 1, y: 0 });
+    expect(system.getBackpack().items).toHaveLength(0);
+  });
+
+  it('recusa quando as 4 células do cofre já estão ocupadas', () => {
     const bus = new GameBus();
     const toasts = captureToasts(bus);
     const { system } = makeSystem({
@@ -1616,6 +1658,8 @@ describe('InventorySystem — cofre seguro do Pet (WP1.4)', () => {
         safeGrid: [
           gridItem('safe-scrap', 'loot_scrap', 0, 0),
           gridItem('safe-meds', 'loot_medsupplies', 1, 0),
+          gridItem('safe-scrap-2', 'loot_scrap', 0, 1),
+          gridItem('safe-meds-2', 'loot_medsupplies', 1, 1),
         ],
       }),
     });
@@ -1623,8 +1667,53 @@ describe('InventorySystem — cofre seguro do Pet (WP1.4)', () => {
     expect(system.moveSafeItem('toSafe', 'bp-ammo')).toBe(false);
     expect(toasts.at(-1)?.message).toContain('espaço');
 
-    expect(system.getSafeGrid().items).toHaveLength(2);
+    expect(system.getSafeGrid().items).toHaveLength(4);
     expect(findEntry(system.getBackpack(), 'ammo_9mm')).toBeTruthy();
+  });
+
+  it('política pura: até 2×2 entra; maior que a grade e armas não', () => {
+    const template = ITEM_DEFS.loot_scrap!;
+    const sized = (
+      w: number,
+      h: number,
+      category: ItemCategory = 'loot',
+    ): ItemDef => ({ ...template, category, grid: { w, h } });
+
+    expect(fitsSafeGrid(sized(1, 2))).toBe(true);
+    expect(isSafeEligibleDef(sized(1, 2))).toBe(true);
+    expect(isSafeEligibleDef(sized(2, 1))).toBe(true);
+    expect(isSafeEligibleDef(sized(2, 2))).toBe(true);
+    expect(fitsSafeGrid(sized(3, 2))).toBe(false);
+    expect(isSafeEligibleDef(sized(3, 2))).toBe(false);
+    expect(safeRejectionReason(sized(3, 2))).toContain('2×2');
+
+    expect(isSafeEligibleDef(sized(2, 1, 'weapon'))).toBe(false);
+    expect(safeRejectionReason(sized(2, 1, 'weapon'))).toContain('armas');
+  });
+
+  it('promove um cofre legado 2×1 ao carregar, preservando as posições', () => {
+    const items = [
+      gridItem('safe-scrap', 'loot_scrap', 0, 0),
+      gridItem('safe-ammo', 'ammo_9mm', 1, 0, 20),
+    ];
+    const base = safeSave({ safeGrid: items });
+    const legacy: SaveData = {
+      ...base,
+      safeGrid: { width: 2, height: 1, items },
+    };
+
+    const { system } = makeSystem({ initialSave: legacy });
+    const safe = system.getSafeGrid();
+
+    expect(safe).toEqual({
+      width: 2,
+      height: 2,
+      items: [
+        { instance: { instanceId: 'safe-scrap', defId: 'loot_scrap', quantity: 1 }, x: 0, y: 0 },
+        { instance: { instanceId: 'safe-ammo', defId: 'ammo_9mm', quantity: 20 }, x: 1, y: 0 },
+      ],
+    });
+    expect(system.createSaveData().safeGrid).toMatchObject({ width: 2, height: 2 });
   });
 
   it('retira do cofre e funde a pilha de munição na mochila', () => {
@@ -1694,6 +1783,7 @@ describe('InventorySystem — cofre seguro do Pet (WP1.4)', () => {
     system.handleDeath();
 
     expect(system.getBackpack().items).toHaveLength(3);
+    expect(system.getSafeGrid()).toMatchObject({ width: 2, height: 2 });
     expect(system.getSafeGrid().items.map((entry) => entry.instance.instanceId)).toEqual(
       ['safe-scrap', 'safe-ammo'],
     );
@@ -1724,6 +1814,234 @@ describe('InventorySystem — cofre seguro do Pet (WP1.4)', () => {
 
     system.resetSave();
 
-    expect(system.getSafeGrid()).toEqual({ width: 2, height: 1, items: [] });
+    expect(system.getSafeGrid()).toEqual({ width: 2, height: 2, items: [] });
+  });
+});
+
+describe('InventorySystem — WP2.1 munições, calibres e coronha', () => {
+  function item(instanceId: string, defId: string, quantity = 1): ItemInstance {
+    return { instanceId, defId, quantity };
+  }
+
+  function saveWithLoadout(
+    weapons: [ItemInstance | null, ItemInstance | null],
+    options: {
+      backpackItems?: GridItem[];
+      beltItems?: GridItem[];
+      stashItems?: GridItem[];
+    } = {},
+  ): SaveData {
+    const base = createDefaultSave();
+    return {
+      ...base,
+      stash: {
+        width: STASH_GRID.w,
+        height: STASH_GRID.h,
+        items: options.stashItems ?? [],
+      },
+      backpack: {
+        width: BACKPACK_GRID.w,
+        height: BACKPACK_GRID.h,
+        items: options.backpackItems ?? [],
+      },
+      belt: { width: 3, height: 1, items: options.beltItems ?? [] },
+      loadout: {
+        ...base.loadout,
+        weapons,
+        activeIndex: 0,
+        equipment: {
+          ...base.loadout.equipment,
+          belt: item('equip-belt-wp21', 'equip_belt_basic'),
+        },
+      },
+    };
+  }
+
+  it('empilha 5.56/7.62/40mm respeitando stackMax e conta por calibre', () => {
+    const { system } = makeSystem({
+      initialSave: saveWithLoadout([null, null]),
+    });
+
+    expect(system.addLoot('ammo_556', 200)).toBe(true);
+    expect(system.countAmmo('5.56')).toBe(200);
+    const stacks556 = system
+      .getBackpack()
+      .items.filter((entry) => entry.instance.defId === 'ammo_556');
+    expect(stacks556).toHaveLength(3);
+    expect(stacks556.every((entry) => entry.instance.quantity <= 90)).toBe(true);
+
+    expect(system.addLoot('ammo_762', 70)).toBe(true);
+    expect(system.countAmmo('7.62')).toBe(70);
+    expect(
+      system
+        .getBackpack()
+        .items.filter((entry) => entry.instance.defId === 'ammo_762')
+        .map((entry) => entry.instance.quantity)
+        .sort((a, b) => b - a),
+    ).toEqual([60, 10]);
+
+    // 40mm: pilha rara de 10, peso 0,25 kg e valor alto.
+    expect(system.addLoot('ammo_40mm', 12)).toBe(true);
+    expect(system.countAmmo('40mm')).toBe(12);
+    expect(
+      system
+        .getBackpack()
+        .items.filter((entry) => entry.instance.defId === 'ammo_40mm'),
+    ).toHaveLength(2);
+    expect(system.countAmmo('9mm')).toBe(0);
+  });
+
+  it('consome munição nova do cinto primeiro e mantém os demais calibres', () => {
+    const { system } = makeSystem({
+      initialSave: saveWithLoadout(
+        [item('w-carbine', 'weapon_carbine'), null],
+        {
+          backpackItems: [
+            { instance: { instanceId: 'bag-556', defId: 'ammo_556', quantity: 30 }, x: 0, y: 0 },
+            { instance: { instanceId: 'bag-40', defId: 'ammo_40mm', quantity: 3 }, x: 1, y: 0 },
+          ],
+          beltItems: [
+            { instance: { instanceId: 'belt-40', defId: 'ammo_40mm', quantity: 2 }, x: 0, y: 0 },
+          ],
+        },
+      ),
+    });
+
+    expect(system.consumeAmmo('40mm', 3)).toBe(true);
+    expect(system.countAmmo('40mm')).toBe(2);
+    expect(system.countAmmo('5.56')).toBe(30);
+    expect(system.getBeltGrid()?.items.find((e) => e.instance.defId === 'ammo_40mm')).toBeUndefined();
+    expect(
+      system
+        .getBackpack()
+        .items.find((e) => e.instance.instanceId === 'bag-40')?.instance.quantity,
+    ).toBe(2);
+
+    expect(system.consumeAmmo('5.56', 5)).toBe(true);
+    expect(system.countAmmo('5.56')).toBe(25);
+    expect(system.consumeAmmo('5.56', 26)).toBe(false);
+    expect(system.countAmmo('5.56')).toBe(25);
+    expect(system.countAmmo('40mm')).toBe(2);
+  });
+
+  it('HUD mostra calibre da arma e reserva do calibre correto (40mm e 7.62)', () => {
+    const launcherSave = saveWithLoadout(
+      [item('w-launcher', 'weapon_grenade_launcher'), null],
+      {
+        beltItems: [
+          { instance: { instanceId: 'belt-40', defId: 'ammo_40mm', quantity: 2 }, x: 0, y: 0 },
+        ],
+      },
+    );
+    const { system } = makeSystem({ initialSave: launcherSave });
+    const hud = system.getWeaponHudState({ ammoInMagazine: 1, magazineSize: 1 });
+    expect(hud).toMatchObject({
+      name: 'Lança-Granadas 40mm',
+      ammoType: '40mm',
+      ammoInMagazine: 1,
+      magazineSize: 1,
+      reserveAmmo: 2,
+    });
+    expect(hud?.slots[0].ammoType).toBe('40mm');
+
+    const rifleSave = saveWithLoadout(
+      [item('w-rifle', 'weapon_rifle'), null],
+      {
+        backpackItems: [
+          { instance: { instanceId: 'bag-762', defId: 'ammo_762', quantity: 58 }, x: 0, y: 0 },
+        ],
+      },
+    );
+    const rifle = makeSystem({ initialSave: rifleSave }).system;
+    expect(rifle.getWeaponHudState()).toMatchObject({
+      ammoType: '7.62',
+      magazineSize: 20,
+      reserveAmmo: 58,
+    });
+  });
+
+  it('acopla e desacopla coronha pelo slot stock com HUD atualizado', () => {
+    const { system } = makeSystem({
+      initialSave: saveWithLoadout([item('w-smg', 'weapon_smg'), null], {
+        backpackItems: [
+          { instance: { instanceId: 'stock-heavy', defId: 'mod_stock_heavy', quantity: 1 }, x: 0, y: 0 },
+        ],
+      }),
+    });
+
+    expect(system.attachMod('stock-heavy', 'stock')).toBe(true);
+    expect(system.getAttachedMods().stock?.defId).toBe('mod_stock_heavy');
+    expect(system.getWeaponHudState()?.attachedMods.stock).toBe('Coronha Pesada');
+
+    expect(system.detachMod('stock')).toBe(true);
+    expect(system.getAttachedMods().stock).toBeNull();
+    expect(
+      system.getBackpack().items.find((e) => e.instance.instanceId === 'stock-heavy'),
+    ).toBeDefined();
+  });
+
+  it('kit básico não entrega munição de calibres novos (5.56/7.62/40mm)', () => {
+    const { system } = makeSystem({
+      initialSave: saveWithLoadout([item('w-carbine', 'weapon_carbine'), null]),
+    });
+    const backpackBefore = system.getBackpack().items.length;
+
+    expect(system.requestBasicKit()).toBe(false);
+    expect(system.countAmmo('5.56')).toBe(0);
+    expect(system.countAmmo('9mm')).toBe(0);
+    expect(system.countAmmo('12g')).toBe(0);
+    expect(system.getBackpack().items).toHaveLength(backpackBefore);
+  });
+
+  it('kit básico legado segue igual: SMG sem 9mm recebe 45× 9mm', () => {
+    const { system } = makeSystem({
+      initialSave: saveWithLoadout([item('w-smg', 'weapon_smg'), null]),
+    });
+
+    expect(system.requestBasicKit()).toBe(true);
+    expect(system.countAmmo('9mm')).toBe(45);
+    expect(system.countAmmo('12g')).toBe(0);
+    expect(system.countAmmo('5.56')).toBe(0);
+  });
+
+  it('HUD publica durabilidade/maxDurability e aplica ×1,5 na dispersão abaixo de 25%', () => {
+    const fullWeapon = item('w-pistol-full', 'weapon_pistol');
+    const lowWeapon: ItemInstance = {
+      ...item('w-pistol-low', 'weapon_pistol'),
+      durability: 40, // 20% de 200
+    };
+    const full = makeSystem({
+      initialSave: saveWithLoadout([fullWeapon, null]),
+    }).system;
+    const low = makeSystem({
+      initialSave: saveWithLoadout([lowWeapon, null]),
+    }).system;
+
+    const fullHud = full.getWeaponHudState();
+    expect(fullHud?.durability).toBe(200);
+    expect(fullHud?.maxDurability).toBe(200);
+    expect(fullHud?.slots[0].durability).toBe(200);
+    expect(fullHud?.spreadDeg).toBe(1.2);
+
+    const lowHud = low.getWeaponHudState();
+    expect(lowHud?.durability).toBe(40);
+    expect(lowHud?.maxDurability).toBe(200);
+    expect(lowHud?.spreadDeg).toBeCloseTo(1.2 * 1.5, 10);
+    expect(lowHud?.spreadDeg).toBeGreaterThan(fullHud?.spreadDeg ?? 0);
+  });
+
+  it('wearWeaponDurability altera o loadout, publica e grava no save', () => {
+    const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
+    const { system, bus } = makeSystem({
+      initialSave: saveWithLoadout([item('w-pistol', 'weapon_pistol'), null]),
+      saveSink: sink,
+    });
+    const revision = bus.getInventory()?.revision ?? 0;
+
+    expect(system.wearWeaponDurability('w-pistol')).toBe(true);
+    expect(system.getWeaponSlots()[0]?.durability).toBe(199);
+    expect(bus.getInventory()?.loadout.weapons[0]?.durability).toBe(199);
+    expect(bus.getInventory()?.revision).toBe(revision + 1);
+    expect(vi.mocked(sink.schedule).mock.calls.at(-1)?.[0].loadout.weapons[0]?.durability).toBe(199);
   });
 });

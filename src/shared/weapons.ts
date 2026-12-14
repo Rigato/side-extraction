@@ -20,6 +20,12 @@ export interface RecoilState {
   lateralDeg: number;
 }
 
+/** Especificação de explosão de um projétil de arma (ex.: lança-granadas). */
+export interface WeaponExplosionSpec {
+  readonly damage: number;
+  readonly radiusPx: number;
+}
+
 export interface WeaponDef {
   readonly id: ItemId;
   readonly ammoType: AmmoType;
@@ -44,6 +50,14 @@ export interface WeaponDef {
   readonly recoilLateralRecoveryDegPerSec: number;
   readonly noiseRadius: number;
   readonly ttlMs: number;
+  /** Peso base da arma (kg); se omitido, `effectiveWeaponStats` lê de ITEM_DEFS. */
+  readonly weightKg?: number;
+  /** Tempo base de mira (ms) usado pelos mods de coronha; opcional em fixtures. */
+  readonly aimMs?: number;
+  /** Penetração de armadura (0..1); opcional, default 0. */
+  readonly penetration?: number;
+  /** Presente em projéteis explosivos (lança-granadas); dano/raio próprios. */
+  readonly explosion?: WeaponExplosionSpec;
 }
 
 export interface ModDef {
@@ -55,6 +69,10 @@ export interface ModDef {
   readonly damageMultiplier?: number;
   readonly magazineMultiplier?: number;
   readonly reloadMultiplier?: number;
+  /** Multiplicador de peso da arma (coronha leve). */
+  readonly weightMultiplier?: number;
+  /** Multiplicador do tempo de mira/aimMs (coronha leve). */
+  readonly aimTimeMultiplier?: number;
 }
 
 export interface ConsumableDef {
@@ -81,6 +99,14 @@ export interface EffectiveWeaponStats {
   readonly recoilLateralRecoveryDegPerSec: number;
   readonly noiseRadius: number;
   readonly ttlMs: number;
+  /** Peso efetivo da arma com mods de coronha (kg). */
+  readonly weightKg: number;
+  /** Tempo de mira efetivo em ms (mods de coronha). */
+  readonly aimMs: number;
+  /** Penetração efetiva (0..1). */
+  readonly penetration: number;
+  /** Spec de explosão do projétil, ou `null` para armas balísticas. */
+  readonly explosion: WeaponExplosionSpec | null;
 }
 
 /** Estado volátil de uma arma equipada durante a run. */
@@ -153,6 +179,7 @@ export const WEAPON_TUNING = {
     recoilLateralRecoveryDegPerSec: 14,
     noiseRadius: 550,
     ttlMs: 1500,
+    aimMs: 160,
   },
   weapon_smg: {
     damage: 10,
@@ -174,6 +201,7 @@ export const WEAPON_TUNING = {
     recoilLateralRecoveryDegPerSec: 8.0,
     noiseRadius: 700,
     ttlMs: 1250,
+    aimMs: 140,
   },
   weapon_shotgun: {
     // O plano não tabela o dano da shotgun; 9 por pellet = 54 no total.
@@ -196,6 +224,92 @@ export const WEAPON_TUNING = {
     recoilLateralRecoveryDegPerSec: 12,
     noiseRadius: 950,
     ttlMs: 900,
+    aimMs: 220,
+  },
+  weapon_carbine: {
+    // Carabina 5.56: semiautomática precisa, coice moderado e alcance médio.
+    damage: 24,
+    pellets: 1,
+    rpm: 300,
+    magazineSize: 15,
+    reloadMs: 1500,
+    projectileSpeed: 1700,
+    spreadBaseDeg: 0.8,
+    spreadPerShotDeg: 0.9,
+    spreadMaxDeg: 5.0,
+    spreadRecoveryDegPerSec: 8.0,
+    recoilKickDeg: 4.8,
+    recoilLateralDeg: 1.2,
+    recoilRecoveryDegPerSec: 16,
+    recoilLateralRecoveryDegPerSec: 13,
+    noiseRadius: 720,
+    ttlMs: 1900,
+    aimMs: 230,
+  },
+  weapon_rifle: {
+    // Rifle de assalto 7.62: automático versátil, alto recuo sem mods.
+    damage: 20,
+    pellets: 1,
+    rpm: 480,
+    magazineSize: 20,
+    reloadMs: 1900,
+    projectileSpeed: 1500,
+    spreadBaseDeg: 1.4,
+    spreadPerShotDeg: 1.0,
+    spreadMaxDeg: 9.0,
+    spreadRecoveryDegPerSec: 6.5,
+    recoilKickDeg: 3.2,
+    recoilLateralDeg: 1.5,
+    recoilRecoveryDegPerSec: 4.2,
+    recoilLateralRecoveryDegPerSec: 7,
+    noiseRadius: 900,
+    ttlMs: 1800,
+    aimMs: 280,
+  },
+  weapon_sniper: {
+    // Sniper 7.62 (documentado: mesmo calibre do rifle): dano/pentração
+    // altos, cadência lenta e coice forte.
+    damage: 85,
+    pellets: 1,
+    rpm: 55,
+    magazineSize: 5,
+    reloadMs: 2600,
+    projectileSpeed: 2200,
+    spreadBaseDeg: 0.15,
+    spreadPerShotDeg: 1.5,
+    spreadMaxDeg: 4.0,
+    spreadRecoveryDegPerSec: 5.0,
+    recoilKickDeg: 14,
+    recoilLateralDeg: 3,
+    recoilRecoveryDegPerSec: 6,
+    recoilLateralRecoveryDegPerSec: 5,
+    noiseRadius: 1200,
+    ttlMs: 2200,
+    aimMs: 420,
+    penetration: 0.8,
+  },
+  weapon_grenade_launcher: {
+    // Lança-granadas 40mm: arma pesada, cadência lentíssima (1 tiro/1,5 s),
+    // carregador de 1 carga (recarrega 1× 40mm por recarga) e projétil
+    // explosivo com dano/raio próprios (pipeline de explosão existente).
+    damage: 70,
+    pellets: 1,
+    rpm: 40,
+    magazineSize: 1,
+    reloadMs: 2600,
+    projectileSpeed: 850,
+    spreadBaseDeg: 1.0,
+    spreadPerShotDeg: 0.5,
+    spreadMaxDeg: 3.0,
+    spreadRecoveryDegPerSec: 3.0,
+    recoilKickDeg: 12,
+    recoilLateralDeg: 2,
+    recoilRecoveryDegPerSec: 8,
+    recoilLateralRecoveryDegPerSec: 6,
+    noiseRadius: 1100,
+    ttlMs: 1800,
+    aimMs: 460,
+    explosion: { damage: 70, radiusPx: 130 },
   },
 } as const;
 
@@ -218,6 +332,30 @@ export const WEAPON_DEFS = {
     ammoType: '12g',
     fireMode: 'semi',
     ...WEAPON_TUNING.weapon_shotgun,
+  },
+  weapon_carbine: {
+    id: 'weapon_carbine',
+    ammoType: '5.56',
+    fireMode: 'semi',
+    ...WEAPON_TUNING.weapon_carbine,
+  },
+  weapon_rifle: {
+    id: 'weapon_rifle',
+    ammoType: '7.62',
+    fireMode: 'auto',
+    ...WEAPON_TUNING.weapon_rifle,
+  },
+  weapon_sniper: {
+    id: 'weapon_sniper',
+    ammoType: '7.62',
+    fireMode: 'semi',
+    ...WEAPON_TUNING.weapon_sniper,
+  },
+  weapon_grenade_launcher: {
+    id: 'weapon_grenade_launcher',
+    ammoType: '40mm',
+    fireMode: 'semi',
+    ...WEAPON_TUNING.weapon_grenade_launcher,
   },
 } as const satisfies Readonly<Record<string, WeaponDef>>;
 
@@ -255,6 +393,21 @@ export const MOD_DEFS = {
     slot: 'magazine',
     magazineMultiplier: 1.5,
     reloadMultiplier: 1.15,
+  },
+  // 5º slot (coronha): efeitos reais em `effectiveWeaponStats`.
+  // - leve: -20% peso, -25% aimMs e -10% spread (mira/movimento);
+  // - pesada: -45% recuo vertical e lateral (recoilMultiplier 0.55).
+  mod_stock_light: {
+    id: 'mod_stock_light',
+    slot: 'stock',
+    weightMultiplier: 0.8,
+    aimTimeMultiplier: 0.75,
+    spreadMultiplier: 0.9,
+  },
+  mod_stock_heavy: {
+    id: 'mod_stock_heavy',
+    slot: 'stock',
+    recoilMultiplier: 0.55,
   },
 } as const satisfies Readonly<Record<string, ModDef>>;
 

@@ -8,10 +8,7 @@ import {
   drawMuzzleFlash,
   drawProceduralWeapon,
 } from './weaponVisual';
-import {
-  PROCEDURAL_STOCK_OFFSETS,
-  resolveWeaponMount,
-} from './weaponMountResolution';
+import { resolveWeaponMount } from './weaponMountResolution';
 import type { WeaponGripPose } from './weaponMountResolution';
 import { CHIBI_POSE } from '../rig/rigMath';
 
@@ -19,6 +16,14 @@ import { CHIBI_POSE } from '../rig/rigMath';
 export const SMG_CATALOG_KEY = 'weapon_smg';
 /** Chave do flash de disparo (lote v4, F4). */
 export const MUZZLE_FLASH_KEY = 'fx_muzzle_flash';
+
+const MOD_SLOTS: readonly EquipSlot[] = [
+  'muzzle',
+  'optic',
+  'underbarrel',
+  'magazine',
+  'stock',
+];
 
 export interface WeaponMountOptions {
   /** Luva da facção (`char_operator_hand`, etc.). Sem ela, sem mãos. */
@@ -48,7 +53,7 @@ export class WeaponMount {
   private readonly modImages = new Map<EquipSlot, Phaser.GameObjects.Image>();
   private readonly modKeys: Partial<Record<EquipSlot, string>> = {};
   private activeEntry: AssetEntry | null = null;
-  private activeGrip: Point | null = null;
+  private activeModSockets: Partial<Record<EquipSlot, Point>> = {};
   private readonly smgImage: Phaser.GameObjects.Image;
   private readonly weaponImage: Phaser.GameObjects.Image;
   private readonly proceduralGraphics: Phaser.GameObjects.Graphics;
@@ -234,7 +239,7 @@ export class WeaponMount {
       this.gripPose = resolution.gripPose;
       this.hasVisual = true;
       this.activeEntry = entry;
-      this.activeGrip = { x: grip.x, y: grip.y };
+      this.activeModSockets = { ...resolution.modSockets };
       this.applyHands();
       this.applyMods();
       return;
@@ -248,13 +253,15 @@ export class WeaponMount {
       this.proceduralGraphics.setVisible(true);
       drawProceduralWeapon(this.proceduralGraphics, spec);
       this.muzzleLocal = { x: spec.muzzle.x, y: spec.muzzle.y };
-      const stockOffset = PROCEDURAL_STOCK_OFFSETS[spec.id] ?? null;
+      const stockOffset = resolution.modSockets.stock ?? null;
       this.stockLocal = stockOffset ? { ...stockOffset } : null;
+      const frontGrip =
+        spec.sockets?.foregrip ?? spec.sockets?.underbarrel ?? null;
+      this.frontGripLocal = frontGrip ? { ...frontGrip } : null;
       this.gripPose = stockOffset ? 'long' : 'pistol';
-      this.frontGripLocal = null;
       this.hasVisual = true;
       this.activeEntry = null;
-      this.activeGrip = null;
+      this.activeModSockets = { ...resolution.modSockets };
       this.applyHands();
       this.applyMods();
       return;
@@ -296,6 +303,8 @@ export class WeaponMount {
     this.muzzleLocal = { x: 0, y: 0 };
     this.stockLocal = null;
     this.frontGripLocal = null;
+    this.activeModSockets = {};
+    this.activeEntry = null;
     this.gripPose = 'pistol';
     this.hasVisual = false;
     this.applyMods();
@@ -305,7 +314,7 @@ export class WeaponMount {
   setMods(mods: Partial<Record<EquipSlot, string>>): void {
     let changed = false;
 
-    for (const slot of ['muzzle', 'optic', 'underbarrel', 'magazine'] as const) {
+    for (const slot of MOD_SLOTS) {
       const next = mods[slot] ?? null;
       if ((this.modKeys[slot] ?? null) === next) {
         continue;
@@ -352,28 +361,49 @@ export class WeaponMount {
     }
   }
 
-  /** Acopla cada mod ao socket homônimo da arma ativa. */
-  private applyMods(): void {
-    const entry = this.activeEntry;
-    const grip = this.activeGrip;
-    const show = this.hasVisual && entry !== null && grip !== null;
+  /**
+   * Posição de fallback da coronha quando a arma não tem socket `stock` no
+   * catálogo: atrás do corpo/empunhadura, proporcional à largura/altura da
+   * arma. Mantém armas antigas funcionando sem quebrar o encaixe visual.
+   */
+  private fallbackStockSocket(): Point {
+    if (this.stockLocal) {
+      return { ...this.stockLocal };
+    }
+    if (this.activeEntry) {
+      return {
+        x: -Math.max(8, this.activeEntry.width * 0.22),
+        y: -Math.max(2, this.activeEntry.height * 0.22),
+      };
+    }
+    return { x: -12, y: -5 };
+  }
 
-    for (const slot of ['muzzle', 'optic', 'underbarrel', 'magazine'] as const) {
+  /** Acopla cada mod ao socket homônimo (catálogo ou fallback geométrico). */
+  private applyMods(): void {
+    const show = this.hasVisual;
+
+    for (const slot of MOD_SLOTS) {
       const image = this.modImages.get(slot);
       if (!image) {
         continue;
       }
 
-      const socket = entry?.sockets[slot];
       const key = this.modKeys[slot];
-      if (!show || !socket || !key) {
+      if (!show || !key) {
         image.setVisible(false);
         continue;
       }
 
-      image
-        .setPosition(socket.x - grip.x, socket.y - grip.y)
-        .setVisible(true);
+      const socket =
+        this.activeModSockets[slot] ??
+        (slot === 'stock' ? this.fallbackStockSocket() : null);
+      if (!socket) {
+        image.setVisible(false);
+        continue;
+      }
+
+      image.setPosition(socket.x, socket.y).setVisible(true);
     }
   }
 

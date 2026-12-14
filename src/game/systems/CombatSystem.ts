@@ -13,8 +13,16 @@
 import {
   applyArmorReduction,
   canDamage,
+  clampReduction,
+  combineDamageReduction,
+  MAX_PLAYER_DAMAGE_REDUCTION,
   type FactionId,
 } from '../../shared/combat';
+import {
+  computeEquipmentWear,
+  durabilityScaledReduction,
+  type ArmorWear,
+} from '../../shared/durability';
 import { gameBus } from '../../shared/gameBus';
 import { getItemDef } from '../../shared/items';
 import type { Damageable } from '../../shared/ports';
@@ -37,33 +45,116 @@ export interface CombatSystemOptions {
   readonly getInventory?: CombatInventoryProvider;
 }
 
+function slotEquipmentReduction(
+  inventory: InventoryUiState | null,
+  slot: 'armor' | 'helmet',
+): number {
+  const item = inventory?.loadout.equipment?.[slot];
+  if (!item) {
+    return 0;
+  }
+
+  const def = getItemDef(item.defId);
+  const equipment = def?.equipment;
+  if (!equipment || equipment.slot !== slot) {
+    return 0;
+  }
+
+  // P2.1: redução escala linearmente com a durabilidade (0 = sem redução).
+  return durabilityScaledReduction(
+    clampReduction(equipment.damageReduction ?? 0),
+    item,
+    def,
+  );
+}
+
+interface DefensePiece {
+  readonly slot: 'armor' | 'helmet';
+  readonly instanceId: string;
+  readonly effectiveReduction: number;
+}
+
+function resolveDefensePiece(
+  inventory: InventoryUiState | null,
+  slot: 'armor' | 'helmet',
+): DefensePiece | null {
+  const item = inventory?.loadout.equipment?.[slot];
+  if (!item) {
+    return null;
+  }
+
+  const def = getItemDef(item.defId);
+  const equipment = def?.equipment;
+  if (!def || !equipment || equipment.slot !== slot) {
+    return null;
+  }
+
+  const base = clampReduction(equipment.damageReduction ?? 0);
+  const effectiveReduction = durabilityScaledReduction(base, item, def);
+  if (effectiveReduction <= 0) {
+    return null;
+  }
+
+  return {
+    slot,
+    instanceId: item.instanceId,
+    effectiveReduction,
+  };
+}
+
+/** Redução física do item no slot `armor` (puro; sem armadura = 0). */
+export function resolvePlayerArmorSlotReduction(
+  inventory: InventoryUiState | null,
+): number {
+  return slotEquipmentReduction(inventory, 'armor');
+}
+
+/** Redução física do item no slot `helmet` (puro; sem capacete = 0). */
+export function resolvePlayerHelmetReduction(
+  inventory: InventoryUiState | null,
+): number {
+  return slotEquipmentReduction(inventory, 'helmet');
+}
+
 /**
- * Fração de redução da armadura equipada (pura, testável sem Phaser).
+ * Redução efetiva do operador: armadura + capacete, com clamp em 0,65.
  *
- * Lê o item de `loadout.equipment.armor` e o `EquipmentDef` correspondente;
- * sem armadura (ou com definição que não é de armadura) devolve `0`. A fração
- * é normalizada em [0, 1]: dano negativo/absurdo vindo de um save adulterado
- * não amplia o dano recebido.
+ * O nome histórico é mantido porque os consumidores/testes existentes o
+ * importam; a partir do P2.1 ele soma o capacete (`equipment.helmet`) sem
+ * duplicar a penetração. Valores absurdos/negativos de save adulterado são
+ * normalizados em [0, 1] antes da soma.
  */
 export function resolvePlayerArmorReduction(
   inventory: InventoryUiState | null,
 ): number {
-  const armor = inventory?.loadout.equipment?.armor;
-  if (!armor) {
+  return combineDamageReduction(
+    resolvePlayerArmorSlotReduction(inventory),
+    resolvePlayerHelmetReduction(inventory),
+    MAX_PLAYER_DAMAGE_REDUCTION,
+  );
+}
+
+/** Resistência a gás do capacete/máscara equipados (puro; sem máscara = 0). */
+export function resolvePlayerGasResistance(
+  inventory: InventoryUiState | null,
+): number {
+  const helmet = inventory?.loadout.equipment?.helmet;
+  if (!helmet) {
     return 0;
   }
 
-  const equipment = getItemDef(armor.defId)?.equipment;
-  if (!equipment || equipment.slot !== 'armor') {
+  const def = getItemDef(helmet.defId);
+  const equipment = def?.equipment;
+  if (!def || !equipment || equipment.slot !== 'helmet') {
     return 0;
   }
 
-  const reduction = equipment.damageReduction;
-  if (typeof reduction !== 'number' || !Number.isFinite(reduction)) {
-    return 0;
-  }
-
-  return Math.min(1, Math.max(0, reduction));
+  // P2.1: resistência a gás também escala com a durabilidade da máscara.
+  return durabilityScaledReduction(
+    clampReduction(equipment.gasResistance ?? 0),
+    helmet,
+    def,
+  );
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -154,6 +245,7 @@ export class CombatSystem {
     target: Damageable,
     amount: number,
     sourceFaction: FactionId,
+    penetration = 0,
   ): boolean {
     if (!Number.isFinite(amount) || amount <= 0) {
       return false;
@@ -167,9 +259,16 @@ export class CombatSystem {
 
     // v0.3.2 (E3): a armadura só vale para o operador e só no dano hostil já
     // validado acima (debug/morte por relógio não passam por este caminho).
-    const damage = this.applyTargetReduction(target, amount);
+    // P2.1: a redução efetiva considera a durabilidade e o golpe desgasta as
+    // peças que absorveram dano.
+    const { damage, wear } = this.computeTargetReduction(
+      target,
+      amount,
+      penetration,
+    );
 
     target.takeDamage(damage, sourceFaction);
+    this.emitEquipmentWear(wear);
 
     const center = target.center;
     gameBus.emit('combat:hit', {
@@ -191,13 +290,14 @@ export class CombatSystem {
     targetId: string,
     amount: number,
     sourceFaction: FactionId,
+    penetration = 0,
   ): boolean {
     const target = this.targets.get(targetId);
     if (!target) {
       return false;
     }
 
-    return this.applyDamage(target, amount, sourceFaction);
+    return this.applyDamage(target, amount, sourceFaction, penetration);
   }
 
   /**
@@ -226,8 +326,9 @@ export class CombatSystem {
       return false;
     }
 
-    const damage = this.applyTargetReduction(target, amount);
+    const { damage, wear } = this.computeTargetReduction(target, amount, 0);
     target.takeDamage(damage, hostileSourceFor(target.faction));
+    this.emitEquipmentWear(wear);
 
     const center = target.center;
     gameBus.emit('combat:hit', {
@@ -250,15 +351,58 @@ export class CombatSystem {
    * a leitura é estrutural pelo estado publicado, o que mantém o sistema
    * engine-free e evita ciclo com `entities/Player`.
    */
-  private applyTargetReduction(target: Damageable, amount: number): number {
+  private computeTargetReduction(
+    target: Damageable,
+    amount: number,
+    penetration = 0,
+  ): { readonly damage: number; readonly wear: readonly ArmorWear[] } {
     if (target.faction !== 'player') {
-      return amount;
+      return { damage: amount, wear: [] };
     }
 
-    return applyArmorReduction(
-      amount,
-      resolvePlayerArmorReduction(this.getInventory()),
+    const inventory = this.getInventory();
+    const armor = resolveDefensePiece(inventory, 'armor');
+    const helmet = resolveDefensePiece(inventory, 'helmet');
+    const reduction = combineDamageReduction(
+      armor?.effectiveReduction ?? 0,
+      helmet?.effectiveReduction ?? 0,
+      MAX_PLAYER_DAMAGE_REDUCTION,
     );
+    const pen = clampReduction(penetration);
+    // A penetração reduz UMA vez a fração combinada (armadura + capacete).
+    const damage = applyArmorReduction(amount, reduction * (1 - pen));
+    const absorbed = Math.max(0, amount - damage);
+
+    const pieces: { slot: 'armor' | 'helmet'; instanceId: string; effectiveReduction: number }[] = [];
+    if (armor) {
+      pieces.push({
+        slot: 'armor',
+        instanceId: armor.instanceId,
+        effectiveReduction: armor.effectiveReduction,
+      });
+    }
+    if (helmet) {
+      pieces.push({
+        slot: 'helmet',
+        instanceId: helmet.instanceId,
+        effectiveReduction: helmet.effectiveReduction,
+      });
+    }
+
+    return {
+      damage,
+      wear: computeEquipmentWear({ absorbedDamage: absorbed, pieces }),
+    };
+  }
+
+  private emitEquipmentWear(wear: readonly ArmorWear[]): void {
+    for (const entry of wear) {
+      gameBus.emit('equipment:wear', {
+        slot: entry.slot,
+        instanceId: entry.instanceId,
+        amount: entry.amount,
+      });
+    }
   }
 
   private emitDeath(target: Damageable): void {

@@ -16,9 +16,32 @@ export type ItemCategory =
   | 'equipment'
   | 'loot';
 
-export type AmmoType = '9mm' | '12g';
+export type AmmoType = '9mm' | '12g' | '5.56' | '7.62' | '40mm';
 
-export type EquipSlot = 'muzzle' | 'optic' | 'underbarrel' | 'magazine';
+/** Calibres suportados, na ordem canônica de exibição/agregação. */
+export const AMMO_TYPES: readonly AmmoType[] = [
+  '9mm',
+  '12g',
+  '5.56',
+  '7.62',
+  '40mm',
+];
+
+export type EquipSlot =
+  | 'muzzle'
+  | 'optic'
+  | 'underbarrel'
+  | 'magazine'
+  | 'stock';
+
+/** Ordem canônica dos cinco sockets de mod de arma (inclui a coronha). */
+export const MOD_SLOTS: readonly EquipSlot[] = [
+  'muzzle',
+  'optic',
+  'underbarrel',
+  'magazine',
+  'stock',
+];
 
 /**
  * Slots de equipamento vestível (v0.3.2, E3): armadura, cinto e mochila.
@@ -26,7 +49,7 @@ export type EquipSlot = 'muzzle' | 'optic' | 'underbarrel' | 'magazine';
  * Diferente de `EquipSlot` (mods de arma), estes slots guardam o item
  * equipado (`LoadoutState.equipment`), não um mod.
  */
-export type EquipmentSlotId = 'armor' | 'belt' | 'backpack';
+export type EquipmentSlotId = 'armor' | 'helmet' | 'belt' | 'backpack';
 
 /**
  * Conteúdo do inventário: stash, mochila e cinto vestível (v0.3.2).
@@ -49,6 +72,11 @@ export interface EquipmentDef {
   readonly beltSlots?: number;
   /** Mochila: grade de armazenamento que ela fornece ao ser equipada. */
   readonly backpackGrid?: GridSize;
+  /**
+   * Capacete/máscara: fração de resistência a gás tóxico (0,85 = 85%).
+   * Reservado para os hazards/biomas futuros (WP2.3) — o combate ignora.
+   */
+  readonly gasResistance?: number;
 }
 
 /** Metadados visuais e de inventário de um item (sem atributos de gameplay). */
@@ -67,6 +95,11 @@ export interface ItemDef {
   readonly ammoType?: AmmoType;
   /** Presente apenas em itens da categoria `equipment`. */
   readonly equipment?: EquipmentDef;
+  /**
+   * Durabilidade máxima (P2.1): armas e armaduras/capacetes/máscaras.
+   * Ausente em itens não duráveis (mods, munição, loot, cintos, mochilas).
+   */
+  readonly maxDurability?: number;
 }
 
 /** Instância concreta de um item dentro de uma grade ou equipada. */
@@ -76,6 +109,11 @@ export interface ItemInstance {
   quantity: number;
   /** Apenas armas: mods acoplados por slot. */
   mods?: Partial<Record<EquipSlot, ItemInstance>>;
+  /**
+   * Durabilidade atual (P2.1). Opcional e ADITIVA no save v4: ausente em
+   * saves antigos/itens intactos equivale a `maxDurability` da definição.
+   */
+  durability?: number;
 }
 
 export interface GridItem {
@@ -105,8 +143,25 @@ export const MAX_WEIGHT_RATIO = 1.2;
 /** Redução de dano do colete básico (E3): 25% fixo, sem durabilidade. */
 export const BODY_ARMOR_BASIC_REDUCTION = 0.25;
 
-/** Slots de armazenamento do cinto básico (E3). */
+/** Tiers de armadura P2.1 (starter/legado básico permanece em 25%). */
+export const BODY_ARMOR_LIGHT_REDUCTION = 0.2;
+export const BODY_ARMOR_TACTICAL_REDUCTION = 0.35;
+export const BODY_ARMOR_HEAVY_REDUCTION = 0.5;
+
+/** Slots de armazenamento do cinto básico (E3) e tiers P2.1. */
 export const BELT_SLOTS_BASIC = 3;
+export const BELT_SLOTS_T2 = 4;
+export const BELT_SLOTS_T3 = 5;
+
+/** Grades das mochilas: pequena (6×5), padrão (8×6) e grande (10×7). */
+export const BACKPACK_GRID_SMALL: GridSize = { w: 6, h: 5 };
+export const BACKPACK_GRID_LARGE: GridSize = { w: 10, h: 7 };
+
+/** Capacete tático: redução de dano/crítico (~8%). */
+export const HELMET_TACTICAL_REDUCTION = 0.08;
+/** Máscara de gás: proteção física baixa e resistência alta a gás. */
+export const GAS_MASK_REDUCTION = 0.05;
+export const GAS_MASK_GAS_RESISTANCE = 0.85;
 
 /**
  * Id canônico do cartão que abre a porta do cofre (v0.4, D5).
@@ -125,14 +180,18 @@ export const KEYCARD_ITEM_ID = 'item_keycard' as const;
 export const BELT_GRID: GridSize = { w: BELT_SLOTS_BASIC, h: 1 };
 
 /**
- * WP1.4: grade do cofre seguro do Pet/Drone ("COFRE PET").
+ * Grade do cofre seguro do Pet/Drone ("COFRE PET").
  *
- * Duas células em linha (2×1), SEM rotação — como no resto do inventário. Só
- * aceita itens cujo footprint caiba na grade e nunca armas (`isSafeEligibleDef`
- * em `safeContainer.ts`). Deliberadamente pequena para manter o risco da raid
- * alto: o conteúdo sobrevive à morte e NÃO conta no peso carregado.
+ * Quatro células (2×2), SEM rotação — como no resto do inventário. Aceita
+ * itens cujo footprint caiba na grade (inclusive 1×2, como medkit/eletrônicos)
+ * e nunca armas (`isSafeEligibleDef` em `safeContainer.ts`). O conteúdo
+ * sobrevive à morte/abandono e NÃO conta no peso carregado.
+ *
+ * Saves da versão anterior guardavam o cofre como 2×1; `safeContainer.ts`
+ * expõe `resolveSafeGridDimensions` para promovê-los a 2×2 preservando as
+ * coordenadas dos itens (o retângulo 2×1 cabe inteiro na grade nova).
  */
-export const SAFE_GRID: GridSize = { w: 2, h: 1 };
+export const SAFE_GRID: GridSize = { w: 2, h: 2 };
 
 /**
  * Definições canônicas de todos os itens do v0.2 (plano, seção 7.1).
@@ -149,6 +208,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 1.2,
     stackMax: 1,
     value: 180,
+    maxDurability: 200,
   },
   weapon_smg: {
     id: 'weapon_smg',
@@ -158,6 +218,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 2.6,
     stackMax: 1,
     value: 320,
+    maxDurability: 300,
   },
   weapon_shotgun: {
     id: 'weapon_shotgun',
@@ -167,6 +228,55 @@ const ITEM_DEFINITIONS = {
     weightKg: 4.4,
     stackMax: 1,
     value: 450,
+    maxDurability: 220,
+  },
+  weapon_carbine: {
+    id: 'weapon_carbine',
+    name: 'Carabina 5.56',
+    description:
+      'Carabina semiautomática de calibre 5.56, precisa a média distância.',
+    category: 'weapon',
+    grid: { w: 4, h: 2 },
+    weightKg: 3.1,
+    stackMax: 1,
+    value: 380,
+    maxDurability: 260,
+  },
+  weapon_rifle: {
+    id: 'weapon_rifle',
+    name: 'Rifle de Assalto 7.62',
+    description:
+      'Rifle automático 7.62 versátil; o recuo forte pede coronha ou compensador.',
+    category: 'weapon',
+    grid: { w: 4, h: 2 },
+    weightKg: 3.8,
+    stackMax: 1,
+    value: 520,
+    maxDurability: 280,
+  },
+  weapon_sniper: {
+    id: 'weapon_sniper',
+    name: 'Rifle Sniper 7.62',
+    description:
+      'Rifle de ferrolho 7.62 de altíssimo dano e penetração, cadência lenta e coice forte.',
+    category: 'weapon',
+    grid: { w: 5, h: 2 },
+    weightKg: 5.4,
+    stackMax: 1,
+    value: 680,
+    maxDurability: 120,
+  },
+  weapon_grenade_launcher: {
+    id: 'weapon_grenade_launcher',
+    name: 'Lança-Granadas 40mm',
+    description:
+      'Arma pesada de 40mm: dispara um projétil explosivo por carga que destrói frágeis.',
+    category: 'weapon',
+    grid: { w: 5, h: 2 },
+    weightKg: 6.8,
+    stackMax: 1,
+    value: 750,
+    maxDurability: 80,
   },
   mod_suppressor: {
     id: 'mod_suppressor',
@@ -213,6 +323,26 @@ const ITEM_DEFINITIONS = {
     stackMax: 1,
     value: 90,
   },
+  mod_stock_light: {
+    id: 'mod_stock_light',
+    name: 'Coronha Leve',
+    description: 'Coronha leve: reduz peso, tempo de mira e dispersão.',
+    category: 'mod',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.25,
+    stackMax: 1,
+    value: 65,
+  },
+  mod_stock_heavy: {
+    id: 'mod_stock_heavy',
+    name: 'Coronha Pesada',
+    description: 'Coronha pesada: reduz drasticamente o recuo da arma.',
+    category: 'mod',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.55,
+    stackMax: 1,
+    value: 85,
+  },
   item_medkit: {
     id: 'item_medkit',
     name: 'Medkit',
@@ -230,6 +360,17 @@ const ITEM_DEFINITIONS = {
     weightKg: 0.5,
     stackMax: 1,
     value: 80,
+  },
+  item_breach_charge: {
+    id: 'item_breach_charge',
+    name: 'Carga de Demolição',
+    description:
+      'Explosivo plantável em paredes frágeis ou portas reforçadas com detonação temporizada.',
+    category: 'explosive',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.8,
+    stackMax: 1,
+    value: 120,
   },
   item_keycard: {
     id: KEYCARD_ITEM_ID,
@@ -250,9 +391,55 @@ const ITEM_DEFINITIONS = {
     weightKg: 4.0,
     stackMax: 1,
     value: 60,
+    maxDurability: 180,
     equipment: {
       slot: 'armor',
       damageReduction: BODY_ARMOR_BASIC_REDUCTION,
+    },
+  },
+  equip_body_armor_light: {
+    id: 'equip_body_armor_light',
+    name: 'Armadura Leve',
+    description: 'Placas leves: reduz 20% do dano com pouco peso.',
+    category: 'equipment',
+    grid: { w: 2, h: 2 },
+    weightKg: 2.5,
+    stackMax: 1,
+    value: 90,
+    maxDurability: 150,
+    equipment: {
+      slot: 'armor',
+      damageReduction: BODY_ARMOR_LIGHT_REDUCTION,
+    },
+  },
+  equip_body_armor_tactical: {
+    id: 'equip_body_armor_tactical',
+    name: 'Armadura Tática',
+    description: 'Placas táticas: reduz 35% do dano com proteção equilibrada.',
+    category: 'equipment',
+    grid: { w: 2, h: 2 },
+    weightKg: 5.0,
+    stackMax: 1,
+    value: 220,
+    maxDurability: 220,
+    equipment: {
+      slot: 'armor',
+      damageReduction: BODY_ARMOR_TACTICAL_REDUCTION,
+    },
+  },
+  equip_body_armor_heavy: {
+    id: 'equip_body_armor_heavy',
+    name: 'Armadura Pesada',
+    description: 'Placas pesadas: reduz 50% do dano ao custo de 9 kg.',
+    category: 'equipment',
+    grid: { w: 2, h: 3 },
+    weightKg: 9.0,
+    stackMax: 1,
+    value: 420,
+    maxDurability: 300,
+    equipment: {
+      slot: 'armor',
+      damageReduction: BODY_ARMOR_HEAVY_REDUCTION,
     },
   },
   equip_belt_basic: {
@@ -268,6 +455,34 @@ const ITEM_DEFINITIONS = {
       beltSlots: BELT_SLOTS_BASIC,
     },
   },
+  equip_belt_t2: {
+    id: 'equip_belt_t2',
+    name: 'Cinto Reforçado',
+    description: 'Cinto tático de 4 slots 1×1 para reserva de campo.',
+    category: 'equipment',
+    grid: { w: 2, h: 1 },
+    weightKg: 0.9,
+    stackMax: 1,
+    value: 70,
+    equipment: {
+      slot: 'belt',
+      beltSlots: BELT_SLOTS_T2,
+    },
+  },
+  equip_belt_t3: {
+    id: 'equip_belt_t3',
+    name: 'Cinto de Assalto',
+    description: 'Cinto de assalto com 5 slots 1×1 para munição e itens rápidos.',
+    category: 'equipment',
+    grid: { w: 2, h: 1 },
+    weightKg: 1.0,
+    stackMax: 1,
+    value: 140,
+    equipment: {
+      slot: 'belt',
+      beltSlots: BELT_SLOTS_T3,
+    },
+  },
   equip_backpack_basic: {
     id: 'equip_backpack_basic',
     name: 'Mochila Padrão',
@@ -279,6 +494,65 @@ const ITEM_DEFINITIONS = {
     equipment: {
       slot: 'backpack',
       backpackGrid: { w: 8, h: 6 },
+    },
+  },
+  equip_backpack_small: {
+    id: 'equip_backpack_small',
+    name: 'Mochila Compacta',
+    description: 'Mochila leve de 6×5 para cargas enxutas.',
+    category: 'equipment',
+    grid: { w: 2, h: 2 },
+    weightKg: 0.7,
+    stackMax: 1,
+    value: 30,
+    equipment: {
+      slot: 'backpack',
+      backpackGrid: { ...BACKPACK_GRID_SMALL },
+    },
+  },
+  equip_backpack_large: {
+    id: 'equip_backpack_large',
+    name: 'Mochila de Carga',
+    description: 'Mochila grande de 10×7 para extrações longas.',
+    category: 'equipment',
+    grid: { w: 3, h: 2 },
+    weightKg: 1.6,
+    stackMax: 1,
+    value: 190,
+    equipment: {
+      slot: 'backpack',
+      backpackGrid: { ...BACKPACK_GRID_LARGE },
+    },
+  },
+  equip_helmet_tactical: {
+    id: 'equip_helmet_tactical',
+    name: 'Capacete Tático',
+    description: 'Capacete balístico: reduz cerca de 8% do dano recebido.',
+    category: 'equipment',
+    grid: { w: 2, h: 2 },
+    weightKg: 1.2,
+    stackMax: 1,
+    value: 150,
+    maxDurability: 120,
+    equipment: {
+      slot: 'helmet',
+      damageReduction: HELMET_TACTICAL_REDUCTION,
+    },
+  },
+  equip_gas_mask: {
+    id: 'equip_gas_mask',
+    name: 'Máscara de Gás',
+    description: 'Máscara com filtro: resistência alta a gases e proteção física leve.',
+    category: 'equipment',
+    grid: { w: 2, h: 2 },
+    weightKg: 0.9,
+    stackMax: 1,
+    value: 170,
+    maxDurability: 100,
+    equipment: {
+      slot: 'helmet',
+      damageReduction: GAS_MASK_REDUCTION,
+      gasResistance: GAS_MASK_GAS_RESISTANCE,
     },
   },
   ammo_9mm: {
@@ -300,6 +574,36 @@ const ITEM_DEFINITIONS = {
     stackMax: 40,
     value: 3,
     ammoType: '12g',
+  },
+  ammo_556: {
+    id: 'ammo_556',
+    name: 'Munição 5.56',
+    category: 'ammo',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.015,
+    stackMax: 90,
+    value: 2,
+    ammoType: '5.56',
+  },
+  ammo_762: {
+    id: 'ammo_762',
+    name: 'Munição 7.62',
+    category: 'ammo',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.025,
+    stackMax: 60,
+    value: 3,
+    ammoType: '7.62',
+  },
+  ammo_40mm: {
+    id: 'ammo_40mm',
+    name: 'Munição 40mm',
+    category: 'ammo',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.25,
+    stackMax: 10,
+    value: 25,
+    ammoType: '40mm',
   },
   loot_scrap: {
     id: 'loot_scrap',

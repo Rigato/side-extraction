@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { SAFE_GRID } from '../../shared/items';
 import type { InventoryUiState } from '../../shared/state';
 import { TerminalBadge, TerminalFrame } from '../components/TerminalFrame';
 import { useFocusTrap } from '../hooks/useFocusTrap';
@@ -131,7 +132,8 @@ export function InventoryOverlay({
               COFRE PET {state.safeGrid?.items.length ?? 0}/
               {Math.max(
                 0,
-                (state.safeGrid?.width ?? 2) * (state.safeGrid?.height ?? 1),
+                (state.safeGrid?.width ?? SAFE_GRID.w) *
+                  (state.safeGrid?.height ?? SAFE_GRID.h),
               )}
             </TerminalBadge>
           </>

@@ -61,7 +61,8 @@ import type { Interactable } from '../systems/InteractionSystem';
 
 /**
  * AABB do container no mundo, em px. Independe do corpo Arcade: é a fonte de
- * `bounds`/interação e o retângulo que as cenas empilham em `solids`.
+ * `bounds`/interação/FoW e NÃO entra em `solids` — caixas são atravessáveis
+ * por projéteis, granadas e personagens.
  */
 export const CONTAINER_SIZE = 48;
 
@@ -179,6 +180,7 @@ const EQUIP_SLOTS: readonly EquipSlot[] = [
   'optic',
   'underbarrel',
   'magazine',
+  'stock',
 ];
 
 function cloneInstance(instance: ItemInstance): ItemInstance {
@@ -727,7 +729,7 @@ export class Container implements Interactable {
     visual.setDepth(2);
 
     // Corpo estático só no opt-in `passable: false`. Sem corpo, o container
-    // não colide com nada; o AABB de `bounds` continua nos `solids` da cena.
+    // não colide com nada e o AABB de `bounds` fica fora de `solids`.
     if (!passable) {
       scene.physics.add.existing(visual, true);
 

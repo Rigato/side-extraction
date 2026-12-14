@@ -1,4 +1,5 @@
 import type { FactionId } from '../../shared/combat';
+import type { ExplosionSpec } from '../../shared/explosionMath';
 import { degToRad } from '../../shared/math';
 import type { Vec2 } from '../../shared/state';
 
@@ -22,6 +23,8 @@ export interface ProjectileSpawnParams {
   readonly faction: FactionId;
   readonly ownerId: string;
   readonly ttlMs: number;
+  readonly penetration?: number;
+  readonly explosion?: ExplosionSpec;
 }
 
 export interface ProjectileAdvance {
@@ -49,6 +52,8 @@ export class Projectile {
   angleDeg = 0;
   speed = 0;
   damage = 0;
+  penetration = 0;
+  explosion: ExplosionSpec | null = null;
   faction: FactionId = 'player';
   ownerId = '';
   remainingTtlMs = 0;
@@ -71,6 +76,16 @@ export class Projectile {
     this.angleDeg = Number.isFinite(params.angleDeg) ? params.angleDeg : 0;
     this.speed = Number.isFinite(params.speed) ? Math.max(0, params.speed) : 0;
     this.damage = Number.isFinite(params.damage) ? Math.max(0, params.damage) : 0;
+    this.penetration =
+      typeof params.penetration === 'number' && Number.isFinite(params.penetration)
+        ? Math.min(1, Math.max(0, params.penetration))
+        : 0;
+    this.explosion = params.explosion
+      ? {
+          damage: Math.max(0, params.explosion.damage),
+          radiusPx: Math.max(0, params.explosion.radiusPx),
+        }
+      : null;
     this.faction = params.faction;
     this.ownerId = params.ownerId;
     this.remainingTtlMs = Number.isFinite(params.ttlMs)
@@ -83,6 +98,8 @@ export class Projectile {
   deactivate(): void {
     this.active = false;
     this.remainingTtlMs = 0;
+    this.penetration = 0;
+    this.explosion = null;
     this.syncVisual();
   }
 

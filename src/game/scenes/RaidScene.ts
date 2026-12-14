@@ -38,6 +38,11 @@ import {
   type DangerPhase,
 } from '../../shared/dangerPhase';
 import { EXTRACTION_ALARM_CONFIG } from '../../shared/extractionAlarm';
+import { circleIntersectsRect } from '../../shared/explosionMath';
+import {
+  BREACH_CHARGE_ITEM_ID,
+  type BreachTarget,
+} from '../../shared/breachMath';
 import { solidTileKind, type SectorLayout } from '../../shared/sector';
 import { buildSector } from '../../shared/procgen/sectorBuilder';
 import { SceneKeys } from '../../shared/routes';
@@ -53,6 +58,7 @@ import { getGameBootContext } from '../assets/bootstrap';
 import { getCatalogDisplayScale } from '../assets/catalogDisplay';
 import { createFallbackTexture } from '../assets/fallbackFactory';
 import { Container } from '../entities/Container';
+import { createBreachChargeVisual } from '../entities/fx/breachChargeView';
 import { FireHazardView } from '../entities/fx/fireHazardView';
 import { spawnDustPuff, spawnExplosionBurst } from '../entities/fx/fxSprites';
 import type { ContainerDefinition } from '../entities/Container';
@@ -61,6 +67,11 @@ import type { EnemySpawnConfig } from '../entities/enemies/enemyArchetypes';
 import { Player } from '../entities/Player';
 import { PetFollower } from '../entities/PetFollower';
 import { AimSystem } from '../systems/AimSystem';
+import {
+  BREACH_PLANT_FAILURE_MESSAGES,
+  BreachChargeSystem,
+  type BreachDetonation,
+} from '../systems/BreachChargeSystem';
 import { CombatSystem } from '../systems/CombatSystem';
 import { EnemyAiSystem } from '../systems/EnemyAiSystem';
 import {
@@ -332,6 +343,8 @@ export class RaidScene extends Phaser.Scene {
   /** WP0.3: barris explosivos, óleo, DoT, luz âmbar e cadeia. */
   private fireHazards: FireHazardSystem | null = null;
   private fireView: FireHazardView | null = null;
+  /** WP2.1: cargas de demolição plantáveis com detonação temporizada. */
+  private breachCharges: BreachChargeSystem | null = null;
   private fragileEntries: Array<{
     readonly id: string;
     readonly index: number;
@@ -391,8 +404,9 @@ export class RaidScene extends Phaser.Scene {
   private solids: Phaser.Geom.Rectangle[] = [];
   /**
    * Sólidos que a IA enxerga (sonda de patrulha e corpos de colisão): o
-   * terreno do setor SEM os containers. Caixas são passáveis para personagens
-   * (v0.3.1); se entrassem aqui, a sonda trataria a caixa como parede/borda.
+   * terreno do setor SEM os containers (que nunca entram em `solids` também).
+   * Caixas são passáveis para personagens e projéteis; se entrassem aqui, a
+   * sonda trataria a caixa como parede/borda.
    */
   private aiSolids: Phaser.Geom.Rectangle[] = [];
   private platformObjects: Phaser.GameObjects.TileSprite[] = [];
@@ -442,6 +456,7 @@ export class RaidScene extends Phaser.Scene {
     this.explosions = null;
     this.fireHazards = null;
     this.fireView = null;
+    this.breachCharges = null;
     this.fragileEntries = [];
     this.destroyedFragileIndexes = new Set<number>();
     this.fragileRenderObjects = [];
@@ -469,9 +484,10 @@ export class RaidScene extends Phaser.Scene {
     this.createBackgroundLayers();
 
     // Sólidos/tiles ANTES de qualquer sistema: `this.solids` é o array
-    // compartilhado que Grapple/Locomotion/Projectile consomem (e os
-    // containers recebem push depois). A IA leva um snapshot do terreno SEM
-    // os containers — caixas são passáveis (ver `createContainers`).
+    // compartilhado que Grapple/Locomotion/Projectile consomem e contém só
+    // terreno/paredes/portas (barricadas e porta do cofre entram depois).
+    // Caixas de loot NÃO entram em nenhum dos dois arrays: são atravessáveis
+    // para balas e personagens (ver `createContainers`).
     const level = assembleLevel(this, this.layout, this.catalog);
     this.platformObjects = level.platformObjects;
     this.solids = level.solids;
@@ -581,6 +597,24 @@ export class RaidScene extends Phaser.Scene {
           return false;
         }
 
+        if (def.id === BREACH_CHARGE_ITEM_ID) {
+          if (!this.player.isAlive()) {
+            return false;
+          }
+          const result = this.breachCharges?.tryPlant() ?? {
+            ok: false as const,
+            reason: 'disabled' as const,
+          };
+          if (!result.ok) {
+            gameBus.emit('ui:toast', {
+              tone: 'warning',
+              message: BREACH_PLANT_FAILURE_MESSAGES[result.reason],
+            });
+            return false;
+          }
+          return true;
+        }
+
         return false;
       },
     });
@@ -596,7 +630,18 @@ export class RaidScene extends Phaser.Scene {
         if (this.fireHazards?.hitBarrel(hit.targetId, hit.damage)) {
           return;
         }
-        this.combat.applyDamageById(hit.targetId, hit.damage, hit.faction);
+        this.combat.applyDamageById(
+          hit.targetId,
+          hit.damage,
+          hit.faction,
+          hit.penetration ?? 0,
+        );
+      },
+      // WP2.1: lança-granadas 40mm — projétil explosivo ao impactar usa o
+      // mesmo pipeline de dano radial/frágeis/ruído da granada. O callback só
+      // executa em gameplay, depois de `createExplosions()`.
+      onExplosion: (center, spec, faction) => {
+        this.explosions?.detonatePoint(center, spec, { faction });
       },
     });
 
@@ -675,6 +720,7 @@ export class RaidScene extends Phaser.Scene {
 
     this.createExplosions();
     this.createFireHazards();
+    this.createBreachCharges();
     this.createLightingAndFog();
 
     // PLUG WP7: ExtractionSystem (WP5) e RaidClockSystem (WP5).
@@ -844,6 +890,9 @@ export class RaidScene extends Phaser.Scene {
 
     const uiMode = gameBus.getUiMode();
 
+    // Pausa de UI (qualquer modo != game) congela temporizadores das cargas.
+    this.breachCharges?.setPaused(uiMode !== 'game');
+
     if (uiMode === 'game') {
       this.locomotion.update(delta);
       this.player.rig.root.setPosition(this.player.x, this.player.y);
@@ -860,6 +909,7 @@ export class RaidScene extends Phaser.Scene {
       this.projectiles.update(delta);
       this.updateExplosions(delta);
       this.updateFireHazards(delta);
+      this.updateBreachCharges(delta);
       this.handleInteractionInput();
 
       // Tempo de run: só gameplay acumula (pausa de UI congela o relógio).
@@ -1534,10 +1584,10 @@ export class RaidScene extends Phaser.Scene {
 
   private createContainers(definitions: readonly ContainerDefinition[]): void {
     for (const definition of definitions) {
-      // v0.3.1: caixa passável — sem corpo Arcade e sem collider com o player
-      // (corredor de 2 blocos com caixa precisa manter a passagem). O AABB
-      // abaixo fica em `solids` APENAS para projéteis pararem na caixa e para
-      // o grapple poder ancorar nela; a IA não vê containers (`aiSolids`).
+      // v0.3.1/v0.5: caixa de loot inteiramente atravessável — sem corpo
+      // Arcade, sem collider e sem AABB em `solids`/`aiSolids`. Balas e
+      // granadas usam só terreno/paredes/portas; o grapple não ancora nela;
+      // a interação `E` e o FoW leem `container.bounds` diretamente.
       const container = new Container(definition, {
         scene: this,
         inventory: this.inventory,
@@ -1545,17 +1595,6 @@ export class RaidScene extends Phaser.Scene {
       });
 
       this.containers.push(container);
-
-      // Push no MESMO array compartilhado; fica imediatamente visível para
-      // Grapple/Locomotion/Projectile.
-      this.solids.push(
-        new Phaser.Geom.Rectangle(
-          container.bounds.x,
-          container.bounds.y,
-          container.bounds.width,
-          container.bounds.height,
-        ),
-      );
     }
   }
 
@@ -1835,6 +1874,101 @@ export class RaidScene extends Phaser.Scene {
     if (changed) {
       this.rebuildVisionBlockers();
     }
+  }
+
+  /**
+   * WP2.1: cargas de demolição reutilizam o pipeline da granada
+   * (`ExplosionSystem.detonatePoint`), o mesmo `markFragileDestroyed` +
+   * `rebuildVisionBlockers` e o `FireHazardSystem.handleExplosion` para óleo.
+   */
+  private createBreachCharges(): void {
+    this.breachCharges = new BreachChargeSystem({
+      getPlayer: () =>
+        this.player && this.player.isAlive()
+          ? { center: this.player.center, facing: this.player.facing }
+          : null,
+      getTargets: () => this.getBreachTargets(),
+      explode: (center, spec, faction) =>
+        this.explosions?.detonatePoint(center, spec, { faction }) ?? null,
+      onFragileDestroyed: (id) => this.markFragileDestroyed(id),
+      onVisionBlockersDirty: () => this.rebuildVisionBlockers(),
+      onDetonation: (detonation) => this.handleBreachDetonation(detonation),
+      createVisual: (charge) =>
+        createBreachChargeVisual(this, this.catalog, charge),
+      shake: (intensity, durationMs) => {
+        this.cameras.main.shake(durationMs, intensity);
+      },
+    });
+  }
+
+  /** Alvos plantáveis vivos: frágeis ainda em `solids` + porta reforçada. */
+  private getBreachTargets(): readonly BreachTarget[] {
+    const targets: BreachTarget[] = [];
+    for (const entry of this.fragileEntries) {
+      if (this.destroyedFragileIndexes.has(entry.index)) {
+        continue;
+      }
+      if (!this.solids.includes(entry.rect)) {
+        continue;
+      }
+      targets.push({
+        id: entry.id,
+        kind: 'fragile',
+        x: entry.rect.x,
+        y: entry.rect.y,
+        width: entry.rect.width,
+        height: entry.rect.height,
+      });
+    }
+
+    const door = this.layout.vaultDoor;
+    if (door && !this.vaultDoorOpen && this.vaultDoorRect) {
+      targets.push({
+        id: door.id,
+        kind: 'vault_door',
+        x: door.x,
+        y: door.y,
+        width: door.width,
+        height: door.height,
+      });
+    }
+    return targets;
+  }
+
+  private updateBreachCharges(deltaMs: number): void {
+    this.breachCharges?.update(deltaMs);
+  }
+
+  /** FX, fogo reativo e porta reforçada rompida após a explosão da carga. */
+  private handleBreachDetonation(detonation: BreachDetonation): void {
+    this.spawnExplosionFx(detonation.x, detonation.y, detonation.radiusPx);
+    this.fireHazards?.handleExplosion(
+      { x: detonation.x, y: detonation.y },
+      detonation.radiusPx,
+    );
+    this.breachVaultDoorIfHit(
+      detonation.x,
+      detonation.y,
+      detonation.radiusPx,
+    );
+  }
+
+  /** Carga detonada no raio da porta reforçada abre o cofre sem keycard. */
+  private breachVaultDoorIfHit(x: number, y: number, radiusPx: number): void {
+    const door = this.layout.vaultDoor;
+    if (!door || this.vaultDoorOpen || !this.vaultDoorRect) {
+      return;
+    }
+    if (!circleIntersectsRect({ x, y }, radiusPx, door)) {
+      return;
+    }
+    this.openVaultDoor();
+    gameBus.emit('audio:sfx', { key: 'vault_open', volume: 0.85 });
+    gameBus.emit('ui:toast', {
+      tone: 'success',
+      message: 'PORTA REFORÇADA ROMPIDA — CARGA DE DEMOLIÇÃO.',
+    });
+    this.publishTactical();
   }
 
   private createLightingAndFog(): void {
@@ -2193,6 +2327,18 @@ export class RaidScene extends Phaser.Scene {
       return;
     }
 
+    this.openVaultDoor();
+    gameBus.emit('audio:sfx', { key: 'vault_open', volume: 0.85 });
+    gameBus.emit('audio:sfx', { key: 'loot_pickup', volume: 0.6 });
+    gameBus.emit('ui:toast', { tone: 'success', message: 'COFRE ABERTO — KEYCARD CONSUMIDO.' });
+    this.publishTactical();
+  }
+
+  /** Remove colisão/render/interação da porta e regenera blockers de visão. */
+  private openVaultDoor(): void {
+    if (this.vaultDoorOpen) {
+      return;
+    }
     this.vaultDoorOpen = true;
     if (this.vaultDoorRect) {
       for (const list of [this.solids, this.aiSolids]) {
@@ -2221,10 +2367,6 @@ export class RaidScene extends Phaser.Scene {
 
     // Novo array de blockers (mesma referência) para luz, FoW e IA.
     this.rebuildVisionBlockers();
-    gameBus.emit('audio:sfx', { key: 'vault_open', volume: 0.85 });
-    gameBus.emit('audio:sfx', { key: 'loot_pickup', volume: 0.6 });
-    gameBus.emit('ui:toast', { tone: 'success', message: 'COFRE ABERTO — KEYCARD CONSUMIDO.' });
-    this.publishTactical();
   }
 
   private setupCamera(): void {
@@ -2321,6 +2463,8 @@ export class RaidScene extends Phaser.Scene {
     this.fireView = null;
     this.fireHazards?.destroy();
     this.fireHazards = null;
+    this.breachCharges?.destroy();
+    this.breachCharges = null;
     this.explosions?.destroy();
     this.explosions = null;
     this.vaultDoorCollider?.destroy();

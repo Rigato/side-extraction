@@ -50,81 +50,124 @@ function entry(defId: ItemId, min: number, max: number, weight: number): LootEnt
  */
 export const LOOT_TABLES: Readonly<Record<LootTableId, LootTable>> = {
   /**
-   * v0.3.2 (E3): cinto básico entra com peso 8. Pesos normalizados para somar
-   * 100 (os antigos foram escalados por 92/100 e arredondados).
+   * Tier comum (P2.1): munição 5.56 em baixa chance, coronha leve, mochila
+   * compacta e cinto básico. Pesos somam 100; nada de tier alto aqui.
    */
   common_crate: {
     id: 'common_crate',
     rolls: 2,
     entries: [
-      entry('ammo_9mm', 12, 24, 32),
-      entry('loot_scrap', 1, 2, 28),
-      entry('loot_medsupplies', 1, 1, 18),
-      entry('item_medkit', 1, 1, 9),
-      entry('mod_compensator', 1, 1, 5),
-      entry('equip_belt_basic', 1, 1, 8),
+      entry('ammo_9mm', 12, 24, 26),
+      entry('ammo_556', 4, 8, 8),
+      entry('loot_scrap', 1, 2, 24),
+      entry('loot_medsupplies', 1, 1, 14),
+      entry('item_medkit', 1, 1, 8),
+      entry('mod_compensator', 1, 1, 4),
+      entry('mod_stock_light', 1, 1, 3),
+      entry('equip_belt_basic', 1, 1, 7),
+      entry('equip_backpack_small', 1, 1, 6),
     ],
   },
   /**
-   * v0.3.2 (E3): colete básico entra com peso 8. Pesos antigos escalados por
-   * 92/100 e arredondados para somar 100.
+   * Tier raro (P2.1): calibres 5.56/7.62, carabina rara, coronha pesada,
+   * armadura leve, cinto T2 e os itens básicos. Pesos somam 100.
    */
   rare_crate: {
     id: 'rare_crate',
     rolls: 3,
     entries: [
-      entry('loot_electronics', 1, 1, 28),
-      entry('ammo_12g', 4, 8, 18),
-      entry('item_medkit', 1, 1, 18),
-      entry('mod_optic', 1, 1, 14),
-      entry('mod_extended_mag', 1, 1, 9),
-      entry('weapon_pistol', 1, 1, 5),
-      entry('equip_body_armor_basic', 1, 1, 8),
+      entry('loot_electronics', 1, 1, 22),
+      entry('ammo_12g', 4, 8, 10),
+      entry('ammo_556', 6, 12, 8),
+      entry('ammo_762', 4, 8, 6),
+      entry('item_medkit', 1, 1, 12),
+      entry('mod_optic', 1, 1, 10),
+      entry('mod_extended_mag', 1, 1, 6),
+      entry('mod_stock_heavy', 1, 1, 4),
+      entry('weapon_pistol', 1, 1, 4),
+      entry('weapon_carbine', 1, 1, 4),
+      entry('equip_body_armor_basic', 1, 1, 5),
+      entry('equip_body_armor_light', 1, 1, 5),
+      entry('equip_belt_t2', 1, 1, 4),
     ],
   },
   /**
-   * v0.3.2 (E3): cinto básico entra com peso 6. Pesos antigos escalados por
-   * 94/100 e arredondados para somar 100.
+   * Sucateiro (P2.1): calibre 5.56, coronha leve, mochila compacta e armadura
+   * leve em chance baixa; cinto básico preservado. Pesos somam 100.
    */
   scavenger_loot: {
     id: 'scavenger_loot',
     rolls: 1,
     entries: [
-      entry('loot_scrap', 1, 2, 47),
-      entry('ammo_9mm', 8, 16, 28),
-      entry('loot_medsupplies', 1, 1, 14),
-      entry('mod_foregrip', 1, 1, 5),
-      entry('equip_belt_basic', 1, 1, 6),
+      entry('loot_scrap', 1, 2, 40),
+      entry('ammo_9mm', 8, 16, 22),
+      entry('ammo_556', 4, 8, 8),
+      entry('loot_medsupplies', 1, 1, 12),
+      entry('mod_foregrip', 1, 1, 4),
+      entry('mod_stock_light', 1, 1, 2),
+      entry('equip_belt_basic', 1, 1, 5),
+      entry('equip_backpack_small', 1, 1, 4),
+      entry('equip_body_armor_light', 1, 1, 3),
     ],
   },
   /**
-   * v0.3.2 (E3): colete básico entra com peso 7. Pesos antigos escalados por
-   * 93/100 (100 − 7) e arredondados para somar 100.
+   * Corporativo (P2.1): armas carabina/rifle raras, calibres 5.56/7.62,
+   * armadura tática, cinto T2 e capacete/máscara de gás em chance baixa.
+   * Pesos somam 100.
    */
   corporate_loot: {
     id: 'corporate_loot',
     rolls: 2,
     entries: [
-      entry('loot_electronics', 1, 1, 37),
-      entry('ammo_9mm', 12, 24, 23),
-      entry('item_medkit', 1, 1, 14),
-      entry('mod_optic', 1, 1, 9),
-      entry('mod_extended_mag', 1, 1, 7),
+      entry('loot_electronics', 1, 1, 28),
+      entry('ammo_9mm', 12, 24, 14),
+      entry('ammo_556', 6, 12, 8),
+      entry('ammo_762', 4, 8, 8),
+      entry('item_medkit', 1, 1, 10),
+      entry('mod_optic', 1, 1, 7),
+      entry('mod_extended_mag', 1, 1, 5),
+      entry('mod_stock_heavy', 1, 1, 3),
       entry('weapon_shotgun', 1, 1, 3),
-      entry('equip_body_armor_basic', 1, 1, 7),
+      entry('weapon_carbine', 1, 1, 2),
+      entry('weapon_rifle', 1, 1, 1),
+      entry('equip_body_armor_basic', 1, 1, 4),
+      entry('equip_body_armor_tactical', 1, 1, 2),
+      entry('equip_belt_t2', 1, 1, 2),
+      entry('equip_helmet_tactical', 1, 1, 2),
+      entry('equip_gas_mask', 1, 1, 1),
     ],
   },
-  /** Cofre protegido da v0.3: loot superior + 2 eletrônicos garantidos. */
+  /**
+   * Cofre (P2.1): tier alto — sniper e lança-granadas (1–2%), munição 40mm,
+   * armadura pesada, cinto T3, mochila grande e capacete/máscara (mais
+   * presentes aqui que em qualquer outra tabela). Mantém 2 eletrônicos
+   * garantidos e pesos somando 100.
+   */
   vault_crate: {
     id: 'vault_crate',
     rolls: 3,
     entries: [
-      entry('loot_electronics', 1, 1, 35),
-      entry('weapon_shotgun', 1, 1, 15),
-      entry('mod_optic', 1, 1, 15),
-      entry('ammo_12g', 4, 8, 15),
-      entry('item_medkit', 1, 1, 10),
-      entry('mod_extended_mag', 1, 1, 10),
+      entry('loot_electronics', 1, 1, 20),
+      entry('weapon_shotgun', 1, 1, 8),
+      entry('weapon_carbine', 1, 1, 5),
+      entry('weapon_rifle', 1, 1, 4),
+      entry('weapon_sniper', 1, 1, 2),
+      entry('weapon_grenade_launcher', 1, 1, 1),
+      entry('mod_optic', 1, 1, 9),
+      entry('mod_stock_light', 1, 1, 3),
+      entry('mod_stock_heavy', 1, 1, 4),
+      entry('ammo_12g', 4, 8, 8),
+      entry('ammo_556', 8, 16, 6),
+      entry('ammo_762', 6, 12, 6),
+      entry('ammo_40mm', 1, 2, 3),
+      entry('item_medkit', 1, 1, 7),
+      entry('mod_extended_mag', 1, 1, 6),
+      entry('equip_body_armor_tactical', 1, 1, 2),
+      entry('equip_body_armor_heavy', 1, 1, 1),
+      entry('equip_belt_t3', 1, 1, 1),
+      entry('equip_backpack_large', 1, 1, 1),
+      entry('equip_helmet_tactical', 1, 1, 2),
+      entry('equip_gas_mask', 1, 1, 1),
     ],
     guaranteed: [entry('loot_electronics', 2, 2, 1)],
   },
@@ -143,7 +186,6 @@ export const LOOT_TABLES: Readonly<Record<LootTableId, LootTable>> = {
     guaranteed: [entry('item_keycard', 1, 1, 0)],
   },
 };
-
 /** Busca por id sem cast; devolve null para tabelas desconhecidas. */
 export function getLootTable(id: string): LootTable | null {
   if (

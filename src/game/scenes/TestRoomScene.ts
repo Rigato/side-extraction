@@ -14,6 +14,7 @@ import { spawnDustPuff } from '../entities/fx/fxSprites';
 import { AimSystem } from '../systems/AimSystem';
 import { CombatSystem } from '../systems/CombatSystem';
 import { EnemyAiSystem } from '../systems/EnemyAiSystem';
+import { ExplosionSystem } from '../systems/ExplosionSystem';
 import { GrappleSystem } from '../systems/GrappleSystem';
 import { InteractionSystem } from '../systems/InteractionSystem';
 import { InventorySystem } from '../systems/InventorySystem';
@@ -143,6 +144,7 @@ export class TestRoomScene extends Phaser.Scene {
   private inventory!: InventorySystem;
   private combat!: CombatSystem;
   private projectiles!: ProjectileSystem;
+  private explosions: ExplosionSystem | null = null;
   private noise!: NoiseSystem;
   private enemyAi!: EnemyAiSystem;
   private weapon!: WeaponSystem;
@@ -164,8 +166,9 @@ export class TestRoomScene extends Phaser.Scene {
   private solids: Phaser.Geom.Rectangle[] = [];
   /**
    * Sólidos vistos pela IA (sonda/colisão): só as plataformas do cenário.
-   * Caixas (containers e o caixote) são passáveis para personagens (v0.3.1)
-   * e não devem virar parede/borda falsa na patrulha dos inimigos.
+   * Caixas (containers e o caixote) não entram em `solids` nem aqui: são
+   * passáveis para personagens e projéteis e não viram parede/borda falsa na
+   * patrulha dos inimigos.
    */
   private aiSolids: Phaser.Geom.Rectangle[] = [];
   private platformObjects: Phaser.GameObjects.TileSprite[] = [];
@@ -197,8 +200,8 @@ export class TestRoomScene extends Phaser.Scene {
     this.drawBackdrop();
     this.createBackgroundLayers();
     this.createPlatforms();
-    // Snapshot do terreno ANTES do caixote/containers: a sonda da IA não
-    // deve enxergar caixas como parede ou borda (v0.3.1).
+    // Snapshot do terreno (só plataformas): caixote e containers são puramente
+    // visuais/interativos e não entram em `solids` nem em `aiSolids`.
     this.aiSolids = [...this.solids];
     this.createCrate();
 
@@ -277,11 +280,30 @@ export class TestRoomScene extends Phaser.Scene {
       getSolids: () => this.solids,
       getTargets: () => this.getProjectileTargets(),
       onTargetHit: (hit) => {
-        this.combat.applyDamageById(hit.targetId, hit.damage, hit.faction);
+        this.combat.applyDamageById(
+          hit.targetId,
+          hit.damage,
+          hit.faction,
+          hit.penetration ?? 0,
+        );
+      },
+      onExplosion: (center, spec, faction) => {
+        this.explosions?.detonatePoint(center, spec, { faction });
       },
     });
 
     this.noise = new NoiseSystem(gameBus);
+    this.explosions = new ExplosionSystem({
+      combat: this.combat,
+      noise: this.noise,
+      getTargets: () => this.combat.getTargets(),
+      getSolids: () => this.solids,
+      world: {
+        solids: this.solids,
+        aiSolids: this.aiSolids,
+        renderObjects: null,
+      },
+    });
     this.createContainers();
 
     this.enemyAi = new EnemyAiSystem(this, {
@@ -606,8 +628,9 @@ export class TestRoomScene extends Phaser.Scene {
 
   private createContainers(): void {
     for (const definition of CONTAINER_DEFINITIONS) {
-      // v0.3.1: caixa passável — sem corpo/collider de movimento. O AABB em
-      // `solids` serve só a projéteis e grapple (mesma decisão da raid).
+      // v0.3.1/v0.5: caixa de loot inteiramente atravessável — sem corpo,
+      // collider ou AABB em `solids`/`aiSolids` (mesma decisão da raid).
+      // Interação `E` lê `container.bounds` diretamente.
       const container = new Container(definition, {
         scene: this,
         inventory: this.inventory,
@@ -615,15 +638,6 @@ export class TestRoomScene extends Phaser.Scene {
       });
 
       this.containers.push(container);
-
-      this.solids.push(
-        new Phaser.Geom.Rectangle(
-          container.bounds.x,
-          container.bounds.y,
-          container.bounds.width,
-          container.bounds.height,
-        ),
-      );
     }
   }
 
@@ -792,10 +806,9 @@ export class TestRoomScene extends Phaser.Scene {
       .setScale(display.x, display.y)
       .setDepth(1);
 
-    // v0.3.1: caixote passável — sem corpo estático e sem collider com o
-    // player. O AABB em `solids` mantém projéteis parando nele e o grapple
-    // ancorando; corredores com caixa continuam com a passagem livre.
-    this.solids.push(new Phaser.Geom.Rectangle(600, 1632, 48, 48));
+    // v0.3.1/v0.5: caixote puramente visual — sem corpo estático, sem collider
+    // e sem AABB em `solids`/`aiSolids`: balas e granadas passam, o grapple
+    // não ancora nele e corredores com caixa mantêm a passagem livre.
   }
 
   private ensureTileTexture(kind: TileKind): string {
@@ -875,6 +888,8 @@ export class TestRoomScene extends Phaser.Scene {
     this.weapon?.destroy();
     this.reticle?.destroy();
     this.projectiles?.destroy();
+    this.explosions?.destroy();
+    this.explosions = null;
     this.enemyAi?.destroy();
     this.loot?.destroy();
     this.interaction?.destroy();

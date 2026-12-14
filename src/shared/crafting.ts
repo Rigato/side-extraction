@@ -54,11 +54,14 @@ export interface CraftRecipe {
 }
 
 /**
- * Tabela v0.1 da Bancada: 2 munições, granada, medkit e os 5 mods táticos.
+ * Tabela da Bancada: 5 munições (9mm/12g/5.56/7.62/40mm), granada, medkit e
+ * os 7 mods táticos (incluindo as coronhas leves/pesadas). Custos em unidades
+ * de `loot_scrap`/`loot_electronics`/`loot_medsupplies`, todos `stackMax: 1`
+ * — cada unidade ocupa uma célula própria na origem e o consumo libera espaço
+ * antes da entrega do produto.
  *
- * Custos em unidades de `loot_scrap`/`loot_electronics`/`loot_medsupplies`,
- * todos `stackMax: 1` — cada unidade ocupa uma célula própria na origem e o
- * consumo libera espaço antes da entrega do produto.
+ * Progressão dos calibres P2.1: 5.56 e 7.62 exigem eletrônicos; 40mm é o mais
+ * caro (5 sucatas + 3 eletrônicos para 3 cargas).
  */
 export const CRAFT_RECIPES = [
   {
@@ -161,6 +164,66 @@ export const CRAFT_RECIPES = [
     ],
     station: 'workbench',
     description: 'Adapta um carregador estendido com sucata e eletrônicos.',
+    iconKey: 'icon_workbench',
+  },
+  {
+    recipeId: 'craft_ammo_556',
+    outputDefId: 'ammo_556',
+    outputQuantity: 30,
+    ingredients: [
+      { defId: 'loot_scrap', quantity: 3 },
+      { defId: 'loot_electronics', quantity: 1 },
+    ],
+    station: 'workbench',
+    description: 'Prensa 30 cartuchos 5.56 com sucata e um circuito de espoleta.',
+    iconKey: 'icon_ammo_556',
+  },
+  {
+    recipeId: 'craft_ammo_762',
+    outputDefId: 'ammo_762',
+    outputQuantity: 20,
+    ingredients: [
+      { defId: 'loot_scrap', quantity: 4 },
+      { defId: 'loot_electronics', quantity: 1 },
+    ],
+    station: 'workbench',
+    description: 'Recarrega 20 cartuchos 7.62 de rifle com pólvora e eletrônicos.',
+    iconKey: 'icon_ammo_762',
+  },
+  {
+    recipeId: 'craft_ammo_40mm',
+    outputDefId: 'ammo_40mm',
+    outputQuantity: 3,
+    ingredients: [
+      { defId: 'loot_scrap', quantity: 5 },
+      { defId: 'loot_electronics', quantity: 3 },
+    ],
+    station: 'workbench',
+    description: 'Monta 3 cargas 40mm de lança-granadas com sucata e eletrônicos.',
+    iconKey: 'icon_ammo_40mm',
+  },
+  {
+    recipeId: 'craft_mod_stock_light',
+    outputDefId: 'mod_stock_light',
+    outputQuantity: 1,
+    ingredients: [
+      { defId: 'loot_scrap', quantity: 3 },
+      { defId: 'loot_electronics', quantity: 1 },
+    ],
+    station: 'workbench',
+    description: 'Usina uma coronha leve com sucata e eletrônicos.',
+    iconKey: 'icon_workbench',
+  },
+  {
+    recipeId: 'craft_mod_stock_heavy',
+    outputDefId: 'mod_stock_heavy',
+    outputQuantity: 1,
+    ingredients: [
+      { defId: 'loot_scrap', quantity: 4 },
+      { defId: 'loot_electronics', quantity: 2 },
+    ],
+    station: 'workbench',
+    description: 'Usina uma coronha pesada com sucata e eletrônicos.',
     iconKey: 'icon_workbench',
   },
 ] as const satisfies readonly CraftRecipe[];

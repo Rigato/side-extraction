@@ -107,6 +107,7 @@ export function fixtureWeaponHud(): WeaponHudState {
     optic: null,
     underbarrel: null,
     magazine: 'Carregador estendido',
+    stock: null,
   } as const;
 
   return {
@@ -131,7 +132,13 @@ export function fixtureWeaponHud(): WeaponHudState {
         ammoInMagazine: 0,
         magazineSize: 0,
         reserveAmmo: 0,
-        attachedMods: { muzzle: null, optic: null, underbarrel: null, magazine: null },
+        attachedMods: {
+          muzzle: null,
+          optic: null,
+          underbarrel: null,
+          magazine: null,
+          stock: null,
+        },
       },
     ],
   };

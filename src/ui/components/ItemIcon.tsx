@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ItemCategory } from '../../shared/items';
 import { ITEM_DEFS } from '../../shared/items';
+import { useCatalog } from '../hooks/useCatalog';
 import { itemAssetEntry, uiAssetUrl } from '../inventory/itemAssetMap';
 
 export interface ItemIconProps {
@@ -54,13 +55,21 @@ export function ItemIcon({
 }: ItemIconProps) {
   const entry = itemAssetEntry(defId);
   const category = categoryOf(defId);
+  const catalog = useCatalog().catalog;
   const [broken, setBroken] = useState(false);
+
+  // Com catálogo publicado, `path`/`available` vêm APENAS da entrada do
+  // catálogo: `available:false` ou chave ausente cai no SVG de categoria.
+  // Sem catálogo (boot/testes unitários), usa o mapa canônico como preview.
+  const catalogEntry = entry && catalog ? catalog.assets[entry.key] ?? null : null;
+  const catalogPath =
+    catalogEntry && catalogEntry.available === true ? catalogEntry.path : null;
+  const resolvedPath = catalog ? catalogPath : (entry?.path ?? null);
+  const imagePath = forceFallback || broken ? null : resolvedPath;
 
   useEffect(() => {
     setBroken(false);
-  }, [entry?.path]);
-
-  const showImage = Boolean(entry) && !broken && !forceFallback;
+  }, [resolvedPath]);
   const decorative = alt === undefined;
 
   return (
@@ -74,9 +83,9 @@ export function ItemIcon({
       role={decorative ? undefined : 'img'}
       aria-label={decorative ? undefined : alt}
     >
-      {showImage && entry ? (
+      {imagePath ? (
         <img
-          src={uiAssetUrl(entry.path)}
+          src={uiAssetUrl(imagePath)}
           alt={alt ?? ''}
           draggable={false}
           decoding="async"

@@ -140,7 +140,8 @@ function VitalsCluster({ state }: { state: GameState | null }) {
     ? resolveItemDef(ITEM_DEFS, equipment.armor.defId)
     : null;
   const armorReduction = armorDef?.equipment?.damageReduction ?? null;
-  const beltItems = Array.from({ length: BELT_SLOTS }, (_, index) =>
+  const beltSlots = beltGrid?.width ?? BELT_SLOTS;
+  const beltItems = Array.from({ length: beltSlots }, (_, index) =>
     beltGrid?.items.find((entry) => entry.x === index && entry.y === 0) ?? null,
   );
 
@@ -299,7 +300,7 @@ function VitalsCluster({ state }: { state: GameState | null }) {
           );
         })}
         <span className="ml-auto text-[8px] tracking-[0.1em] text-muted/60">
-          3×1
+          {beltSlots}×1
         </span>
       </div>
     </section>

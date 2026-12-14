@@ -63,6 +63,7 @@ function makeBackpack(
       optic: null,
       underbarrel: null,
       magazine: null,
+      stock: null,
     }),
     getBackpackGrid: () => cloneGrid(backpack.grid),
     swapBackpackGrid: (next) => {

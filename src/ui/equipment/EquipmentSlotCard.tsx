@@ -27,6 +27,7 @@ const SLOT_ACCENT: Record<EquipmentStripEntry['id'], string> = {
   'weapon-1': 'text-amber',
   'weapon-2': 'text-amber',
   armor: 'text-ink',
+  helmet: 'text-cyan',
   belt: 'text-olive',
   backpack: 'text-cyan',
 };
@@ -36,16 +37,20 @@ function wearableSummary(def: ItemDef | null): string | null {
   if (!def?.equipment) {
     return null;
   }
+  const parts: string[] = [];
   if (def.equipment.damageReduction !== undefined) {
-    return `-${(def.equipment.damageReduction * 100).toFixed(0)}% DANO`;
+    parts.push(`-${(def.equipment.damageReduction * 100).toFixed(0)}% DANO`);
+  }
+  if (def.equipment.gasResistance !== undefined) {
+    parts.push(`GÁS ${(def.equipment.gasResistance * 100).toFixed(0)}%`);
   }
   if (def.equipment.beltSlots !== undefined) {
-    return `${def.equipment.beltSlots}×1`;
+    parts.push(`${def.equipment.beltSlots}×1`);
   }
   if (def.equipment.backpackGrid) {
-    return `${def.equipment.backpackGrid.w}×${def.equipment.backpackGrid.h}`;
+    parts.push(`${def.equipment.backpackGrid.w}×${def.equipment.backpackGrid.h}`);
   }
-  return null;
+  return parts.length > 0 ? parts.join(' · ') : null;
 }
 
 /**
@@ -213,6 +218,11 @@ function SlotGlyph({
         <>
           <path d="M8 2 3 4v4c0 3 2.4 5 5 6 2.6-1 5-3 5-6V4z" />
           <path d="M8 5v4" />
+        </>
+      ) : entry.id === 'helmet' ? (
+        <>
+          <path d="M3 9a5 5 0 0 1 10 0v3H3z" />
+          <path d="M5 12v2M11 12v2" />
         </>
       ) : entry.id === 'belt' ? (
         <>

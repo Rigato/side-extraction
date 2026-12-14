@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import {
+  getItemDurability,
+  getItemMaxDurability,
+} from '../src/shared/durability';
 import { STARTING_CREDITS } from '../src/shared/economy';
 import type { ItemInstance } from '../src/shared/items';
 import {
@@ -109,6 +113,7 @@ describe('SaveV4 — defaults e round-trip', () => {
     expect(save.loadout.weapons[1]).toBeNull();
     expect(save.loadout.activeIndex).toBe(0);
     expect(save.loadout.equipment.armor).toBeNull();
+    expect(save.loadout.equipment.helmet).toBeNull();
     expect(save.loadout.equipment.belt).toBeNull();
     expect(save.loadout.equipment.backpack?.defId).toBe('equip_backpack_basic');
   });
@@ -567,8 +572,135 @@ describe('validação do equipamento no save v4', () => {
     const parsed = requireOk(raw);
 
     expect(parsed.loadout.equipment.armor).toBeNull();
+    expect(parsed.loadout.equipment.helmet).toBeNull();
     expect(parsed.loadout.equipment.belt).toBeNull();
     expect(parsed.loadout.equipment.backpack?.defId).toBe('equip_backpack_basic');
+  });
+
+  it('migra v4 sem helmet: campo ausente vira null e o resto fica intacto', () => {
+    const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
+      loadout: { equipment: Record<string, unknown> };
+    };
+    delete raw.loadout.equipment['helmet'];
+
+    const parsed = requireOk(raw);
+
+    expect(parsed.loadout.equipment.helmet).toBeNull();
+    expect(parsed.loadout.equipment.armor?.defId).toBe('equip_body_armor_basic');
+    expect(parsed.loadout.equipment.belt?.defId).toBe('equip_belt_basic');
+    expect(parsed.loadout.equipment.backpack?.defId).toBe('equip_backpack_basic');
+    expect(parsed.belt).toEqual(SAVE_V4_FIXTURE.belt);
+    expect(parsed.credits).toBe(SAVE_V4_FIXTURE.credits);
+  });
+
+  it('rejeita capacete no slot errado (mensagem aponta loadout.equipment.helmet)', () => {
+    const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
+      loadout: { equipment: Record<string, unknown> };
+    };
+    raw.loadout.equipment['helmet'] = {
+      instanceId: 'armor-in-helmet',
+      defId: 'equip_body_armor_basic',
+      quantity: 1,
+    };
+
+    const parsed = parseSave(raw);
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) {
+      expect(parsed.reason).toContain('loadout.equipment.helmet');
+    }
+  });
+
+  it('faz round-trip dos tiers: mochila 10×7, cinto 5×1 e capacete', () => {
+    const save: SaveV4 = {
+      ...SAVE_V4_FIXTURE,
+      backpack: {
+        width: 10,
+        height: 7,
+        items: [
+          {
+            instance: { instanceId: 'tier-bag-scrap', defId: 'loot_scrap', quantity: 1 },
+            x: 9,
+            y: 6,
+          },
+        ],
+      },
+      belt: {
+        width: 5,
+        height: 1,
+        items: [
+          {
+            instance: { instanceId: 'tier-belt-ammo', defId: 'ammo_762', quantity: 10 },
+            x: 4,
+            y: 0,
+          },
+        ],
+      },
+      loadout: {
+        ...SAVE_V4_FIXTURE.loadout,
+        equipment: {
+          armor: {
+            instanceId: 'tier-armor',
+            defId: 'equip_body_armor_heavy',
+            quantity: 1,
+          },
+          helmet: {
+            instanceId: 'tier-helmet',
+            defId: 'equip_helmet_tactical',
+            quantity: 1,
+          },
+          belt: {
+            instanceId: 'tier-belt',
+            defId: 'equip_belt_t3',
+            quantity: 1,
+          },
+          backpack: {
+            instanceId: 'tier-backpack',
+            defId: 'equip_backpack_large',
+            quantity: 1,
+          },
+        },
+      },
+    };
+
+    const parsed = requireOk(serializeSave(save));
+
+    expect(parsed.backpack).toEqual(save.backpack);
+    expect(parsed.belt).toEqual(save.belt);
+    expect(parsed.loadout.equipment.helmet?.defId).toBe('equip_helmet_tactical');
+    expect(parsed.loadout.equipment.armor?.defId).toBe('equip_body_armor_heavy');
+    expect(parsed.loadout.equipment.belt?.defId).toBe('equip_belt_t3');
+    expect(parsed.loadout.equipment.backpack?.defId).toBe('equip_backpack_large');
+  });
+
+  it('aceita cinto T2 4×1 e mochila compacta 6×5 em save v4', () => {
+    const save: SaveV4 = {
+      ...SAVE_V4_FIXTURE,
+      backpack: { width: 6, height: 5, items: [] },
+      belt: { width: 4, height: 1, items: [] },
+      loadout: {
+        ...SAVE_V4_FIXTURE.loadout,
+        equipment: {
+          armor: null,
+          helmet: null,
+          belt: {
+            instanceId: 'tier2-belt',
+            defId: 'equip_belt_t2',
+            quantity: 1,
+          },
+          backpack: {
+            instanceId: 'tier2-bag',
+            defId: 'equip_backpack_small',
+            quantity: 1,
+          },
+        },
+      },
+    };
+
+    const parsed = requireOk(serializeSave(save));
+
+    expect(parsed.belt).toEqual({ width: 4, height: 1, items: [] });
+    expect(parsed.backpack).toEqual({ width: 6, height: 5, items: [] });
+    expect(parsed.loadout.equipment.helmet).toBeNull();
   });
 });
 
@@ -681,16 +813,16 @@ describe('créditos (WP0.4) — migração aditiva na v4', () => {
 });
 
 describe('SaveV4 — cofre do Pet / safeGrid (WP1.4)', () => {
-  const EMPTY_SAFE = { width: 2, height: 1, items: [] } as const;
+  const EMPTY_SAFE = { width: 2, height: 2, items: [] } as const;
 
-  it('createDefaultSave nasce com o cofre 2×1 vazio', () => {
+  it('createDefaultSave nasce com o cofre 2×2 vazio', () => {
     const save = createDefaultSave({ now: FIXED_NOW });
 
     expect(save.safeGrid).toEqual(EMPTY_SAFE);
     expect(save.version).toBe(4);
   });
 
-  it('save sem safeGrid (v1..v4 antigos) é migrado para a grade 2×1 vazia', () => {
+  it('save sem safeGrid (v1..v4 antigos) é migrado para a grade 2×2 vazia', () => {
     const v1: SaveV1 = {
       version: 1,
       savedAt: '2026-12-07T12:00:00.000Z',
@@ -704,20 +836,20 @@ describe('SaveV4 — cofre do Pet / safeGrid (WP1.4)', () => {
     expect(requireOk(v4).safeGrid).toEqual(EMPTY_SAFE);
   });
 
-  it('faz round-trip do conteúdo do cofre com ids únicos', () => {
+  it('faz round-trip do conteúdo do cofre com itens 1×2 e ids únicos', () => {
     const save: SaveV4 = {
       ...SAVE_V4_FIXTURE,
       safeGrid: {
         width: 2,
-        height: 1,
+        height: 2,
         items: [
           {
-            instance: { instanceId: 'safe-keycard', defId: 'item_keycard', quantity: 1 },
+            instance: { instanceId: 'safe-medkit', defId: 'item_medkit', quantity: 1 },
             x: 0,
             y: 0,
           },
           {
-            instance: { instanceId: 'safe-ammo', defId: 'ammo_9mm', quantity: 45 },
+            instance: { instanceId: 'safe-electronics', defId: 'loot_electronics', quantity: 1 },
             x: 1,
             y: 0,
           },
@@ -732,12 +864,65 @@ describe('SaveV4 — cofre do Pet / safeGrid (WP1.4)', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('rejeita arma (mesmo 2×1) e item 1×2 no cofre', () => {
+  it('promove um save 2×1 para 2×2 preservando os itens na mesma posição', () => {
+    const legacyItems = [
+      {
+        instance: { instanceId: 'safe-keycard', defId: 'item_keycard', quantity: 1 },
+        x: 0,
+        y: 0,
+      },
+      {
+        instance: { instanceId: 'safe-ammo', defId: 'ammo_9mm', quantity: 20 },
+        x: 1,
+        y: 0,
+      },
+    ];
+    const legacy = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<string, unknown>;
+    legacy['safeGrid'] = { width: 2, height: 1, items: legacyItems };
+
+    const parsed = requireOk(legacy);
+
+    expect(parsed.safeGrid).toEqual({ width: 2, height: 2, items: legacyItems });
+    // A migração é estritamente aditiva no cofre: nada mais muda no save.
+    expect(parsed.stash).toEqual(SAVE_V4_FIXTURE.stash);
+    expect(parsed.belt).toEqual(SAVE_V4_FIXTURE.belt);
+    expect(parsed.credits).toBe(SAVE_V4_FIXTURE.credits);
+
+    // A promoção sobrevive a um novo round-trip (já gravada como 2×2).
+    expect(requireOk(serializeSave(parsed)).safeGrid).toEqual(parsed.safeGrid);
+  });
+
+  it('serializeSave promove um SaveData legado 2×1 sem passar pelo parse', () => {
+    const legacyItems = [
+      {
+        instance: { instanceId: 'safe-scrap', defId: 'loot_scrap', quantity: 1 },
+        x: 0,
+        y: 0,
+      },
+    ];
+    const partial: SaveData = {
+      version: 4,
+      savedAt: '2026-12-09T12:00:00.000Z',
+      stash: SAVE_V4_FIXTURE.stash,
+      backpack: SAVE_V4_FIXTURE.backpack,
+      belt: SAVE_V4_FIXTURE.belt,
+      safeGrid: { width: 2, height: 1, items: legacyItems },
+      loadout: SAVE_V4_FIXTURE.loadout,
+      raidWasActive: false,
+      credits: SAVE_V4_FIXTURE.credits,
+    };
+
+    const parsed = requireOk(serializeSave(partial));
+
+    expect(parsed.safeGrid).toEqual({ width: 2, height: 2, items: legacyItems });
+  });
+
+  it('rejeita armas no cofre e aceita itens 1×2 sem rotação', () => {
     const withWeapon = {
       ...SAVE_V4_FIXTURE,
       safeGrid: {
         width: 2,
-        height: 1,
+        height: 2,
         items: [
           {
             instance: { instanceId: 'safe-pistol', defId: 'weapon_pistol', quantity: 1 },
@@ -753,11 +938,28 @@ describe('SaveV4 — cofre do Pet / safeGrid (WP1.4)', () => {
       expect(weaponParsed.reason).toContain('arma');
     }
 
+    const withShotgun = {
+      ...SAVE_V4_FIXTURE,
+      safeGrid: {
+        width: 2,
+        height: 2,
+        items: [
+          {
+            instance: { instanceId: 'safe-shotgun', defId: 'weapon_shotgun', quantity: 1 },
+            x: 0,
+            y: 0,
+          },
+        ],
+      },
+    };
+    // Arma 4×2: a validação de limites barra antes da checagem de categoria.
+    expect(parseSave(withShotgun).ok).toBe(false);
+
     const withMedkit = {
       ...SAVE_V4_FIXTURE,
       safeGrid: {
         width: 2,
-        height: 1,
+        height: 2,
         items: [
           {
             instance: { instanceId: 'safe-medkit', defId: 'item_medkit', quantity: 1 },
@@ -767,12 +969,117 @@ describe('SaveV4 — cofre do Pet / safeGrid (WP1.4)', () => {
         ],
       },
     };
-    const medkitParsed = parseSave(withMedkit);
-    expect(medkitParsed.ok).toBe(false);
-    if (!medkitParsed.ok) {
-      // 1×2 não cabe na grade 2×1: a validação de limites barra antes da
-      // checagem de elegibilidade, com mensagem da própria grade.
-      expect(medkitParsed.reason).toContain('save.safeGrid');
+    const medkitParsed = requireOk(withMedkit);
+    expect(medkitParsed.safeGrid.items.map((entry) => entry.instance.defId)).toEqual([
+      'item_medkit',
+    ]);
+    expect(medkitParsed.safeGrid.items[0]).toMatchObject({ x: 0, y: 0 });
+  });
+});
+
+describe('durabilidade no save v4 (aditiva e retrocompatível)', () => {
+  it('preserva durability de arma, armadura e capacete no round-trip', () => {
+    const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
+      stash: { items: Array<{ instance: Record<string, unknown> }> };
+      loadout: {
+        weapons: Array<Record<string, unknown> | null>;
+        equipment: Record<string, Record<string, unknown> | null>;
+      };
+    };
+    const stashArmor = raw.stash.items.find(
+      (entry) => entry.instance['defId'] === 'equip_body_armor_basic',
+    );
+    expect(stashArmor).toBeDefined();
+    if (stashArmor) {
+      stashArmor.instance['durability'] = 33;
+    }
+    const weapon = raw.loadout.weapons[0];
+    expect(weapon).not.toBeNull();
+    if (weapon) {
+      weapon['durability'] = 120;
+    }
+    const armor = raw.loadout.equipment['armor'];
+    expect(armor).not.toBeNull();
+    if (armor) {
+      armor['durability'] = 45;
+    }
+    raw.loadout.equipment['helmet'] = {
+      instanceId: 'fixture-v4-helmet',
+      defId: 'equip_helmet_tactical',
+      quantity: 1,
+      durability: 45,
+    };
+
+    const parsed = requireOk(serializeSave(raw as unknown as SaveData));
+    expect(parsed.loadout.weapons[0]?.durability).toBe(120);
+    expect(parsed.loadout.equipment.armor?.durability).toBe(45);
+    expect(parsed.loadout.equipment.helmet?.durability).toBe(45);
+    expect(
+      parsed.stash.items.find(
+        (entry) => entry.instance.instanceId === 'fixture-v4-stash-armor',
+      )?.instance.durability,
+    ).toBe(33);
+
+    // Durabilidade 0 é válida e também preservada.
+    if (weapon) {
+      weapon['durability'] = 0;
+    }
+    expect(requireOk(raw).loadout.weapons[0]?.durability).toBe(0);
+  });
+
+  it('save v4 antigo sem o campo carrega com durabilidade cheia sem alterar o objeto', () => {
+    const parsed = requireOk(SAVE_V4_FIXTURE);
+    expect(parsed).toEqual(SAVE_V4_FIXTURE);
+    const weapon = parsed.loadout.weapons[0];
+    expect(weapon?.durability).toBeUndefined();
+    expect(weapon && getItemDurability(weapon)).toBe(300);
+    expect(getItemMaxDurability(weapon?.defId ?? '')).toBe(300);
+    expect(
+      parsed.loadout.equipment.armor?.durability,
+    ).toBeUndefined();
+    expect(
+      parsed.loadout.equipment.armor &&
+        getItemDurability(parsed.loadout.equipment.armor),
+    ).toBe(180);
+  });
+
+  it('rejeita durability negativa, fracionária, acima do máximo ou em item sem durabilidade', () => {
+    const makeRaw = (
+      target: 'weapon' | 'scrap',
+      durability: unknown,
+    ): Record<string, unknown> => {
+      const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
+        stash: { items: Array<{ instance: Record<string, unknown> }> };
+        loadout: { weapons: Array<Record<string, unknown> | null> };
+      };
+      if (target === 'weapon') {
+        const weapon = raw.loadout.weapons[0];
+        if (weapon) {
+          weapon['durability'] = durability;
+        }
+      } else {
+        const scrap = raw.stash.items.find(
+          (entry) => entry.instance['defId'] === 'loot_scrap',
+        );
+        if (scrap) {
+          scrap.instance['durability'] = durability;
+        }
+      }
+      return raw as unknown as Record<string, unknown>;
+    };
+
+    for (const invalid of [-1, 1.5, '100', 301]) {
+      const parsed = parseSave(makeRaw('weapon', invalid));
+      expect(parsed.ok, String(invalid)).toBe(false);
+      if (!parsed.ok) {
+        expect(parsed.reason).toContain('durabilidade');
+      }
+    }
+
+    const onScrap = parseSave(makeRaw('scrap', 1));
+    expect(onScrap.ok).toBe(false);
+    if (!onScrap.ok) {
+      expect(onScrap.reason).toContain('sem durabilidade');
     }
   });
 });

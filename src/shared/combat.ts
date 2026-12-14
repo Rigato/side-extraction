@@ -258,3 +258,35 @@ export function hasLineOfSight(from: Vec2, to: Vec2, solids: readonly RectLike[]
 export function applyArmorReduction(damage: number, reduction: number): number {
   return Math.max(0, damage * (1 - reduction));
 }
+
+/** Teto combinado de redução física do operador (armadura + capacete). */
+export const MAX_PLAYER_DAMAGE_REDUCTION = 0.65;
+
+/** Normaliza uma fração de redução/resistência para [0, 1] (não finitos = 0). */
+export function clampReduction(value: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.min(1, Math.max(0, value));
+}
+
+/**
+ * Soma a redução de armadura e capacete com clamp no teto do operador.
+ *
+ * A fração é única e aplicada uma vez por `applyArmorReduction`; a penetração
+ * multiplica o TOTAL depois da soma (nunca cada peça em separado).
+ */
+export function combineDamageReduction(
+  armorReduction: number,
+  helmetReduction: number,
+  maxReduction: number = MAX_PLAYER_DAMAGE_REDUCTION,
+): number {
+  const cap = clampReduction(maxReduction);
+  const total = clampReduction(armorReduction) + clampReduction(helmetReduction);
+  return Math.min(cap, total);
+}
+
+/** Aplica resistência a gás (0 = sem proteção, 1 = imune) sem dano negativo. */
+export function applyGasResistance(damage: number, gasResistance: number): number {
+  return Math.max(0, damage * (1 - clampReduction(gasResistance)));
+}

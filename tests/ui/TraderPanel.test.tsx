@@ -195,3 +195,51 @@ describe('TraderPanel — retrato do catálogo', () => {
     expect(svg?.getAttribute('height')).toBe('112');
   });
 });
+
+
+describe('TraderPanel — catálogo P2.1 (tiers e capacetes)', () => {
+  it('lista armaduras, cintos, mochilas, capacetes e novos calibres com preço', () => {
+    render(
+      <TraderPanel credits={1000} stash={emptyStash()} backpack={emptyBackpack()} />,
+    );
+
+    for (const name of [
+      'Armadura Leve',
+      'Armadura Tática',
+      'Armadura Pesada',
+      'Cinto Reforçado',
+      'Cinto de Assalto',
+      'Mochila Compacta',
+      'Mochila de Carga',
+      'Capacete Tático',
+      'Máscara de Gás',
+      'Munição 5.56 ×45',
+      'Munição 7.62 ×30',
+      'Munição 40mm ×5',
+      'Coronha Leve',
+      'Coronha Pesada',
+    ]) {
+      expect(screen.getByText(name), name).toBeTruthy();
+    }
+    expect(screen.getByText('33 OFERTAS')).toBeTruthy();
+    expect(screen.getByText('420 CR')).toBeTruthy();
+    expect(screen.getByText('190 CR')).toBeTruthy();
+  });
+
+  it('COMPRAR capacete publica cmd:buyItem com offerId do capacete', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:buyItem'][] = [];
+    const unsubscribe = gameBus.on('cmd:buyItem', (payload) => {
+      commands.push(payload);
+    });
+
+    render(
+      <TraderPanel credits={500} stash={emptyStash()} backpack={emptyBackpack()} />,
+    );
+    await user.click(
+      screen.getByRole('button', { name: /Comprar Capacete Tático/ }),
+    );
+    expect(commands).toEqual([{ offerId: 'offer_equip_helmet_tactical' }]);
+    unsubscribe();
+  });
+});

@@ -19,7 +19,13 @@ import type { GrapplePhase } from '../../shared/state';
 export const GRAPPLE = {
   /** Alcance máximo do raio (~10,5 tiles); rebalanceado de 768 no WP0.1. */
   maxRange: 504,
-  minRopeLength: 160,
+  /**
+   * Comprimento mínimo da corda (px). Reduzido de 160 para 80 no WP de reel:
+   * com o collider de 50 px do Chibi, 80 px de corda deixam a cabeça a 30 px
+   * da âncora — espaço suficiente para puxar de verdade junto de tetos,
+   * paredes e caixas (que também entram em `solids` como âncora).
+   */
+  minRopeLength: 80,
   cooldownMs: 150,
   /** Aceleração de A/D: tangencial no pêndulo taut e horizontal no ar em folga (px/s²). */
   swingAcceleration: 880,
@@ -465,6 +471,37 @@ export function pendulumReleaseVelocity(
   const tangent = pendulumTangent(state.theta);
 
   return { x: tangent.x * speed, y: tangent.y * speed };
+}
+
+/** Resultado da resolução dos botões de hook num frame. */
+export interface GrappleHold {
+  /** Algum botão de hook está pressionado → recolher (e nunca soltar). */
+  readonly held: boolean;
+  /** `E` foi bloqueado pelo guard de interação (só importa em `idle`). */
+  readonly eBlocked: boolean;
+}
+
+/**
+ * Resolve `held`/`eBlocked` dos botões de hook de forma pura (testável sem
+ * Phaser).
+ *
+ * O `interactionGuard` existe apenas para impedir que `E` INICIE a corda
+ * durante uma interação (WP9). Assim que a corda está ancorada, `E` vale como
+ * `held` incondicionalmente — junto com RMB, ele deve recolher sem parar.
+ * O `eBlocked` continua sendo propagado ao edge detector para que soltar uma
+ * interação com `E` ainda pressionado não gere uma borda de attach.
+ */
+export function resolveGrappleHold(
+  attached: boolean,
+  rightButtonDown: boolean,
+  eDown: boolean,
+  interactionGuardActive: boolean,
+): GrappleHold {
+  const eBlocked = eDown && !attached && interactionGuardActive;
+  return {
+    held: rightButtonDown || (eDown && !eBlocked),
+    eBlocked,
+  };
 }
 
 /**

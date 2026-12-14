@@ -36,12 +36,13 @@ function makeSave(
     stash: { width: 12, height: 8, items },
     backpack: { width: 8, height: 6, items: [] },
     belt: { width: 3, height: 1, items: [] },
-    safeGrid: { width: 2, height: 1, items: [] },
+    safeGrid: { width: 2, height: 2, items: [] },
     loadout: {
       weapons: slots,
       activeIndex,
       equipment: {
         armor: null,
+        helmet: null,
         belt: null,
         backpack: {
           instanceId: 'w-backpack',
@@ -883,7 +884,7 @@ describe('SaveSystem — cofre do Pet entre sessões (WP1.4)', () => {
       inventoryB.getSafeGrid().items.map((entry) => entry.instance.defId),
     ).toEqual(['loot_scrap']);
     expect(inventoryB.createSaveData().safeGrid?.width).toBe(2);
-    expect(inventoryB.createSaveData().safeGrid?.height).toBe(1);
+    expect(inventoryB.createSaveData().safeGrid?.height).toBe(2);
 
     inventoryA.dispose();
     inventoryB.dispose();
@@ -896,11 +897,187 @@ describe('SaveSystem — cofre do Pet entre sessões (WP1.4)', () => {
 
     const loaded = system.load();
 
-    expect(loaded.safeGrid).toEqual({ width: 2, height: 1, items: [] });
+    expect(loaded.safeGrid).toEqual({ width: 2, height: 2, items: [] });
     const raw = JSON.parse(storage.getItem(SAVE_STORAGE_KEY) ?? '{}') as Record<
       string,
       unknown
     >;
-    expect(raw['safeGrid']).toEqual({ width: 2, height: 1, items: [] });
+    expect(raw['safeGrid']).toEqual({ width: 2, height: 2, items: [] });
+  });
+
+  it('persiste itens 1×2 no cofre 2×2 entre sessões', () => {
+    const storage = new MemoryStorage();
+    const busA = new GameBus();
+    const savesA = new SaveSystem({ storage, bus: busA, now: FIXED_NOW });
+    const inventoryA = new InventorySystem({
+      bus: busA,
+      initialSave: savesA.load(),
+      saveSink: savesA,
+      now: FIXED_NOW,
+    });
+
+    const medkitId = inventoryA
+      .getBackpack()
+      .items.find((entry) => entry.instance.defId === 'item_medkit')?.instance
+      .instanceId;
+    expect(medkitId).toBeDefined();
+    expect(inventoryA.moveSafeItem('toSafe', medkitId ?? '')).toBe(true);
+    inventoryA.saveNow();
+
+    const busB = new GameBus();
+    const savesB = new SaveSystem({ storage, bus: busB, now: FIXED_NOW });
+    const inventoryB = new InventorySystem({
+      bus: busB,
+      initialSave: savesB.load(),
+      saveSink: savesB,
+      now: FIXED_NOW,
+    });
+
+    expect(inventoryB.getSafeGrid()).toEqual({
+      width: 2,
+      height: 2,
+      items: [
+        {
+          instance: { instanceId: medkitId, defId: 'item_medkit', quantity: 1 },
+          x: 0,
+          y: 0,
+        },
+      ],
+    });
+
+    inventoryA.dispose();
+    inventoryB.dispose();
+  });
+
+  it('migra um save 2×1 com itens e regrava o cofre como 2×2', () => {
+    const storage = new MemoryStorage();
+    const system = new SaveSystem({ storage, bus: new GameBus(), now: FIXED_NOW });
+    const legacyItems = [
+      {
+        instance: { instanceId: 'safe-keycard', defId: 'item_keycard', quantity: 1 },
+        x: 0,
+        y: 0,
+      },
+      {
+        instance: { instanceId: 'safe-ammo', defId: 'ammo_9mm', quantity: 20 },
+        x: 1,
+        y: 0,
+      },
+    ];
+    const raw = JSON.parse(serializeSave(makeSave())) as Record<string, unknown>;
+    raw['safeGrid'] = { width: 2, height: 1, items: legacyItems };
+    storage.setItem(SAVE_STORAGE_KEY, JSON.stringify(raw));
+
+    const loaded = system.load();
+
+    // A promoção acontece no parse (a versão lógica já é 4, então o SaveSystem
+    // não regrava imediatamente); o próximo save persiste a grade 2×2.
+    expect(loaded.safeGrid).toEqual({ width: 2, height: 2, items: legacyItems });
+    expect(system.saveNow(loaded)).toBe(true);
+
+    const stored = JSON.parse(storage.getItem(SAVE_STORAGE_KEY) ?? '{}') as Record<
+      string,
+      unknown
+    >;
+    expect(stored['safeGrid']).toEqual({ width: 2, height: 2, items: legacyItems });
+  });
+});
+
+
+describe('saveSystem — capacete (P2.1)', () => {
+  it('faz round-trip do capacete equipado e migra v4 sem helmet para null', () => {
+    const base = makeSave();
+    const withHelmet: SaveData = {
+      ...base,
+      loadout: {
+        ...base.loadout,
+        equipment: {
+          ...(base.loadout.equipment ?? {
+            armor: null,
+            helmet: null,
+            belt: null,
+            backpack: null,
+          }),
+          helmet: {
+            instanceId: 'helmet-save',
+            defId: 'equip_helmet_tactical',
+            quantity: 1,
+          },
+        },
+      },
+    };
+
+    const parsed = requireOk(serializeSave(withHelmet));
+    expect(parsed.loadout.equipment?.helmet?.defId).toBe('equip_helmet_tactical');
+
+    const raw = JSON.parse(serializeSave(base)) as {
+      loadout: { equipment: Record<string, unknown> };
+    };
+    delete raw.loadout.equipment['helmet'];
+    const legacy = requireOk(JSON.stringify(raw));
+    expect(legacy.loadout.equipment?.helmet).toBeNull();
+  });
+});
+
+describe('saveSystem — durabilidade (WP2.1)', () => {
+  it('persiste durabilidade de arma/armadura no storage e preserva no load', () => {
+    const storage = new MemoryStorage();
+    const saveSystem = new SaveSystem({ storage, now: FIXED_NOW });
+    const base = makeSave();
+    const withDurability: SaveData = {
+      ...base,
+      loadout: {
+        ...base.loadout,
+        weapons: [
+          {
+            instanceId: 'w-dura',
+            defId: 'weapon_pistol',
+            quantity: 1,
+            durability: 77,
+          },
+          null,
+        ],
+        equipment: {
+          ...(base.loadout.equipment ?? {
+            armor: null,
+            helmet: null,
+            belt: null,
+            backpack: null,
+          }),
+          armor: {
+            instanceId: 'armor-dura',
+            defId: 'equip_body_armor_basic',
+            quantity: 1,
+            durability: 44,
+          },
+        },
+      },
+    };
+
+    expect(saveSystem.saveNow(withDurability)).toBe(true);
+    const loaded = saveSystem.load();
+    expect(loaded.loadout.weapons[0]?.durability).toBe(77);
+    expect(loaded.loadout.equipment?.armor?.durability).toBe(44);
+
+    // Save legado sem o campo continua válido e carrega como cheio (undefined).
+    const raw = JSON.parse(storage.getItem(SAVE_STORAGE_KEY) ?? '{}') as {
+      loadout: {
+        weapons: Array<Record<string, unknown>>;
+        equipment: { armor: Record<string, unknown> };
+      };
+    };
+    const rawWeapon = raw.loadout.weapons[0];
+    if (rawWeapon) {
+      delete rawWeapon['durability'];
+    }
+    const rawArmor = raw.loadout.equipment.armor;
+    if (rawArmor) {
+      delete rawArmor['durability'];
+    }
+    storage.setItem(SAVE_STORAGE_KEY, JSON.stringify(raw));
+
+    const legacy = saveSystem.load();
+    expect(legacy.loadout.weapons[0]?.durability).toBeUndefined();
+    expect(legacy.loadout.equipment?.armor?.durability).toBeUndefined();
   });
 });

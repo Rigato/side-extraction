@@ -170,6 +170,35 @@ describe('effectiveWeaponStats', () => {
     expect(stats.reloadMs).toBeCloseTo(1100 * 1.15, 10);
   });
 
+  it('aplica penalidade de durabilidade (<25%) só na dispersão efetiva', () => {
+    const pistol = WEAPON_DEFS.weapon_pistol;
+    const full = effectiveWeaponStats(pistol, {}, { current: 200, max: 200 });
+    const quarter = effectiveWeaponStats(pistol, {}, { current: 50, max: 200 });
+    const low = effectiveWeaponStats(pistol, {}, { current: 49, max: 200 });
+    const lowWithMods = effectiveWeaponStats(
+      pistol,
+      { optic: MOD_DEFS.mod_optic },
+      { current: 10, max: 200 },
+    );
+
+    expect(quarter.spreadBaseDeg).toBeCloseTo(pistol.spreadBaseDeg, 10);
+    expect(quarter.spreadBaseDeg).toBeCloseTo(full.spreadBaseDeg, 10);
+    expect(low.spreadBaseDeg).toBeCloseTo(pistol.spreadBaseDeg * 1.5, 10);
+    expect(low.spreadPerShotDeg).toBeCloseTo(pistol.spreadPerShotDeg * 1.5, 10);
+    expect(low.spreadMaxDeg).toBeCloseTo(pistol.spreadMaxDeg * 1.5, 10);
+    expect(lowWithMods.spreadBaseDeg).toBeCloseTo(
+      pistol.spreadBaseDeg * 0.85 * 1.5,
+      10,
+    );
+
+    // A penalidade leve não altera dano, recuo, cadência nem ruído.
+    expect(low.damage).toBe(pistol.damage);
+    expect(low.recoilKickDeg).toBe(pistol.recoilKickDeg);
+    expect(low.rpm).toBe(pistol.rpm);
+    expect(low.noiseRadius).toBe(pistol.noiseRadius);
+    expect(low.magazineSize).toBe(pistol.magazineSize);
+  });
+
   it('aplica dano e ruído do silenciador', () => {
     const pistol = WEAPON_DEFS.weapon_pistol;
     const stats = effectiveWeaponStats(pistol, {
@@ -968,5 +997,113 @@ describe('screen shake', () => {
     expect(shotgun).toBeLessThanOrEqual(140);
     expect(shakeDurationMs(1000)).toBe(140);
     expect(shakeDurationMs(Number.NaN)).toBe(50);
+  });
+});
+
+describe('WP2.1 — coronhas (5º slot), stats efetivas e lança-granadas', () => {
+  it('expõe peso, aimMs, penetração e explosão nas stats efetivas', () => {
+    const carbine = effectiveWeaponStats(WEAPON_DEFS.weapon_carbine, {});
+    expect(carbine.weightKg).toBeCloseTo(3.1, 10);
+    expect(carbine.aimMs).toBeGreaterThan(0);
+    expect(carbine.penetration).toBe(0);
+    expect(carbine.explosion).toBeNull();
+
+    const sniper = effectiveWeaponStats(WEAPON_DEFS.weapon_sniper, {});
+    expect(sniper.penetration).toBeGreaterThan(0.5);
+
+    const launcher = effectiveWeaponStats(WEAPON_DEFS.weapon_grenade_launcher, {});
+    expect(launcher.explosion).toEqual(WEAPON_DEFS.weapon_grenade_launcher.explosion);
+    expect(launcher.magazineSize).toBe(1);
+  });
+
+  it('mod_stock_light reduz peso, tempo de mira e spread de forma real', () => {
+    const rifle = WEAPON_DEFS.weapon_rifle;
+    const base = effectiveWeaponStats(rifle, {});
+    const light = effectiveWeaponStats(rifle, {
+      stock: MOD_DEFS.mod_stock_light,
+    });
+
+    expect(light.weightKg).toBeCloseTo(base.weightKg * 0.8, 10);
+    expect(light.aimMs).toBeCloseTo(base.aimMs * 0.75, 10);
+    expect(light.spreadBaseDeg).toBeCloseTo(base.spreadBaseDeg * 0.9, 10);
+    expect(light.spreadPerShotDeg).toBeCloseTo(base.spreadPerShotDeg * 0.9, 10);
+    expect(light.spreadMaxDeg).toBeCloseTo(base.spreadMaxDeg * 0.9, 10);
+    expect(light.recoilKickDeg).toBe(base.recoilKickDeg);
+  });
+
+  it('mod_stock_heavy reduz drasticamente o recuo vertical e lateral', () => {
+    const rifle = WEAPON_DEFS.weapon_rifle;
+    const base = effectiveWeaponStats(rifle, {});
+    const heavy = effectiveWeaponStats(rifle, {
+      stock: MOD_DEFS.mod_stock_heavy,
+    });
+
+    expect(heavy.recoilKickDeg).toBeCloseTo(base.recoilKickDeg * 0.55, 10);
+    expect(heavy.recoilLateralDeg).toBeCloseTo(base.recoilLateralDeg * 0.55, 10);
+    expect(heavy.weightKg).toBe(base.weightKg);
+  });
+
+  it('coronhas somam com compensador, empunhadura, mira e silenciador', () => {
+    const rifle = WEAPON_DEFS.weapon_rifle;
+    const barrelBase = {
+      muzzle: MOD_DEFS.mod_compensator,
+      optic: MOD_DEFS.mod_optic,
+      underbarrel: MOD_DEFS.mod_foregrip,
+      magazine: MOD_DEFS.mod_extended_mag,
+    };
+
+    const withHeavy = effectiveWeaponStats(rifle, {
+      ...barrelBase,
+      stock: MOD_DEFS.mod_stock_heavy,
+    });
+    expect(withHeavy.recoilKickDeg).toBeCloseTo(
+      rifle.recoilKickDeg * 0.9 * 0.75 * 0.55,
+      10,
+    );
+    expect(withHeavy.spreadBaseDeg).toBeCloseTo(
+      rifle.spreadBaseDeg * 0.8 * 0.85,
+      10,
+    );
+    // A coronha pesada não mexe em dispersão/peso.
+    expect(withHeavy.spreadBaseDeg).toBe(
+      effectiveWeaponStats(rifle, barrelBase).spreadBaseDeg,
+    );
+
+    const withLight = effectiveWeaponStats(rifle, {
+      muzzle: MOD_DEFS.mod_suppressor,
+      optic: MOD_DEFS.mod_optic,
+      stock: MOD_DEFS.mod_stock_light,
+    });
+    expect(withLight.spreadBaseDeg).toBeCloseTo(
+      rifle.spreadBaseDeg * 0.85 * 0.9,
+      10,
+    );
+    expect(withLight.noiseRadius).toBeCloseTo(rifle.noiseRadius * 0.55, 10);
+    expect(withLight.weightKg).toBeCloseTo(3.8 * 0.8, 10);
+    expect(withLight.aimMs).toBeCloseTo(effectiveWeaponStats(rifle, {}).aimMs * 0.75, 10);
+  });
+
+  it('lança-granadas 40mm recarrega exatamente 1 carga por recarga', () => {
+    const launcher = WEAPON_DEFS.weapon_grenade_launcher;
+    const stats = effectiveWeaponStats(launcher, {});
+    const state = makeRuntime({ ammoInMagazine: 0 });
+
+    expect(startReload(state, 0, stats)).toBe(true);
+    expect(state.reloadingUntil).toBe(stats.reloadMs);
+
+    const result = finishReload(state, stats, 5);
+    expect(result).toEqual({ ammoInMagazine: 1, reserve: 4 });
+    expect(state.ammoInMagazine).toBe(1);
+    expect(startReload(state, state.reloadingUntil, stats)).toBe(false);
+  });
+
+  it('mods de coronha em slots vazios não quebram e aliases ausentes valem 1', () => {
+    const stats = effectiveWeaponStats(BASE_WEAPON, {
+      stock: undefined,
+      muzzle: undefined,
+    });
+    expect(stats.weightKg).toBe(BASE_WEAPON.weightKg ?? 0);
+    expect(stats.aimMs).toBe(BASE_WEAPON.aimMs ?? 0);
+    expect(stats.explosion).toBeNull();
   });
 });

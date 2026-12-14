@@ -1,10 +1,12 @@
 import type Phaser from 'phaser';
 import { canDamage, type FactionId, type RectLike } from '../../shared/combat';
 import { gameBus } from '../../shared/gameBus';
+import type { ExplosionSpec } from '../../shared/explosionMath';
 import type {
   ProjectileSpawnOptions,
   ProjectileSpawner,
 } from '../../shared/ports';
+import type { Vec2 } from '../../shared/state';
 import type { SweepTarget } from '../../shared/weapons';
 import { sweepProjectile } from '../../shared/weaponMath';
 import {
@@ -60,6 +62,8 @@ export interface ProjectileHit {
   readonly y: number;
   readonly faction: FactionId;
   readonly ownerId: string;
+  /** Penetração do projétil (0..1); usada por projéteis de sniper. */
+  readonly penetration?: number;
 }
 
 /** Callbacks de mundo; a cena/CombatSystem fornece os dados correntes. */
@@ -72,6 +76,16 @@ export interface ProjectileSystemOptions {
    * Sem o callback, o ProjectileSystem publica `combat:hit` diretamente.
    */
   readonly onTargetHit?: (hit: ProjectileHit) => void;
+  /**
+   * Detonação de projétil explosivo (lança-granadas 40mm) ao impactar sólido,
+   * alvo ou expirar o TTL. A cena injeta `ExplosionSystem.detonatePoint`, de
+   * modo que dano radial, frágeis, ruído e clarão usam o pipeline existente.
+   */
+  readonly onExplosion?: (
+    center: Vec2,
+    spec: ExplosionSpec,
+    faction: FactionId,
+  ) => void;
 }
 
 const PROJECTILE_WIDTH = 7;
@@ -187,6 +201,11 @@ export class ProjectileSystem implements ProjectileSpawner {
       );
 
       if (result.hit === 'target' && result.targetId !== null) {
+        if (this.tryDetonate(projectile, result.x, result.y)) {
+          this.pool.release(projectile);
+          continue;
+        }
+
         // Impacto de projétil: carne em atores, metal em cenário (barril).
         const target = rawTargets.find((entry) => entry.id === result.targetId);
         gameBus.emit('audio:sfx', {
@@ -203,6 +222,9 @@ export class ProjectileSystem implements ProjectileSpawner {
           y: result.y,
           faction: projectile.faction,
           ownerId: projectile.ownerId,
+          ...(projectile.penetration > 0
+            ? { penetration: projectile.penetration }
+            : {}),
         };
 
         if (this.options.onTargetHit) {
@@ -221,6 +243,10 @@ export class ProjectileSystem implements ProjectileSpawner {
       }
 
       if (result.hit === 'solid') {
+        if (this.tryDetonate(projectile, result.x, result.y)) {
+          this.pool.release(projectile);
+          continue;
+        }
         gameBus.emit('audio:sfx', {
           key: 'impact_metal',
           volume: 0.42,
@@ -234,9 +260,25 @@ export class ProjectileSystem implements ProjectileSpawner {
       projectile.syncVisual();
 
       if (step.expired) {
+        this.tryDetonate(projectile, projectile.x, projectile.y);
         this.pool.release(projectile);
       }
     }
+  }
+
+  /** Explode o projétil no ponto dado, se ele carrega spec e há pipeline. */
+  private tryDetonate(
+    projectile: Projectile,
+    x: number,
+    y: number,
+  ): boolean {
+    const spec = projectile.explosion;
+    const onExplosion = this.options.onExplosion;
+    if (!spec || !onExplosion) {
+      return false;
+    }
+    onExplosion({ x, y }, spec, projectile.faction);
+    return true;
   }
 
   getActiveCount(): number {

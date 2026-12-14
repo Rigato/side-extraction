@@ -10,13 +10,21 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { FactionId } from '../src/shared/combat';
 import { gameBus } from '../src/shared/gameBus';
-import { BODY_ARMOR_BASIC_REDUCTION } from '../src/shared/items';
+import {
+  BODY_ARMOR_BASIC_REDUCTION,
+  BODY_ARMOR_HEAVY_REDUCTION,
+  BODY_ARMOR_TACTICAL_REDUCTION,
+  GAS_MASK_GAS_RESISTANCE,
+  HELMET_TACTICAL_REDUCTION,
+} from '../src/shared/items';
 import type { ItemInstance } from '../src/shared/items';
 import type { Damageable } from '../src/shared/ports';
 import type { InventoryUiState, Vec2 } from '../src/shared/state';
 import {
   CombatSystem,
   resolvePlayerArmorReduction,
+  resolvePlayerGasResistance,
+  resolvePlayerHelmetReduction,
 } from '../src/game/systems/CombatSystem';
 import { fixtureInventoryState } from './fixtures/etapa2';
 import { ARMOR_INSTANCE, BELT_INSTANCE } from './fixtures/etapa4';
@@ -46,17 +54,45 @@ class FakeTarget implements Damageable {
   }
 }
 
-function withArmor(armor: ItemInstance | null): InventoryUiState {
+function withEquipment(
+  armor: ItemInstance | null,
+  helmet: ItemInstance | null = null,
+): InventoryUiState {
   const base = fixtureInventoryState();
 
   return {
     ...base,
     loadout: {
       ...base.loadout,
-      equipment: { armor, belt: null, backpack: null },
+      equipment: { armor, helmet, belt: null, backpack: null },
     },
   };
 }
+
+function withArmor(armor: ItemInstance | null): InventoryUiState {
+  return withEquipment(armor, null);
+}
+
+const HELMET_TACTICAL: ItemInstance = {
+  instanceId: 'fixture-helmet-tactical',
+  defId: 'equip_helmet_tactical',
+  quantity: 1,
+};
+const GAS_MASK: ItemInstance = {
+  instanceId: 'fixture-gas-mask',
+  defId: 'equip_gas_mask',
+  quantity: 1,
+};
+const ARMOR_HEAVY: ItemInstance = {
+  instanceId: 'fixture-armor-heavy',
+  defId: 'equip_body_armor_heavy',
+  quantity: 1,
+};
+const ARMOR_TACTICAL: ItemInstance = {
+  instanceId: 'fixture-armor-tactical',
+  defId: 'equip_body_armor_tactical',
+  quantity: 1,
+};
 
 interface HitPayload {
   targetId: string;
@@ -100,6 +136,42 @@ describe('resolvePlayerArmorReduction', () => {
     };
 
     expect(resolvePlayerArmorReduction(withArmor(unknown))).toBe(0);
+  });
+});
+
+describe('resolvePlayerArmorReduction — armadura + capacete e gás (P2.1)', () => {
+  it('soma armadura + capacete com clamp de 0,65', () => {
+    expect(
+      resolvePlayerArmorReduction(withEquipment(ARMOR_TACTICAL, HELMET_TACTICAL)),
+    ).toBeCloseTo(BODY_ARMOR_TACTICAL_REDUCTION + HELMET_TACTICAL_REDUCTION, 10);
+    expect(
+      resolvePlayerArmorReduction(withEquipment(ARMOR_HEAVY, HELMET_TACTICAL)),
+    ).toBeCloseTo(BODY_ARMOR_HEAVY_REDUCTION + HELMET_TACTICAL_REDUCTION, 10);
+    expect(
+      resolvePlayerArmorReduction(withEquipment(ARMOR_HEAVY, HELMET_TACTICAL)),
+    ).toBeLessThanOrEqual(0.65);
+  });
+
+  it('resolve capacete e máscara separadamente; item errado no slot devolve 0', () => {
+    expect(resolvePlayerHelmetReduction(withEquipment(null, HELMET_TACTICAL))).toBeCloseTo(
+      HELMET_TACTICAL_REDUCTION,
+      10,
+    );
+    expect(resolvePlayerHelmetReduction(withEquipment(HELMET_TACTICAL, null))).toBe(0);
+    expect(resolvePlayerHelmetReduction(withEquipment(null, ARMOR_TACTICAL))).toBe(0);
+    expect(resolvePlayerArmorReduction(withEquipment(HELMET_TACTICAL, HELMET_TACTICAL))).toBeCloseTo(
+      HELMET_TACTICAL_REDUCTION,
+      10,
+    );
+  });
+
+  it('máscara de gás expõe resistência alta a gás; capacete tático não', () => {
+    expect(resolvePlayerGasResistance(withEquipment(null, GAS_MASK))).toBe(
+      GAS_MASK_GAS_RESISTANCE,
+    );
+    expect(resolvePlayerGasResistance(withEquipment(null, HELMET_TACTICAL))).toBe(0);
+    expect(resolvePlayerGasResistance(withEquipment(null, null))).toBe(0);
+    expect(resolvePlayerGasResistance(withEquipment(ARMOR_TACTICAL, null))).toBe(0);
   });
 });
 
@@ -171,5 +243,116 @@ describe('CombatSystem — armadura reduz o dano hostil ao operador', () => {
 
     expect(player.damageTaken).toBeCloseTo(35, 10);
     expect(hits.map((hit) => hit.damage)).toEqual([20, 15]);
+  });
+});
+
+
+describe('CombatSystem — soma armadura + capacete e penetração única', () => {
+  it('aplica a redução combinada (35% + 8% = 43%) no dano hostil', () => {
+    const combat = new CombatSystem({
+      getInventory: () => withEquipment(ARMOR_TACTICAL, HELMET_TACTICAL),
+    });
+    const player = new FakeTarget('player', 'player', 100);
+    combat.register(player);
+
+    expect(combat.applyDamage(player, 20, 'corporate')).toBe(true);
+    expect(player.damageTaken).toBeCloseTo(20 * (1 - 0.43), 10);
+    expect(hits.at(-1)?.damage).toBeCloseTo(11.4, 10);
+  });
+
+  it('penetração reduz uma única vez a fração total (não duplica armadura/capacete)', () => {
+    const combat = new CombatSystem({
+      getInventory: () => withEquipment(ARMOR_TACTICAL, HELMET_TACTICAL),
+    });
+    const player = new FakeTarget('player', 'player', 100);
+    combat.register(player);
+
+    combat.applyDamage(player, 20, 'corporate', 0.5);
+    // (0.35 + 0.08) × (1 - 0.5) = 0.215; dano = 20 × 0.785 = 15.7.
+    expect(player.damageTaken).toBeCloseTo(15.7, 10);
+  });
+
+  it('máscara de gás reduz 5% do dano físico mesmo sendo item de gás', () => {
+    const combat = new CombatSystem({
+      getInventory: () => withEquipment(null, GAS_MASK),
+    });
+    const player = new FakeTarget('player', 'player', 100);
+    combat.register(player);
+
+    combat.applyDamage(player, 20, 'scavenger');
+    expect(player.damageTaken).toBeCloseTo(19, 10);
+  });
+});
+
+describe('CombatSystem — durabilidade (WP2.1)', () => {
+  it('redução da armadura e do capacete escala linearmente com a durabilidade', () => {
+    const halfArmor = { ...ARMOR_INSTANCE, durability: 90 }; // max 180 → razão 0.5
+    const zeroArmor = { ...ARMOR_INSTANCE, durability: 0 };
+    expect(resolvePlayerArmorReduction(withArmor(halfArmor))).toBeCloseTo(
+      BODY_ARMOR_BASIC_REDUCTION * 0.5,
+      10,
+    );
+    expect(resolvePlayerArmorReduction(withArmor(zeroArmor))).toBe(0);
+
+    const halfHelmet = { ...HELMET_TACTICAL, durability: 60 }; // max 120 → 0.5
+    expect(resolvePlayerHelmetReduction(withEquipment(null, halfHelmet))).toBeCloseTo(
+      HELMET_TACTICAL_REDUCTION * 0.5,
+      10,
+    );
+    expect(
+      resolvePlayerArmorReduction(
+        withEquipment(halfArmor, halfHelmet),
+      ),
+    ).toBeCloseTo(BODY_ARMOR_BASIC_REDUCTION * 0.5 + HELMET_TACTICAL_REDUCTION * 0.5, 10);
+  });
+
+  it('resistência a gás da máscara também cai com a durabilidade', () => {
+    const halfMask = { ...GAS_MASK, durability: 50 }; // max 100 → 0.5
+    expect(resolvePlayerGasResistance(withEquipment(null, halfMask))).toBeCloseTo(
+      GAS_MASK_GAS_RESISTANCE * 0.5,
+      10,
+    );
+    expect(
+      resolvePlayerGasResistance(withEquipment(null, { ...GAS_MASK, durability: 0 })),
+    ).toBe(0);
+  });
+
+  it('golpe com armadura desgastada reduz menos e publica equipment:wear proporcional', () => {
+    const wear: Array<{ slot: string; instanceId: string; amount: number }> = [];
+    const unsubscribe = gameBus.on('equipment:wear', (payload) => {
+      wear.push(payload);
+    });
+    const halfArmor = { ...ARMOR_INSTANCE, durability: 90 };
+    const combat = new CombatSystem({
+      getInventory: () => withArmor(halfArmor),
+    });
+    const player = new FakeTarget('player', 'player', 100);
+    combat.register(player);
+
+    // 25% × 0.5 = 12.5% → dano 17.5, absorvido 2.5 → desgaste ceil(2.5)=3.
+    combat.applyDamage(player, 20, 'scavenger');
+    expect(player.damageTaken).toBeCloseTo(17.5, 10);
+    expect(wear).toEqual([
+      { slot: 'armor', instanceId: ARMOR_INSTANCE.instanceId, amount: 3 },
+    ]);
+    unsubscribe();
+  });
+
+  it('armadura com durabilidade 0 não reduz e não gera desgaste', () => {
+    const wear: unknown[] = [];
+    const unsubscribe = gameBus.on('equipment:wear', (payload) => {
+      wear.push(payload);
+    });
+    const zeroArmor = { ...ARMOR_INSTANCE, durability: 0 };
+    const combat = new CombatSystem({
+      getInventory: () => withArmor(zeroArmor),
+    });
+    const player = new FakeTarget('player', 'player', 100);
+    combat.register(player);
+
+    expect(combat.applyDamage(player, 20, 'scavenger')).toBe(true);
+    expect(player.damageTaken).toBe(20);
+    expect(wear).toEqual([]);
+    unsubscribe();
   });
 });

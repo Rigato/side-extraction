@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ITEM_DEFS, requireItemDef } from '../src/shared/items';
 import {
   CONSUMABLE_DEFS,
   GRENADE_DEF,
@@ -12,11 +13,15 @@ import {
 } from '../src/shared/weapons';
 
 describe('WEAPON_DEFS', () => {
-  it('contém exatamente as três armas da seção 7.1', () => {
+  it('contém as três armas base e as quatro armas do WP2.1', () => {
     expect(Object.keys(WEAPON_DEFS).sort()).toEqual([
+      'weapon_carbine',
+      'weapon_grenade_launcher',
       'weapon_pistol',
+      'weapon_rifle',
       'weapon_shotgun',
       'weapon_smg',
+      'weapon_sniper',
     ]);
   });
 
@@ -67,7 +72,7 @@ describe('WEAPON_DEFS', () => {
     expect(shotgun.damage * shotgun.pellets).toBe(54);
   });
 
-  it('mantém atributos de balística coerentes nas três armas', () => {
+  it('mantém atributos de balística coerentes em todas as armas', () => {
     for (const def of Object.values(WEAPON_DEFS)) {
       expect(Number.isFinite(def.damage)).toBe(true);
       expect(def.damage).toBeGreaterThan(0);
@@ -156,13 +161,92 @@ describe('WEAPON_DEFS', () => {
   });
 });
 
+
+describe('WP2.1 — novas armas, calibres e lança-granadas', () => {
+  it('define carabina 5.56 semiautomática precisa', () => {
+    expect(WEAPON_DEFS.weapon_carbine).toMatchObject({
+      id: 'weapon_carbine',
+      ammoType: '5.56',
+      fireMode: 'semi',
+    });
+    expect(WEAPON_DEFS.weapon_carbine.damage).toBeGreaterThan(
+      WEAPON_DEFS.weapon_smg.damage,
+    );
+    expect(WEAPON_DEFS.weapon_carbine.spreadBaseDeg).toBeLessThan(
+      WEAPON_DEFS.weapon_smg.spreadBaseDeg,
+    );
+  });
+
+  it('define rifle de assalto 7.62 automático com alto recuo sem mods', () => {
+    expect(WEAPON_DEFS.weapon_rifle).toMatchObject({
+      id: 'weapon_rifle',
+      ammoType: '7.62',
+      fireMode: 'auto',
+    });
+    expect(WEAPON_DEFS.weapon_rifle.recoilKickDeg).toBeGreaterThan(
+      WEAPON_DEFS.weapon_smg.recoilKickDeg,
+    );
+  });
+
+  it('define sniper 7.62 de dano/penetração altos, cadência lenta e coice forte', () => {
+    const sniper = WEAPON_DEFS.weapon_sniper;
+    expect(sniper).toMatchObject({
+      id: 'weapon_sniper',
+      ammoType: '7.62',
+      fireMode: 'semi',
+    });
+    expect(sniper.damage).toBeGreaterThan(WEAPON_DEFS.weapon_rifle.damage);
+    expect(sniper.rpm).toBeLessThan(WEAPON_DEFS.weapon_rifle.rpm);
+    expect(sniper.recoilKickDeg).toBeGreaterThan(
+      WEAPON_DEFS.weapon_rifle.recoilKickDeg,
+    );
+    expect(sniper.penetration ?? 0).toBeGreaterThan(0);
+  });
+
+  it('define lança-granadas 40mm pesado, lento, de 1 carga e projétil explosivo', () => {
+    const launcher = WEAPON_DEFS.weapon_grenade_launcher;
+    expect(launcher).toMatchObject({
+      id: 'weapon_grenade_launcher',
+      ammoType: '40mm',
+      fireMode: 'semi',
+      magazineSize: 1,
+    });
+    expect(launcher.rpm).toBeLessThan(WEAPON_DEFS.weapon_sniper.rpm);
+    expect(launcher.explosion).toBeDefined();
+    expect(launcher.explosion?.damage).toBeGreaterThan(0);
+    expect(launcher.explosion?.radiusPx).toBeGreaterThan(0);
+    expect(launcher.explosion?.damage).toBe(launcher.damage);
+  });
+
+  it('cobre todos os calibres com pelo menos uma arma', () => {
+    const calibers = new Set(Object.values(WEAPON_DEFS).map((def) => def.ammoType));
+    expect(calibers).toEqual(new Set(['9mm', '12g', '5.56', '7.62', '40mm']));
+  });
+
+  it('define maxDurability por classe em ITEM_DEFS para todas as armas', () => {
+    expect(requireItemDef('weapon_pistol').maxDurability).toBe(200);
+    expect(requireItemDef('weapon_smg').maxDurability).toBe(300);
+    expect(requireItemDef('weapon_shotgun').maxDurability).toBe(220);
+    expect(requireItemDef('weapon_carbine').maxDurability).toBe(260);
+    expect(requireItemDef('weapon_rifle').maxDurability).toBe(280);
+    expect(requireItemDef('weapon_sniper').maxDurability).toBe(120);
+    expect(requireItemDef('weapon_grenade_launcher').maxDurability).toBe(80);
+
+    for (const id of Object.keys(WEAPON_DEFS)) {
+      expect(ITEM_DEFS[id]?.maxDurability, id).toBeGreaterThan(0);
+    }
+  });
+});
+
 describe('MOD_DEFS', () => {
-  it('contém exatamente os cinco mods da seção 7.1', () => {
+  it('contém os cinco mods base e as duas coronhas do WP2.1', () => {
     expect(Object.keys(MOD_DEFS).sort()).toEqual([
       'mod_compensator',
       'mod_extended_mag',
       'mod_foregrip',
       'mod_optic',
+      'mod_stock_heavy',
+      'mod_stock_light',
       'mod_suppressor',
     ]);
   });
@@ -173,12 +257,14 @@ describe('MOD_DEFS', () => {
     }
   });
 
-  it('distribui os mods nos quatro slots corretos', () => {
+  it('distribui os mods nos cinco slots corretos', () => {
     expect(MOD_DEFS.mod_suppressor.slot).toBe('muzzle');
     expect(MOD_DEFS.mod_compensator.slot).toBe('muzzle');
     expect(MOD_DEFS.mod_optic.slot).toBe('optic');
     expect(MOD_DEFS.mod_foregrip.slot).toBe('underbarrel');
     expect(MOD_DEFS.mod_extended_mag.slot).toBe('magazine');
+    expect(MOD_DEFS.mod_stock_light.slot).toBe('stock');
+    expect(MOD_DEFS.mod_stock_heavy.slot).toBe('stock');
   });
 
   it('aplica os multiplicadores tabelados', () => {
@@ -200,6 +286,16 @@ describe('MOD_DEFS', () => {
       magazineMultiplier: 1.5,
       reloadMultiplier: 1.15,
     });
+    expect(MOD_DEFS.mod_stock_light).toMatchObject({
+      slot: 'stock',
+      weightMultiplier: 0.8,
+      aimTimeMultiplier: 0.75,
+      spreadMultiplier: 0.9,
+    });
+    expect(MOD_DEFS.mod_stock_heavy).toMatchObject({
+      slot: 'stock',
+      recoilMultiplier: 0.55,
+    });
   });
 
   it('mantém todos os multiplicadores positivos', () => {
@@ -212,6 +308,10 @@ describe('MOD_DEFS', () => {
       MOD_DEFS.mod_foregrip.recoilMultiplier,
       MOD_DEFS.mod_extended_mag.magazineMultiplier,
       MOD_DEFS.mod_extended_mag.reloadMultiplier,
+      MOD_DEFS.mod_stock_light.weightMultiplier,
+      MOD_DEFS.mod_stock_light.aimTimeMultiplier,
+      MOD_DEFS.mod_stock_light.spreadMultiplier,
+      MOD_DEFS.mod_stock_heavy.recoilMultiplier,
     ];
 
     for (const value of values) {

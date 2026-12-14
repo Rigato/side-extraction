@@ -695,3 +695,42 @@ function countQuantity(grid: InventoryGrid, defId: string): number {
     .filter((entry) => entry.instance.defId === defId)
     .reduce((total, entry) => total + entry.instance.quantity, 0);
 }
+
+describe('WP2.1 — empilhamento e ordenação das novas munições', () => {
+  it('funde pilhas de 5.56/7.62/40mm até stackMax e consolida no sortGrid', () => {
+    const grid = makeGrid(8, 6);
+    placeItem(grid, makeItem('ammo_556', 80), 5, 4);
+    placeItem(grid, makeItem('ammo_556', 30), 1, 3);
+    placeItem(grid, makeItem('ammo_40mm', 4), 0, 2);
+    placeItem(grid, makeItem('ammo_40mm', 8), 3, 1);
+    placeItem(grid, makeItem('loot_scrap'), 7, 5);
+
+    const sorted = sortGrid(grid);
+    expect(sorted).not.toBeNull();
+    if (!sorted) {
+      return;
+    }
+
+    const stacks556 = sorted.items
+      .filter((entry) => entry.instance.defId === 'ammo_556')
+      .map((entry) => entry.instance.quantity)
+      .sort((a, b) => b - a);
+    expect(stacks556).toEqual([90, 20]);
+
+    const stacks40 = sorted.items
+      .filter((entry) => entry.instance.defId === 'ammo_40mm')
+      .map((entry) => entry.instance.quantity)
+      .sort((a, b) => b - a);
+    expect(stacks40).toEqual([10, 2]);
+    expect(countQuantity(sorted, 'ammo_556')).toBe(110);
+    expect(countQuantity(sorted, 'ammo_40mm')).toBe(12);
+  });
+
+  it('stackMergeRoom respeita o stackMax de 40mm (10) e não mistura calibres', () => {
+    expect(stackMergeRoom(makeItem('ammo_40mm', 4), makeItem('ammo_40mm', 8))).toBe(2);
+    expect(stackMergeRoom(makeItem('ammo_40mm', 4), makeItem('ammo_762', 8))).toBe(0);
+    expect(totalStackRoom(makeGrid(2, 1, [
+      { instance: makeItem('ammo_762', 50), x: 0, y: 0 },
+    ]), makeItem('ammo_762', 20))).toBe(10);
+  });
+});
