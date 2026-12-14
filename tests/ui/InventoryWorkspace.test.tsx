@@ -278,3 +278,44 @@ describe('InventoryWorkspace — ORDENAR (WP0.2)', () => {
     expect((bagSort as HTMLButtonElement).disabled).toBe(true);
   });
 });
+
+describe('InventoryWorkspace — desmontagem em campo (WP1.3)', () => {
+  it('DESMONTAR da mochila converte a pistola em sucata após 2 cliques', async () => {
+    const user = userEvent.setup();
+    const { system } = setup({
+      backpack: makeGrid(8, 6, [
+        { instance: makeItem('bag-pistol', 'weapon_pistol'), x: 0, y: 0 },
+      ]),
+    });
+    render(<InventoryOverlay />);
+
+    await user.click(cardIn(/^MOCHILA,/, /^Pistola 9mm, ARMA/));
+    await user.click(
+      screen.getByRole('button', { name: 'Desmontar Pistola 9mm da mochila' }),
+    );
+    expect(system.getBackpack().items).toHaveLength(1);
+
+    await user.click(
+      screen.getByRole('button', { name: 'Confirmar desmontagem de Pistola 9mm' }),
+    );
+
+    expect(system.getBackpack().items).toHaveLength(2);
+    expect(
+      system.getBackpack().items.every((entry) => entry.instance.defId === 'loot_scrap'),
+    ).toBe(true);
+  });
+
+  it('itens da stash não oferecem DESMONTAR', async () => {
+    const user = userEvent.setup();
+    setup({
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('stash-pistol', 'weapon_pistol'), x: 0, y: 0 },
+      ]),
+      backpack: makeGrid(8, 6, []),
+    });
+    render(<InventoryOverlay />);
+
+    await user.click(cardIn(/^STASH,/, /^Pistola 9mm, ARMA/));
+    expect(screen.queryByRole('button', { name: /Desmontar Pistola/ })).toBeNull();
+  });
+});

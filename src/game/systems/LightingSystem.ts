@@ -59,6 +59,13 @@ import {
   visorColorForFaction,
   type VisorFaction,
 } from './lightingTuning';
+import {
+  emergencyDarknessAlpha,
+  emergencyPulseAlpha,
+  normalizeDangerPhase,
+  type DangerPhase,
+} from '../../shared/dangerPhase';
+import { alarmPulseAlpha } from '../../shared/extractionAlarm';
 import { raycastDistance, type FogBlocker } from './FogOfWarSystem';
 
 /** Ponto emissivo simples; a cena decide o que representa cada id. */
@@ -91,6 +98,12 @@ export interface LightingSystemOptions {
   readonly getTerminalPoints?: () => readonly LightingPoint[];
   /** Leitores de keycard (`prop_keycard_reader`). */
   readonly getReaderPoints?: () => readonly LightingPoint[];
+  /**
+   * WP1.1: pontos de alarme da extração sob pressão. Cada ponto vira uma poça
+   * pulsante ciano/âmbar; a cor vem do `color` do ponto (progresso) e a
+   * intensidade do `alpha` (fase). Sem provider, nada muda.
+   */
+  readonly getAlarmPoints?: () => readonly LightingPoint[];
   /** Pontos de névoa rasteira (piso de salas/poços). */
   readonly getWispPoints?: () => readonly LightingPoint[];
   /**
@@ -104,6 +117,11 @@ export interface LightingSystemOptions {
   readonly depth?: number;
   /** Assina `combat:shot`/`combat:explosion` no barramento (default: sim). */
   readonly subscribeBus?: boolean;
+  /**
+   * WP1.2: fase de perigo da raid (1..3). Default 1. A cena entrega um getter
+   * para o sistema reagir a flicker/emergência sem conhecer o relógio.
+   */
+  readonly getDangerPhase?: () => DangerPhase;
 }
 
 interface Flash {
@@ -208,6 +226,8 @@ export class LightingSystem {
   private dustFallback: Phaser.GameObjects.Graphics | null = null;
   private vignette: Phaser.GameObjects.Image | null = null;
   private vignetteFallback: Phaser.GameObjects.Graphics | null = null;
+  /** WP1.2: lavagem de emergência vermelho/âmbar acima da escuridão. */
+  private emergencyOverlay: Phaser.GameObjects.Graphics | null = null;
 
   private readonly rayBuffer: ConeRayBuffer = createConeRayBuffer(
     LIGHTING_TUNING.maxConeRays,
@@ -226,6 +246,12 @@ export class LightingSystem {
 
   private elapsedMs = 0;
   private pulseMs = 0;
+  /**
+   * Relógio monotônico do sistema (flicker e emergência). Diferente de
+   * `elapsedMs`, NÃO é zerado pelo orçamento do raycast do cone.
+   */
+  private clockMs = 0;
+  private dangerPhase: DangerPhase = 1;
   /** Cursor compartilhado entre luminárias e emissivos (pool ADD). */
   private glowCursor = 0;
   private lastX = Number.NaN;
@@ -238,6 +264,7 @@ export class LightingSystem {
   private fixtures: readonly LightingPoint[] = EMPTY_POINTS;
   private terminals: readonly LightingPoint[] = EMPTY_POINTS;
   private readers: readonly LightingPoint[] = EMPTY_POINTS;
+  private alarms: readonly LightingPoint[] = EMPTY_POINTS;
   private wisps: readonly LightingPoint[] = EMPTY_POINTS;
   private fires: readonly LightingPoint[] = EMPTY_POINTS;
   private initialized = false;
@@ -338,6 +365,13 @@ export class LightingSystem {
 
     this.createVignette();
 
+    // WP1.2: a lavagem de emergência fica ACIMA da escuridão e da vinheta,
+    // mas abaixo dos overlays de UI (que vivem no DOM).
+    this.emergencyOverlay = add
+      .graphics()
+      .setScrollFactor(0)
+      .setDepth(this.depth + LIGHTING_TUNING.vignetteDepthOffset + 1);
+
     for (let index = 0; index < LIGHTING_TUNING.maxFlashes; index += 1) {
       this.flashes.push({
         active: false,
@@ -401,7 +435,9 @@ export class LightingSystem {
 
     const delta = clampMs(deltaMs);
     this.elapsedMs += delta;
+    this.clockMs += delta;
     this.pulseMs = (this.pulseMs + delta) % LIGHTING_TUNING.emissivePulseMs;
+    this.dangerPhase = normalizeDangerPhase(this.options.getDangerPhase?.() ?? 1);
 
     for (const flash of this.flashes) {
       if (!flash.active) {
@@ -421,6 +457,7 @@ export class LightingSystem {
     this.fixtures = this.options.getFixturePoints?.() ?? EMPTY_POINTS;
     this.terminals = this.options.getTerminalPoints?.() ?? EMPTY_POINTS;
     this.readers = this.options.getReaderPoints?.() ?? EMPTY_POINTS;
+    this.alarms = this.options.getAlarmPoints?.() ?? EMPTY_POINTS;
     this.wisps = this.options.getWispPoints?.() ?? EMPTY_POINTS;
     this.fires = this.options.getFirePoints?.() ?? EMPTY_POINTS;
 
@@ -452,7 +489,10 @@ export class LightingSystem {
 
     // Passthrough da escuridão + abertura por cone e poças radiais.
     darkness.clear();
-    darkness.fill(LIGHTING_TUNING.darknessColor, LIGHTING_TUNING.darknessAlpha);
+    darkness.fill(
+      LIGHTING_TUNING.darknessColor,
+      emergencyDarknessAlpha(LIGHTING_TUNING.darknessAlpha, this.dangerPhase),
+    );
     this.renderCone(origin, aimDeg);
     this.renderHoles(origin);
     this.eraseDarkness(darkness);
@@ -465,6 +505,7 @@ export class LightingSystem {
     this.renderAmbientTint(origin);
     this.renderWisps();
     this.renderDust(delta);
+    this.renderEmergencyOverlay();
   }
 
   /** Clarão curto do disparo (âmbar do jogador, vermelho do inimigo). */
@@ -567,6 +608,8 @@ export class LightingSystem {
     this.vignette = null;
     this.vignetteFallback?.destroy();
     this.vignetteFallback = null;
+    this.emergencyOverlay?.destroy();
+    this.emergencyOverlay = null;
 
     this.flashes.length = 0;
     this.dust.length = 0;
@@ -579,6 +622,7 @@ export class LightingSystem {
     this.fixtures = EMPTY_POINTS;
     this.terminals = EMPTY_POINTS;
     this.readers = EMPTY_POINTS;
+    this.alarms = EMPTY_POINTS;
     this.wisps = EMPTY_POINTS;
     this.fires = EMPTY_POINTS;
   }
@@ -957,7 +1001,11 @@ export class LightingSystem {
     const pulse = this.pulse();
 
     for (const fixture of this.fixtures) {
-      const flicker = fixtureFlicker(fixture.id, this.elapsedMs);
+      const flicker = fixtureFlicker(
+        fixture.id,
+        this.clockMs,
+        this.dangerPhase,
+      );
       stamp(
         fixture.x,
         fixture.y + 24,
@@ -994,6 +1042,18 @@ export class LightingSystem {
         LIGHTING_TUNING.readerLightRadiusPx,
         LIGHTING_TUNING.readerLightAlpha,
         140,
+      );
+    }
+
+    // WP1.1: poça pulsante do terminal de extração (ciano → âmbar).
+    const alarmPulse = alarmPulseAlpha(this.clockMs);
+    for (const alarm of this.alarms) {
+      stamp(
+        alarm.x,
+        alarm.y,
+        LIGHTING_TUNING.alarmLightRadiusPx,
+        LIGHTING_TUNING.alarmHoleAlpha * (alarm.alpha ?? 1) * alarmPulse,
+        300,
       );
     }
 
@@ -1071,7 +1131,11 @@ export class LightingSystem {
         continue;
       }
 
-      const flicker = fixtureFlicker(fixture.id, this.elapsedMs);
+      const flicker = fixtureFlicker(
+        fixture.id,
+        this.clockMs,
+        this.dangerPhase,
+      );
       const cone = this.fixtureConePool[coneCursor];
       if (cone) {
         cone.setPosition(fixture.x, fixture.y + 4);
@@ -1199,6 +1263,30 @@ export class LightingSystem {
         graphics.fillStyle(EMISSIVE_COLORS.cyan, 0.14);
         graphics.fillCircle(reader.x, reader.y - 8, 18);
       }
+    }
+
+    // WP1.1: bloom do alarme de extração, pulsando na cadência da sirene.
+    const alarmPulse = alarmPulseAlpha(this.clockMs);
+    for (const alarm of this.alarms) {
+      const tint = alarm.color ?? EMISSIVE_COLORS.amber;
+      const alpha = (alarm.alpha ?? 1) * alarmPulse;
+      glow(
+        alarm.x,
+        alarm.y,
+        LIGHTING_TUNING.alarmGlowRadiusPx,
+        tint,
+        LIGHTING_TUNING.alarmGlowAlpha * alpha,
+      );
+      if (!hasGlow) {
+        graphics.fillStyle(tint, 0.18 * alpha);
+        graphics.fillCircle(
+          alarm.x,
+          alarm.y,
+          LIGHTING_TUNING.alarmGlowRadiusPx,
+        );
+      }
+      graphics.fillStyle(tint, 0.9 * alpha);
+      graphics.fillCircle(alarm.x, alarm.y - 8, 4);
     }
 
     // WP0.3: bloom âmbar dos focos de fogo, acima da escuridão (ADD).
@@ -1394,6 +1482,34 @@ export class LightingSystem {
       0.85 +
       0.15 * Math.sin((this.pulseMs / LIGHTING_TUNING.emissivePulseMs) * Math.PI * 2)
     );
+  }
+
+  /**
+   * WP1.2: piscadas de emergência (fase 3). O alpha vem da curva pura
+   * `emergencyPulseAlpha`; a cor alterna vermelho ↔ âmbar por um ciclo lento
+   * para lembrar giroflex industrial. Fases 1/2 limpam o overlay (custo zero).
+   */
+  private renderEmergencyOverlay(): void {
+    const graphics = this.emergencyOverlay;
+    if (!graphics) {
+      return;
+    }
+
+    graphics.clear();
+    const alpha = emergencyPulseAlpha(this.clockMs, this.dangerPhase);
+    if (alpha <= 0) {
+      return;
+    }
+
+    const cycleRadians =
+      (this.clockMs / LIGHTING_TUNING.emergencyTintCycleMs) * Math.PI * 2;
+    const tint =
+      Math.sin(cycleRadians) >= 0
+        ? EMISSIVE_COLORS.red
+        : EMISSIVE_COLORS.amber;
+
+    graphics.fillStyle(tint, alpha * LIGHTING_TUNING.emergencyOverlayAlpha);
+    graphics.fillRect(0, 0, this.width, this.height);
   }
 
   private isInView(x: number, y: number, pad: number): boolean {

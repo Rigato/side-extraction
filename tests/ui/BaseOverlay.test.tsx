@@ -112,6 +112,63 @@ describe('BaseOverlay — abrigo (T1/T3)', () => {
   });
 });
 
+describe('BaseOverlay — Bancada (WP1.3)', () => {
+  it('abre a aba BANCADA com as receitas da tabela canônica', async () => {
+    const user = userEvent.setup();
+    render(<BaseOverlay state={makeInventoryState()} seed={null} />);
+
+    expect(screen.queryByRole('tab', { name: 'BANCADA' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'LOADOUT & STASH' }).getAttribute('aria-selected')).toBe('true');
+
+    await user.click(screen.getByRole('tab', { name: 'BANCADA' }));
+
+    expect(screen.getByRole('tab', { name: 'BANCADA' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('region', { name: 'Bancada' })).toBeTruthy();
+    expect(screen.getByText(/RECURSOS: STASH \+ MOCHILA/)).toBeTruthy();
+    expect(screen.getByText('Granada', { exact: false })).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: /^Fabricar / })).toHaveLength(9);
+  });
+
+  it('FABRICAR desabilitado sem recursos (1 sucata no fixture)', async () => {
+    const user = userEvent.setup();
+    render(<BaseOverlay state={makeInventoryState()} seed={null} />);
+    await user.click(screen.getByRole('tab', { name: 'BANCADA' }));
+
+    // O fixture padrão tem 1× sucata na mochila; 9mm exige 2.
+    const button = screen.getByRole('button', {
+      name: 'Fabricar Munição 9mm ×30',
+    }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(screen.getByText('FALTAM 1× Sucata')).toBeTruthy();
+  });
+
+  it('FABRICAR habilitado publica cmd:craftItem com o recipeId', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:craftItem'][] = [];
+    const unsubscribe = gameBus.on('cmd:craftItem', (payload) => {
+      commands.push(payload);
+    });
+
+    const state = makeInventoryState({
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('craft-scrap-1', 'loot_scrap'), x: 0, y: 0 },
+        { instance: makeItem('craft-scrap-2', 'loot_scrap'), x: 1, y: 0 },
+      ]),
+    });
+    render(<BaseOverlay state={state} seed={null} />);
+    await user.click(screen.getByRole('tab', { name: 'BANCADA' }));
+
+    const button = screen.getByRole('button', {
+      name: 'Fabricar Munição 9mm ×30',
+    }) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    await user.click(button);
+
+    expect(commands).toEqual([{ recipeId: 'craft_ammo_9mm' }]);
+    unsubscribe();
+  });
+});
+
 describe('BaseOverlay — economia (WP0.4)', () => {
   it('exibe o saldo de CR permanentemente no cabeçalho', () => {
     render(<BaseOverlay state={makeInventoryState({ credits: 1234 })} seed={null} />);
@@ -190,5 +247,32 @@ describe('BaseOverlay — economia (WP0.4)', () => {
 
     expect(commands).toEqual([{ from: 'both' }]);
     unsubscribe();
+  });
+});
+
+describe('BaseOverlay — cofre do Pet (WP1.4)', () => {
+  it('exibe a mini-grade segura no abrigo com contador de células', () => {
+    render(<BaseOverlay state={makeInventoryState()} seed={null} />);
+
+    expect(document.body.textContent).toContain('COFRE PET (SEGURO)');
+    expect(document.body.textContent).toContain('PROTEGIDO NA MORTE');
+    expect(document.body.textContent).toContain('0/2 CÉLULAS');
+    expect(
+      screen.getByRole('img', { name: 'Cofre seguro do companion' }).tagName,
+    ).toBe('svg');
+  });
+
+  it('GUARDAR NO PET no abrigo publica cmd:moveSafeItem', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:moveSafeItem'][] = [];
+    gameBus.on('cmd:moveSafeItem', (payload) => {
+      commands.push(payload);
+    });
+
+    render(<BaseOverlay state={makeInventoryState()} seed={null} />);
+    await user.click(screen.getByRole('button', { name: /^Sucata,/ }));
+    await user.click(screen.getByRole('button', { name: 'GUARDAR NO PET' }));
+
+    expect(commands).toEqual([{ direction: 'toSafe', instanceId: 'ui-scrap' }]);
   });
 });

@@ -33,10 +33,20 @@ import {
   computeLost,
   type RunStats,
 } from '../../shared/raid';
+import {
+  normalizeDangerPhase,
+  type DangerPhase,
+} from '../../shared/dangerPhase';
+import { EXTRACTION_ALARM_CONFIG } from '../../shared/extractionAlarm';
 import { solidTileKind, type SectorLayout } from '../../shared/sector';
 import { buildSector } from '../../shared/procgen/sectorBuilder';
 import { SceneKeys } from '../../shared/routes';
-import type { RunStatus, UiMode, Vec2 } from '../../shared/state';
+import type {
+  RunExtractionState,
+  RunStatus,
+  UiMode,
+  Vec2,
+} from '../../shared/state';
 import { GRENADE_DEF, MEDKIT_HEAL_AMOUNT } from '../../shared/weapons';
 import type { AssetCatalog } from '../../shared/assets';
 import { getGameBootContext } from '../assets/bootstrap';
@@ -46,8 +56,10 @@ import { Container } from '../entities/Container';
 import { FireHazardView } from '../entities/fx/fireHazardView';
 import { spawnDustPuff, spawnExplosionBurst } from '../entities/fx/fxSprites';
 import type { ContainerDefinition } from '../entities/Container';
+import type { Enemy } from '../entities/Enemy';
 import type { EnemySpawnConfig } from '../entities/enemies/enemyArchetypes';
 import { Player } from '../entities/Player';
+import { PetFollower } from '../entities/PetFollower';
 import { AimSystem } from '../systems/AimSystem';
 import { CombatSystem } from '../systems/CombatSystem';
 import { EnemyAiSystem } from '../systems/EnemyAiSystem';
@@ -57,6 +69,10 @@ import {
   type ExplosionRenderObject,
 } from '../systems/ExplosionSystem';
 import { ExtractionSystem } from '../systems/ExtractionSystem';
+import type {
+  ExtractionStatePayload,
+  ExtractionWavePayload,
+} from '../systems/ExtractionSystem';
 import { FireHazardSystem } from '../systems/FireHazardSystem';
 import {
   FogOfWarSystem,
@@ -68,7 +84,11 @@ import { GrappleSystem } from '../systems/GrappleSystem';
 import { InteractionSystem, type Interactable } from '../systems/InteractionSystem';
 import { InventorySystem } from '../systems/InventorySystem';
 import { LightingSystem, type LightingPoint } from '../systems/LightingSystem';
-import { LIGHTING_TUNING } from '../systems/lightingTuning';
+import {
+  EMISSIVE_COLORS,
+  LIGHTING_TUNING,
+  alarmColorForProgress,
+} from '../systems/lightingTuning';
 import { LocomotionSystem } from '../systems/LocomotionSystem';
 import { LootSystem } from '../systems/LootSystem';
 import { NoiseSystem } from '../systems/NoiseSystem';
@@ -78,7 +98,11 @@ import {
   type ProjectileTarget,
 } from '../systems/ProjectileSystem';
 import { RaidClockSystem } from '../systems/RaidClockSystem';
-import { derivePopulation } from '../systems/raidPopulation';
+import {
+  deriveExtractionReinforcements,
+  derivePopulation,
+  deriveWanderingPatrols,
+} from '../systems/raidPopulation';
 import { ReticleSystem } from '../systems/ReticleSystem';
 import { SaveSystem } from '../systems/SaveSystem';
 import { StatePublisher } from '../systems/StatePublisher';
@@ -132,7 +156,7 @@ const FOG_FADE_OUT_MS = 350;
 /** Memória tática de containers já descobertos (sob a escuridão). */
 const FOG_CONTAINER_MEMORY_ALPHA = 0.35;
 
-/** Dependências entregues ao plug de extração (WP5/WP7). */
+/** Dependências entregues ao plug de extração (WP5/WP7/WP1.1). */
 export interface RaidExtractionDeps {
   /** Cena dona dos beacons (`ExtractionPoint`). */
   readonly scene: Phaser.Scene;
@@ -140,14 +164,22 @@ export interface RaidExtractionDeps {
   readonly getPlayerCenter: () => Vec2;
   /** `true` só em `uiMode === 'game'` (pausa de UI não acumula canal). */
   readonly isGameplayActive: () => boolean;
-  /** `E` fisicamente mantido (o canal exige segurar 3 s, não `JustDown`). */
+  /** `E` fisicamente mantido (o canal silencioso exige segurar 3 s). */
   readonly isHoldingInteract: () => boolean;
-  /** Porta de conclusão do canal; o WP7 liga ao fim de run `extracted`. */
+  /** Porta de conclusão; o WP7 liga ao fim de run `extracted`. */
   readonly onComplete: (extractionId: string) => void;
   /** Distância até o ponto mais próximo; o WP7 guarda para o HUD. */
   readonly onProximityChange?: (distancePx: number | null) => void;
-  /** Registro no `InteractionSystem` para prompt/`E` nos beacons. */
+  /** Registro no `InteractionSystem` para prompt/`E` nos terminais. */
   readonly register?: (target: Interactable) => void;
+  /** WP1.1: spawn da raid; o ponto mais distante vira extração silenciosa. */
+  readonly spawnPoint?: Vec2 | null;
+  /** WP1.1: ruído de grande alcance ao ativar o sinalizador/cada onda. */
+  readonly noise?: NoiseSystem | null;
+  /** WP1.1: libera uma onda determinística de reforço. */
+  readonly onReinforcementWave?: (payload: ExtractionWavePayload) => void;
+  /** WP1.1: alarme recém-ativado (toast/luz). */
+  readonly onAlarmStart?: (payload: ExtractionWavePayload) => void;
 }
 
 /**
@@ -170,6 +202,8 @@ export interface RaidClockHandle {
   update(deltaMs: number): void;
   destroy?: () => void;
   getRemainingMs?(): number;
+  /** WP1.2: fase de perigo atual (1..3). */
+  getDangerPhase?(): DangerPhase;
 }
 
 const COLORS = {
@@ -180,6 +214,10 @@ const COLORS = {
   ink: '#c8d0c4',
   muted: '#7d8a80',
 } as const;
+
+/** WP1.4: posição inicial do drone relativa aos pés do operador. */
+const PET_SPAWN_OFFSET_X = 26;
+const PET_SPAWN_OFFSET_Y = 46;
 
 /** Normaliza a seed de entrada; inválida/ausente cai no default de dev. */
 function normalizeSeed(seed: number | undefined): number {
@@ -225,6 +263,7 @@ function toCompleteSave(save: SaveData): SaveV3 {
     backpack: save.backpack ?? createDefaultBackpack(),
     loadout: save.loadout,
     raidWasActive: save.raidWasActive ?? false,
+    ...(save.safeGrid === undefined ? {} : { safeGrid: save.safeGrid }),
   };
 }
 
@@ -252,6 +291,8 @@ export class RaidScene extends Phaser.Scene {
   private aim!: AimSystem;
   private grapple!: GrappleSystem;
   private statePublisher!: StatePublisher;
+  /** WP1.4: drone "Mula-01" (cofre seguro) — visual, sem física. */
+  private pet: PetFollower | null = null;
 
   private saveSystem!: SaveSystem;
   private inventory!: InventorySystem;
@@ -312,10 +353,19 @@ export class RaidScene extends Phaser.Scene {
 
   private extraction: RaidExtractionHandle | null = null;
   private raidClock: RaidClockHandle | null = null;
+  /** WP1.2: fase de perigo corrente do relógio (1 = estável). */
+  private dangerPhase: DangerPhase = 1;
+  /** Patrulhas errantes pré-derivadas por fase (determinísticas pela seed). */
+  private extraPatrols: ReadonlyMap<DangerPhase, readonly EnemySpawnConfig[]> =
+    new Map();
+  /** Fases cuja onda de reforços já foi liberada (idempotência). */
+  private releasedPatrolPhases = new Set<DangerPhase>();
   /** Distância ao ponto de extração mais próximo (WP5 → WP7 publica no HUD). */
   private extractionProximityPx: number | null = null;
   /** `heldMs` do último `extraction:state`; `null` quando o canal está inativo. */
   private extractionChannelMs: number | null = null;
+  /** WP1.1: último payload de extração (alarme/embarque/silencioso) para HUD/luz. */
+  private extractionState: ExtractionStatePayload | null = null;
 
   /** FSM de run: `active` durante o gameplay, `extracted`/`dead` após `run:ended`. */
   private runStatus: RunStatus = 'idle';
@@ -368,11 +418,16 @@ export class RaidScene extends Phaser.Scene {
     this.unsubscribers = [];
     this.cleanedUp = false;
     this.runEndHandled = false;
+    this.pet = null;
     this.uiPausedAt = null;
     this.extraction = null;
     this.raidClock = null;
+    this.dangerPhase = 1;
+    this.extraPatrols = new Map();
+    this.releasedPatrolPhases = new Set();
     this.extractionProximityPx = null;
     this.extractionChannelMs = null;
+    this.extractionState = null;
     this.lighting = null;
     this.fog = null;
     this.visionBlockers = [];
@@ -424,6 +479,13 @@ export class RaidScene extends Phaser.Scene {
 
     this.player = new Player(this, this.catalog, level.spawn.x, level.spawn.y);
     this.physics.add.collider(this.player, this.platformObjects);
+    // WP1.4: drone companheiro nasce junto do operador, atrás do facing. Sem
+    // collider: não interfere em física, FoW, IA nem determinismo.
+    this.pet = new PetFollower(this, this.catalog, {
+      x: level.spawn.x - PET_SPAWN_OFFSET_X,
+      y: level.spawn.y - PET_SPAWN_OFFSET_Y,
+      facing: 1,
+    });
 
     // v0.4: a porta do cofre e as barricadas entram nos MESMOS arrays de
     // colisão/IA usados por Grapple/Locomotion/Projectile. A porta também é
@@ -544,6 +606,14 @@ export class RaidScene extends Phaser.Scene {
     const population = this.createPopulation(this.layout);
     this.createContainers(population.containers);
 
+    // WP1.2: reforços errantes por fase, derivados UMA vez da seed da raid.
+    // A liberação acontece só quando o relógio cruza a faixa correspondente.
+    this.extraPatrols = new Map<DangerPhase, readonly EnemySpawnConfig[]>([
+      [2, deriveWanderingPatrols(this.layout, 2)],
+      [3, deriveWanderingPatrols(this.layout, 3)],
+    ]);
+    this.releasedPatrolPhases = new Set();
+
     this.enemyAi = new EnemyAiSystem(this, {
       // `aiSolids` = terreno sem caixas; `platforms` = só os TileSprites do
       // setor. Inimigos atravessam corredores com caixas e não ganham collider
@@ -561,6 +631,8 @@ export class RaidScene extends Phaser.Scene {
       getLanternOrigin: () => this.player.eye,
       getLanternAimDeg: () => this.player.aimAngle,
       lanternBlockers: this.visionBlockers,
+      // WP1.2: o relógio dita o raio de detecção e a agressão.
+      getDangerPhase: () => this.dangerPhase,
     });
 
     this.weapon = new WeaponSystem(
@@ -616,6 +688,12 @@ export class RaidScene extends Phaser.Scene {
         this.extractionProximityPx = distancePx;
       },
       register: (target) => this.interaction.register(target),
+      // WP1.1: variantes determinísticas + ondas de reforço do sinalizador.
+      spawnPoint: this.layout.spawn,
+      noise: this.noise,
+      onAlarmStart: (payload) => this.handleAlarmStarted(payload),
+      onReinforcementWave: (payload) =>
+        this.handleExtractionReinforcementWave(payload),
     });
     this.raidClock = this.createRaidClock();
 
@@ -644,6 +722,8 @@ export class RaidScene extends Phaser.Scene {
         raidClockMs: () => this.getRaidClockRemainingMs(),
         extractionProximity: () => this.extractionProximityPx,
         extractionChannelMs: () => this.extractionChannelMs,
+        extraction: () => this.toRunExtractionState(),
+        dangerPhase: () => this.dangerPhase,
       },
     );
 
@@ -711,9 +791,23 @@ export class RaidScene extends Phaser.Scene {
       gameBus.on('debug:resetRoom', () => {
         this.restartRun(this.runSeed);
       }),
-      // Canal de extração (WP5) → snapshot `extractionChannelMs`.
+      // Extração (WP5/WP1.1): canal/alarme → snapshot + luz + toasts de fase.
       gameBus.on('extraction:state', (state) => {
+        const previousPhase = this.extractionState?.phase ?? null;
+        this.extractionState = state;
         this.extractionChannelMs = state ? state.heldMs : null;
+
+        if (
+          state !== null &&
+          state.variant === 'alarm' &&
+          previousPhase !== state.phase &&
+          state.phase === 'ready'
+        ) {
+          gameBus.emit('ui:toast', {
+            tone: 'success',
+            message: 'EXTRAÇÃO LIBERADA — ENTRE NA ZONA PARA EMBARCAR.',
+          });
+        }
       }),
       // Baixas da run; o contador é zerado no início de cada run.
       gameBus.on('enemy:died', () => {
@@ -789,6 +883,7 @@ export class RaidScene extends Phaser.Scene {
 
     this.loot.update();
     this.player.syncRig(time, delta);
+    this.pet?.update(delta, this.player);
     this.grapple.render();
 
     if (!this.player.isAlive() && !this.runEndHandled) {
@@ -854,7 +949,65 @@ export class RaidScene extends Phaser.Scene {
           message: `TEMPO DE INCURSÃO RESTANTE: ${formatClockMark(markMs)}`,
         });
       },
+      onDangerPhaseChange: (phase) => this.handleDangerPhaseChange(phase),
     });
+  }
+
+  /** Fase de perigo corrente (1 estável, 2 alerta, 3 colapso). */
+  getDangerPhase(): DangerPhase {
+    return this.dangerPhase;
+  }
+
+  /**
+   * WP1.2: reação à troca de faixa do relógio. A cena é o único ponto de
+   * wiring: iluminação, áudio e IA leem `getDangerPhase` nos próprios updates;
+   * aqui liberamos as patrulhas errantes e publicamos o HUD imediatamente.
+   */
+  private handleDangerPhaseChange(phase: DangerPhase): void {
+    const next = normalizeDangerPhase(phase);
+    if (next === this.dangerPhase) {
+      return;
+    }
+    this.dangerPhase = next;
+
+    this.releaseWanderingPatrols(next);
+    this.statePublisher?.publish();
+
+    if (next === 2) {
+      gameBus.emit('ui:toast', {
+        tone: 'warning',
+        message: 'ALERTA DE SETOR — O COMPLEXO DETECTOU A INCURSÃO.',
+      });
+    } else if (next === 3) {
+      gameBus.emit('ui:toast', {
+        tone: 'error',
+        message: 'COLAPSO CRÍTICO — EXTRAIA AGORA. PATRULHAS DE PRESSÃO A CAMINHO.',
+      });
+      gameBus.emit('audio:sfx', { key: 'ui_denied', volume: 0.85, pitch: 0.8 });
+    }
+  }
+
+  /**
+   * Libera as patrulhas errantes até a fase corrente, uma vez por fase. Os
+   * configs já vieram determinísticos de `deriveWanderingPatrols(this.layout,
+   * fase)` no `create`; aqui só entram no `EnemyAiSystem` e no FoW.
+   */
+  private releaseWanderingPatrols(phase: DangerPhase): void {
+    for (const target of [2, 3] as const) {
+      if (target > phase || this.releasedPatrolPhases.has(target)) {
+        continue;
+      }
+      this.releasedPatrolPhases.add(target);
+
+      const spawns = this.extraPatrols.get(target) ?? [];
+      if (spawns.length === 0 || !this.enemyAi) {
+        continue;
+      }
+
+      const spawned = this.enemyAi.spawnReinforcements(spawns);
+      this.registerEnemyFogTargets(spawned);
+      this.fog?.setTargets(this.fogTargets);
+    }
   }
 
   /**
@@ -868,6 +1021,11 @@ export class RaidScene extends Phaser.Scene {
     this.runElapsedMs = 0;
     this.kills = 0;
     this.extractionChannelMs = null;
+    this.extractionState = null;
+    // WP1.2: relógio recém-criado já pode estar em fase avançada (QA/override).
+    this.dangerPhase = normalizeDangerPhase(
+      this.raidClock?.getDangerPhase?.() ?? 1,
+    );
 
     // v0.3.1: incursão = stash travada. Cobre todos os caminhos de início de
     // run (boot, `cmd:startRun` após o abrigo e `debug:resetRoom`), pois o
@@ -919,6 +1077,7 @@ export class RaidScene extends Phaser.Scene {
     this.runEndHandled = true;
     this.runStatus = 'dead';
     this.extractionChannelMs = null;
+    this.extractionState = null;
     this.player.arcadeBody.setVelocity(0, 0);
 
     if (cause === 'killed') {
@@ -965,6 +1124,7 @@ export class RaidScene extends Phaser.Scene {
     this.runEndHandled = true;
     this.runStatus = 'extracted';
     this.extractionChannelMs = null;
+    this.extractionState = null;
     this.player.arcadeBody.setVelocity(0, 0);
 
     const stats: RunStats = {
@@ -981,6 +1141,108 @@ export class RaidScene extends Phaser.Scene {
     this.inventory.setRaidWasActive(false);
     this.inventory.saveNow();
     this.setUiMode('result');
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /* WP1.1 — extração sob pressão                                             */
+  /* ------------------------------------------------------------------------ */
+
+  /** Alarme recém-ativado: feedback textual imediato (o som vem do AudioSystem). */
+  private handleAlarmStarted(payload: ExtractionWavePayload): void {
+    void payload;
+    const seconds = Math.round(EXTRACTION_ALARM_CONFIG.alarmDurationMs / 1000);
+    gameBus.emit('ui:toast', {
+      tone: 'warning',
+      message: `SINALIZADOR ATIVADO — DEFENDA A ZONA POR ${seconds}s.`,
+    });
+  }
+
+  /**
+   * Onda do alarme: deriva spawns determinísticos das salas vizinhas, registra
+   * no `EnemyAiSystem` e no FoW (mesmo caminho das patrulhas do WP1.2).
+   */
+  private handleExtractionReinforcementWave(payload: ExtractionWavePayload): void {
+    if (!this.enemyAi) {
+      return;
+    }
+
+    const spawns = deriveExtractionReinforcements(
+      this.layout,
+      payload.extractionId,
+      payload.wave,
+    );
+    if (spawns.length === 0) {
+      return;
+    }
+
+    const spawned = this.enemyAi.spawnReinforcements(spawns);
+    this.registerEnemyFogTargets(spawned);
+    this.fog?.setTargets(this.fogTargets);
+
+    gameBus.emit('ui:toast', {
+      tone: 'error',
+      message: `ONDA ${payload.wave} — REFORÇOS HOSTIS NA ZONA.`,
+    });
+  }
+
+  /** Payload do Event Bus → campo opcional do snapshot de 10 Hz. */
+  private toRunExtractionState(): RunExtractionState | null {
+    const state = this.extractionState;
+    if (!state) {
+      return null;
+    }
+    const phase = state.phase;
+    if (phase === 'idle') {
+      return null;
+    }
+
+    return {
+      id: state.extractionId,
+      variant: state.variant,
+      phase,
+      heldMs: state.heldMs,
+      totalMs: state.totalMs,
+      remainingMs: state.remainingMs,
+      progress: state.progress,
+      hostileWarning: state.hostileWarning,
+      reinforcementWave: state.reinforcementWave,
+    };
+  }
+
+  /**
+   * Pontos de luz do alarme (WP1.1). O `LightingSystem` aplica o pulso na
+   * cadência da sirene; aqui só entram a posição, a cor por progresso e a força
+   * da fase. `ready`/`boarding` mantêm um brilho de confirmação.
+   */
+  private getAlarmLightPoints(): readonly LightingPoint[] {
+    const state = this.extractionState;
+    if (!state) {
+      return [];
+    }
+
+    const point = this.layout.extractionPoints.find(
+      (candidate) => candidate.id === state.extractionId,
+    );
+    if (!point) {
+      return [];
+    }
+
+    const alpha =
+      state.phase === 'alarm' ? 1 : state.phase === 'boarding' ? 0.5 : 0.72;
+    const color =
+      state.phase === 'alarm'
+        ? alarmColorForProgress(state.progress)
+        : EMISSIVE_COLORS.cyan;
+
+    return [
+      {
+        id: `extraction-alarm-${state.extractionId}`,
+        x: point.x,
+        y: point.y - 30,
+        color,
+        alpha,
+      },
+    ];
   }
 
   /* ------------------------------------------------------------------------ */
@@ -1580,33 +1842,17 @@ export class RaidScene extends Phaser.Scene {
     this.fog.setBlockers(this.visionBlockers);
 
     this.fogFades = [];
-    const targets: FogTarget[] = [];
+    // Lista ÚNICA e estável: inimigos (inclusive reforços) + containers.
+    this.fogTargets = [];
 
-    for (const enemy of this.enemyAi.getEnemies()) {
-      const fade = this.createFogFade('enemy', enemy.id, (alpha) =>
-        enemy.setFogAlpha(alpha),
-      );
-      fade.apply(0);
-      targets.push({
-        id: enemy.id,
-        get x() {
-          return enemy.center.x;
-        },
-        get y() {
-          return enemy.center.y;
-        },
-        radiusPx: 22,
-        isActive: () => enemy.isAlive(),
-        setVisible: (visible) => this.setFogTargetVisible(fade, visible),
-      });
-    }
+    this.registerEnemyFogTargets(this.enemyAi.getEnemies());
 
     for (const container of this.containers) {
       const fade = this.createFogFade('container', container.definition.id, (alpha) =>
         container.setFogAlpha(alpha),
       );
       fade.apply(0);
-      targets.push({
+      this.fogTargets.push({
         id: container.definition.id,
         x: container.bounds.x + container.bounds.width / 2,
         y: container.bounds.y + container.bounds.height / 2,
@@ -1615,7 +1861,6 @@ export class RaidScene extends Phaser.Scene {
       });
     }
 
-    this.fogTargets = targets;
     this.fog.setTargets(this.fogTargets);
 
     this.lighting = new LightingSystem(this, {
@@ -1628,9 +1873,37 @@ export class RaidScene extends Phaser.Scene {
       getTerminalPoints: () => this.terminalPoints,
       getReaderPoints: () => this.readerPoints,
       getWispPoints: () => this.wispPoints,
+      getAlarmPoints: () => this.getAlarmLightPoints(),
       getFirePoints: () => this.fireHazards?.getLightPoints() ?? [],
+      getDangerPhase: () => this.dangerPhase,
     });
     this.lighting.init();
+  }
+
+  /**
+   * Registra no FoW os inimigos recebidos (os iniciais no `create` e os
+   * reforços errantes do WP1.2). Cria o fade e o alvo; quem chama atualiza a
+   * lista do sistema com `fog.setTargets(this.fogTargets)`.
+   */
+  private registerEnemyFogTargets(enemies: readonly Enemy[]): void {
+    for (const enemy of enemies) {
+      const fade = this.createFogFade('enemy', enemy.id, (alpha) =>
+        enemy.setFogAlpha(alpha),
+      );
+      fade.apply(0);
+      this.fogTargets.push({
+        id: enemy.id,
+        get x() {
+          return enemy.center.x;
+        },
+        get y() {
+          return enemy.center.y;
+        },
+        radiusPx: 22,
+        isActive: () => enemy.isAlive(),
+        setVisible: (visible) => this.setFogTargetVisible(fade, visible),
+      });
+    }
   }
 
   /** Cria e registra o estado de fade de um alvo do FoW. */
@@ -2030,6 +2303,13 @@ export class RaidScene extends Phaser.Scene {
     this.extraction = null;
     this.raidClock?.destroy?.();
     this.raidClock = null;
+    this.pet?.destroy();
+    this.pet = null;
+    this.dangerPhase = 1;
+    this.extraPatrols = new Map();
+    this.releasedPatrolPhases = new Set();
+    this.extractionChannelMs = null;
+    this.extractionState = null;
 
     // v0.4: tudo nullable/idempotente — no SHUTDOWN de restart o plugin
     // Arcade já pode ter descartado o world e os objetos de cena.

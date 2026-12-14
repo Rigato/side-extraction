@@ -55,6 +55,9 @@ function collectSaveIds(save: SaveV4): string[] {
   for (const entry of save.belt.items) {
     collectInstanceIds(entry.instance, ids);
   }
+  for (const entry of save.safeGrid.items) {
+    collectInstanceIds(entry.instance, ids);
+  }
   for (const weapon of save.loadout.weapons) {
     if (weapon) {
       collectInstanceIds(weapon, ids);
@@ -673,6 +676,103 @@ describe('créditos (WP0.4) — migração aditiva na v4', () => {
       if (!parsed.ok) {
         expect(parsed.reason).toContain('credits');
       }
+    }
+  });
+});
+
+describe('SaveV4 — cofre do Pet / safeGrid (WP1.4)', () => {
+  const EMPTY_SAFE = { width: 2, height: 1, items: [] } as const;
+
+  it('createDefaultSave nasce com o cofre 2×1 vazio', () => {
+    const save = createDefaultSave({ now: FIXED_NOW });
+
+    expect(save.safeGrid).toEqual(EMPTY_SAFE);
+    expect(save.version).toBe(4);
+  });
+
+  it('save sem safeGrid (v1..v4 antigos) é migrado para a grade 2×1 vazia', () => {
+    const v1: SaveV1 = {
+      version: 1,
+      savedAt: '2026-12-07T12:00:00.000Z',
+      stash: { width: 12, height: 8, items: [] },
+      loadout: { weapon: null },
+    };
+    expect(requireOk(JSON.stringify(v1)).safeGrid).toEqual(EMPTY_SAFE);
+
+    const v4 = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<string, unknown>;
+    delete v4['safeGrid'];
+    expect(requireOk(v4).safeGrid).toEqual(EMPTY_SAFE);
+  });
+
+  it('faz round-trip do conteúdo do cofre com ids únicos', () => {
+    const save: SaveV4 = {
+      ...SAVE_V4_FIXTURE,
+      safeGrid: {
+        width: 2,
+        height: 1,
+        items: [
+          {
+            instance: { instanceId: 'safe-keycard', defId: 'item_keycard', quantity: 1 },
+            x: 0,
+            y: 0,
+          },
+          {
+            instance: { instanceId: 'safe-ammo', defId: 'ammo_9mm', quantity: 45 },
+            x: 1,
+            y: 0,
+          },
+        ],
+      },
+    };
+
+    const parsed = requireOk(serializeSave(save));
+
+    expect(parsed.safeGrid).toEqual(save.safeGrid);
+    const ids = collectSaveIds(parsed);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('rejeita arma (mesmo 2×1) e item 1×2 no cofre', () => {
+    const withWeapon = {
+      ...SAVE_V4_FIXTURE,
+      safeGrid: {
+        width: 2,
+        height: 1,
+        items: [
+          {
+            instance: { instanceId: 'safe-pistol', defId: 'weapon_pistol', quantity: 1 },
+            x: 0,
+            y: 0,
+          },
+        ],
+      },
+    };
+    const weaponParsed = parseSave(withWeapon);
+    expect(weaponParsed.ok).toBe(false);
+    if (!weaponParsed.ok) {
+      expect(weaponParsed.reason).toContain('arma');
+    }
+
+    const withMedkit = {
+      ...SAVE_V4_FIXTURE,
+      safeGrid: {
+        width: 2,
+        height: 1,
+        items: [
+          {
+            instance: { instanceId: 'safe-medkit', defId: 'item_medkit', quantity: 1 },
+            x: 0,
+            y: 0,
+          },
+        ],
+      },
+    };
+    const medkitParsed = parseSave(withMedkit);
+    expect(medkitParsed.ok).toBe(false);
+    if (!medkitParsed.ok) {
+      // 1×2 não cabe na grade 2×1: a validação de limites barra antes da
+      // checagem de elegibilidade, com mensagem da própria grade.
+      expect(medkitParsed.reason).toContain('save.safeGrid');
     }
   });
 });

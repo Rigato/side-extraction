@@ -40,6 +40,31 @@ function isFinitePoint(x: number, y: number): boolean {
 }
 
 /**
+ * `true` quando o centro do jogador está a até `radiusPx` da base do beacon.
+ *
+ * Borda inclusiva: exatamente `radiusPx` conta. A distância é euclidiana
+ * (diagonal não é aproximada por Manhattan) e não depende da altura visual do
+ * beacon. Raio não finito/negativo nunca inclui o ponto.
+ */
+export function isPlayerWithin(
+  px: number,
+  py: number,
+  point: { readonly x: number; readonly y: number },
+  radiusPx: number,
+): boolean {
+  if (!isFinitePoint(px, py) || !isFinitePoint(point.x, point.y)) {
+    return false;
+  }
+  if (!Number.isFinite(radiusPx) || radiusPx < 0) {
+    return false;
+  }
+
+  const dx = point.x - px;
+  const dy = point.y - py;
+  return dx * dx + dy * dy <= radiusPx * radiusPx;
+}
+
+/**
  * `true` quando o centro do jogador está a até `RAID_CONFIG.extractionRadiusPx`
  * (64 px) da base do beacon. Borda inclusiva: exatamente 64 px conta.
  *
@@ -51,14 +76,7 @@ export function isPlayerInRange(
   py: number,
   point: { readonly x: number; readonly y: number },
 ): boolean {
-  if (!isFinitePoint(px, py) || !isFinitePoint(point.x, point.y)) {
-    return false;
-  }
-
-  const dx = point.x - px;
-  const dy = point.y - py;
-  const radius = RAID_CONFIG.extractionRadiusPx;
-  return dx * dx + dy * dy <= radius * radius;
+  return isPlayerWithin(px, py, point, RAID_CONFIG.extractionRadiusPx);
 }
 
 /**

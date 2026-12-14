@@ -170,6 +170,7 @@ export const SAVE_V4_FIXTURE: SaveV4 = {
   stash: STASH_V4,
   backpack: BACKPACK_V4,
   belt: BELT_V4,
+  safeGrid: { width: 2, height: 1, items: [] },
   loadout: {
     weapons: [
       { instanceId: 'fixture-v4-weapon-smg', defId: 'weapon_smg', quantity: 1 },

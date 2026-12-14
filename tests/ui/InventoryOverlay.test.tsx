@@ -106,3 +106,111 @@ describe('InventoryOverlay — TAB (T1/T3)', () => {
     ]);
   });
 });
+
+describe('InventoryOverlay — cofre do Pet (WP1.4)', () => {
+  it('mostra a mini-grade, o badge PROTEGIDO NA MORTE, o contador e o ícone/fallback', () => {
+    render(<InventoryOverlay state={makeInventoryState()} />);
+
+    expect(document.body.textContent).toContain('COFRE PET (SEGURO)');
+    expect(document.body.textContent).toContain('PROTEGIDO NA MORTE');
+    expect(document.body.textContent).toContain('0/2 CÉLULAS');
+    // Sem catálogo publicado nos testes, o ícone cai no SVG do PetSafeIcon.
+    expect(
+      screen.getByRole('img', { name: 'Cofre seguro do companion' }).tagName,
+    ).toBe('svg');
+  });
+
+  it('GUARDAR NO PET publica cmd:moveSafeItem para a mochila → cofre', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:moveSafeItem'][] = [];
+    gameBus.on('cmd:moveSafeItem', (payload) => {
+      commands.push(payload);
+    });
+
+    render(<InventoryOverlay state={makeInventoryState()} />);
+    await user.click(screen.getByRole('button', { name: /^Sucata,/ }));
+    await user.click(screen.getByRole('button', { name: 'GUARDAR NO PET' }));
+
+    expect(commands).toEqual([{ direction: 'toSafe', instanceId: 'ui-scrap' }]);
+  });
+
+  it('item 1×2 (medkit) mantém GUARDAR NO PET desabilitado', async () => {
+    const user = userEvent.setup();
+    render(<InventoryOverlay state={makeInventoryState()} />);
+
+    await user.click(screen.getByRole('button', { name: /^Medkit,/ }));
+    const button = screen.getByRole('button', { name: 'GUARDAR NO PET' });
+
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(button.getAttribute('title')).toContain('2×1');
+  });
+
+  it('cofre cheio desabilita GUARDAR NO PET', async () => {
+    const user = userEvent.setup();
+    const state = makeInventoryState({
+      safeGrid: {
+        width: 2,
+        height: 1,
+        items: [
+          {
+            instance: {
+              instanceId: 'ui-safe-ammo',
+              defId: 'ammo_9mm',
+              quantity: 12,
+            },
+            x: 0,
+            y: 0,
+          },
+          {
+            instance: {
+              instanceId: 'ui-safe-meds',
+              defId: 'loot_medsupplies',
+              quantity: 1,
+            },
+            x: 1,
+            y: 0,
+          },
+        ],
+      },
+    });
+
+    render(<InventoryOverlay state={state} />);
+    await user.click(screen.getByRole('button', { name: /^Sucata,/ }));
+    const button = screen.getByRole('button', { name: 'GUARDAR NO PET' });
+
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(button.getAttribute('title')).toContain('espaço');
+  });
+
+  it('item no cofre oferece RETIRAR DO PET e publica cmd:moveSafeItem', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:moveSafeItem'][] = [];
+    gameBus.on('cmd:moveSafeItem', (payload) => {
+      commands.push(payload);
+    });
+
+    const state = makeInventoryState({
+      safeGrid: {
+        width: 2,
+        height: 1,
+        items: [
+          {
+            instance: { instanceId: 'ui-safe-keycard', defId: 'item_keycard', quantity: 1 },
+            x: 0,
+            y: 0,
+          },
+        ],
+      },
+    });
+
+    render(<InventoryOverlay state={state} />);
+    await user.click(screen.getByRole('button', { name: /^Cartão-chave,/ }));
+
+    expect(document.body.textContent).toContain('COFRE PET // SEGURO');
+    await user.click(screen.getByRole('button', { name: 'RETIRAR DO PET' }));
+
+    expect(commands).toEqual([
+      { direction: 'fromSafe', instanceId: 'ui-safe-keycard' },
+    ]);
+  });
+});

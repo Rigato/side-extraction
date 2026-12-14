@@ -1,10 +1,15 @@
 import type Phaser from 'phaser';
 import { gameBus } from '../../shared/gameBus';
+import {
+  normalizeDangerPhase,
+  type DangerPhase,
+} from '../../shared/dangerPhase';
 import { BACKPACK_GRID, MAX_CARRY_WEIGHT_KG } from '../../shared/items';
 import type {
   GameState,
   InventorySummary,
   PlayerState,
+  RunExtractionState,
   RunState,
   RunStatus,
   WeaponHudState,
@@ -51,6 +56,10 @@ export interface StatePublisherOptions {
   readonly extractionProximity?: () => number | null;
   /** `heldMs` do canal de extração, ou `null` quando inativo. */
   readonly extractionChannelMs?: () => number | null;
+  /** WP1.1: estado da extração sob pressão publicado no snapshot. */
+  readonly extraction?: () => RunExtractionState | null;
+  /** WP1.2: fase de perigo da raid (default 1). */
+  readonly dangerPhase?: () => DangerPhase | null;
 }
 
 const DEFAULT_HP = 100;
@@ -132,6 +141,10 @@ export class StatePublisher {
       raidSeed: this.options.raidSeed?.() ?? null,
       raidClockMs: this.options.raidClockMs?.() ?? null,
       extractionChannelMs: this.options.extractionChannelMs?.() ?? null,
+      extraction: this.options.extraction?.() ?? null,
+      dangerPhase: normalizeDangerPhase(
+        this.options.dangerPhase?.() ?? 1,
+      ),
       status: this.options.status?.() ?? 'idle',
       inventory: {
         weightKg: summary.weightKg,

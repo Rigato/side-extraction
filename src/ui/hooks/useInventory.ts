@@ -87,6 +87,17 @@ export const inventoryCommands = {
   },
 
   /**
+   * WP1.4: guarda um item da mochila no cofre do Pet (ou retira de volta).
+   * O backend valida regra de tamanho/arma e o peso na volta.
+   */
+  moveSafeItem(
+    direction: 'toSafe' | 'fromSafe',
+    instanceId: string,
+  ): void {
+    gameBus.emit('cmd:moveSafeItem', { direction, instanceId });
+  },
+
+  /**
    * WP0.2: reorganiza a grade (consolida pilhas + ordena por categoria).
    * O backend mantém o layout anterior se algo não couber.
    */

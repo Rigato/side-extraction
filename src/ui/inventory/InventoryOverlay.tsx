@@ -124,6 +124,16 @@ export function InventoryOverlay({
                 {beltGrid.items.length} NO CINTO
               </TerminalBadge>
             )}
+            <TerminalBadge
+              tone="cyan"
+              title="Cofre seguro do pet: o conteúdo sobrevive à morte."
+            >
+              COFRE PET {state.safeGrid?.items.length ?? 0}/
+              {Math.max(
+                0,
+                (state.safeGrid?.width ?? 2) * (state.safeGrid?.height ?? 1),
+              )}
+            </TerminalBadge>
           </>
         }
         className={`h-auto max-h-[92dvh] w-fit ${

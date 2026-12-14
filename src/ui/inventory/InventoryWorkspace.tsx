@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import {
+  disassemblyYield,
+  formatDisassemblyYield,
+} from '../../shared/crafting';
+import {
   ITEM_DEFS,
   type ContainerId,
   type EquipmentSlotId,
@@ -12,7 +16,7 @@ import {
   type ItemDef,
   type ItemInstance,
 } from '../../shared/items';
-import { canPlaceInBelt } from '../../shared/inventoryMath';
+import { canPlaceInBelt, stackMergeRoom } from '../../shared/inventoryMath';
 import type {
   InventoryUiState,
   WeaponSlotIndex,
@@ -24,6 +28,7 @@ import { OperatorPreview } from '../equipment/OperatorPreview';
 import { DragGhost } from './DragGhost';
 import { InventoryGrid, type CellPreview } from './InventoryGrid';
 import { ItemDetails } from './ItemDetails';
+import { PetSafePanel } from './PetSafePanel';
 import { StoragePanel } from './StoragePanel';
 import { ThinWeightBar } from './ThinWeightBar';
 import {
@@ -34,6 +39,7 @@ import {
   clampItemCell,
   containerLabel,
   findEquippedSlotIndex,
+  findFreePlacement,
   findGridItem,
   formatWeightKg,
   hasBackpackEquipped,
@@ -48,6 +54,8 @@ import {
   probeDrop,
   resolveEquipment,
   resolveItemDef,
+  safeAcceptsInstance,
+  safeStorageGrid,
   type Cell,
   type DropProbeResult,
   type ItemDefLookup,
@@ -70,12 +78,19 @@ export interface InventoryWorkspaceProps {
    * desliga porque a próxima run recria o operador com HP cheio.
    */
   allowUse?: boolean;
+  /**
+   * WP1.3: habilita DESMONTAR no painel de detalhes. O Abrigo passa `false`
+   * porque a desmontagem é uma ação de campo; o backend valida a origem
+   * (sempre Mochila) e itens equipados de qualquer forma.
+   */
+  allowDisassemble?: boolean;
   className?: string;
 }
 
 /** Referência estável da seleção; o item é re-resolvido a cada snapshot. */
 type SelectionRef =
   | { readonly kind: 'container'; readonly instanceId: string }
+  | { readonly kind: 'safe'; readonly instanceId: string }
   | { readonly kind: 'weapon'; readonly index: WeaponSlotIndex }
   | { readonly kind: 'equipment'; readonly slot: EquipmentSlotId };
 
@@ -106,6 +121,14 @@ type ResolvedSelection =
       readonly item: ItemInstance;
       readonly def: ItemDef | null;
       readonly container: ContainerId;
+      readonly weaponIndex: null;
+      readonly slot: null;
+    }
+  | {
+      readonly kind: 'safe';
+      readonly item: ItemInstance;
+      readonly def: ItemDef | null;
+      readonly container: null;
       readonly weaponIndex: null;
       readonly slot: null;
     }
@@ -172,6 +195,7 @@ export function InventoryWorkspace({
   cellSize,
   stashAvailable: stashAvailableOverride,
   allowUse = true,
+  allowDisassemble = true,
   className,
 }: InventoryWorkspaceProps) {
   const defs = defsOverride ?? ITEM_DEFS;
@@ -185,6 +209,7 @@ export function InventoryWorkspace({
   const stashAvailable = stashAvailableOverride ?? state.stashAvailable ?? true;
   const beltGrid = beltStorageGrid(state);
   const beltAvailable = beltGrid !== null;
+  const safeGrid = safeStorageGrid(state);
   const backpackEquipped = hasBackpackEquipped(state.loadout);
   const equipment = resolveEquipment(state.loadout);
   const activeWeapon = activeLoadoutWeapon(state.loadout);
@@ -471,6 +496,18 @@ export function InventoryWorkspace({
         break;
       }
     }
+  } else if (selection?.kind === 'safe') {
+    const entry = findGridItem(safeGrid, selection.instanceId);
+    if (entry) {
+      resolved = {
+        kind: 'safe',
+        item: entry.instance,
+        def: resolveItemDef(defs, entry.instance.defId),
+        container: null,
+        weaponIndex: null,
+        slot: null,
+      };
+    }
   } else if (selection?.kind === 'weapon') {
     const weapon =
       state.loadout.weapons[selection.index] ??
@@ -508,6 +545,55 @@ export function InventoryWorkspace({
       : null;
 
   const emptyCopy = emptyStateCopy(resolved, stashAvailable);
+
+  /**
+   * WP1.4: ação GUARDAR NO PET para itens da mochila. A elegibilidade usa o
+   * mesmo guard do backend (`safeAcceptsInstance`) e a prévia de espaço usa a
+   * matemática pura da grade — o backend revalida tudo de qualquer forma.
+   */
+  const safeStore =
+    resolved?.kind === 'container' && resolved.container === 'backpack'
+      ? (() => {
+          if (!safeAcceptsInstance(resolved.item, defs)) {
+            return {
+              enabled: false,
+              reason:
+                resolved.def?.category === 'weapon'
+                  ? 'O cofre do pet não aceita armas.'
+                  : `O cofre só aceita itens até ${safeGrid.width}×${safeGrid.height}.`,
+            };
+          }
+
+          const placement = findFreePlacement(
+            safeGrid,
+            itemFootprint(selectedDef),
+            defs,
+          );
+          // Pilhas (munição) podem entrar completando uma pilha existente,
+          // mesmo sem célula livre — espelha o `addItem` do backend.
+          const stackRoom = safeGrid.items.some(
+            (entry) =>
+              stackMergeRoom(resolved.item, entry.instance) >=
+              resolved.item.quantity,
+          );
+
+          return placement || stackRoom
+            ? { enabled: true, reason: 'Guardar o item no cofre seguro do pet.' }
+            : { enabled: false, reason: 'Não há espaço no cofre do pet.' };
+        })()
+      : null;
+
+  const safeItemSelected = resolved?.kind === 'safe';
+
+  /**
+   * WP1.3: só a Mochila oferece desmontagem — stash/cinto e equipados ficam
+   * de fora. `disassemblyYield` devolve `null` para categorias não conversíveis
+   * (munição, consumíveis, explosivos e loot, incluindo o cartão-chave).
+   */
+  const disassembleYield =
+    allowDisassemble && resolved?.kind === 'container' && resolved.container === 'backpack'
+      ? disassemblyYield(resolved.item.defId, resolved.item.quantity)
+      : null;
 
   /** Mod em mãos resolvido no snapshot atual (some ao acoplar/descartar). */
   const heldMod = (() => {
@@ -641,6 +727,32 @@ export function InventoryWorkspace({
 
     inventoryCommands.moveItem(resolved.container, to, resolved.item.instanceId);
     emitUiSfx('ui_drop', 0.7);
+  };
+
+  /** WP1.4: guarda a instância selecionada da mochila no cofre do pet. */
+  const handleStoreInSafe = () => {
+    if (!resolved || resolved.kind !== 'container' || resolved.container !== 'backpack') {
+      return;
+    }
+    inventoryCommands.moveSafeItem('toSafe', resolved.item.instanceId);
+    emitUiSfx('ui_drop', 0.7);
+  };
+
+  /** WP1.4: retira a instância selecionada do cofre para a mochila. */
+  const handleRetrieveFromSafe = () => {
+    if (!resolved || resolved.kind !== 'safe') {
+      return;
+    }
+    inventoryCommands.moveSafeItem('fromSafe', resolved.item.instanceId);
+    emitUiSfx('ui_drop', 0.7);
+  };
+
+  const handleSelectSafeItem = (item: GridItem) => {
+    if (pointerDrag.consumeClickSuppression()) {
+      return;
+    }
+    emitUiClick(0.55);
+    setSelection({ kind: 'safe', instanceId: item.instance.instanceId });
   };
 
   const handleCellClick = (target: ContainerId, cell: Cell) => {
@@ -818,6 +930,18 @@ export function InventoryWorkspace({
     </StoragePanel>
   ) : null;
 
+  const safeBlock = (
+    <PetSafePanel
+      grid={safeGrid}
+      defs={defs}
+      cellSize={size}
+      selectedInstanceId={
+        resolved?.kind === 'safe' ? resolved.item.instanceId : null
+      }
+      onSelectItem={handleSelectSafeItem}
+    />
+  );
+
   return (
     <div className={`space-y-3 ${className ?? ''}`}>
       <div className="grid gap-2 lg:grid-cols-[18.5rem_auto_21.5rem] lg:items-stretch">
@@ -843,6 +967,7 @@ export function InventoryWorkspace({
         </aside>
 
         <div className="flex min-w-0 flex-col justify-start gap-3 lg:justify-center">
+          {safeBlock}
           {beltBlock}
           {backpackBlock}
 
@@ -960,6 +1085,16 @@ export function InventoryWorkspace({
               }
             }}
             discardable={selectedContainer !== null}
+            disassemble={disassembleYield !== null}
+            disassemblyLabel={
+              disassembleYield ? formatDisassemblyYield(disassembleYield) : null
+            }
+            safeStore={safeStore}
+            onStoreInSafe={handleStoreInSafe}
+            safeItem={safeItemSelected}
+            onRetrieveFromSafe={
+              safeItemSelected ? handleRetrieveFromSafe : undefined
+            }
             emptyTitle={emptyCopy.title}
             emptyHint={emptyCopy.hint}
           />

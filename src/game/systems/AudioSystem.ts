@@ -39,6 +39,17 @@ import {
 } from '../../shared/audio';
 import type { GameEventMap, ToastPayload } from '../../shared/events';
 import { gameBus, type GameBus } from '../../shared/gameBus';
+import {
+  dangerPhaseTuning,
+  normalizeDangerPhase,
+  shouldPlaySiren,
+  sirenIntervalForPhase,
+  type DangerPhase,
+} from '../../shared/dangerPhase';
+import {
+  EXTRACTION_ALARM_CONFIG,
+  type ExtractionPhase,
+} from '../../shared/extractionAlarm';
 import type { GameState, UiMode } from '../../shared/state';
 import { playProceduralSfx } from '../audio/proceduralSfx';
 
@@ -94,6 +105,11 @@ export interface AudioMixState {
 interface AmbienceHandle {
   readonly fade: GainNode;
   readonly sources: AudioScheduledSourceNode[];
+  /**
+   * WP1.2: barramento do drone de tensão (inicia mudo e sobe por fase). `null`
+   * quando o contexto fake não expõe os nós necessários.
+   */
+  readonly tension: GainNode | null;
 }
 
 type AudioContextConstructor = new () => AudioContext;
@@ -207,6 +223,11 @@ export class AudioSystem {
   private lastBeaconHumAt = -Infinity;
   private lastExtractionId: string | null = null;
   private lastExtractionBucket = -1;
+  /** WP1.1: última fase de extração publicada (transições de áudio). */
+  private lastExtractionPhase: ExtractionPhase | null = null;
+  /** WP1.2: fase de perigo corrente e instante da última sirene distante. */
+  private dangerPhase: DangerPhase = 1;
+  private lastSirenAt = -Infinity;
   private readonly lastPlayAt = new Map<SfxKey, number>();
 
   constructor(options: AudioSystemOptions = {}) {
@@ -255,6 +276,28 @@ export class AudioSystem {
 
   getSettings(): AudioChannelSettings {
     return { ...this.settings };
+  }
+
+  /** Fase de perigo atual do mixer (WP1.2). */
+  getDangerPhase(): DangerPhase {
+    return this.dangerPhase;
+  }
+
+  /**
+   * WP1.2: aplica a fase de perigo ao drone de tensão. Idempotente: só mexe no
+   * áudio quando a fase realmente muda. A sirene distante é disparada pelo
+   * snapshot (cadência em `DANGER_PHASE_TUNING[3].sirenIntervalMs`).
+   */
+  setDangerPhase(value: unknown): void {
+    if (this.disposed) {
+      return;
+    }
+    const phase = normalizeDangerPhase(value);
+    if (phase === this.dangerPhase) {
+      return;
+    }
+    this.dangerPhase = phase;
+    this.applyDangerTension();
   }
 
   getMixState(): AudioMixState {
@@ -393,6 +436,7 @@ export class AudioSystem {
 
     try {
       this.ambience = this.buildAmbience(context, this.ambienceBus);
+      this.applyDangerTension();
     } catch {
       this.ambience = null;
     }
@@ -655,7 +699,55 @@ export class AudioSystem {
       sources.push(oscillator);
     }
 
-    return { fade, sources };
+    // WP1.2: camada de tensão da fase de perigo. Nasce muda; `applyDangerTension`
+    // sobe o ganho conforme o relógio entra em alerta/colapso.
+    let tension: GainNode | null = null;
+    try {
+      tension = context.createGain();
+      tension.gain.setValueAtTime(0, now);
+      tension.connect(fade);
+
+      const tensionVoices: readonly {
+        readonly wave: OscillatorType;
+        readonly freq: number;
+        readonly gain: number;
+      }[] = [
+        { wave: 'sine', freq: 41.2, gain: 0.6 },
+        { wave: 'triangle', freq: 61.7, gain: 0.28 },
+        { wave: 'sine', freq: 82.4, gain: 0.12 },
+      ];
+
+      for (const voice of tensionVoices) {
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        oscillator.type = voice.wave;
+        oscillator.frequency.value = voice.freq;
+        gain.gain.value = voice.gain;
+        oscillator.connect(gain);
+        gain.connect(tension);
+        oscillator.start(now);
+        sources.push(oscillator);
+      }
+    } catch {
+      tension = null;
+    }
+
+    return { fade, sources, tension };
+  }
+
+  /**
+   * Rampa o drone de tensão para o ganho da fase corrente. Sem ambiência ou
+   * sem contexto, é no-op: o mixer continua válido antes do primeiro gesto.
+   */
+  private applyDangerTension(): void {
+    const context = this.context;
+    const handle = this.ambience;
+    if (!context || !handle?.tension) {
+      return;
+    }
+
+    const target = dangerPhaseTuning(this.dangerPhase).droneTensionGain;
+    rampParam(handle.tension.gain, target, context.currentTime, 1.4);
   }
 
   private createAmbienceNoise(context: AudioContext): AudioBufferSourceNode | null {
@@ -704,9 +796,13 @@ export class AudioSystem {
         this.handleUiMode(payload.mode);
       }),
       this.bus.on('run:started', () => {
+        // WP1.2: run nova sempre recomeça na fase estável.
+        this.dangerPhase = 1;
+        this.lastSirenAt = -Infinity;
         this.startAmbience();
       }),
       this.bus.on('run:ended', () => {
+        this.dangerPhase = 1;
         this.stopAmbience();
       }),
       this.bus.on('extraction:state', (state) => {
@@ -788,14 +884,55 @@ export class AudioSystem {
     if (state === null) {
       this.lastExtractionId = null;
       this.lastExtractionBucket = -1;
+      this.lastExtractionPhase = null;
+      return;
+    }
+
+    if (state.phase === 'idle') {
+      this.lastExtractionBucket = -1;
+      this.lastExtractionPhase = 'idle';
       return;
     }
 
     if (state.extractionId !== this.lastExtractionId) {
       this.lastExtractionId = state.extractionId;
       this.lastExtractionBucket = -1;
+      this.lastExtractionPhase = null;
     }
 
+    const previousPhase = this.lastExtractionPhase;
+    this.lastExtractionPhase = state.phase;
+
+    // WP1.1: sinalizador = sirene local na cadência pura do módulo de extração.
+    if (state.variant === 'alarm') {
+      if (state.phase === 'alarm') {
+        const cadence = Math.max(1, EXTRACTION_ALARM_CONFIG.sirenCadenceMs);
+        const bucket = Math.floor(Math.max(0, state.heldMs) / cadence);
+        if (bucket !== this.lastExtractionBucket) {
+          this.lastExtractionBucket = bucket;
+          const progress = clamp01(state.progress);
+          this.play('siren_alarm', {
+            volume: 0.58 + progress * 0.18,
+            pitch: 0.97 + progress * 0.05,
+            pan: this.random() < 0.5 ? -0.18 : 0.18,
+          });
+        }
+        return;
+      }
+
+      if (state.phase === 'ready' && previousPhase === 'alarm') {
+        // Extração liberada: confirmação curta acima do zumbido de fundo.
+        this.play('beacon_pulse', { volume: 0.72, pitch: 1.16 });
+        return;
+      }
+
+      if (state.phase === 'boarding' && previousPhase !== 'boarding') {
+        this.play('beacon_hum', { volume: 0.32, pitch: 1.06 });
+      }
+      return;
+    }
+
+    // Modo silencioso (v0.4): pulsos do beacon acompanham o canal de 3 s.
     const bucket = Math.floor(
       Math.max(0, state.heldMs) / EXTRACTION_PULSE_BUCKET_MS,
     );
@@ -814,8 +951,14 @@ export class AudioSystem {
   /**
    * Beacon próximo faz um zumbido pulsado (10 Hz de snapshot). O canal ativo
    * já tem os pulsos próprios, então o hum fica em silêncio durante a extração.
+   *
+   * WP1.2: o mesmo snapshot carrega `run.dangerPhase`; é daqui que saem o drone
+   * de tensão e a sirene distante (cadência própria, independente do beacon).
    */
   private handleSnapshot(state: GameState): void {
+    this.setDangerPhase(state.run.dangerPhase);
+    this.handleDangerSiren();
+
     if (state.run.status !== 'active') {
       return;
     }
@@ -840,6 +983,31 @@ export class AudioSystem {
     this.play('beacon_hum', {
       volume: 0.18 + closeness * 0.5,
       pitch: 0.9 + closeness * 0.22,
+    });
+  }
+
+  /**
+   * Sirene distante periódica do colapso (fase 3). A cadência vem do tuning
+   * puro; overlays de UI pausam o aviso porque o relógio da raid também pausa.
+   */
+  private handleDangerSiren(): void {
+    if (this.disposed || this.bus.getUiMode() !== 'game') {
+      return;
+    }
+    if (sirenIntervalForPhase(this.dangerPhase) <= 0) {
+      return;
+    }
+
+    const now = this.now();
+    if (!shouldPlaySiren(this.dangerPhase, now - this.lastSirenAt)) {
+      return;
+    }
+    this.lastSirenAt = now;
+
+    this.play('siren_distant', {
+      volume: 0.5,
+      pan: this.random() < 0.5 ? -0.32 : 0.32,
+      pitch: 0.94 + this.random() * 0.12,
     });
   }
 

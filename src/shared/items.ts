@@ -125,6 +125,16 @@ export const KEYCARD_ITEM_ID = 'item_keycard' as const;
 export const BELT_GRID: GridSize = { w: BELT_SLOTS_BASIC, h: 1 };
 
 /**
+ * WP1.4: grade do cofre seguro do Pet/Drone ("COFRE PET").
+ *
+ * Duas células em linha (2×1), SEM rotação — como no resto do inventário. Só
+ * aceita itens cujo footprint caiba na grade e nunca armas (`isSafeEligibleDef`
+ * em `safeContainer.ts`). Deliberadamente pequena para manter o risco da raid
+ * alto: o conteúdo sobrevive à morte e NÃO conta no peso carregado.
+ */
+export const SAFE_GRID: GridSize = { w: 2, h: 1 };
+
+/**
  * Definições canônicas de todos os itens do v0.2 (plano, seção 7.1).
  *
  * Apenas metadados de inventário; atributos de arma/mod/consumível vivem em

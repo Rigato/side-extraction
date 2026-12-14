@@ -20,9 +20,10 @@ import {
   isBasicKitNeeded,
   summarizeBase,
 } from './baseViewMath';
+import { CraftingPanel } from './CraftingPanel';
 import { TraderPanel } from './TraderPanel';
 
-type BaseTab = 'stash' | 'trader';
+type BaseTab = 'stash' | 'craft' | 'trader';
 
 const FOCUS_RING =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus';
@@ -123,6 +124,16 @@ export function BaseOverlay({
             <TerminalBadge>
               STASH {summary.stashItems} · MOCHILA {summary.backpackItems}
             </TerminalBadge>
+            <TerminalBadge
+              tone="cyan"
+              title="Cofre seguro do pet: o conteúdo sobrevive à morte."
+            >
+              COFRE PET {state?.safeGrid?.items.length ?? 0}/
+              {Math.max(
+                0,
+                (state?.safeGrid?.width ?? 2) * (state?.safeGrid?.height ?? 1),
+              )}
+            </TerminalBadge>
           </>
         }
         className="h-auto max-h-[92dvh] w-fit max-w-[min(96vw,84rem)]"
@@ -207,6 +218,24 @@ export function BaseOverlay({
           <button
             type="button"
             role="tab"
+            id="base-tab-craft"
+            aria-controls="base-panel-craft"
+            aria-selected={tab === 'craft'}
+            onClick={() => {
+              emitUiClick(0.6);
+              setTab('craft');
+            }}
+            className={`border px-3 py-1.5 text-[10px] tracking-[0.16em] transition-colors ${FOCUS_RING} ${
+              tab === 'craft'
+                ? 'border-amber/70 bg-amber/15 text-amber'
+                : 'border-line/70 text-muted hover:border-cyan/50 hover:text-cyan'
+            }`}
+          >
+            BANCADA
+          </button>
+          <button
+            type="button"
+            role="tab"
             id="base-tab-trader"
             aria-controls="base-panel-trader"
             aria-selected={tab === 'trader'}
@@ -247,7 +276,10 @@ export function BaseOverlay({
               cellSize={size}
               stashAvailable
               allowUse={false}
+              allowDisassemble={false}
             />
+          ) : tab === 'craft' ? (
+            <CraftingPanel state={state} defs={defs} />
           ) : (
             <TraderPanel
               credits={credits}

@@ -6,7 +6,7 @@ import type { SaveSink } from '../src/game/systems/SaveSystem';
 import type { ToastPayload } from '../src/shared/events';
 import { GameBus } from '../src/shared/gameBus';
 import { BACKPACK_GRID, STASH_GRID } from '../src/shared/items';
-import type { InventoryGrid, ItemDef, ItemInstance } from '../src/shared/items';
+import type { GridItem, InventoryGrid, ItemDef, ItemInstance } from '../src/shared/items';
 import type { SaveData } from '../src/shared/persistence';
 import { createDefaultSave } from '../src/shared/persistence';
 
@@ -1303,5 +1303,427 @@ describe('InventorySystem — economia e comerciante (WP0.4)', () => {
 
     system.resetSave();
     expect(system.getCredits()).toBe(STARTING_CREDITS);
+  });
+});
+
+describe('InventorySystem — Bancada e desmontagem (WP1.3)', () => {
+  function craftingSave(overrides: Partial<SaveData> = {}): SaveData {
+    const base = createDefaultSave({ now: () => new Date('2026-12-10T12:00:00.000Z') });
+    return { ...base, ...overrides };
+  }
+
+  function entry(instanceId: string, defId: string, x: number, y: number): GridItemLike {
+    return { instance: { instanceId, defId, quantity: 1 }, x, y };
+  }
+
+  type GridItemLike = { instance: ItemInstance; x: number; y: number };
+
+  it('craft feliz: consome 2× sucata da stash e entrega 30× 9mm', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
+    const { system } = makeSystem({ bus, saveSink: sink, initialSave: craftingSave() });
+
+    const scrapBefore = countStash(system, 'loot_scrap');
+    expect(system.craftItem('craft_ammo_9mm')).toBe(true);
+    expect(countStash(system, 'loot_scrap')).toBe(scrapBefore - 2);
+    expect(countStash(system, 'ammo_9mm')).toBe(120 + 30);
+    expect(toasts.at(-1)).toMatchObject({ tone: 'success' });
+    expect(sink.schedule).toHaveBeenCalled();
+  });
+
+  it('craft sem recursos não altera nenhuma grade', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({
+      bus,
+      initialSave: craftingSave({
+        stash: { width: STASH_GRID.w, height: STASH_GRID.h, items: [] },
+        backpack: { width: BACKPACK_GRID.w, height: BACKPACK_GRID.h, items: [] },
+      }),
+    });
+
+    expect(system.craftItem('craft_ammo_9mm')).toBe(false);
+    expect(system.getStash().items).toHaveLength(0);
+    expect(system.getBackpack().items).toHaveLength(0);
+    expect(toasts.at(-1)?.tone).toBe('warning');
+  });
+
+  it('craft sem espaço não consome nada (fragmentação das duas grades)', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const stash: InventoryGrid = {
+      width: 2,
+      height: 3,
+      items: [
+        entry('c-med-1', 'loot_medsupplies', 0, 0),
+        entry('c-key-1', 'item_keycard', 1, 0),
+        entry('c-key-2', 'item_keycard', 0, 1),
+        entry('c-med-2', 'loot_medsupplies', 1, 1),
+        entry('c-scrap', 'loot_scrap', 0, 2),
+        entry('c-key-3', 'item_keycard', 1, 2),
+      ],
+    };
+    const backpack: InventoryGrid = {
+      width: 2,
+      height: 3,
+      items: [
+        entry('b-key-1', 'item_keycard', 0, 0),
+        entry('b-key-2', 'item_keycard', 1, 0),
+        entry('b-key-3', 'item_keycard', 0, 1),
+        entry('b-key-4', 'item_keycard', 1, 1),
+        entry('b-key-5', 'item_keycard', 0, 2),
+        entry('b-key-6', 'item_keycard', 1, 2),
+      ],
+    };
+    const { system } = makeSystem({
+      bus,
+      initialSave: craftingSave({ stash, backpack }),
+    });
+
+    expect(system.craftItem('craft_medkit')).toBe(false);
+    expect(countStash(system, 'loot_medsupplies')).toBe(2);
+    expect(countStash(system, 'loot_scrap')).toBe(1);
+    expect(countStash(system, 'item_medkit')).toBe(0);
+    expect(countBackpack(system, 'item_keycard')).toBe(6);
+    expect(toasts.at(-1)?.message).toContain('Sem espaço');
+  });
+
+  it('cmd:craftItem e cmd:disassembleItem chegam ao backend pelo bus', () => {
+    const bus = new GameBus();
+    const { system } = makeSystem({
+      bus,
+      initialSave: craftingSave({
+        backpack: {
+          width: 8,
+          height: 6,
+          items: [entry('cmd-pistol', 'weapon_pistol', 0, 0)],
+        },
+      }),
+    });
+
+    bus.emit('cmd:craftItem', { recipeId: 'craft_ammo_9mm' });
+    expect(countStash(system, 'ammo_9mm')).toBe(150);
+
+    bus.emit('cmd:disassembleItem', { instanceId: 'cmd-pistol' });
+    expect(countBackpack(system, 'loot_scrap')).toBe(2);
+    expect(findEntry(system.getBackpack(), 'weapon_pistol')).toBeUndefined();
+  });
+
+  it('Bancada recusa operar durante a incursão', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({ bus, initialSave: craftingSave() });
+    system.setStashAvailable(false);
+    system.setRaidWasActive(true);
+
+    expect(system.craftItem('craft_ammo_9mm')).toBe(false);
+    expect(toasts.at(-1)?.message).toContain('abrigo');
+  });
+
+  it('desmontagem feliz: pistola vira 2× sucata na mochila', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({
+      bus,
+      initialSave: craftingSave({
+        backpack: {
+          width: 8,
+          height: 6,
+          items: [entry('bp-pistol', 'weapon_pistol', 0, 0)],
+        },
+      }),
+    });
+
+    expect(system.disassembleItem('bp-pistol')).toBe(true);
+    expect(countBackpack(system, 'loot_scrap')).toBe(2);
+    expect(findEntry(system.getBackpack(), 'weapon_pistol')).toBeUndefined();
+    expect(toasts.at(-1)).toMatchObject({ tone: 'success' });
+  });
+
+  it('desmontagem sem espaço é recusada e o item é preservado', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({
+      bus,
+      initialSave: craftingSave({
+        backpack: {
+          width: 2,
+          height: 1,
+          items: [
+            entry('bp-pistol', 'weapon_pistol', 0, 0),
+            entry('bp-key', 'item_keycard', 1, 0),
+          ],
+        },
+      }),
+    });
+
+    expect(system.disassembleItem('bp-pistol')).toBe(false);
+    expect(findEntry(system.getBackpack(), 'weapon_pistol')?.instance.instanceId).toBe(
+      'bp-pistol',
+    );
+    expect(countBackpack(system, 'loot_scrap')).toBe(0);
+    expect(toasts.at(-1)?.message).toContain('Sem espaço');
+  });
+
+  it('desmontagem recusa stash, cinto e itens equipados', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const base = createDefaultSave({ now: () => new Date('2026-12-10T12:00:00.000Z') });
+    const { system } = makeSystem({
+      bus,
+      initialSave: craftingSave({
+        backpack: {
+          width: 8,
+          height: 6,
+          items: [entry('bp-armor', 'equip_body_armor_basic', 0, 0)],
+        },
+        loadout: {
+          ...base.loadout,
+          equipment: {
+            ...base.loadout.equipment,
+            armor: { instanceId: 'bp-armor', defId: 'equip_body_armor_basic', quantity: 1 },
+          },
+        },
+      }),
+    });
+
+    expect(system.disassembleItem(stashId(system, 'weapon_pistol'))).toBe(false);
+    expect(toasts.at(-1)?.message).toContain('mochila');
+
+    expect(system.disassembleItem('bp-armor')).toBe(false);
+    expect(toasts.at(-1)?.message).toContain('equipados');
+    expect(findEntry(system.getBackpack(), 'equip_body_armor_basic')).toBeTruthy();
+  });
+
+  it('desmontagem recusa munição/consumíveis (resultado vazio)', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({
+      bus,
+      initialSave: craftingSave({
+        backpack: {
+          width: 8,
+          height: 6,
+          items: [{ instance: { instanceId: 'bp-med', defId: 'item_medkit', quantity: 1 }, x: 0, y: 0 }],
+        },
+      }),
+    });
+
+    expect(system.disassembleItem('bp-med')).toBe(false);
+    expect(toasts.at(-1)?.message).toContain('não pode ser desmontado');
+    expect(findEntry(system.getBackpack(), 'item_medkit')).toBeTruthy();
+  });
+});
+
+describe('InventorySystem — cofre seguro do Pet (WP1.4)', () => {
+  function gridItem(
+    instanceId: string,
+    defId: string,
+    x = 0,
+    y = 0,
+    quantity = 1,
+  ): GridItem {
+    return { instance: { instanceId, defId, quantity }, x, y };
+  }
+
+  function safeSave(options: {
+    backpack?: GridItem[];
+    safeGrid?: GridItem[];
+    backpackEquipped?: boolean;
+  } = {}): SaveData {
+    const base = createDefaultSave();
+    return {
+      ...base,
+      backpack: {
+        width: BACKPACK_GRID.w,
+        height: BACKPACK_GRID.h,
+        items: options.backpack ?? [],
+      },
+      belt: { width: 3, height: 1, items: [] },
+      safeGrid: { width: 2, height: 1, items: options.safeGrid ?? [] },
+      loadout: {
+        ...base.loadout,
+        equipment: {
+          ...base.loadout.equipment,
+          backpack:
+            options.backpackEquipped === false
+              ? null
+              : base.loadout.equipment.backpack,
+        },
+      },
+      raidWasActive: false,
+    };
+  }
+
+  it('guarda um item 1×1 da mochila no cofre, publica na UI e persiste', () => {
+    const { system } = makeSystem({
+      initialSave: safeSave({
+        backpack: [gridItem('bp-ammo', 'ammo_9mm', 0, 0, 60)],
+      }),
+    });
+
+    expect(system.moveSafeItem('toSafe', 'bp-ammo')).toBe(true);
+
+    const safe = system.getSafeGrid();
+    expect(safe.width).toBe(2);
+    expect(safe.height).toBe(1);
+    expect(safe.items.map((entry) => entry.instance.defId)).toEqual(['ammo_9mm']);
+    expect(findEntry(system.getBackpack(), 'ammo_9mm')).toBeUndefined();
+    expect(system.getInventoryUiState().safeGrid?.items).toHaveLength(1);
+    expect(system.createSaveData().safeGrid?.items).toHaveLength(1);
+    // O cofre não conta no peso carregado.
+    expect(system.getCarriedWeightKg()).toBe(0);
+  });
+
+  it('recusa armas e itens maiores que 2×1 sem mover nada', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({
+      bus,
+      initialSave: safeSave({
+        backpack: [
+          gridItem('bp-pistol', 'weapon_pistol'),
+          gridItem('bp-medkit', 'item_medkit', 3, 0),
+          gridItem('bp-armor', 'equip_body_armor_basic', 5, 0),
+        ],
+      }),
+    });
+
+    expect(system.moveSafeItem('toSafe', 'bp-pistol')).toBe(false);
+    expect(toasts.at(-1)?.message).toContain('armas');
+
+    expect(system.moveSafeItem('toSafe', 'bp-medkit')).toBe(false);
+    expect(toasts.at(-1)?.message).toContain('2×1');
+
+    // Item 2×2 também excede a grade (mesma regra, sem caso especial).
+    expect(system.moveSafeItem('toSafe', 'bp-armor')).toBe(false);
+    expect(toasts.at(-1)?.message).toContain('2×1');
+
+    expect(system.getSafeGrid().items).toEqual([]);
+    expect(findEntry(system.getBackpack(), 'weapon_pistol')).toBeTruthy();
+    expect(findEntry(system.getBackpack(), 'item_medkit')).toBeTruthy();
+    expect(findEntry(system.getBackpack(), 'equip_body_armor_basic')).toBeTruthy();
+  });
+
+  it('recusa quando as 2 células do cofre já estão ocupadas', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({
+      bus,
+      initialSave: safeSave({
+        backpack: [gridItem('bp-ammo', 'ammo_9mm', 0, 0, 60)],
+        safeGrid: [
+          gridItem('safe-scrap', 'loot_scrap', 0, 0),
+          gridItem('safe-meds', 'loot_medsupplies', 1, 0),
+        ],
+      }),
+    });
+
+    expect(system.moveSafeItem('toSafe', 'bp-ammo')).toBe(false);
+    expect(toasts.at(-1)?.message).toContain('espaço');
+
+    expect(system.getSafeGrid().items).toHaveLength(2);
+    expect(findEntry(system.getBackpack(), 'ammo_9mm')).toBeTruthy();
+  });
+
+  it('retira do cofre e funde a pilha de munição na mochila', () => {
+    const { system } = makeSystem({
+      initialSave: safeSave({
+        backpack: [gridItem('bp-ammo', 'ammo_9mm', 0, 0, 30)],
+        safeGrid: [gridItem('safe-ammo', 'ammo_9mm', 0, 0, 20)],
+      }),
+    });
+
+    expect(system.moveSafeItem('fromSafe', 'safe-ammo')).toBe(true);
+
+    const ammo = system
+      .getBackpack()
+      .items.filter((entry) => entry.instance.defId === 'ammo_9mm');
+    expect(ammo).toHaveLength(1);
+    expect(ammo[0]?.instance.quantity).toBe(50);
+    expect(system.getSafeGrid().items).toEqual([]);
+  });
+
+  it('retirada exige mochila equipada e mantém o cofre intacto na falha', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({
+      bus,
+      initialSave: safeSave({
+        safeGrid: [gridItem('safe-scrap', 'loot_scrap')],
+        backpackEquipped: false,
+      }),
+    });
+
+    expect(system.moveSafeItem('fromSafe', 'safe-scrap')).toBe(false);
+    expect(toasts.at(-1)?.message).toContain('mochila');
+    expect(system.getSafeGrid().items).toHaveLength(1);
+  });
+
+  it('retirada respeita o teto de 48 kg sem perder o item', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({
+      bus,
+      initialSave: safeSave({
+        safeGrid: [gridItem('safe-ammo12', 'ammo_12g', 0, 0, 40)],
+      }),
+    });
+
+    expect(system.addLoot('ammo_12g', 1187)).toBe(true);
+    const before = countBackpack(system, 'ammo_12g');
+
+    expect(system.moveSafeItem('fromSafe', 'safe-ammo12')).toBe(false);
+    expect(toasts.at(-1)?.message).toContain('48 kg');
+    expect(countBackpack(system, 'ammo_12g')).toBe(before);
+    expect(system.getSafeGrid().items).toHaveLength(1);
+  });
+
+  it('a morte conserva o cofre e restaura só a mochila/cinto', () => {
+    const { system } = makeSystem({
+      initialSave: safeSave({
+        backpack: [gridItem('bp-scrap', 'loot_scrap')],
+        safeGrid: [
+          gridItem('safe-scrap', 'loot_scrap', 0, 0),
+          gridItem('safe-ammo', 'ammo_9mm', 1, 0, 20),
+        ],
+      }),
+    });
+
+    system.handleDeath();
+
+    expect(system.getBackpack().items).toHaveLength(3);
+    expect(system.getSafeGrid().items.map((entry) => entry.instance.instanceId)).toEqual(
+      ['safe-scrap', 'safe-ammo'],
+    );
+    expect(system.createSaveData().safeGrid?.items).toHaveLength(2);
+  });
+
+  it('cmd:moveSafeItem chega ao backend e sobrevive a uma nova sessão', () => {
+    const { system, bus } = makeSystem({
+      initialSave: safeSave({
+        backpack: [gridItem('bp-scrap', 'loot_scrap')],
+      }),
+    });
+
+    bus.emit('cmd:moveSafeItem', { direction: 'toSafe', instanceId: 'bp-scrap' });
+    expect(system.getSafeGrid().items).toHaveLength(1);
+
+    const reloaded = new InventorySystem({ initialSave: system.createSaveData() });
+    expect(reloaded.getSafeGrid().items.map((entry) => entry.instance.defId)).toEqual([
+      'loot_scrap',
+    ]);
+    reloaded.dispose();
+  });
+
+  it('resetSave esvazia o cofre do Pet', () => {
+    const { system } = makeSystem({
+      initialSave: safeSave({ safeGrid: [gridItem('safe-scrap', 'loot_scrap')] }),
+    });
+
+    system.resetSave();
+
+    expect(system.getSafeGrid()).toEqual({ width: 2, height: 1, items: [] });
   });
 });

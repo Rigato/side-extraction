@@ -1,0 +1,695 @@
+/**
+ * Crafting da Bancada e desmontagem em campo (WP1.3) — módulo PURO.
+ *
+ * Sem Phaser, sem React, sem Event Bus e sem `localStorage`. As mesmas funções
+ * são usadas pelo `InventorySystem` (backend), pela UI do Abrigo/Inventário e
+ * pelos testes. Regras congeladas da v0.1:
+ *
+ * - A Bancada lê recursos de **Stash + Mochila**; o **cinto NÃO conta**. O
+ *   cinto é reserva tática de munição consumida em combate, não estoque de
+ *   materiais — a mesma distinção já usada pelo `countAmmo`/`planBuy`.
+ * - Consumo determinístico: **Stash primeiro, Mochila depois**, na ordem das
+ *   entradas de cada grade. Nenhuma quantidade fracionária.
+ * - Entrega determinística: **Stash primeiro**, Mochila se a Stash não comportar
+ *   (ou estiver travada), com validação de espaço e de peso na Mochila.
+ * - Planejamento nunca muta as grades recebidas: as simulações usam cópias.
+ *   O backend aplica `applyConsumptionSteps` só depois do plano dizer `ok`.
+ * - Desmontagem só existe para `weapon`/`mod`/`equipment` da Mochila; o backend
+ *   ainda recusa itens equipados. O resultado é sempre `loot_scrap` e/ou
+ *   `loot_electronics`, com tabela derivada de categoria/valor.
+ */
+import {
+  addItem,
+  findItem,
+  removeItem,
+  sumGridWeight,
+} from './inventoryMath';
+import {
+  ITEM_DEFS,
+  getItemDef,
+  type EquipSlot,
+  type ItemDef,
+  type ItemId,
+  type InventoryGrid,
+  type ItemInstance,
+} from './items';
+
+export type CraftStation = 'workbench';
+
+/** Ingrediente (ou produto) com quantidade inteira positiva. */
+export interface CraftIngredient {
+  readonly defId: ItemId;
+  readonly quantity: number;
+}
+
+export interface CraftRecipe {
+  readonly recipeId: string;
+  readonly outputDefId: ItemId;
+  readonly outputQuantity: number;
+  readonly ingredients: readonly CraftIngredient[];
+  readonly station: CraftStation;
+  readonly description: string;
+  /** Chave do catálogo para o ícone; a UI usa SVG proporcional se ausente. */
+  readonly iconKey: string | null;
+}
+
+/**
+ * Tabela v0.1 da Bancada: 2 munições, granada, medkit e os 5 mods táticos.
+ *
+ * Custos em unidades de `loot_scrap`/`loot_electronics`/`loot_medsupplies`,
+ * todos `stackMax: 1` — cada unidade ocupa uma célula própria na origem e o
+ * consumo libera espaço antes da entrega do produto.
+ */
+export const CRAFT_RECIPES = [
+  {
+    recipeId: 'craft_ammo_9mm',
+    outputDefId: 'ammo_9mm',
+    outputQuantity: 30,
+    ingredients: [{ defId: 'loot_scrap', quantity: 2 }],
+    station: 'workbench',
+    description: 'Estampa 30 cartuchos 9mm com sucata recuperada.',
+    iconKey: 'icon_ammo_9mm',
+  },
+  {
+    recipeId: 'craft_ammo_12g',
+    outputDefId: 'ammo_12g',
+    outputQuantity: 15,
+    ingredients: [{ defId: 'loot_scrap', quantity: 3 }],
+    station: 'workbench',
+    description: 'Carrega 15 cartuchos 12g com sucata recuperada.',
+    iconKey: 'icon_ammo_12g',
+  },
+  {
+    recipeId: 'craft_grenade',
+    outputDefId: 'item_grenade',
+    outputQuantity: 1,
+    ingredients: [
+      { defId: 'loot_scrap', quantity: 2 },
+      { defId: 'loot_electronics', quantity: 1 },
+    ],
+    station: 'workbench',
+    description: 'Monta uma granada com sucata e um circuito de disparo.',
+    iconKey: 'icon_grenade',
+  },
+  {
+    recipeId: 'craft_medkit',
+    outputDefId: 'item_medkit',
+    outputQuantity: 1,
+    ingredients: [
+      { defId: 'loot_medsupplies', quantity: 2 },
+      { defId: 'loot_scrap', quantity: 1 },
+    ],
+    station: 'workbench',
+    description: 'Reembala suprimentos médicos em um medkit esterilizado.',
+    iconKey: 'icon_medkit',
+  },
+  {
+    recipeId: 'craft_mod_suppressor',
+    outputDefId: 'mod_suppressor',
+    outputQuantity: 1,
+    ingredients: [
+      { defId: 'loot_scrap', quantity: 3 },
+      { defId: 'loot_electronics', quantity: 1 },
+    ],
+    station: 'workbench',
+    description: 'Usina um silenciador a partir de sucata e eletrônicos.',
+    iconKey: 'icon_workbench',
+  },
+  {
+    recipeId: 'craft_mod_compensator',
+    outputDefId: 'mod_compensator',
+    outputQuantity: 1,
+    ingredients: [
+      { defId: 'loot_scrap', quantity: 3 },
+      { defId: 'loot_electronics', quantity: 1 },
+    ],
+    station: 'workbench',
+    description: 'Usina um compensador a partir de sucata e eletrônicos.',
+    iconKey: 'icon_workbench',
+  },
+  {
+    recipeId: 'craft_mod_optic',
+    outputDefId: 'mod_optic',
+    outputQuantity: 1,
+    ingredients: [
+      { defId: 'loot_scrap', quantity: 3 },
+      { defId: 'loot_electronics', quantity: 1 },
+    ],
+    station: 'workbench',
+    description: 'Calibra uma mira óptica a partir de sucata e eletrônicos.',
+    iconKey: 'icon_workbench',
+  },
+  {
+    recipeId: 'craft_mod_foregrip',
+    outputDefId: 'mod_foregrip',
+    outputQuantity: 1,
+    ingredients: [
+      { defId: 'loot_scrap', quantity: 3 },
+      { defId: 'loot_electronics', quantity: 1 },
+    ],
+    station: 'workbench',
+    description: 'Usina uma empunhadura a partir de sucata e eletrônicos.',
+    iconKey: 'icon_workbench',
+  },
+  {
+    recipeId: 'craft_mod_extended_mag',
+    outputDefId: 'mod_extended_mag',
+    outputQuantity: 1,
+    ingredients: [
+      { defId: 'loot_scrap', quantity: 3 },
+      { defId: 'loot_electronics', quantity: 1 },
+    ],
+    station: 'workbench',
+    description: 'Adapta um carregador estendido com sucata e eletrônicos.',
+    iconKey: 'icon_workbench',
+  },
+] as const satisfies readonly CraftRecipe[];
+
+/** ID literal de todas as receitas — usado no contrato do Event Bus. */
+export type CraftRecipeId = (typeof CRAFT_RECIPES)[number]['recipeId'];
+
+/** Busca uma receita pelo ID; `undefined` para IDs desconhecidos. */
+export function getCraftRecipe(recipeId: string): CraftRecipe | undefined {
+  return CRAFT_RECIPES.find((recipe) => recipe.recipeId === recipeId);
+}
+
+/** Validade estrutural da tabela (usada pelos testes e pelo boot). */
+export function validateCraftRecipes(
+  recipes: readonly CraftRecipe[],
+): string[] {
+  const errors: string[] = [];
+  const seen = new Set<string>();
+
+  for (const recipe of recipes) {
+    if (!recipe.recipeId || seen.has(recipe.recipeId)) {
+      errors.push(`recipeId inválido ou duplicado: ${recipe.recipeId}`);
+    }
+    seen.add(recipe.recipeId);
+
+    if (!Number.isInteger(recipe.outputQuantity) || recipe.outputQuantity <= 0) {
+      errors.push(`quantidade de saída inválida: ${recipe.recipeId}`);
+    }
+    if (!getItemDef(recipe.outputDefId)) {
+      errors.push(`defId de saída desconhecido: ${recipe.outputDefId}`);
+    }
+    if (recipe.station !== 'workbench') {
+      errors.push(`estação inválida: ${recipe.recipeId}`);
+    }
+    if (recipe.ingredients.length === 0) {
+      errors.push(`receita sem ingredientes: ${recipe.recipeId}`);
+    }
+
+    const ingredientIds = new Set<string>();
+    for (const ingredient of recipe.ingredients) {
+      if (
+        !Number.isInteger(ingredient.quantity) ||
+        ingredient.quantity <= 0
+      ) {
+        errors.push(
+          `quantidade de ingrediente inválida: ${recipe.recipeId}/${ingredient.defId}`,
+        );
+      }
+      if (!getItemDef(ingredient.defId)) {
+        errors.push(`ingrediente desconhecido: ${ingredient.defId}`);
+      }
+      if (ingredientIds.has(ingredient.defId)) {
+        errors.push(`ingrediente duplicado: ${recipe.recipeId}/${ingredient.defId}`);
+      }
+      ingredientIds.add(ingredient.defId);
+    }
+  }
+
+  return errors;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Disponibilidade (Stash + Mochila)                                          */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Soma as quantidades de todos os `defId` das duas grades. O cinto é
+ * deliberadamente ignorado (ver cabeçalho do módulo). Não muta as grades.
+ */
+export function availableIngredients(
+  stash: InventoryGrid,
+  backpack: InventoryGrid,
+): Readonly<Record<ItemId, number>> {
+  const totals: Record<ItemId, number> = {};
+
+  for (const grid of [stash, backpack]) {
+    for (const entry of grid.items) {
+      const quantity = Math.max(0, entry.instance.quantity);
+      if (quantity <= 0) {
+        continue;
+      }
+      const defId = entry.instance.defId;
+      totals[defId] = (totals[defId] ?? 0) + quantity;
+    }
+  }
+
+  return totals;
+}
+
+/** Ingredientes que faltam, já com a quantidade restante (nunca negativa). */
+export function missingIngredients(
+  recipe: CraftRecipe,
+  available: Readonly<Record<ItemId, number>>,
+): readonly CraftIngredient[] {
+  return recipe.ingredients
+    .map((ingredient) => ({
+      defId: ingredient.defId,
+      quantity: Math.max(0, ingredient.quantity - (available[ingredient.defId] ?? 0)),
+    }))
+    .filter((ingredient) => ingredient.quantity > 0);
+}
+
+/**
+ * Quantas unidades da receita os recursos permitem. Arredondamento para baixo
+ * e determinístico (sem `Math.ceil`): 5 sucatas ÷ 2 por receita = 2 receitas.
+ */
+export function maxCraftable(
+  recipe: CraftRecipe,
+  stash: InventoryGrid,
+  backpack: InventoryGrid,
+): number {
+  const available = availableIngredients(stash, backpack);
+  let limit = Number.POSITIVE_INFINITY;
+
+  for (const ingredient of recipe.ingredients) {
+    const ratio = Math.floor((available[ingredient.defId] ?? 0) / ingredient.quantity);
+    limit = Math.min(limit, Math.max(0, Number.isFinite(ratio) ? ratio : 0));
+  }
+
+  return Number.isFinite(limit) ? limit : 0;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Planejamento de craft                                                      */
+/* -------------------------------------------------------------------------- */
+
+export type CraftFailure =
+  | 'unknown-recipe'
+  | 'missing-ingredients'
+  | 'no-space'
+  | 'overweight';
+
+export type CraftTarget = 'stash' | 'backpack';
+
+/** Um decréscimo a aplicar numa instância specificada por `instanceId`. */
+export interface ConsumptionStep {
+  readonly target: CraftTarget;
+  readonly instanceId: string;
+  readonly quantity: number;
+}
+
+export interface CraftPlan {
+  readonly ok: boolean;
+  readonly reason: CraftFailure | null;
+  readonly recipe: CraftRecipe | null;
+  /** Quantidade total exigida por `defId` (sempre inteira). */
+  readonly consume: readonly CraftIngredient[];
+  /** Diminuições concretas, Stash antes da Mochila. */
+  readonly steps: readonly ConsumptionStep[];
+  readonly output: CraftIngredient | null;
+  readonly target: CraftTarget | null;
+  readonly missing: readonly CraftIngredient[];
+}
+
+export interface CraftOptions {
+  /** `false` na incursão: a Mochila vira o único destino possível. */
+  readonly stashAvailable?: boolean;
+  /** Peso do cinto e do equipamento (mochila + cinto = peso carregado). */
+  readonly beltWeightKg?: number;
+  /** Teto de peso da Mochila; default = sem limite. */
+  readonly maxWeightKg?: number;
+}
+
+function failedPlan(
+  reason: CraftFailure,
+  recipe: CraftRecipe | null = null,
+  missing: readonly CraftIngredient[] = [],
+): CraftPlan {
+  return {
+    ok: false,
+    reason,
+    recipe,
+    consume: recipe?.ingredients ?? [],
+    steps: [],
+    output: recipe
+      ? { defId: recipe.outputDefId, quantity: recipe.outputQuantity }
+      : null,
+    target: null,
+    missing,
+  };
+}
+
+/** Cópia estrutural mínima para simular consumo/entrega sem tocar na origem. */
+function cloneForPlan(grid: InventoryGrid): InventoryGrid {
+  return {
+    width: grid.width,
+    height: grid.height,
+    items: grid.items.map((entry) => {
+      const instance: ItemInstance = { ...entry.instance };
+      if (entry.instance.mods) {
+        const mods: Partial<Record<EquipSlot, ItemInstance>> = {};
+        for (const [slot, mod] of Object.entries(entry.instance.mods)) {
+          if (mod) {
+            mods[slot as EquipSlot] = { ...mod };
+          }
+        }
+        instance.mods = mods;
+      }
+      return { instance, x: entry.x, y: entry.y };
+    }),
+  };
+}
+
+/**
+ * Aplica um plano de consumo a grades **já clonadas**. Exposto para o backend:
+ * nunca chame com as grades publicadas na UI sem cloná-las antes.
+ */
+export function applyConsumptionSteps(
+  stash: InventoryGrid,
+  backpack: InventoryGrid,
+  steps: readonly ConsumptionStep[],
+): void {
+  for (const step of steps) {
+    const grid = step.target === 'stash' ? stash : backpack;
+    const entry = findItem(grid, step.instanceId);
+    if (!entry) {
+      continue;
+    }
+
+    if (step.quantity >= entry.instance.quantity) {
+      removeItem(grid, step.instanceId);
+    } else {
+      entry.instance.quantity -= step.quantity;
+    }
+  }
+}
+
+/** Consome Stash inteira antes da Mochila, na ordem de `grid.items`. */
+function buildConsumptionSteps(
+  recipe: CraftRecipe,
+  stash: InventoryGrid,
+  backpack: InventoryGrid,
+): ConsumptionStep[] {
+  const steps: ConsumptionStep[] = [];
+
+  for (const ingredient of recipe.ingredients) {
+    let remaining = ingredient.quantity;
+
+    for (const target of ['stash', 'backpack'] as const) {
+      if (remaining <= 0) {
+        break;
+      }
+      const grid = target === 'stash' ? stash : backpack;
+
+      for (const entry of grid.items) {
+        if (remaining <= 0) {
+          break;
+        }
+        if (entry.instance.defId !== ingredient.defId) {
+          continue;
+        }
+
+        const taken = Math.min(remaining, Math.max(0, entry.instance.quantity));
+        if (taken <= 0) {
+          continue;
+        }
+        steps.push({ target, instanceId: entry.instance.instanceId, quantity: taken });
+        remaining -= taken;
+      }
+    }
+  }
+
+  return steps;
+}
+
+/**
+ * Entrega em pilhas de até `stackMax`, o mesmo algoritmo usado pelo backend.
+ * `addItem` não limita a quantidade de uma instância nova ao `stackMax`, então
+ * planejamento e aplicação precisam dividir a saída em chunks idênticos.
+ */
+export function addCraftOutput(
+  grid: InventoryGrid,
+  output: CraftIngredient,
+  nextInstanceId: () => string,
+): boolean {
+  const def = getItemDef(output.defId);
+  if (!def || !Number.isFinite(output.quantity)) {
+    return false;
+  }
+  if (output.quantity <= 0) {
+    return true;
+  }
+
+  const stackMax = Math.max(1, def.stackMax);
+  let remaining = output.quantity;
+  while (remaining > 0) {
+    const chunk = Math.min(remaining, stackMax);
+    const result = addItem(grid, {
+      instanceId: nextInstanceId(),
+      defId: output.defId,
+      quantity: chunk,
+    });
+    if (result.addedQuantity <= 0) {
+      return false;
+    }
+    remaining -= result.addedQuantity;
+  }
+  return true;
+}
+
+function fitsOutput(
+  grid: InventoryGrid,
+  output: CraftIngredient,
+  beltWeightKg: number | undefined,
+  maxWeightKg: number | undefined,
+): 'ok' | 'no-space' | 'overweight' {
+  const simulated = cloneForPlan(grid);
+  let idIndex = 0;
+  if (!addCraftOutput(simulated, output, () => `craft-plan-output-${idIndex++}`)) {
+    return 'no-space';
+  }
+
+  if (beltWeightKg !== undefined && maxWeightKg !== undefined) {
+    const def = getItemDef(output.defId);
+    const projected =
+      sumGridWeight(simulated, ITEM_DEFS) + beltWeightKg + (def?.weightKg ?? 0) * output.quantity;
+    if (projected > maxWeightKg + 1e-9) {
+      return 'overweight';
+    }
+  }
+
+  return 'ok';
+}
+
+/**
+ * Planifica uma receita arbitrária sem mutar nada. A ordem de validação é:
+ * receita → ingredientes → espaço/peso do resultado, já **depois** do consumo
+ * simulado (liberar células pode permitir a entrega).
+ */
+export function planCraftRecipe(
+  recipe: CraftRecipe,
+  stash: InventoryGrid,
+  backpack: InventoryGrid,
+  options: CraftOptions = {},
+): CraftPlan {
+  const available = availableIngredients(stash, backpack);
+  const missing = missingIngredients(recipe, available);
+  if (missing.length > 0) {
+    return failedPlan('missing-ingredients', recipe, missing);
+  }
+
+  const simStash = cloneForPlan(stash);
+  const simBackpack = cloneForPlan(backpack);
+  const steps = buildConsumptionSteps(recipe, simStash, simBackpack);
+  applyConsumptionSteps(simStash, simBackpack, steps);
+
+  const output: CraftIngredient = {
+    defId: recipe.outputDefId,
+    quantity: recipe.outputQuantity,
+  };
+  const base: Omit<CraftPlan, 'ok' | 'reason' | 'target'> = {
+    recipe,
+    consume: recipe.ingredients,
+    steps,
+    output,
+    missing: [],
+  };
+
+  if (options.stashAvailable !== false) {
+    if (fitsOutput(simStash, output, undefined, undefined) === 'ok') {
+      return { ...base, ok: true, reason: null, target: 'stash' };
+    }
+  }
+
+  const backpackFit = fitsOutput(
+    simBackpack,
+    output,
+    options.beltWeightKg,
+    options.maxWeightKg,
+  );
+  if (backpackFit === 'ok') {
+    return { ...base, ok: true, reason: null, target: 'backpack' };
+  }
+
+  return { ...base, ok: false, reason: backpackFit, target: null };
+}
+
+/** Planifica uma receita da tabela canônica pelo `recipeId`. */
+export function planCraft(
+  recipeId: string,
+  stash: InventoryGrid,
+  backpack: InventoryGrid,
+  options: CraftOptions = {},
+): CraftPlan {
+  const recipe = getCraftRecipe(recipeId);
+  if (!recipe) {
+    return failedPlan('unknown-recipe');
+  }
+
+  return planCraftRecipe(recipe, stash, backpack, options);
+}
+
+/** `canCraft` para UI/backend: só `ok` quando recursos, espaço e peso fecham. */
+export function canCraft(
+  recipeId: string,
+  stash: InventoryGrid,
+  backpack: InventoryGrid,
+  options: CraftOptions = {},
+): boolean {
+  return planCraft(recipeId, stash, backpack, options).ok;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Desmontagem em campo                                                       */
+/* -------------------------------------------------------------------------- */
+
+export interface DisassemblyYield {
+  readonly scrap: number;
+  readonly electronics: number;
+}
+
+/** Mods com circuito/sensor: rendem eletrônicos; os mecânicos rendem sucata. */
+const ELECTRONIC_MOD_IDS: ReadonlySet<ItemId> = new Set<ItemId>([
+  'mod_optic',
+  'mod_extended_mag',
+]);
+
+export interface DisassemblyPlan {
+  readonly ok: boolean;
+  readonly reason: 'not-disassemblable' | 'no-space' | 'overweight' | null;
+  readonly yield: DisassemblyYield | null;
+  /** Desmontagem sempre entrega na Mochila (origem do item). */
+  readonly target: 'backpack' | null;
+}
+
+/**
+ * Tabela determinística por categoria/valor. Armas rendem mais sucata, mods
+ * eletrônicos rendem circuitos e equipamento devolve sucata (com eletrônicos
+ * em peças de valor ≥ 40). Consumíveis, munição, explosivos e loot — incluindo
+ * o cartão-chave — NÃO são desmontáveis.
+ */
+export function disassemblyYield(
+  defId: ItemId,
+  quantity = 1,
+  defs: Readonly<Record<ItemId, ItemDef>> = ITEM_DEFS,
+): DisassemblyYield | null {
+  const def = getItemDef(defId, defs);
+  if (!def) {
+    return null;
+  }
+
+  let base: DisassemblyYield | null = null;
+  switch (def.category) {
+    case 'weapon':
+      base = {
+        scrap: Math.max(2, Math.round(def.value / 80)),
+        electronics: def.value >= 400 ? 1 : 0,
+      };
+      break;
+    case 'mod':
+      base = ELECTRONIC_MOD_IDS.has(def.id)
+        ? { scrap: 1, electronics: def.value >= 90 ? 2 : 1 }
+        : { scrap: Math.max(1, Math.round(def.value / 70)), electronics: 0 };
+      break;
+    case 'equipment':
+      base = {
+        scrap: Math.max(1, Math.round(def.value / 50)),
+        electronics: def.value >= 40 ? 1 : 0,
+      };
+      break;
+    default:
+      return null;
+  }
+
+  const units = Number.isFinite(quantity) ? Math.max(0, Math.floor(quantity)) : 0;
+  return {
+    scrap: base.scrap * units,
+    electronics: base.electronics * units,
+  };
+}
+
+/** Texto curto e determinístico para o painel de detalhes. */
+export function formatDisassemblyYield(value: DisassemblyYield | null): string {
+  if (!value || (value.scrap <= 0 && value.electronics <= 0)) {
+    return 'SEM APROVEITAMENTO';
+  }
+
+  const parts: string[] = [];
+  if (value.scrap > 0) {
+    parts.push(`${value.scrap}× ${getItemDef('loot_scrap')?.name ?? 'Sucata'}`);
+  }
+  if (value.electronics > 0) {
+    parts.push(
+      `${value.electronics}× ${getItemDef('loot_electronics')?.name ?? 'Eletrônicos'}`,
+    );
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * Simula a desmontagem na Mochila: remove a instância e tenta entregar os
+ * materiais no espaço liberado, validando também o peso carregado.
+ */
+export function planDisassembly(
+  instance: ItemInstance,
+  backpack: InventoryGrid,
+  options: CraftOptions = {},
+): DisassemblyPlan {
+  const yieldResult = disassemblyYield(instance.defId, instance.quantity);
+  if (!yieldResult || (yieldResult.scrap <= 0 && yieldResult.electronics <= 0)) {
+    return { ok: false, reason: 'not-disassemblable', yield: null, target: null };
+  }
+
+  const simulated = cloneForPlan(backpack);
+  removeItem(simulated, instance.instanceId);
+
+  const outputs: readonly CraftIngredient[] = [
+    { defId: 'loot_scrap', quantity: yieldResult.scrap },
+    { defId: 'loot_electronics', quantity: yieldResult.electronics },
+  ].filter((entry) => entry.quantity > 0);
+
+  let outputIndex = 0;
+  for (const output of outputs) {
+    if (
+      !addCraftOutput(simulated, output, () =>
+        `disassemble-plan-${outputIndex++}-${output.defId}`,
+      )
+    ) {
+      return { ok: false, reason: 'no-space', yield: yieldResult, target: null };
+    }
+  }
+
+  if (options.beltWeightKg !== undefined && options.maxWeightKg !== undefined) {
+    const projected =
+      sumGridWeight(simulated, ITEM_DEFS) + options.beltWeightKg;
+    if (projected > options.maxWeightKg + 1e-9) {
+      return { ok: false, reason: 'overweight', yield: yieldResult, target: null };
+    }
+  }
+
+  return { ok: true, reason: null, yield: yieldResult, target: 'backpack' };
+}

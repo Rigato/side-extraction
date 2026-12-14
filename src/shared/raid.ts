@@ -8,7 +8,7 @@ import { getItemDef, ITEM_DEFS } from './items';
 import type { AmmoType, GridItem, ItemInstance } from './items';
 import { itemWeight } from './inventoryMath';
 import { createDefaultBackpack } from './persistence';
-import type { SaveV3 } from './persistence';
+import type { SaveV3, SerializedGrid } from './persistence';
 import { getWeaponDef } from './weapons';
 
 export type RunOutcome = 'extracted' | 'dead';
@@ -356,11 +356,15 @@ function collectTakenIds(save: SaveV3): Set<string> {
  * devolve o mesmo save sem alterações — o chamador pode usar a função no boot
  * sem checar a flag antes. `savedAt` é renovado a partir de `now`; o default
  * `new Date()` espelha `createDefaultSave`, e os testes injetam uma data fixa.
+ *
+ * WP1.4: `safeGrid` (cofre do Pet) é preservado junto de `credits` — abandonar
+ * a run é uma morte, e o cofre é imune a ela. O `belt` continua fora do shell
+ * v3, então o cinto esvazia na regravação, como antes.
  */
 export function applyAbandonedRun(
   save: SaveV3,
   now: Date = new Date(),
-): SaveV3 & { readonly credits?: number } {
+): SaveV3 & { readonly credits?: number; readonly safeGrid?: SerializedGrid } {
   if (!save.raidWasActive) {
     return save;
   }
@@ -368,6 +372,9 @@ export function applyAbandonedRun(
   // WP0.4: `credits` é aditivo na v4 (fora do tipo SaveV3). Preservá-lo aqui
   // evita que abandonar uma run zere o saldo do comerciante na regravação.
   const credits = (save as SaveV3 & { readonly credits?: number }).credits;
+  // WP1.4: o cofre do Pet SOBREVIVE ao abandono (assim como à morte). `belt`
+  // não é preservado: o conteúdo do cinto da run se perde, como antes.
+  const safeGrid = save.safeGrid;
 
   return {
     version: save.version,
@@ -377,5 +384,6 @@ export function applyAbandonedRun(
     loadout: save.loadout,
     raidWasActive: false,
     ...(credits === undefined ? {} : { credits }),
+    ...(safeGrid === undefined ? {} : { safeGrid }),
   };
 }

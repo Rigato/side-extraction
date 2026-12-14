@@ -8,9 +8,13 @@ import {
 } from '../src/game/entities/Container';
 import { seedFromId } from '../src/game/entities/enemies/enemyArchetypes';
 import {
+  deriveExtractionReinforcements,
   derivePopulation,
+  deriveWanderingPatrols,
   type DerivedPopulation,
 } from '../src/game/systems/raidPopulation';
+import { EXTRACTION_ALARM_CONFIG } from '../src/shared/extractionAlarm';
+import { extraPatrolsForPhase } from '../src/shared/dangerPhase';
 import { getLootTable, LOOT_TABLES } from '../src/shared/loot';
 import { buildSector } from '../src/shared/procgen/sectorBuilder';
 import type {
@@ -493,7 +497,6 @@ describe('derivePopulation — determinismo e pureza', () => {
       expect(second, `seed ${seed}`).toEqual(first);
     }
   });
-
   it('não muta o layout recebido', () => {
     const layout = layoutOf(42);
     const before = JSON.stringify(layout);
@@ -612,5 +615,147 @@ describe('derivePopulation — validação defensiva', () => {
 
     expect(() => derivePopulation(adulterated)).toThrow(/derivePopulation/);
     expect(() => derivePopulation(adulterated)).toThrow(/tabela_inexistente/);
+  });
+});
+
+describe('deriveWanderingPatrols — patrulhas errantes por fase (WP1.2)', () => {
+  it('não adiciona nenhuma patrulha na fase estável', () => {
+    for (const seed of SEEDS) {
+      expect(deriveWanderingPatrols(layoutOf(seed), 1), `seed ${seed}`).toEqual(
+        [],
+      );
+    }
+  });
+
+  it('libera exatamente 1 patrulha na fase 2 e 2 na fase 3', () => {
+    for (const seed of SEEDS) {
+      expect(deriveWanderingPatrols(layoutOf(seed), 2)).toHaveLength(
+        extraPatrolsForPhase(2),
+      );
+      expect(deriveWanderingPatrols(layoutOf(seed), 3)).toHaveLength(
+        extraPatrolsForPhase(3),
+      );
+    }
+  });
+
+  it('é determinística e usa RNG próprio da seed/fase', () => {
+    for (const seed of SEEDS) {
+      const first = deriveWanderingPatrols(buildSector(seed), 3);
+      const second = deriveWanderingPatrols(buildSector(seed), 3);
+
+      expect(second).toEqual(first);
+      expect(JSON.stringify(deriveWanderingPatrols(layoutOf(seed), 2))).not.toBe(
+        JSON.stringify(first),
+      );
+    }
+  });
+
+  it('gera ids únicos e estáveis no formato enemy-wander-<fase>-<índice>', () => {
+    for (const seed of SEEDS) {
+      const two = deriveWanderingPatrols(layoutOf(seed), 2);
+      const three = deriveWanderingPatrols(layoutOf(seed), 3);
+
+      expect(two.map((spawn) => spawn.id)).toEqual(['enemy-wander-2-0']);
+      expect(three.map((spawn) => spawn.id)).toEqual([
+        'enemy-wander-3-0',
+        'enemy-wander-3-1',
+      ]);
+
+      const ids = [...two, ...three].map((spawn) => spawn.id);
+      expect(new Set(ids).size).toBe(ids.length);
+
+      for (const spawn of [...two, ...three]) {
+        expect(spawn.deathSeed).toBe(seedFromId(spawn.id));
+        expect(['scavenger', 'corporate']).toContain(spawn.archetypeId);
+      }
+    }
+  });
+
+  it('nasce nos pés do topo de um sólido largo fora da sala de spawn', () => {
+    for (const seed of SEEDS) {
+      const layout = layoutOf(seed);
+
+      for (const phase of [2, 3] as const) {
+        for (const spawn of deriveWanderingPatrols(layout, phase)) {
+          const label = `seed ${seed}, fase ${phase}, ${spawn.id}`;
+
+          expect(spawn.patrolMinX, label).toBeLessThan(spawn.patrolMaxX);
+          expect(spawn.x, label).toBeGreaterThanOrEqual(spawn.patrolMinX);
+          expect(spawn.x, label).toBeLessThanOrEqual(spawn.patrolMaxX);
+
+          const room = layout.rooms.find(
+            (candidate) =>
+              candidate.kind !== 'spawn' &&
+              candidate.solids.some(
+                (solid) =>
+                  solid.y === spawn.y &&
+                  solid.x <= spawn.patrolMinX &&
+                  solid.x + solid.width >= spawn.patrolMaxX,
+              ),
+          );
+
+          expect(room, `${label}: sem sólido de apoio`).toBeDefined();
+        }
+      }
+    }
+  });
+
+  it('não muta o layout e não usa aleatoriedade/relógio', () => {
+    const layout = layoutOf(42);
+    const before = JSON.stringify(layout);
+
+    deriveWanderingPatrols(layout, 2);
+    deriveWanderingPatrols(layout, 3);
+
+    expect(JSON.stringify(layout)).toBe(before);
+  });
+
+  it('devolve [] para fase inválida e para layout sem salas utilizáveis', () => {
+    expect(deriveWanderingPatrols(layoutOf(42), 9 as unknown as 3)).toEqual([]);
+
+    const layout = layoutOf(42);
+    const onlySpawn: SectorLayout = {
+      ...layout,
+      rooms: layout.rooms.filter((room) => room.kind === 'spawn'),
+    };
+    expect(deriveWanderingPatrols(onlySpawn, 3)).toEqual([]);
+  });
+});
+
+describe('WP1.1 — ondas de reforço da extração', () => {
+  it('deriva 1–2 ondas determinísticas por seed e ponto', () => {
+    for (const seed of SEEDS) {
+      const layout = layoutOf(seed);
+      const point = layout.extractionPoints[0];
+      expect(point, `seed ${seed} sem ponto de extração`).toBeDefined();
+      if (!point) {
+        continue;
+      }
+
+      const first = deriveExtractionReinforcements(layout, point.id, 1);
+      const firstAgain = deriveExtractionReinforcements(layout, point.id, 1);
+      expect(first).toEqual(firstAgain);
+      expect(first).toHaveLength(EXTRACTION_ALARM_CONFIG.waveSizes[0] ?? 0);
+
+      const second = deriveExtractionReinforcements(layout, point.id, 2);
+      expect(second).toHaveLength(EXTRACTION_ALARM_CONFIG.waveSizes[1] ?? 0);
+
+      const ids = new Set([...first, ...second].map((spawn) => spawn.id));
+      expect(ids.size).toBe(first.length + second.length);
+
+      for (const spawn of [...first, ...second]) {
+        expect(spawn.patrolMinX).toBeLessThanOrEqual(spawn.patrolMaxX);
+        expect(spawn.x).toBeGreaterThanOrEqual(spawn.patrolMinX);
+        expect(spawn.x).toBeLessThanOrEqual(spawn.patrolMaxX);
+        expect(Number.isFinite(spawn.y)).toBe(true);
+      }
+    }
+  });
+
+  it('devolve [] para ponto desconhecido', () => {
+    const layout = layoutOf(42);
+    expect(
+      deriveExtractionReinforcements(layout, 'extraction-inexistente', 1),
+    ).toEqual([]);
   });
 });

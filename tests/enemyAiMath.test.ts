@@ -7,9 +7,11 @@ import {
 } from '../src/game/entities/enemies/enemyArchetypes';
 import {
   advanceBurst,
+  aggressionFactorForPhase,
   aimAngleDeg,
   burstIntervalMs,
   createBurstState,
+  detectionRangeForPhase,
   pointInSolids,
   probePatrolTerrain,
   resolvePatrolDirection,
@@ -405,5 +407,39 @@ describe('aimAngleDeg', () => {
     expect(aimAngleDeg({ x: 0, y: 0 }, { x: 0, y: 10 })).toBe(90);
     expect(aimAngleDeg({ x: 0, y: 0 }, { x: -10, y: 0 })).toBe(180);
     expect(aimAngleDeg({ x: 0, y: 0 }, { x: 0, y: -10 })).toBe(-90);
+  });
+});
+
+describe('WP1.2 — detecção e agressão por fase de perigo', () => {
+  it('multiplica o raio de detecção pela fase (fase 1 = base)', () => {
+    expect(detectionRangeForPhase(500, 1)).toBe(500);
+    expect(detectionRangeForPhase(500, 2)).toBeCloseTo(560, 6);
+    expect(detectionRangeForPhase(500, 3)).toBeCloseTo(625, 6);
+  });
+
+  it('fase inválida cai na base e entradas ruins não explodem', () => {
+    expect(detectionRangeForPhase(500, 0)).toBe(500);
+    expect(detectionRangeForPhase(500, undefined)).toBe(500);
+    expect(detectionRangeForPhase(Number.NaN, 3)).toBe(0);
+    expect(detectionRangeForPhase(-20, 3)).toBe(0);
+  });
+
+  it('aumenta a agressão de patrulha/investigação/aproximação', () => {
+    expect(aggressionFactorForPhase(1)).toBe(1);
+    expect(aggressionFactorForPhase(2)).toBeCloseTo(1.08, 6);
+    expect(aggressionFactorForPhase(3)).toBeCloseTo(1.2, 6);
+    expect(aggressionFactorForPhase('3')).toBe(1);
+  });
+
+  it('permite que um alvo antes fora de alcance seja detectado na fase 3', () => {
+    const narrow: AiObserver = { ...observer, range: detectionRangeForPhase(400, 1) };
+    const wide: AiObserver = {
+      ...observer,
+      range: detectionRangeForPhase(400, 3),
+    };
+    const target = candidate('player', 'player', 450);
+
+    expect(selectTarget(narrow, [target])).toBeNull();
+    expect(selectTarget(wide, [target])?.id).toBe('player');
   });
 });

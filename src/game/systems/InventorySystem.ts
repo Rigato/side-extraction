@@ -28,6 +28,15 @@ import {
   sellValueOf,
   type BuyDestination,
 } from '../../shared/economy';
+import {
+  addCraftOutput,
+  applyConsumptionSteps,
+  formatDisassemblyYield,
+  planCraft,
+  planDisassembly,
+  type CraftFailure,
+  type DisassemblyPlan,
+} from '../../shared/crafting';
 import type { ToastPayload } from '../../shared/events';
 import { GameBus, gameBus } from '../../shared/gameBus';
 import {
@@ -37,6 +46,7 @@ import {
   KEYCARD_ITEM_ID,
   MAX_CARRY_WEIGHT_KG,
   MAX_WEIGHT_RATIO,
+  SAFE_GRID,
   getItemDef,
 } from '../../shared/items';
 import type {
@@ -80,6 +90,10 @@ import {
   buildBasicKitGrant,
   type BasicKitGrant,
 } from '../../shared/raid';
+import {
+  isSafeEligibleDef,
+  safeRejectionReason,
+} from '../../shared/safeContainer';
 import { createEmptyEquipment } from '../../shared/state';
 import type {
   BeltUiState,
@@ -239,6 +253,11 @@ export class InventorySystem implements InventoryPort {
    * itens 1×1 e acompanha o `beltSlots` do `EquipmentDef` do cinto equipado.
    */
   private beltGrid: InventoryGrid | null;
+  /**
+   * WP1.4: cofre seguro do Pet (2×1) — persistente e fora do peso carregado.
+   * Diferente do cinto, NÃO é limpo na morte/abandono.
+   */
+  private safeGrid: InventoryGrid;
   private weapons: [ItemInstance | null, ItemInstance | null];
   private activeIndex: WeaponSlotIndex;
   /** WP0.4: saldo de CR; persistido junto do inventário e publicado na UI. */
@@ -294,6 +313,11 @@ export class InventorySystem implements InventoryPort {
       : createEmptyEquipment();
     this.beltGrid = this.equipment.belt ? this.loadBeltGrid(initialSave) : null;
 
+    // WP1.4: cofre do Pet. Parse sempre publica a grade; SaveData legado sem o
+    // campo cai numa grade 2×1 vazia. `items` do formato serializado é
+    // readonly — a desserialização abaixo devolve a grade mutável do sistema.
+    this.safeGrid = this.loadSafeGrid(initialSave);
+
     for (const entry of this.stash.items) {
       this.collectInstanceIds(entry.instance);
     }
@@ -312,6 +336,9 @@ export class InventorySystem implements InventoryPort {
       for (const entry of this.beltGrid.items) {
         this.collectInstanceIds(entry.instance);
       }
+    }
+    for (const entry of this.safeGrid.items) {
+      this.collectInstanceIds(entry.instance);
     }
 
     // v0.3: a mochila é persistente. Boot carrega a grade do save (v3/v4);
@@ -378,6 +405,15 @@ export class InventorySystem implements InventoryPort {
       }),
       this.bus.on('cmd:buyItem', (payload) => {
         this.buyItem(payload.offerId);
+      }),
+      this.bus.on('cmd:craftItem', (payload) => {
+        this.craftItem(payload.recipeId);
+      }),
+      this.bus.on('cmd:disassembleItem', (payload) => {
+        this.disassembleItem(payload.instanceId);
+      }),
+      this.bus.on('cmd:moveSafeItem', (payload) => {
+        this.moveSafeItem(payload.direction, payload.instanceId);
       }),
       this.bus.on('cmd:requestBasicKit', () => {
         this.requestBasicKit();
@@ -1483,6 +1519,134 @@ export class InventorySystem implements InventoryPort {
   }
 
   /* ---------------------------------------------------------------------- */
+  /* Cofre seguro do Pet (WP1.4)                                             */
+  /* ---------------------------------------------------------------------- */
+
+  /**
+   * Comando `cmd:moveSafeItem`: única porta de entrada/saída do cofre.
+   *
+   * Ordem atômica nos dois sentidos: clona mochila/cofre, aplica a transferência
+   * nas cópias, valida espaço/peso e só então troca o estado real. Qualquer
+   * falha preserva as duas grades exatamente como estavam.
+   */
+  moveSafeItem(direction: 'toSafe' | 'fromSafe', instanceId: string): boolean {
+    if (direction === 'toSafe') {
+      return this.storeInSafe(instanceId);
+    }
+
+    if (direction === 'fromSafe') {
+      return this.retrieveFromSafe(instanceId);
+    }
+
+    this.toast('error', 'Direção inválida para o cofre do pet.');
+    return false;
+  }
+
+  /**
+   * Mochila → cofre. Só itens elegíveis (`isSafeEligibleDef`: cabe em 2×1 e
+   * nunca arma) e que não estejam equipados como arma/armadura.
+   */
+  private storeInSafe(instanceId: string): boolean {
+    const entry = findItem(this.backpack, instanceId);
+    if (!entry) {
+      this.toast('warning', 'Só é possível guardar itens da mochila no cofre do pet.');
+      return false;
+    }
+
+    if (this.isEquippedInstance(instanceId)) {
+      this.toast('warning', 'Itens equipados não podem ir para o cofre do pet.');
+      return false;
+    }
+
+    const def = getItemDef(entry.instance.defId);
+    const reason = safeRejectionReason(def);
+    if (reason) {
+      this.toast('warning', reason);
+      return false;
+    }
+
+    const quantity = entry.instance.quantity;
+    const simBackpack = cloneGrid(this.backpack);
+    const simSafe = cloneGrid(this.safeGrid);
+    const instance = removeItem(simBackpack, instanceId);
+    if (!instance) {
+      this.toast('error', 'Item não encontrado na mochila.');
+      return false;
+    }
+
+    const result = addItem(simSafe, instance);
+    if (result.remainingQuantity > 0) {
+      this.toast('warning', 'Não há espaço no cofre do pet.');
+      return false;
+    }
+
+    this.backpack = simBackpack;
+    this.safeGrid = simSafe;
+    // O cofre fica fora do peso carregado: guardar sempre alivia a mochila.
+    this.commit(true, true);
+    this.toast(
+      'success',
+      `Guardado no cofre do pet: ${def?.name ?? instanceId} ×${quantity}.`,
+    );
+    return true;
+  }
+
+  /**
+   * Cofre → mochila. Exige mochila equipada (a grade 8×6), respeita o teto de
+   * 48 kg e funde pilhas compatíveis (munição) antes de alocar célula nova.
+   */
+  private retrieveFromSafe(instanceId: string): boolean {
+    const entry = findItem(this.safeGrid, instanceId);
+    if (!entry) {
+      this.toast('error', 'Item não encontrado no cofre do pet.');
+      return false;
+    }
+
+    if (!this.equipment.backpack) {
+      this.toast('warning', 'Equipe uma mochila antes de retirar itens do cofre.');
+      return false;
+    }
+
+    const def = getItemDef(entry.instance.defId);
+    const quantity = entry.instance.quantity;
+    const simSafe = cloneGrid(this.safeGrid);
+    const simBackpack = cloneGrid(this.backpack);
+    const instance = removeItem(simSafe, instanceId);
+    if (!instance) {
+      this.toast('error', 'Item não encontrado no cofre do pet.');
+      return false;
+    }
+
+    const result = addItem(simBackpack, instance);
+    if (result.remainingQuantity > 0) {
+      this.toast('warning', 'Não há espaço na mochila para retirar do cofre.');
+      return false;
+    }
+
+    if (this.exceedsWeightLimit(carriedWeight(simBackpack, this.beltGrid))) {
+      this.toast('warning', 'Peso máximo da mochila excedido (48 kg).');
+      return false;
+    }
+
+    this.safeGrid = simSafe;
+    this.backpack = simBackpack;
+    this.commit(true, true);
+    this.toast(
+      'success',
+      `Retirado do cofre do pet: ${def?.name ?? instanceId} ×${quantity}.`,
+    );
+    return true;
+  }
+
+  /** Instância está equipada como arma ou armadura/cinto/mochila? */
+  private isEquippedInstance(instanceId: string): boolean {
+    return (
+      this.findEquippedWeaponSlot(instanceId) !== null ||
+      EQUIPMENT_SLOTS.some((slot) => this.equipment[slot]?.instanceId === instanceId)
+    );
+  }
+
+  /* ---------------------------------------------------------------------- */
   /* Economia / comerciante (WP0.4)                                          */
   /* ---------------------------------------------------------------------- */
 
@@ -1672,6 +1836,147 @@ export class InventorySystem implements InventoryPort {
     return true;
   }
 
+  /* ---------------------------------------------------------------------- */
+  /* Bancada e desmontagem (WP1.3)                                           */
+  /* ---------------------------------------------------------------------- */
+
+  /**
+   * FABRICAR na Bancada do Abrigo (fora de raid, stash destravada).
+   *
+   * Ordem atômica: clona as grades → `planCraft` (Stash + Mochila; sem cinto)
+   * → aplica o plano de consumo nas CÓPIAS → entrega o produto na Stash (ou
+   * Mochila se a Stash não comportar) → só então troca o estado real, publica
+   * e persiste. Qualquer falha anterior deixa as grades e o save intactos.
+   */
+  craftItem(recipeId: string): boolean {
+    if (this.raidWasActive || !this.stashAvailable) {
+      this.toast('warning', 'A Bancada só opera no abrigo, fora da incursão.');
+      return false;
+    }
+
+    const simStash = cloneGrid(this.stash);
+    const simBackpack = cloneGrid(this.backpack);
+    const plan = planCraft(recipeId, simStash, simBackpack, {
+      stashAvailable: true,
+      beltWeightKg: this.beltWeightKg(),
+      maxWeightKg: MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO,
+    });
+
+    if (!plan.ok || !plan.recipe || !plan.output || !plan.target) {
+      this.craftFailureToast(recipeId, plan.reason);
+      return false;
+    }
+
+    applyConsumptionSteps(simStash, simBackpack, plan.steps);
+
+    const output = plan.output;
+    const targetGrid = plan.target === 'stash' ? simStash : simBackpack;
+    // `addCraftOutput` usa o mesmo particionamento por `stackMax` do
+    // planejamento (um ID novo por pilha entregue).
+    if (!addCraftOutput(targetGrid, output, () => this.createInstanceId())) {
+      // Defensivo: `planCraft` simulou exatamente a mesma alocação.
+      this.toast('error', 'Falha ao alocar o produto da Bancada.');
+      return false;
+    }
+
+    const weightChanged =
+      plan.target === 'backpack' ||
+      plan.steps.some((step) => step.target === 'backpack');
+    this.stash = simStash;
+    this.backpack = simBackpack;
+    this.commit(weightChanged, true);
+
+    const name = getItemDef(output.defId)?.name ?? output.defId;
+    this.toast(
+      'success',
+      `Fabricado: ${name} ×${output.quantity} · ${plan.target === 'stash' ? 'stash' : 'mochila'}.`,
+    );
+    return true;
+  }
+
+  private craftFailureToast(recipeId: string, reason: CraftFailure | null): void {
+    if (reason === 'unknown-recipe') {
+      this.toast('error', `Receita desconhecida: ${String(recipeId)}.`);
+    } else if (reason === 'missing-ingredients') {
+      this.toast('warning', 'Faltam ingredientes na stash ou na mochila.');
+    } else if (reason === 'overweight') {
+      this.toast('warning', 'Peso máximo da mochila excedido (48 kg).');
+    } else {
+      this.toast('warning', 'Sem espaço na stash ou na mochila para o produto.');
+    }
+  }
+
+  /**
+   * DESMONTAR em campo: só itens da Mochila; armas/equipamentos equipados e
+   * itens não desmontáveis são recusados. O resultado (sucata/eletrônicos) é
+   * entregue na própria Mochila; se não couber, NADA é removido.
+   */
+  disassembleItem(instanceId: string): boolean {
+    const entry = findItem(this.backpack, instanceId);
+    if (!entry) {
+      this.toast('warning', 'Só é possível desmontar itens da mochila.');
+      return false;
+    }
+
+    if (
+      this.findEquippedWeaponSlot(instanceId) !== null ||
+      EQUIPMENT_SLOTS.some((slot) => this.equipment[slot]?.instanceId === instanceId)
+    ) {
+      this.toast('warning', 'Itens equipados não podem ser desmontados.');
+      return false;
+    }
+
+    const name = getItemDef(entry.instance.defId)?.name ?? entry.instance.defId;
+    const sim = cloneGrid(this.backpack);
+    const plan = planDisassembly(entry.instance, sim, {
+      beltWeightKg: this.beltWeightKg(),
+      maxWeightKg: MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO,
+    });
+
+    if (!plan.ok || !plan.yield) {
+      this.disassemblyFailureToast(plan);
+      return false;
+    }
+
+    removeItem(sim, instanceId);
+    const outputs: readonly { defId: string; quantity: number }[] = [
+      { defId: 'loot_scrap', quantity: plan.yield.scrap },
+      { defId: 'loot_electronics', quantity: plan.yield.electronics },
+    ];
+    for (const output of outputs) {
+      if (output.quantity <= 0) {
+        continue;
+      }
+      if (!addCraftOutput(sim, output, () => this.createInstanceId())) {
+        this.toast('error', 'Falha ao entregar o resultado da desmontagem.');
+        return false;
+      }
+    }
+
+    this.backpack = sim;
+    this.commit(true, true);
+    this.toast(
+      'success',
+      `Desmontado: ${name} → ${formatDisassemblyYield(plan.yield)}.`,
+    );
+    return true;
+  }
+
+  private disassemblyFailureToast(plan: DisassemblyPlan): void {
+    if (plan.reason === 'not-disassemblable') {
+      this.toast('warning', 'Este item não pode ser desmontado.');
+    } else if (plan.reason === 'overweight') {
+      this.toast('warning', 'Peso máximo da mochila excedido (48 kg).');
+    } else {
+      this.toast('warning', 'Sem espaço na mochila para o resultado da desmontagem.');
+    }
+  }
+
+  /** Peso fora da mochila (cinto) usado pelas simulações de WP1.3. */
+  private beltWeightKg(): number {
+    return Math.max(0, this.getCarriedWeightKg() - this.getBackpackWeightKg());
+  }
+
   /** Saldo de CR atual (espelho do campo publicado na UI/save). */
   getCredits(): number {
     return this.credits;
@@ -1822,6 +2127,9 @@ export class InventorySystem implements InventoryPort {
    * conteúdo do cinto é perdido (a grade vestível esvazia); itens EQUIPADOS
    * (armas, armadura, cinto, mochila) e a stash são preservados. O `lost[]` do
    * resultado é capturado pela cena ANTES desta chamada.
+   *
+   * WP1.4: o `safeGrid` é a EXCEÇÃO explícita — o cofre do Pet volta intacto
+   * para o Abrigo, então nada é limpo aqui.
    */
   handleDeath(): void {
     this.backpack = this.createInitialBackpack();
@@ -1904,6 +2212,19 @@ export class InventorySystem implements InventoryPort {
     for (const entry of this.backpack.items) {
       this.collectInstanceIds(entry.instance);
     }
+    // WP1.4: RESET também esvazia o cofre do Pet (default vazio).
+    this.safeGrid = {
+      width: defaults.safeGrid.width,
+      height: defaults.safeGrid.height,
+      items: defaults.safeGrid.items.map((entry): GridItem => ({
+        instance: cloneInstance(entry.instance),
+        x: entry.x,
+        y: entry.y,
+      })),
+    };
+    for (const entry of this.safeGrid.items) {
+      this.collectInstanceIds(entry.instance);
+    }
     // RESET GERAL também rearma a run: a flag v3 fica explícita aqui, em vez
     // de depender do restart da cena para zerá-la. Saldo volta ao inicial.
     this.raidWasActive = false;
@@ -1970,6 +2291,11 @@ export class InventorySystem implements InventoryPort {
   /** Conteúdo do cinto vestível (cópia) ou `null` sem cinto equipado. */
   getBeltGrid(): InventoryGrid | null {
     return this.beltGrid ? cloneGrid(this.beltGrid) : null;
+  }
+
+  /** WP1.4: cofre seguro do Pet (cópia; sempre 2×1). */
+  getSafeGrid(): InventoryGrid {
+    return cloneGrid(this.safeGrid);
   }
 
   /** Equipamento vestível equipado (cópia; nunca `undefined`). */
@@ -2050,6 +2376,7 @@ export class InventorySystem implements InventoryPort {
         equipment: cloneEquipment(this.equipment),
       },
       belt,
+      safeGrid: cloneGrid(this.safeGrid),
       credits: this.credits,
       weight: {
         kg: weightKg,
@@ -2138,11 +2465,12 @@ export class InventorySystem implements InventoryPort {
 
   /**
    * Save v4 (v0.3.2): stash + loadout com equipamento REAL + mochila + cinto +
-   * flag de run ativa.
+   * flag de run ativa + cofre do Pet (WP1.4).
    *
    * `belt` é SEMPRE gravado: sem cinto equipado vai a grade vazia 3×1 (nunca
    * omite o campo, para o conteúdo persistido não ser apagado por um writer
-   * incompleto — regra do WP0b).
+   * incompleto — regra do WP0b). O `safeGrid` segue a mesma regra e é a única
+   * grade que nunca é limpa por morte/abandono.
    */
   createSaveData(): SaveData {
     const belt = this.beltGrid
@@ -2179,6 +2507,15 @@ export class InventorySystem implements InventoryPort {
         })),
       },
       belt,
+      safeGrid: {
+        width: this.safeGrid.width,
+        height: this.safeGrid.height,
+        items: this.safeGrid.items.map((entry) => ({
+          instance: cloneInstance(entry.instance),
+          x: entry.x,
+          y: entry.y,
+        })),
+      },
       raidWasActive: this.raidWasActive,
       credits: this.credits,
       loadout: {
@@ -2248,6 +2585,30 @@ export class InventorySystem implements InventoryPort {
       : undefined;
     const slots = equippedDef?.equipment?.beltSlots ?? BELT_GRID.w;
     return { width: slots, height: 1, items: [] };
+  }
+
+  /**
+   * Grade do cofre do Pet para o boot (WP1.4).
+   *
+   * Desserializa `SerializedGrid` (whose `items` é readonly) para a grade
+   * MUTÁVEL do sistema, clonando instâncias/mods. Sem o campo no save, começa
+   * vazia 2×1. `createSaveData()` faz o caminho inverso.
+   */
+  private loadSafeGrid(initialSave: SaveData): InventoryGrid {
+    const saved = initialSave.safeGrid;
+    if (!saved) {
+      return { width: SAFE_GRID.w, height: SAFE_GRID.h, items: [] };
+    }
+
+    return {
+      width: saved.width,
+      height: saved.height,
+      items: saved.items.map((entry): GridItem => ({
+        instance: cloneInstance(entry.instance),
+        x: entry.x,
+        y: entry.y,
+      })),
+    };
   }
 
   /**

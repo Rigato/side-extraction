@@ -327,3 +327,77 @@ describe('applyAbandonedRun — save v4 (WP5/5B)', () => {
     ).toEqual(KIT_CONTENTS);
   });
 });
+
+describe('applyAbandonedRun — cofre do Pet (WP1.4)', () => {
+  /** Shell v3 com o cofre preenchido: o que o `toCompleteSave` entrega. */
+  function v4WithSafe(): SaveV3 {
+    const save = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as SaveV4;
+    return {
+      version: 3,
+      savedAt: save.savedAt,
+      stash: save.stash,
+      backpack: save.backpack,
+      loadout: save.loadout,
+      raidWasActive: true,
+      safeGrid: {
+        width: 2,
+        height: 1,
+        items: [
+          {
+            instance: { instanceId: 'safe-keycard', defId: 'item_keycard', quantity: 1 },
+            x: 0,
+            y: 0,
+          },
+          {
+            instance: { instanceId: 'safe-ammo', defId: 'ammo_9mm', quantity: 20 },
+            x: 1,
+            y: 0,
+          },
+        ],
+      },
+    };
+  }
+
+  it('abandonar a run preserva o conteúdo do cofre no save gravado', () => {
+    const save = v4WithSafe();
+    const recovered = applyAbandonedRun(save, NOW);
+
+    expect(recovered.safeGrid).toEqual(save.safeGrid);
+
+    const stored = parseSave(serializeSave(recovered));
+
+    expect(stored.ok).toBe(true);
+    if (!stored.ok) {
+      return;
+    }
+
+    expect(stored.save.raidWasActive).toBe(false);
+    expect(
+      stored.save.safeGrid.items.map((entry) => entry.instance.instanceId),
+    ).toEqual(['safe-keycard', 'safe-ammo']);
+    // A mochila da run continua sendo perdida/restaurada pelo kit.
+    expect(stored.save.backpack.items.map((entry) => entry.instance.defId).sort()).toEqual(
+      KIT_CONTENTS.map((item) => item.defId).sort(),
+    );
+  });
+
+  it('save v4 sem safeGrid mantém a migração para a grade vazia', () => {
+    const source = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as SaveV4;
+    // Shell v3 sem `safeGrid`: simula um writer/save antigo.
+    const save: SaveV3 = {
+      version: 3,
+      savedAt: source.savedAt,
+      stash: source.stash,
+      backpack: source.backpack,
+      loadout: source.loadout,
+      raidWasActive: true,
+    };
+
+    const stored = parseSave(serializeSave(applyAbandonedRun(save, NOW)));
+
+    expect(stored.ok).toBe(true);
+    if (stored.ok) {
+      expect(stored.save.safeGrid).toEqual({ width: 2, height: 1, items: [] });
+    }
+  });
+});

@@ -1,22 +1,30 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import type { AssetEntry } from '../src/shared/assets';
 import type { LightingPoint } from '../src/game/systems/LightingSystem';
 import {
   EMISSIVE_COLORS,
   LIGHT_ATMOSPHERE_ASSET_KEYS,
   LIGHTING_TUNING,
+  alarmColorForProgress,
   fixtureFlicker,
   hashLightId,
+  mixColor,
   visorColorForFaction,
 } from '../src/game/systems/lightingTuning';
-
-interface CatalogEntry {
-  readonly available?: boolean;
-  readonly path?: string;
-}
+import {
+  DANGER_PHASE_TUNING,
+  emergencyDarknessAlpha,
+  emergencyPulseAlpha,
+  type DangerPhase,
+} from '../src/shared/dangerPhase';
+import {
+  EXTRACTION_ALARM_CONFIG,
+  alarmPulseAlpha,
+} from '../src/shared/extractionAlarm';
 
 interface CatalogFile {
-  readonly assets: Record<string, CatalogEntry>;
+  readonly assets: Record<string, AssetEntry>;
 }
 
 const catalog = JSON.parse(
@@ -139,5 +147,152 @@ describe('LightingSystem v2 — luz âmbar do fogo (WP0.3)', () => {
       expect(entry?.available, `asset indisponível: ${key}`).toBe(true);
       expect(entry?.path, `asset sem path: ${key}`).toMatch(/^assets\/.+\.png$/);
     }
+  });
+});
+
+describe('WP1.2 — flicker e emergência por fase de perigo', () => {
+  const SAMPLE_IDS = Array.from({ length: 60 }, (_, index) => `fixture-${index}`);
+
+  function floorOf(phase: DangerPhase): number {
+    let floor = 1;
+    for (const id of SAMPLE_IDS) {
+      for (let ms = 0; ms < 12_000; ms += 25) {
+        floor = Math.min(floor, fixtureFlicker(id, ms, phase));
+      }
+    }
+    return floor;
+  }
+
+  it('mantém a fase 1 no tuning da v0.4 (piso 0.65 e ~25% instáveis)', () => {
+    expect(DANGER_PHASE_TUNING[1].flicker.min).toBe(0.65);
+    expect(LIGHTING_TUNING.fixtureFlickerMin).toBe(
+      DANGER_PHASE_TUNING[1].flicker.min,
+    );
+    expect(floorOf(1)).toBeGreaterThanOrEqual(0.65 - 1e-9);
+  });
+
+  it('fase 2 e fase 3 piscam mais fundo e mais frequentemente', () => {
+    const floorOne = floorOf(1);
+    const floorTwo = floorOf(2);
+    const floorThree = floorOf(3);
+
+    expect(floorTwo).toBeLessThan(floorOne);
+    expect(floorTwo).toBeLessThanOrEqual(0.45);
+    expect(floorThree).toBeLessThan(floorTwo);
+    expect(floorThree).toBeLessThanOrEqual(0.25);
+    expect(floorThree).toBeGreaterThanOrEqual(
+      DANGER_PHASE_TUNING[3].flicker.min - 1e-9,
+    );
+
+    function unstableCount(phase: DangerPhase): number {
+      let unstable = 0;
+      for (const id of SAMPLE_IDS) {
+        const values = new Set<number>();
+        for (let ms = 0; ms < 8_000; ms += 50) {
+          values.add(fixtureFlicker(id, ms, phase));
+        }
+        if (values.size > 1) {
+          unstable += 1;
+        }
+      }
+      return unstable;
+    }
+
+    expect(unstableCount(3)).toBeGreaterThan(unstableCount(1));
+    expect(unstableCount(3)).toBeGreaterThan(unstableCount(2));
+  });
+
+  it('é determinística para o mesmo id/tempo/fase e default é a fase 1', () => {
+    for (const id of SAMPLE_IDS) {
+      const value = fixtureFlicker(id, 1_234, 3);
+      expect(fixtureFlicker(id, 1_234, 3)).toBe(value);
+      expect(fixtureFlicker(id, 1_234)).toBe(
+        fixtureFlicker(id, 1_234, 1),
+      );
+    }
+  });
+
+  it('liga o pulso de emergência e o escurecimento só na fase 3', () => {
+    expect(LIGHTING_TUNING.emergencyOverlayAlpha).toBeGreaterThan(0);
+
+    for (let ms = 0; ms < 4_000; ms += 100) {
+      expect(emergencyPulseAlpha(ms, 1)).toBe(0);
+      expect(emergencyPulseAlpha(ms, 2)).toBe(0);
+    }
+
+    let peak = 0;
+    for (let ms = 0; ms < 4_000; ms += 25) {
+      peak = Math.max(peak, emergencyPulseAlpha(ms, 3));
+    }
+    expect(peak).toBeGreaterThan(0);
+
+    expect(emergencyDarknessAlpha(LIGHTING_TUNING.darknessAlpha, 1)).toBe(
+      LIGHTING_TUNING.darknessAlpha,
+    );
+    expect(emergencyDarknessAlpha(LIGHTING_TUNING.darknessAlpha, 3)).toBeGreaterThan(
+      LIGHTING_TUNING.darknessAlpha,
+    );
+  });
+});
+
+describe('WP1.1 — pulso ciano/âmbar do sinalizador de extração', () => {
+  it('tem os dois PNGs de terminal registrados e disponíveis no catálogo', () => {
+    const keys = [
+      'prop_extraction_terminal_idle',
+      'prop_extraction_terminal_active',
+    ];
+
+    for (const key of keys) {
+      const entry = catalog.assets[key];
+      expect(entry, `asset ausente no catálogo: ${key}`).toBeDefined();
+      expect(entry?.available, `asset indisponível: ${key}`).toBe(true);
+      expect(entry?.width).toBe(36);
+      expect(entry?.height).toBe(56);
+      expect(entry?.pixelDensity).toBe(3);
+      expect(entry?.pivot).toEqual({ x: 18, y: 56 });
+    }
+  });
+
+  it('preserva o ciano no início, vira âmbar no fim e nunca sai da paleta', () => {
+    expect(alarmColorForProgress(0)).toBe(EMISSIVE_COLORS.cyan);
+    expect(alarmColorForProgress(1)).toBe(EMISSIVE_COLORS.amber);
+
+    const middle = alarmColorForProgress(0.5);
+    expect(middle).not.toBe(EMISSIVE_COLORS.cyan);
+    expect(middle).not.toBe(EMISSIVE_COLORS.amber);
+    expect(mixColor(0x000000, 0xffffff, 0.5)).toBe(0x808080);
+  });
+
+  it('clampa a mistura e a cor para entradas inválidas', () => {
+    expect(mixColor(0x000000, 0xffffff, -1)).toBe(0x000000);
+    expect(mixColor(0x000000, 0xffffff, 2)).toBe(0xffffff);
+    expect(mixColor(0x000000, 0xffffff, Number.NaN)).toBe(0x000000);
+    expect(alarmColorForProgress(Number.NaN)).toBe(EMISSIVE_COLORS.cyan);
+  });
+
+  it('o novo provider de alarme tem raio/alpha de tuning positivos', () => {
+    expect(LIGHTING_TUNING.alarmLightRadiusPx).toBeGreaterThan(
+      LIGHTING_TUNING.terminalLightRadiusPx,
+    );
+    expect(LIGHTING_TUNING.alarmHoleAlpha).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.alarmHoleAlpha).toBeLessThanOrEqual(1);
+    expect(LIGHTING_TUNING.alarmGlowAlpha).toBeGreaterThan(0);
+  });
+
+  it('o pulso de luz usa a mesma cadência da sirene do alarme', () => {
+    const cadence = EXTRACTION_ALARM_CONFIG.sirenCadenceMs;
+    expect(cadence).toBeGreaterThan(0);
+
+    let min = Number.POSITIVE_INFINITY;
+    let max = 0;
+    for (let ms = 0; ms < cadence * 2; ms += 25) {
+      const value = alarmPulseAlpha(ms, cadence);
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+
+    expect(min).toBeGreaterThanOrEqual(0.35 - 1e-9);
+    expect(max).toBeLessThanOrEqual(1);
+    expect(max - min).toBeGreaterThan(0.4);
   });
 });

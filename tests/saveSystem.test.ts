@@ -36,6 +36,7 @@ function makeSave(
     stash: { width: 12, height: 8, items },
     backpack: { width: 8, height: 6, items: [] },
     belt: { width: 3, height: 1, items: [] },
+    safeGrid: { width: 2, height: 1, items: [] },
     loadout: {
       weapons: slots,
       activeIndex,
@@ -844,5 +845,62 @@ describe('Integração InventorySystem + SaveSystem', () => {
 
     expect(inventoryB.getCredits()).toBe(STARTING_CREDITS - 60);
     expect(inventoryB.getInventoryUiState().credits).toBe(STARTING_CREDITS - 60);
+  });
+});
+
+describe('SaveSystem — cofre do Pet entre sessões (WP1.4)', () => {
+  it('persiste o safeGrid no localStorage e o devolve na sessão seguinte', () => {
+    const storage = new MemoryStorage();
+    const busA = new GameBus();
+    const savesA = new SaveSystem({ storage, bus: busA, now: FIXED_NOW });
+    const inventoryA = new InventorySystem({
+      bus: busA,
+      initialSave: savesA.load(),
+      saveSink: savesA,
+      now: FIXED_NOW,
+    });
+
+    const scrap = inventoryA
+      .getBackpack()
+      .items.find((entry) => entry.instance.defId === 'loot_scrap');
+    expect(scrap).toBeDefined();
+
+    expect(
+      inventoryA.moveSafeItem('toSafe', scrap?.instance.instanceId ?? ''),
+    ).toBe(true);
+    inventoryA.saveNow();
+
+    const busB = new GameBus();
+    const savesB = new SaveSystem({ storage, bus: busB, now: FIXED_NOW });
+    const inventoryB = new InventorySystem({
+      bus: busB,
+      initialSave: savesB.load(),
+      saveSink: savesB,
+      now: FIXED_NOW,
+    });
+
+    expect(
+      inventoryB.getSafeGrid().items.map((entry) => entry.instance.defId),
+    ).toEqual(['loot_scrap']);
+    expect(inventoryB.createSaveData().safeGrid?.width).toBe(2);
+    expect(inventoryB.createSaveData().safeGrid?.height).toBe(1);
+
+    inventoryA.dispose();
+    inventoryB.dispose();
+  });
+
+  it('save antigo na mesma chave migra e regrava com safeGrid vazio', () => {
+    const storage = new MemoryStorage();
+    const system = new SaveSystem({ storage, bus: new GameBus(), now: FIXED_NOW });
+    storage.setItem(SAVE_STORAGE_KEY, JSON.stringify(makeV1Save()));
+
+    const loaded = system.load();
+
+    expect(loaded.safeGrid).toEqual({ width: 2, height: 1, items: [] });
+    const raw = JSON.parse(storage.getItem(SAVE_STORAGE_KEY) ?? '{}') as Record<
+      string,
+      unknown
+    >;
+    expect(raw['safeGrid']).toEqual({ width: 2, height: 1, items: [] });
   });
 });

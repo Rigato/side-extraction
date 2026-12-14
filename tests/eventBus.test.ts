@@ -193,6 +193,27 @@ describe('TypedEventBus', () => {
     });
   });
 
+  it('aceita o payload de extração sob pressão do WP1.1', () => {
+    const bus = new TypedEventBus<GameEventMap>();
+    const handler = vi.fn();
+    bus.on('extraction:state', handler);
+
+    const payload = {
+      extractionId: 'extraction-north-0',
+      variant: 'alarm' as const,
+      phase: 'alarm' as const,
+      heldMs: 6_000,
+      totalMs: 18_000,
+      remainingMs: 12_000,
+      progress: 1 / 3,
+      hostileWarning: true,
+      reinforcementWave: 1,
+    };
+
+    bus.emit('extraction:state', payload);
+    expect(handler).toHaveBeenCalledWith(payload);
+  });
+
   it('aceita os payloads tático/granada/cofre do contrato v0.4', () => {
     const bus = new TypedEventBus<GameEventMap>();
     const thrown = vi.fn();

@@ -41,6 +41,10 @@ export const SFX_KEYS = [
   // Extração.
   'beacon_pulse',
   'beacon_hum',
+  // WP1.2: sirene distante do colapso do relógio (fase 3).
+  'siren_distant',
+  // WP1.1: sirene local do sinalizador de extração (alarme de 18 s).
+  'siren_alarm',
   // UI e economia.
   'ui_click',
   'ui_drag',
@@ -140,6 +144,8 @@ export const SFX_VARIATION: Readonly<Record<SfxKey, SfxVariationConfig>> = {
   fire_crackle: { semitones: 3.5, volumeDb: 4.0, pan: 0.32 },
   beacon_pulse: { semitones: 0, volumeDb: 1.0, pan: 0.08 },
   beacon_hum: { semitones: 0, volumeDb: 0.8, pan: 0.1 },
+  siren_distant: { semitones: 0.6, volumeDb: 1.2, pan: 0.3 },
+  siren_alarm: { semitones: 0.5, volumeDb: 1.0, pan: 0.18 },
   ui_click: { semitones: 0.4, volumeDb: 0.6, pan: 0.05 },
   ui_drag: { semitones: 1.4, volumeDb: 1.2, pan: 0.12 },
   ui_drop: { semitones: 1.0, volumeDb: 1.0, pan: 0.1 },

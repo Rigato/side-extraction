@@ -7,6 +7,11 @@
  * playtest (GDD §5, paleta 70/25/5).
  */
 import {
+  DANGER_PHASE_TUNING,
+  normalizeDangerPhase,
+  type DangerPhase,
+} from '../../shared/dangerPhase';
+import {
   LANTERN_CONE_HALF_ANGLE_DEG,
   LANTERN_CONE_RANGE_PX,
 } from '../../shared/visibilityMath';
@@ -62,27 +67,38 @@ export function hashLightId(id: string): number {
 }
 
 /**
- * Flicker industrial determinístico: ~25% das luminárias (hash do id) têm
- * quedas ocasionais de brilho entre `fixtureFlickerMin` e 1.0. O restante fica
- * estável em 1.0. Mesmo id + mesmo tempo ⇒ mesma intensidade.
+ * Flicker industrial determinístico: parte das luminárias (definida pelo hash
+ * do id) sofre quedas ocasionais de brilho entre o piso da fase e 1.0. O
+ * restante fica estável em 1.0. Mesmo id + mesmo tempo + mesma fase ⇒ mesma
+ * intensidade.
+ *
+ * A fase de perigo (WP1.2) é opcional e default 1: ela só troca o tuning
+ * (`DANGER_PHASE_TUNING[phase].flicker`) — mais luminárias piscando, quedas
+ * mais fundas e mais rápidas em 2/3. Sem fase, o comportamento é o da v0.4.
  */
-export function fixtureFlicker(id: string, elapsedMs: number): number {
+export function fixtureFlicker(
+  id: string,
+  elapsedMs: number,
+  phase: DangerPhase = 1,
+): number {
+  const tuning = DANGER_PHASE_TUNING[normalizeDangerPhase(phase)].flicker;
   const hash = hashLightId(id);
-  if (hash % 4 !== 0) {
+  // Bits altos do hash: distribuição melhor que o módulo dos bits baixos.
+  const gate = ((hash >>> 8) % 1000) / 1000;
+  if (gate >= tuning.ratio) {
     return 1;
   }
 
-  const min = LIGHTING_TUNING.fixtureFlickerMin;
   const seconds = (Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0) / 1000;
-  const phase = ((hash >>> 8) % 997) / 997 * Math.PI * 2;
-  const gate = Math.sin(seconds * 2.1 + phase);
-  if (gate <= 0.76) {
+  const phaseOffset = (((hash >>> 8) % 997) / 997) * Math.PI * 2;
+  const wave = Math.sin(seconds * tuning.speed + phaseOffset);
+  if (wave <= 0.76) {
     return 1;
   }
 
-  const intensity = (gate - 0.76) / 0.24;
-  const pulse = 0.5 + 0.5 * Math.sin(seconds * 11.7 + phase * 2);
-  return 1 - (1 - min) * Math.min(1, intensity) * pulse;
+  const intensity = (wave - 0.76) / 0.24;
+  const pulse = 0.5 + 0.5 * Math.sin(seconds * tuning.pulseSpeed + phaseOffset * 2);
+  return 1 - (1 - tuning.min) * Math.min(1, intensity) * pulse;
 }
 
 /**
@@ -175,8 +191,15 @@ export const LIGHTING_TUNING = {
   fixtureGlowAlpha: 0.25,
   fixtureGlowScale: 1.7,
   fixtureGlowScaleY: 0.35,
-  fixtureFlickerMin: 0.65,
-  fixtureFlickerRatio: 0.25,
+  /** Piso do flicker na fase 1 (as fases 2/3 vivem em `DANGER_PHASE_TUNING`). */
+  fixtureFlickerMin: DANGER_PHASE_TUNING[1].flicker.min,
+  /** Fração de luminárias instáveis na fase 1. */
+  fixtureFlickerRatio: DANGER_PHASE_TUNING[1].flicker.ratio,
+
+  /** WP1.2: overlay de emergência da fase 3 (piscadas vermelho/âmbar). */
+  emergencyOverlayAlpha: 0.17,
+  /** Período da alternância vermelho ↔ âmbar (apenas cosmético). */
+  emergencyTintCycleMs: 1400,
 
   /** Terminais e leitores de keycard (poças ciano sutis). */
   terminalLightRadiusPx: 64,
@@ -184,6 +207,12 @@ export const LIGHTING_TUNING = {
   terminalGlowAlpha: 0.22,
   readerLightRadiusPx: 64,
   readerLightAlpha: 0.42,
+
+  /** WP1.1: pulso de alarme do terminal de extração (ciano → âmbar). */
+  alarmLightRadiusPx: 170,
+  alarmHoleAlpha: 0.64,
+  alarmGlowRadiusPx: 62,
+  alarmGlowAlpha: 0.52,
 
   /** WP0.3: focos de fogo (barris/óleo) — âmbar oscilante e quente. */
   fireLightRadiusPx: 150,
@@ -222,3 +251,26 @@ export const FOG_TUNING = {
 /** Aliases nomeados para o tuning usado pela IA na reação à lanterna. */
 export const V04_LANTERN_CONE_HALF_ANGLE_DEG = LIGHTING_TUNING.coneHalfAngleDeg;
 export const V04_LANTERN_CONE_RANGE_PX = LIGHTING_TUNING.coneRangePx;
+
+/** Mistura linear de duas cores 0xRRGGBB; `t` é clampado em [0,1]. */
+export function mixColor(from: number, to: number, t: number): number {
+  const ratio = Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0;
+  const fromR = (from >> 16) & 0xff;
+  const fromG = (from >> 8) & 0xff;
+  const fromB = from & 0xff;
+  const toR = (to >> 16) & 0xff;
+  const toG = (to >> 8) & 0xff;
+  const toB = to & 0xff;
+  const r = Math.round(fromR + (toR - fromR) * ratio);
+  const g = Math.round(fromG + (toG - fromG) * ratio);
+  const b = Math.round(fromB + (toB - fromB) * ratio);
+  return (r << 16) | (g << 8) | b;
+}
+
+/**
+ * Cor do pulso de extração: ciano no começo da contagem (terminal ainda
+ * "seguro") migrando para âmbar conforme o alarme avança. Puro e determinístico.
+ */
+export function alarmColorForProgress(progress: number): number {
+  return mixColor(EMISSIVE_COLORS.cyan, EMISSIVE_COLORS.amber, progress);
+}

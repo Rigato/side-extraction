@@ -17,11 +17,16 @@
  * WP0.4: `credits` é um campo ADITIVO dentro da v4 (sem bump de versão, como
  * `raidWasActive`). Saves antigos/v1..v4 sem o campo — e writers legados que
  * ainda não o gravam — recebem `STARTING_CREDITS` (500 CR) no parse/serialize.
+ *
+ * WP1.4: `safeGrid` (cofre do Pet/Drone, 2×1) também é ADITIVO dentro da v4.
+ * Save antigo/v1..v4 sem o campo recebe uma grade 2×1 vazia; o conteúdo é
+ * preservado na morte e no abandono da run (regra de exceção do cofre).
  */
 import {
   BACKPACK_GRID,
   BELT_GRID,
   ITEM_DEFS,
+  SAFE_GRID,
   STASH_GRID,
   getItemDef,
 } from './items';
@@ -35,6 +40,7 @@ import type {
 } from './items';
 import { STARTING_CREDITS } from './economy';
 import { addItem, autoPlace, canPlace, placeItem } from './inventoryMath';
+import { isSafeEligibleDef } from './safeContainer';
 import type { WeaponSlotIndex } from './state';
 import { getModDef, getWeaponDef } from './weapons';
 
@@ -104,6 +110,13 @@ export interface SaveV3 {
   readonly loadout: SerializedLoadoutV2;
   /** `true` enquanto uma run está ativa; no boot, indica run abandonada. */
   readonly raidWasActive: boolean;
+  /**
+   * WP1.4: cofre do Pet (2×1). Ausente em saves v1..v3 antigos.
+   *
+   * Opcional no tipo da v3 apenas para os writers legados; `parseSave` sempre
+   * devolve o campo (vazio quando ausente) e `applyAbandonedRun` o preserva.
+   */
+  readonly safeGrid?: SerializedGrid;
 }
 
 /**
@@ -112,6 +125,9 @@ export interface SaveV3 {
  * `belt` é o CONTEÚDO do cinto vestível (grade 3×1, só itens 1×1), persistido
  * como a mochila. A política de morte continua: o cinto esvazia ao morrer,
  * mas um reload no abrigo preserva o que estava nele.
+ *
+ * WP1.4: `safeGrid` é o cofre do Pet (2×1, só itens pequenos e nunca armas).
+ * Diferente do cinto, ele NÃO é limpo na morte/abandono.
  */
 export interface SaveV4 {
   readonly version: 4;
@@ -120,6 +136,8 @@ export interface SaveV4 {
   readonly backpack: SerializedGrid;
   /** Conteúdo do cinto vestível (3×1; vazio sem cinto equipado). */
   readonly belt: SerializedGrid;
+  /** Cofre seguro do Pet (2×1; sobrevive à morte). */
+  readonly safeGrid: SerializedGrid;
   readonly loadout: SerializedLoadoutV4;
   readonly raidWasActive: boolean;
   /** Saldo de créditos do comerciante (WP0.4). */
@@ -140,11 +158,13 @@ export interface SaveV4 {
  */
 export type SaveData = Omit<
   SaveV4,
-  'version' | 'backpack' | 'belt' | 'raidWasActive' | 'loadout' | 'credits'
+  'version' | 'backpack' | 'belt' | 'safeGrid' | 'raidWasActive' | 'loadout' | 'credits'
 > & {
   readonly version: number;
   readonly backpack?: SerializedGrid;
   readonly belt?: SerializedGrid;
+  /** WP1.4: ausente em saves/writers antigos ⇒ grade 2×1 vazia no parse. */
+  readonly safeGrid?: SerializedGrid;
   readonly raidWasActive?: boolean;
   /** Ausente em saves/writers antigos ⇒ `STARTING_CREDITS` no parse. */
   readonly credits?: number;
@@ -247,6 +267,20 @@ export function createDefaultBackpack(
  */
 export function createEmptyBelt(): SerializedGrid {
   return { width: BELT_GRID.w, height: BELT_GRID.h, items: [] };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Cofre seguro do Pet (WP1.4)                                                */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Grade vazia do cofre do Pet (2×1). Formato idêntico ao da mochila.
+ *
+ * Save antigo/sem o campo é migrado para esta grade VAZIA; o conteúdo real é
+ * responsabilidade do `InventorySystem` (e sobrevive à morte).
+ */
+export function createEmptySafeGrid(): SerializedGrid {
+  return { width: SAFE_GRID.w, height: SAFE_GRID.h, items: [] };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -553,6 +587,36 @@ function parseBeltGrid(
   return gridResult;
 }
 
+/**
+ * Valida a grade do cofre do Pet (WP1.4): 2×1, sem sobreposição e só itens
+ * elegíveis (`isSafeEligibleDef`: cabe na grade e não é arma).
+ *
+ * Reusa o `parseGrid` (defIds/quantidade/limites) e devolve mensagem dedicada
+ * para arma/oversized, como o cinto faz.
+ */
+function parseSafeGrid(
+  raw: unknown,
+  seenIds: Set<string>,
+): Parsed<SerializedGrid> {
+  const gridResult = parseGrid(raw, SAFE_GRID.w, SAFE_GRID.h, 'save.safeGrid', seenIds);
+  if (!gridResult.ok) {
+    return gridResult;
+  }
+
+  for (let index = 0; index < gridResult.value.items.length; index += 1) {
+    const entry = gridResult.value.items[index];
+    const def = entry ? getItemDef(entry.instance.defId) : undefined;
+
+    if (!isSafeEligibleDef(def)) {
+      const defId = entry?.instance.defId ?? '?';
+      const kind = def ? (def.category === 'weapon' ? 'arma' : 'item grande') : 'item';
+      return fail(`save.safeGrid.items[${index}]: ${kind} não pode ir no cofre (${defId})`);
+    }
+  }
+
+  return gridResult;
+}
+
 function parseWeapon(
   raw: unknown,
   seenIds: Set<string>,
@@ -759,6 +823,7 @@ function buildMigratedSave(
   savedAt: string,
   stash: SerializedGrid,
   backpack: SerializedGrid,
+  safeGrid: SerializedGrid,
   loadout: SerializedLoadoutV2,
   raidWasActive: boolean,
   credits: number,
@@ -773,6 +838,7 @@ function buildMigratedSave(
     stash: migratedStash,
     backpack,
     belt: createEmptyBelt(),
+    safeGrid,
     loadout: { weapons: loadout.weapons, activeIndex: loadout.activeIndex, equipment },
     raidWasActive,
     credits,
@@ -811,6 +877,17 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
     return stashResult;
   }
 
+  // WP1.4: cofre do Pet é aditivo em TODAS as versões. Ausente ⇒ 2×1 vazia.
+  let safeGrid = createEmptySafeGrid();
+  const rawSafeGrid = raw['safeGrid'];
+  if (rawSafeGrid !== undefined) {
+    const safeResult = parseSafeGrid(rawSafeGrid, seenIds);
+    if (!safeResult.ok) {
+      return safeResult;
+    }
+    safeGrid = safeResult.value;
+  }
+
   if (version === 1) {
     const legacyLoadout = parseLoadoutV1(raw['loadout'], seenIds);
     if (!legacyLoadout.ok) {
@@ -823,6 +900,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         savedAt,
         stashResult.value,
         createDefaultBackpack({ takenIds: seenIds }),
+        safeGrid,
         { weapons: [legacyLoadout.value.weapon, null], activeIndex: 0 },
         false,
         creditsResult.value,
@@ -843,6 +921,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         savedAt,
         stashResult.value,
         createDefaultBackpack({ takenIds: seenIds }),
+        safeGrid,
         legacyLoadout.value,
         false,
         creditsResult.value,
@@ -905,6 +984,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         savedAt,
         stashResult.value,
         backpack,
+        safeGrid,
         loadoutResult.value,
         raidWasActiveResult.value,
         creditsResult.value,
@@ -927,6 +1007,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
       stash: stashResult.value,
       backpack,
       belt,
+      safeGrid,
       loadout: {
         weapons: loadoutResult.value.weapons,
         activeIndex: loadoutResult.value.activeIndex,
@@ -980,14 +1061,15 @@ function collectGridIds(grid: SerializedGrid, into: Set<string>): void {
  * Serializa um save validado. O chamador é dono de garantir a validade.
  *
  * Writers ainda não migrados (InventorySystem/SaveSystem pré-WP1) podem omitir
- * `backpack`/`belt`/`raidWasActive`/`loadout.equipment`; aqui os campos
- * ausentes são preenchidos com os defaults (mochila kit, cinto VAZIO,
- * equipamento padrão com a mochila básica equipada, `raidWasActive: false`,
- * `credits: STARTING_CREDITS` e versão atual) para que todo JSON gravado por este módulo seja um v4
+ * `backpack`/`belt`/`safeGrid`/`raidWasActive`/`loadout.equipment`; aqui os
+ * campos ausentes são preenchidos com os defaults (mochila kit, cinto VAZIO,
+ * cofre do Pet VAZIO, equipamento padrão com a mochila básica equipada,
+ * `raidWasActive: false`, `credits: STARTING_CREDITS` e versão atual) para que
+ * todo JSON gravado por este módulo seja um v4
  * estruturalmente completo. A stash NÃO é alterada aqui: adicionar
  * armadura/cinto é exclusivo da migração de saves antigos (o jogador pode
- * tê-los descartado legitimamente). O `belt` fornecido é preservado — apenas
- * a ausência vira grade vazia (não regenera conteúdo).
+ * tê-los descartado legitimamente). O `belt`/`safeGrid` fornecidos são
+ * preservados — apenas a ausência vira grade vazia (não regenera conteúdo).
  */
 export function serializeSave(save: SaveData): string {
   const takenIds = new Set<string>();
@@ -1003,6 +1085,9 @@ export function serializeSave(save: SaveData): string {
   if (save.belt) {
     collectGridIds(save.belt, takenIds);
   }
+  if (save.safeGrid) {
+    collectGridIds(save.safeGrid, takenIds);
+  }
 
   const equipment = save.loadout.equipment;
   if (equipment) {
@@ -1016,6 +1101,7 @@ export function serializeSave(save: SaveData): string {
 
   const backpack = save.backpack ?? createDefaultBackpack({ takenIds });
   const belt = save.belt ?? createEmptyBelt();
+  const safeGrid = save.safeGrid ?? createEmptySafeGrid();
   const resolvedEquipment = equipment ?? createDefaultEquipment({ takenIds });
   const raidWasActive = save.raidWasActive ?? false;
   const credits = save.credits ?? STARTING_CREDITS;
@@ -1025,6 +1111,7 @@ export function serializeSave(save: SaveData): string {
     version: SAVE_VERSION,
     backpack,
     belt,
+    safeGrid,
     loadout: { ...save.loadout, equipment: resolvedEquipment },
     raidWasActive,
     credits,
@@ -1124,6 +1211,7 @@ export function createDefaultSave(options: DefaultSaveOptions = {}): SaveV4 {
     stash: { width: grid.width, height: grid.height, items: grid.items },
     backpack,
     belt: createEmptyBelt(),
+    safeGrid: createEmptySafeGrid(),
     loadout: { weapons: [weapon, null], activeIndex: 0, equipment },
     raidWasActive: false,
     credits: STARTING_CREDITS,

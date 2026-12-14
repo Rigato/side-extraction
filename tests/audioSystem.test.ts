@@ -6,11 +6,14 @@ import {
   parseAudioSettings,
 } from '../src/shared/audio';
 import { GameBus } from '../src/shared/gameBus';
+import type { GameState } from '../src/shared/state';
 import {
   AudioSystem,
   type AudioGestureTarget,
   type AudioStoragePort,
 } from '../src/game/systems/AudioSystem';
+import { DANGER_PHASE_TUNING } from '../src/shared/dangerPhase';
+import { EXTRACTION_ALARM_CONFIG } from '../src/shared/extractionAlarm';
 
 /* -------------------------------------------------------------------------- */
 /* Fake Web Audio                                                             */
@@ -554,5 +557,195 @@ describe('AudioSystem — SFX, ambiência e descarte', () => {
 
     harness.audio.dispose();
     expect(harness.gesture.count()).toBe(0);
+  });
+});
+
+function snapshotWithPhase(
+  dangerPhase: 1 | 2 | 3 | undefined,
+  options: { proximity?: number | null; channelMs?: number | null } = {},
+): GameState {
+  return {
+    tick: 1,
+    fps: 60,
+    player: {
+      position: { x: 0, y: 0 },
+      velocity: { x: 0, y: 0 },
+      grounded: true,
+      crouching: false,
+      facing: 1,
+      aimAngle: 0,
+      weightRatio: 0.2,
+      grapple: 'idle',
+    },
+    run: {
+      hp: 100,
+      maxHp: 100,
+      stamina: 100,
+      maxStamina: 100,
+      ammo: 12,
+      reserveAmmo: 45,
+      backpackWeightKg: 8,
+      maxBackpackWeightKg: 48,
+      extractionProximity: options.proximity ?? null,
+      raidSeed: 42,
+      raidClockMs: 120_000,
+      extractionChannelMs: options.channelMs ?? null,
+      dangerPhase,
+      status: 'active',
+      inventory: {
+        weightKg: 8,
+        maxWeightKg: 48,
+        usedSlots: 3,
+        totalSlots: 48,
+        itemCount: 3,
+      },
+      weapon: null,
+      interactPrompt: null,
+      enemiesAlive: 6,
+    },
+  };
+}
+
+describe('AudioSystem — escalada de perigo (WP1.2)', () => {
+  it('aplica a fase ao drone de tensão sem lançar', async () => {
+    const harness = setup();
+    await harness.audio.unlock();
+    harness.audio.startAmbience();
+
+    expect(harness.audio.getDangerPhase()).toBe(1);
+    expect(() => harness.audio.setDangerPhase(3)).not.toThrow();
+    expect(harness.audio.getDangerPhase()).toBe(3);
+    expect(harness.audio.getMixState().ambienceActive).toBe(true);
+
+    // Fase inválida volta para 1; idempotência não toca em nada.
+    harness.audio.setDangerPhase(99);
+    expect(harness.audio.getDangerPhase()).toBe(1);
+
+    harness.audio.dispose();
+  });
+
+  it('toca a sirene distante só na fase 3 e respeita a cadência', async () => {
+    const harness = setup();
+    await harness.audio.unlock();
+
+    const before = harness.context.createdNodes.length;
+    harness.bus.publishState(snapshotWithPhase(2));
+    expect(harness.context.createdNodes.length).toBe(before);
+
+    harness.bus.publishState(snapshotWithPhase(3));
+    const firstSiren = harness.context.createdNodes.length;
+    expect(firstSiren).toBeGreaterThan(before);
+
+    // Snapshot seguinte, ainda dentro dos 18 s: cadência bloqueia.
+    harness.bus.publishState(snapshotWithPhase(3));
+    expect(harness.context.createdNodes.length).toBe(firstSiren);
+
+    harness.clock.advance(DANGER_PHASE_TUNING[3].sirenIntervalMs);
+    harness.bus.publishState(snapshotWithPhase(3));
+    expect(harness.context.createdNodes.length).toBeGreaterThan(firstSiren);
+
+    harness.audio.dispose();
+  });
+
+  it('não toca a sirene com overlay de UI aberto (relógio pausado)', async () => {
+    const harness = setup();
+    await harness.audio.unlock();
+
+    const before = harness.context.createdNodes.length;
+    harness.bus.publishUiMode('inventory');
+    harness.bus.publishState(snapshotWithPhase(3));
+    expect(harness.context.createdNodes.length).toBe(before);
+
+    harness.bus.publishUiMode('game');
+    harness.bus.publishState(snapshotWithPhase(3));
+    expect(harness.context.createdNodes.length).toBeGreaterThan(before);
+
+    harness.audio.dispose();
+  });
+});
+
+describe('AudioSystem — extração sob pressão (WP1.1)', () => {
+  function alarmState(heldMs: number, phase: 'alarm' | 'ready' | 'boarding' = 'alarm') {
+    const totalMs =
+      phase === 'alarm'
+        ? EXTRACTION_ALARM_CONFIG.alarmDurationMs
+        : phase === 'boarding'
+          ? EXTRACTION_ALARM_CONFIG.boardingChannelMs
+          : 0;
+    return {
+      extractionId: 'extraction-alarm',
+      variant: 'alarm' as const,
+      phase,
+      heldMs,
+      totalMs,
+      remainingMs: Math.max(0, totalMs - heldMs),
+      progress: totalMs > 0 ? Math.min(1, heldMs / totalMs) : 1,
+      hostileWarning: phase === 'alarm',
+      reinforcementWave: 0,
+    };
+  }
+
+  it('toca a sirene local na cadência e não repete no mesmo bucket', async () => {
+    const harness = setup();
+    await harness.audio.unlock();
+
+    const before = harness.context.createdNodes.length;
+    harness.bus.emit('extraction:state', alarmState(0));
+    const first = harness.context.createdNodes.length;
+    expect(first).toBeGreaterThan(before);
+
+    harness.bus.emit('extraction:state', alarmState(120));
+    expect(harness.context.createdNodes.length).toBe(first);
+
+    harness.clock.advance(EXTRACTION_ALARM_CONFIG.sirenCadenceMs);
+    harness.bus.emit(
+      'extraction:state',
+      alarmState(EXTRACTION_ALARM_CONFIG.sirenCadenceMs),
+    );
+    expect(harness.context.createdNodes.length).toBeGreaterThan(first);
+
+    harness.audio.dispose();
+  });
+
+  it('confirma a extração liberada e o embarque com o canal curto', async () => {
+    const harness = setup();
+    await harness.audio.unlock();
+
+    harness.bus.emit('extraction:state', alarmState(0));
+    const afterAlarm = harness.context.createdNodes.length;
+
+    harness.bus.emit('extraction:state', alarmState(0, 'ready'));
+    expect(harness.context.createdNodes.length).toBeGreaterThan(afterAlarm);
+
+    const afterReady = harness.context.createdNodes.length;
+    harness.bus.emit('extraction:state', alarmState(200, 'boarding'));
+    expect(harness.context.createdNodes.length).toBeGreaterThan(afterReady);
+
+    harness.audio.dispose();
+  });
+
+  it('silencioso continua usando os pulsos do beacon e aceita null', async () => {
+    const harness = setup();
+    await harness.audio.unlock();
+
+    const before = harness.context.createdNodes.length;
+    harness.bus.emit('extraction:state', {
+      extractionId: 'extraction-silent',
+      variant: 'silent',
+      phase: 'boarding',
+      heldMs: 0,
+      totalMs: 3_000,
+      remainingMs: 3_000,
+      progress: 0,
+      hostileWarning: false,
+      reinforcementWave: 0,
+    });
+    expect(harness.context.createdNodes.length).toBeGreaterThan(before);
+
+    expect(() => {
+      harness.bus.emit('extraction:state', null);
+    }).not.toThrow();
+
+    harness.audio.dispose();
   });
 });

@@ -1,6 +1,11 @@
 import type { CatalogReport, CatalogStatus } from './assets';
 import type { AudioBusId, AudioChannelSettings, SfxKey } from './audio';
 import type { FactionId } from './combat';
+import type { CraftRecipeId } from './crafting';
+import type {
+  ExtractionPhase,
+  ExtractionVariant,
+} from './extractionAlarm';
 import type { ContainerId, EquipmentSlotId, EquipSlot } from './items';
 import type { RunEndCause, RunOutcome, RunStats } from './raid';
 import type {
@@ -71,6 +76,16 @@ export interface GameEventMap {
   };
   'cmd:closeContainer': undefined;
   /**
+   * WP1.4: move uma instância entre Mochila ↔ cofre do Pet (`safeGrid` 2×1).
+   * O backend valida elegibilidade (cabe em 2×1, nunca arma), espaço no
+   * destino e o teto de 48 kg na volta para a mochila. Falha = nada muda.
+   * O cofre é persistente e eterno: sobrevive à morte e ao abandono da run.
+   */
+  'cmd:moveSafeItem': {
+    direction: 'toSafe' | 'fromSafe';
+    instanceId: string;
+  };
+  /**
    * WP0.2: reorganiza uma grade com o algoritmo puro `sortGrid`
    * (consolida pilhas, ordena por categoria e reempacota). O backend mantém o
    * layout anterior se algo não couber — nunca descarta itens.
@@ -88,6 +103,16 @@ export interface GameEventMap {
   'cmd:sellAllLoot': { from?: 'stash' | 'backpack' | 'both' };
   /** WP0.4: comprar uma oferta fixa do catálogo do comerciante. */
   'cmd:buyItem': { offerId: string };
+  /**
+   * WP1.3: fabricar na Bancada do Abrigo. `recipeId` é um ID literal da tabela
+   * canônica `CRAFT_RECIPES`; o backend valida recursos/espaço antes de consumir.
+   */
+  'cmd:craftItem': { recipeId: CraftRecipeId };
+  /**
+   * WP1.3: desmontar em campo. O backend só aceita instâncias da Mochila,
+   * nunca itens equipados, e recusa se o resultado não couber (item preservado).
+   */
+  'cmd:disassembleItem': { instanceId: string };
   'cmd:resetSave': undefined;
   'cmd:simulateDeath': undefined;
   'cmd:startRun': { seed?: number };
@@ -143,8 +168,15 @@ export interface GameEventMap {
   'run:ended': { outcome: RunOutcome; cause: RunEndCause; stats: RunStats };
   'extraction:state': {
     extractionId: string;
+    variant: ExtractionVariant;
+    phase: ExtractionPhase;
+    /** Progresso da fase corrente em ms (no modo silencioso = `heldMs`). */
     heldMs: number;
     totalMs: number;
+    remainingMs: number;
+    progress: number;
+    hostileWarning: boolean;
+    reinforcementWave: number;
   } | null;
   /** HUD tático v0.4: granadas, keycard e estado da porta do cofre. */
   'hud:tactical': TacticalHudState;

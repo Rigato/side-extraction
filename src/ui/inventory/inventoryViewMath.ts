@@ -15,6 +15,8 @@ import type {
   ItemDef,
   ItemInstance,
 } from '../../shared/items';
+import { SAFE_GRID } from '../../shared/items';
+import { isSafeEligibleDef } from '../../shared/safeContainer';
 import {
   createEmptyEquipment,
   type BeltUiState,
@@ -1144,6 +1146,48 @@ export function beltStorageGrid(
 
 export function hasBeltStorage(state: BeltStorageView | null | undefined): boolean {
   return beltStorageGrid(state) !== null;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Cofre do Pet (WP1.4)                                                       */
+/* -------------------------------------------------------------------------- */
+
+/** Visão mínima necessária para resolver o cofre publicado. */
+export interface SafeStorageView {
+  readonly safeGrid?: InventoryGrid;
+}
+
+/**
+ * Grade do cofre do Pet. Publicada pelo `InventorySystem`; ausência em
+ * snapshots antigos cai na grade 2×1 VAZIA (o bloco continua visível para o
+ * jogador saber que o recurso existe).
+ */
+export function safeStorageGrid(
+  state: SafeStorageView | null | undefined,
+): InventoryGrid {
+  const grid = state?.safeGrid;
+  if (
+    grid &&
+    Number.isFinite(grid.width) &&
+    Number.isFinite(grid.height) &&
+    grid.width > 0 &&
+    grid.height > 0
+  ) {
+    return grid;
+  }
+
+  return { width: SAFE_GRID.w, height: SAFE_GRID.h, items: [] };
+}
+
+/**
+ * O cofre aceita a instância? Espelha o backend (`isSafeEligibleDef`): cabe em
+ * 2×1 sem rotação e nunca é arma. Previews com fixtures usam o próprio lookup.
+ */
+export function safeAcceptsInstance(
+  instance: ItemInstance,
+  defs: ItemDefLookup | null | undefined = null,
+): boolean {
+  return isSafeEligibleDef(resolveItemDef(defs, instance.defId));
 }
 
 /**

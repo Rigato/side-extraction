@@ -324,6 +324,51 @@ export const SFX_RECIPES = {
       }),
     ],
   },
+  /**
+   * WP1.2: sirene distante de colapso. Duas vozes defasadas (tom alto-abafado
+   * com vibrato lento) e uma cauda de ruído filtrado dão a leitura de "veio de
+   * outro corredor" sem asset novo.
+   */
+  siren_distant: {
+    tones: [
+      tone('sine', 520, 430, 1.6, 0.11, 0, 0.5, 0.7),
+      tone('sine', 700, 610, 1.35, 0.055, 0.12, 0.4, 0.6),
+      tone('triangle', 260, 214, 1.7, 0.05, 0, 0.6, 0.7),
+    ],
+    noises: [
+      noise(1.5, 0.035, 520, 320, {
+        filter: 'lowpass',
+        q: 0.7,
+        attack: 0.5,
+        release: 0.7,
+      }),
+    ],
+  },
+  /**
+   * WP1.1: sirene LOCAL do sinalizador de extração. Diferente da distante,
+   * sobe e desce com presença (sawtooth + square uma oitava acima) e tem um
+   * estalo de relé no ataque — o alarme vem do terminal ao lado, não do fundo.
+   */
+  siren_alarm: {
+    tones: [
+      tone('sawtooth', 380, 760, 0.42, 0.2, 0, 0.03, 0.12),
+      tone('sawtooth', 760, 500, 0.55, 0.11, 0.42, 0.03, 0.2),
+      tone('square', 190, 380, 0.42, 0.08, 0, 0.03, 0.12),
+      tone('sine', 950, 620, 0.55, 0.06, 0.42, 0.04, 0.2),
+    ],
+    noises: [
+      noise(0.07, 0.12, 2800, 1400, {
+        filter: 'bandpass',
+        q: 1.8,
+      }),
+      noise(0.5, 0.03, 1100, 600, {
+        filter: 'lowpass',
+        q: 0.8,
+        attack: 0.08,
+        release: 0.3,
+      }),
+    ],
+  },
 
   /* --------------------------------- UI ---------------------------------- */
   ui_click: {

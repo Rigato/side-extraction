@@ -4,6 +4,11 @@ import type {
   InventoryGrid,
   ItemInstance,
 } from './items';
+import type { DangerPhase } from './dangerPhase';
+import type {
+  ExtractionPhase,
+  ExtractionVariant,
+} from './extractionAlarm';
 
 export interface Vec2 {
   x: number;
@@ -98,6 +103,16 @@ export interface InventoryUiState {
    */
   belt?: BeltUiState | null;
   /**
+   * WP1.4: cofre seguro do Pet/Drone (grade 2×1 persistente).
+   *
+   * Opcional no tipo apenas para snapshots/fixtures antigos continuarem
+   * compilando (mesmo padrão de `belt`/`credits`). O `InventorySystem` publica
+   * sempre; a UI lê ausência como a grade vazia (`safeStorageGrid`).
+   *
+   * O conteúdo NÃO conta no peso carregado e sobrevive à morte/abandono.
+   */
+  safeGrid?: InventoryGrid;
+  /**
    * `false` durante a incursão: a stash fica fora de alcance, a UI mostra a
    * grade como indisponível e o backend recusa qualquer comando que mova
    * itens de/para ela. Default do `InventorySystem`: `true` (abrigo, sala de
@@ -155,6 +170,25 @@ export interface PlayerState {
   grapple: GrapplePhase;
 }
 
+/**
+ * WP1.1: estado da extração sob pressão publicado no snapshot de 10 Hz.
+ *
+ * Espelha `ExtractionStatePayload` (event bus) para o HUD React ler sem
+ * assinar eventos por frame. `phase` nunca é `idle` (nesse caso o campo
+ * `extraction` é `null`).
+ */
+export interface RunExtractionState {
+  readonly id: string;
+  readonly variant: ExtractionVariant;
+  readonly phase: Exclude<ExtractionPhase, 'idle'>;
+  readonly heldMs: number;
+  readonly totalMs: number;
+  readonly remainingMs: number;
+  readonly progress: number;
+  readonly hostileWarning: boolean;
+  readonly reinforcementWave: number;
+}
+
 export interface RunState {
   hp: number;
   maxHp: number;
@@ -183,6 +217,19 @@ export interface RunState {
    * uma extração. Contrato-alvo: `extractionChannelMs: number | null`.
    */
   extractionChannelMs?: number | null;
+  /**
+   * WP1.1: extração sob pressão (alarme/embarque/silenciosa) ou `null`.
+   * Opcional para snapshots/fixtures antigos continuarem compilando.
+   */
+  extraction?: RunExtractionState | null;
+  /**
+   * WP1.2: fase de perigo do relógio (1 estável, 2 alerta, 3 colapso).
+   *
+   * Opcional para manter snapshots/fixtures antigos compilando; a leitura deve
+   * tratar ausência como `1` (`normalizeDangerPhase`). O `StatePublisher` da
+   * raid publica sempre o valor real.
+   */
+  dangerPhase?: DangerPhase;
   status: RunStatus;
   inventory: InventorySummary;
   weapon: WeaponHudState | null;

@@ -19,6 +19,10 @@ import {
   type RectLike,
 } from '../../shared/combat';
 import { gameBus } from '../../shared/gameBus';
+import {
+  normalizeDangerPhase,
+  type DangerPhase,
+} from '../../shared/dangerPhase';
 import { normalizeAngle } from '../../shared/math';
 import type { Damageable, ProjectileSpawner } from '../../shared/ports';
 import { mulberry32, type Rng } from '../../shared/rng';
@@ -35,9 +39,11 @@ import { CombatSystem } from './CombatSystem';
 import { FactionSystem } from './FactionSystem';
 import {
   advanceBurst,
+  aggressionFactorForPhase,
   aimAngleDeg,
   burstIntervalMs,
   createBurstState,
+  detectionRangeForPhase,
   probePatrolTerrain,
   resolvePatrolDirection,
   selectTarget,
@@ -84,6 +90,11 @@ export interface EnemyAiSystemOptions {
    * laje `metal` não bloqueie a luz.
    */
   readonly lanternBlockers?: readonly VisionRect[];
+  /**
+   * WP1.2: fase de perigo da raid (1..3); default 1. Multiplica detecção e
+   * agressão. A cena entrega o getter do relógio — sem acoplamento.
+   */
+  readonly getDangerPhase?: () => DangerPhase;
 }
 
 interface EnemyRuntime {
@@ -123,12 +134,14 @@ export class EnemyAiSystem {
   private readonly catalog: AssetCatalog;
   private readonly getLanternOrigin: (() => Vec2 | null) | null;
   private readonly getLanternAimDeg: (() => number) | null;
+  private readonly getDangerPhase: (() => DangerPhase) | null;
   private readonly lanternBlockers: readonly VisionRect[];
   private readonly lanternCone: LanternConeBuffer;
   private readonly colliders: Phaser.Physics.Arcade.Collider[] = [];
   private readonly fallbackSolids: Phaser.GameObjects.Zone[] = [];
   private readonly runtimes: EnemyRuntime[] = [];
   private readonly unsubscribeNoise: () => void;
+  private dangerPhase: DangerPhase = 1;
   private destroyed = false;
 
   constructor(scene: Phaser.Scene, options: EnemyAiSystemOptions) {
@@ -142,6 +155,7 @@ export class EnemyAiSystem {
     this.catalog = options.catalog;
     this.getLanternOrigin = options.getLanternOrigin ?? null;
     this.getLanternAimDeg = options.getLanternAimDeg ?? null;
+    this.getDangerPhase = options.getDangerPhase ?? null;
     this.lanternBlockers =
       options.lanternBlockers ??
       options.solids.map((solid): VisionRect => ({
@@ -182,6 +196,7 @@ export class EnemyAiSystem {
     );
     const now = this.scene.time.now;
     const candidates = this.collectCandidates(this.getPlayerTarget()).map(toCandidate);
+    this.dangerPhase = normalizeDangerPhase(this.getDangerPhase?.() ?? 1);
 
     const lanternOrigin = this.getLanternOrigin?.() ?? null;
     const hasLantern =
@@ -227,6 +242,49 @@ export class EnemyAiSystem {
       (count, runtime) => (runtime.enemy.isAlive() ? count + 1 : count),
       0,
     );
+  }
+
+  /**
+   * WP1.2: adiciona patrulhas errantes extras em tempo de execução.
+   *
+   * Os `spawns` vêm determinísticos da seed da raid (`deriveWanderingPatrols`),
+   * então a mesma seed sempre libera os mesmos reforços, no mesmo ponto, com o
+   * mesmo `deathSeed`. Ids repetidos são ignorados (idempotente), o que torna
+   * seguro chamar de novo se a cena reprocessar a fase. Devolve os inimigos
+   * criados, na ordem da entrada.
+   */
+  spawnReinforcements(
+    spawns: readonly EnemySpawnConfig[],
+  ): readonly Enemy[] {
+    if (this.destroyed) {
+      return [];
+    }
+
+    const spawned: Enemy[] = [];
+
+    for (const spawn of spawns) {
+      const archetype = getEnemyArchetype(spawn.archetypeId);
+      if (!archetype) {
+        continue;
+      }
+      if (this.runtimes.some((runtime) => runtime.enemy.id === spawn.id)) {
+        continue;
+      }
+
+      const enemy = new Enemy(this.scene, spawn, archetype, this.catalog);
+      this.combat.register(enemy);
+
+      if (this.collisionTargets.length > 0) {
+        this.colliders.push(
+          this.scene.physics.add.collider(enemy, [...this.collisionTargets]),
+        );
+      }
+
+      this.runtimes.push(this.createRuntime(enemy));
+      spawned.push(enemy);
+    }
+
+    return spawned;
   }
 
   getEnemyState(id: string): EnemyAiState | null {
@@ -363,6 +421,11 @@ export class EnemyAiSystem {
     return ENEMY_AI_TUNING[runtime.enemy.spawn.archetypeId];
   }
 
+  /** Multiplicador de agressão da fase corrente (WP1.2). */
+  private aggression(): number {
+    return aggressionFactorForPhase(this.dangerPhase);
+  }
+
   private collectCandidates(player: Damageable | null): Damageable[] {
     const seen = new Set<string>();
     const candidates: Damageable[] = [];
@@ -408,7 +471,10 @@ export class EnemyAiSystem {
       eye: enemy.eye,
       facingDeg: this.resolveFacingDeg(runtime),
       coneDeg: enemy.archetype.sightConeDeg,
-      range: enemy.archetype.sightRange,
+      range: detectionRangeForPhase(
+        enemy.archetype.sightRange,
+        this.dangerPhase,
+      ),
       solids: this.solids,
     };
 
@@ -514,7 +580,9 @@ export class EnemyAiSystem {
     runtime.patrolDirection = direction;
     enemy.setFacing(direction);
     enemy.setAimAngle(direction === 1 ? 0 : 180);
-    enemy.arcadeBody.setVelocityX(direction * enemy.archetype.speed);
+    enemy.arcadeBody.setVelocityX(
+      direction * enemy.archetype.speed * this.aggression(),
+    );
   }
 
   private investigate(runtime: EnemyRuntime, tuning: EnemyAiTuning): void {
@@ -549,7 +617,7 @@ export class EnemyAiSystem {
 
     enemy.setFacing(direction);
     enemy.arcadeBody.setVelocityX(
-      direction * enemy.archetype.speed * tuning.alertSpeedFactor,
+      direction * enemy.archetype.speed * tuning.alertSpeedFactor * this.aggression(),
     );
   }
 
@@ -591,7 +659,10 @@ export class EnemyAiSystem {
       } else {
         enemy.setFacing(direction);
         enemy.arcadeBody.setVelocityX(
-          direction * enemy.archetype.speed * tuning.approachSpeedFactor,
+          direction *
+            enemy.archetype.speed *
+            tuning.approachSpeedFactor *
+            this.aggression(),
         );
       }
     }

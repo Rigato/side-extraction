@@ -12,6 +12,7 @@ import { ITEM_CATEGORY_LABEL } from './ItemCard';
 import { ItemIcon } from '../components/ItemIcon';
 import { SegmentedBar } from '../components/SegmentedBar';
 import { DiscardAction } from '../components/DiscardAction';
+import { DisassembleAction } from '../components/DisassembleAction';
 import {
   EQUIP_SLOT_LABEL,
   EQUIP_SLOT_ORDER,
@@ -73,9 +74,31 @@ export interface ItemDetailsProps {
   onUnequipEquipment?: (slot: EquipmentSlotId) => void;
   /** `false` esconde o descarte (item equipado não está em grade). */
   discardable?: boolean;
+  /**
+   * WP1.3: mostra DESMONTAR para itens da Mochila. O chamador já filtra
+   * categoria/equipamento; o backend valida de novo antes de consumir.
+   */
+  disassemble?: boolean;
+  /** Prévia do rendimento da desmontagem (ex.: `2× Sucata`). */
+  disassemblyLabel?: string | null;
+  /**
+   * WP1.4: ação GUARDAR NO PET para o item da Mochila selecionado.
+   * `null` esconde o bloco (itens fora da mochila ou equipados).
+   */
+  safeStore?: SafeStoreAction | null;
+  onStoreInSafe?: () => void;
+  /** Item selecionado está no cofre do Pet (mostra RETIRAR DO PET). */
+  safeItem?: boolean;
+  onRetrieveFromSafe?: () => void;
   emptyTitle?: string;
   emptyHint?: string;
   className?: string;
+}
+
+/** Estado da ação GUARDAR NO PET: habilitada + motivo para o tooltip. */
+export interface SafeStoreAction {
+  readonly enabled: boolean;
+  readonly reason: string;
 }
 
 const FOCUS_RING =
@@ -319,6 +342,12 @@ export function ItemDetails({
   onUnequip,
   onUnequipEquipment,
   discardable = container !== null,
+  disassemble = false,
+  disassemblyLabel = null,
+  safeStore = null,
+  onStoreInSafe,
+  safeItem = false,
+  onRetrieveFromSafe,
   emptyTitle = 'SELECIONE UM ITEM',
   emptyHint = 'Clique em um item da mochila ou do cinto para inspecionar e agir.',
   className,
@@ -332,12 +361,14 @@ export function ItemDetails({
   const wearableSlot = equipmentSlotForDef(def);
   const isEquippedWearable =
     wearableSlot !== null && equippedEquipmentSlot === wearableSlot;
-  const canEquip = Boolean(item && category === 'weapon' && onEquip && !equipped);
+  const canEquip = Boolean(
+    item && category === 'weapon' && onEquip && !equipped && !safeItem,
+  );
   const canEquipWearable = Boolean(
-    item && wearableSlot && onEquipEquipment && !isEquippedWearable,
+    item && wearableSlot && onEquipEquipment && !isEquippedWearable && !safeItem,
   );
   const canUse = Boolean(
-    item && (category === 'consumable' || category === 'explosive') && onUse,
+    item && (category === 'consumable' || category === 'explosive') && onUse && !safeItem,
   );
   const weight = item ? instanceWeightKg(item.instance, defs) : 0;
   const value = item ? (def?.value ?? 0) * item.instance.quantity : 0;
@@ -373,9 +404,11 @@ export function ItemDetails({
     ? `SLOT ${equippedSlot + 1} ATIVO`
     : isEquippedWearable && wearableSlot
       ? WEARABLE_SLOT_LABEL[wearableSlot]
-      : container
-        ? `EM ${containerLabel(container)}`
-        : 'NA MOCHILA';
+      : safeItem
+        ? 'NO COFRE PET'
+        : container
+          ? `EM ${containerLabel(container)}`
+          : 'NA MOCHILA';
 
   return (
     <section
@@ -472,7 +505,7 @@ export function ItemDetails({
             </dl>
           )}
 
-          {category === 'mod' && onAttachMod && (
+          {category === 'mod' && onAttachMod && !safeItem && (
             <div className="border-t border-line pt-2">
               <div className="flex items-baseline justify-between gap-2">
                 <p className="text-[8px] tracking-[0.18em] text-muted">
@@ -614,6 +647,58 @@ export function ItemDetails({
                   </button>
                 )}
               </div>
+            </div>
+          )}
+
+          {safeStore && onStoreInSafe && (
+            <div className="border-t border-cyan/35 pt-2">
+              <p className="text-[8px] tracking-[0.18em] text-cyan">
+                COFRE PET // SEGURO
+              </p>
+              <p className="mt-0.5 text-[8px] leading-relaxed tracking-[0.06em] text-muted/85">
+                O conteúdo volta ao Abrigo mesmo se você morrer. Não conta no peso.
+              </p>
+              <button
+                type="button"
+                disabled={!safeStore.enabled}
+                title={safeStore.reason}
+                onClick={onStoreInSafe}
+                className={`mt-1.5 w-full ${PRIMARY_ACTION}`}
+              >
+                GUARDAR NO PET
+              </button>
+            </div>
+          )}
+
+          {safeItem && onRetrieveFromSafe && (
+            <div className="border-t border-cyan/35 pt-2">
+              <p className="text-[8px] tracking-[0.18em] text-cyan">
+                COFRE PET // SEGURO
+              </p>
+              <p className="mt-0.5 text-[8px] leading-relaxed tracking-[0.06em] text-muted/85">
+                Retirar devolve o item à mochila (respeita o teto de 48 kg).
+              </p>
+              <button
+                type="button"
+                onClick={onRetrieveFromSafe}
+                className={`mt-1.5 w-full ${PRIMARY_ACTION}`}
+              >
+                RETIRAR DO PET
+              </button>
+            </div>
+          )}
+
+          {disassemble && item && container === 'backpack' && (
+            <div className="border-t border-line pt-2">
+              <p className="text-[8px] tracking-[0.18em] text-muted">
+                DESMONTAGEM // CAMPO
+              </p>
+              <DisassembleAction
+                className="mt-1"
+                instanceId={item.instance.instanceId}
+                itemLabel={name}
+                yieldLabel={disassemblyLabel}
+              />
             </div>
           )}
 

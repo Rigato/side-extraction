@@ -13,6 +13,11 @@ import {
   type RectLike,
 } from '../../shared/combat';
 import { normalizeAngle, radToDeg } from '../../shared/math';
+import {
+  aggressionMultiplier,
+  detectionRangeMultiplier,
+  normalizeDangerPhase,
+} from '../../shared/dangerPhase';
 import type { Vec2 } from '../../shared/state';
 import {
   isPointVisible,
@@ -196,6 +201,29 @@ export function tickAlertTimer(remainingMs: number, deltaMs: number): number {
   const remaining = sanitizeTime(remainingMs);
   const delta = sanitizeTime(deltaMs);
   return Math.max(0, remaining - delta);
+}
+
+/**
+ * Raio de detecção efetivo para a fase de perigo (WP1.2).
+ *
+ * A fase multiplica o `sightRange` do arquétipo (fase 1 = base): os inimigos
+ * enxergam um pouco mais longe no alerta de setor e ainda mais no colapso.
+ * Entradas inválidas caem na fase 1 e raio negativo vira 0.
+ */
+export function detectionRangeForPhase(
+  baseRangePx: number,
+  phase: unknown,
+): number {
+  const base = Number.isFinite(baseRangePx) ? Math.max(0, baseRangePx) : 0;
+  return base * detectionRangeMultiplier(normalizeDangerPhase(phase));
+}
+
+/**
+ * Multiplicador de agressão da fase: aplicado à velocidade de patrulha,
+ * investigação e aproximação. Fase 1 = 1 (idêntico à v0.4).
+ */
+export function aggressionFactorForPhase(phase: unknown): number {
+  return aggressionMultiplier(normalizeDangerPhase(phase));
 }
 
 /**
