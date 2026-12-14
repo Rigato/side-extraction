@@ -17,6 +17,7 @@ import type {
   InventoryUiState,
   WeaponSlotIndex,
 } from '../../shared/state';
+import { emitUiClick, emitUiSfx } from '../audio/uiSfx';
 import { inventoryCommands } from '../hooks/useInventory';
 import { EquipmentStrip } from '../equipment/EquipmentStrip';
 import { OperatorPreview } from '../equipment/OperatorPreview';
@@ -215,6 +216,7 @@ export function InventoryWorkspace({
   const reject = (message: string) => {
     rejectionId.current += 1;
     setRejection({ id: rejectionId.current, message });
+    emitUiSfx('ui_denied', 0.5);
   };
 
   useEffect(() => {
@@ -341,7 +343,7 @@ export function InventoryWorkspace({
       instanceId: sourceItem.instance.instanceId,
     });
 
-    if (probe.kind === 'move') {
+    if (probe.kind === 'move' || probe.kind === 'merge') {
       if (
         session.meta.source === target.container &&
         isSameCell(probe.cell, { x: sourceItem.x, y: sourceItem.y })
@@ -356,6 +358,7 @@ export function InventoryWorkspace({
         probe.cell.x,
         probe.cell.y,
       );
+      emitUiSfx(probe.kind === 'merge' ? 'ui_sort' : 'ui_drop', 0.7);
       return;
     }
 
@@ -388,6 +391,7 @@ export function InventoryWorkspace({
         move.cell.y,
       );
     }
+    emitUiSfx('ui_drop', 0.7);
   };
 
   const pointerDrag = usePointerDrag<InventoryDragMeta>({ onDrop: handleDrop });
@@ -541,6 +545,7 @@ export function InventoryWorkspace({
     }
 
     inventoryCommands.attachMod(heldMod.instanceId, slot);
+    emitUiSfx('ui_drop', 0.7);
     if (activeWeapon) {
       // Confirmação: a arma ativa passa a mostrar o mod recém-acoplado.
       setSelection({ kind: 'weapon', index: activeWeaponSlot });
@@ -555,6 +560,7 @@ export function InventoryWorkspace({
     if (pointerDrag.consumeClickSuppression()) {
       return;
     }
+    emitUiClick(0.55);
     setSelection({ kind: 'container', instanceId: item.instance.instanceId });
     if (resolveItemDef(defs, item.instance.defId)?.category === 'mod') {
       setHeldModId(item.instance.instanceId);
@@ -583,6 +589,7 @@ export function InventoryWorkspace({
     // visual do encaixe.
     setHeldModId(item.instance.instanceId);
     inventoryCommands.attachMod(item.instance.instanceId, slot);
+    emitUiSfx('ui_drop', 0.7);
     setSelection({ kind: 'weapon', index: activeWeaponSlot });
   };
 
@@ -598,6 +605,7 @@ export function InventoryWorkspace({
     const def = resolveItemDef(defs, item.instance.defId);
     const footprint = itemFootprint(def);
     const rect = event.currentTarget.getBoundingClientRect();
+    emitUiSfx('ui_drag', 0.5);
 
     pointerDrag.beginDrag(
       event,
@@ -632,6 +640,7 @@ export function InventoryWorkspace({
     }
 
     inventoryCommands.moveItem(resolved.container, to, resolved.item.instanceId);
+    emitUiSfx('ui_drop', 0.7);
   };
 
   const handleCellClick = (target: ContainerId, cell: Cell) => {
@@ -708,6 +717,7 @@ export function InventoryWorkspace({
       clamped.x,
       clamped.y,
     );
+    emitUiSfx('ui_drop', 0.7);
   };
 
   const dragSession = pointerDrag.session;
@@ -744,6 +754,14 @@ export function InventoryWorkspace({
       suffix="ARMAZENAMENTO"
       grid={backpackEquipped ? state.backpack : null}
       defs={defs}
+      onSort={
+        backpackEquipped
+          ? () => {
+              emitUiSfx('ui_sort', 0.75);
+              inventoryCommands.sortGrid('backpack');
+            }
+          : undefined
+      }
       emptyMessage="SEM MOCHILA EQUIPADA"
       emptyHint="Equipe uma mochila pela faixa de equipamento para carregar itens."
       emptyMinHeight={state.backpack.height * size}
@@ -834,6 +852,10 @@ export function InventoryWorkspace({
               suffix="ARMAZENAMENTO"
               grid={state.stash}
               defs={defs}
+              onSort={() => {
+                emitUiSfx('ui_sort', 0.75);
+                inventoryCommands.sortGrid('stash');
+              }}
               className="min-w-0"
             >
               <InventoryGrid

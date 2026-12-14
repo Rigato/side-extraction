@@ -14,7 +14,7 @@
  * objetos de render — o mesmo padrão mutável das caixas atravessáveis v0.3.1.
  * Toda remoção é null-safe e por identidade/posição, nunca por índice cego.
  */
-import type { RectLike } from '../../shared/combat';
+import type { FactionId, RectLike } from '../../shared/combat';
 import {
   destructibleSolidsInExplosion,
   entitiesHitByExplosion,
@@ -93,6 +93,14 @@ export interface ExplosionDetonation extends Vec2 {
 export interface ExplosionResolution {
   readonly hits: readonly ExplosionHit[];
   readonly destroyed: readonly FragileSolidRef[];
+}
+
+/** Opções de uma explosão pontual disparada fora do pipeline de granada. */
+export interface ExplosionPointOptions {
+  /** Dono do ruído (default: `player`). */
+  readonly faction?: FactionId;
+  /** Raio de ruído em px (default: `GRENADE_THROW.noiseRadiusPx`). */
+  readonly noiseRadiusPx?: number;
 }
 
 /**
@@ -328,6 +336,35 @@ export class ExplosionSystem {
     return detonation;
   }
 
+  /**
+   * WP0.3: explosão pontual genérica (barril inflamável, futuros hazards).
+   *
+   * Reutiliza EXATAMENTE o pipeline da granada — dano radial via
+   * `CombatSystem.applyExplosionDamage`, destruição de frágeis em
+   * `solids`/`aiSolids`/render, ruído e `combat:explosion` (clarão âmbar) —
+   * sem criar uma segunda rota de dano. O spec permite que o barril use dano
+   * e raio próprios (menores que a granada).
+   */
+  detonatePoint(
+    center: Vec2,
+    spec: ExplosionSpec = this.spec,
+    options: ExplosionPointOptions = {},
+  ): ExplosionDetonation | null {
+    if (this.destroyed) {
+      return null;
+    }
+    if (!Number.isFinite(center.x) || !Number.isFinite(center.y)) {
+      return null;
+    }
+
+    return this.applyDetonation(
+      { x: center.x, y: center.y },
+      spec,
+      options.faction ?? 'player',
+      options.noiseRadiusPx ?? GRENADE_THROW.noiseRadiusPx,
+    );
+  }
+
   /** Cancela todas as granadas sem detonar (reset de cena). */
   clear(): void {
     for (const grenade of this.activeGrenades) {
@@ -348,9 +385,26 @@ export class ExplosionSystem {
   }
 
   private detonate(grenade: Grenade): ExplosionDetonation {
-    const center: Vec2 = { x: grenade.x, y: grenade.y };
+    return this.applyDetonation(
+      { x: grenade.x, y: grenade.y },
+      this.spec,
+      grenade.faction,
+      GRENADE_THROW.noiseRadiusPx,
+    );
+  }
+
+  /**
+   * Coração da detonação: dano, destruição de frágeis, evento de luz e ruído.
+   * Compartilhado por granada (`detonate`) e explosão pontual (`detonatePoint`).
+   */
+  private applyDetonation(
+    center: Vec2,
+    spec: ExplosionSpec,
+    faction: FactionId,
+    noiseRadiusPx: number,
+  ): ExplosionDetonation {
     const targets = this.options.getTargets() ?? [];
-    const { hits, destroyed } = resolveExplosion(center, targets, this.fragiles, this.spec);
+    const { hits, destroyed } = resolveExplosion(center, targets, this.fragiles, spec);
 
     // Dano primeiro: a parede pode cair, mas o alvo ainda é o mesmo deste frame.
     const byId = new Map(targets.map((target) => [target.id, target]));
@@ -378,20 +432,14 @@ export class ExplosionSystem {
     this.bus.emit('combat:explosion', {
       x: center.x,
       y: center.y,
-      radiusPx: this.spec.radiusPx,
+      radiusPx: spec.radiusPx,
     });
-    // Raio de ruído vem de GRENADE_THROW (maior que qualquer arma).
-    this.options.noise.emitExplosion(
-      center.x,
-      center.y,
-      grenade.faction,
-      GRENADE_THROW.noiseRadiusPx,
-    );
+    this.options.noise.emitExplosion(center.x, center.y, faction, noiseRadiusPx);
 
     const detonation: ExplosionDetonation = {
       x: center.x,
       y: center.y,
-      radiusPx: this.spec.radiusPx,
+      radiusPx: spec.radiusPx,
       hits,
       destroyedSolidIds: destroyed.map((entry) => entry.id),
     };

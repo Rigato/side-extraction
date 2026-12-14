@@ -259,6 +259,19 @@ describe('applyAbandonedRun — save v4 (WP5/5B)', () => {
     return save;
   }
 
+  it('preserva o saldo de CR da v4 ao abandonar a run (WP0.4)', () => {
+    const save = { ...abandonedV4(), credits: 1234 };
+    const recovered = applyAbandonedRun(save, NOW);
+
+    expect(recovered.credits).toBe(1234);
+
+    const stored = parseSave(serializeSave(recovered));
+    expect(stored.ok).toBe(true);
+    if (stored.ok) {
+      expect(stored.save.credits).toBe(1234);
+    }
+  });
+
   it('o cinto cheio da run é zerado no save gravado', () => {
     const save = abandonedV4();
     expect(save.belt.items.length).toBeGreaterThan(0);

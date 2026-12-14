@@ -36,6 +36,7 @@ import {
   itemFootprint,
   probeDrop,
   resolveItemDef,
+  stackMergeRoomFor,
   type Cell,
   type ItemDefLookup,
 } from '../inventory/inventoryViewMath';
@@ -84,18 +85,21 @@ export type ContainerDropReason =
 
 /**
  * Resultado da prévia. `auto` = sem célula (o backend encaixa onde couber);
- * os demais espelham `DropKind` para reutilizar o visual da grade.
+ * os demais espelham `DropKind` para reutilizar o visual da grade. `merge`
+ * indica empilhamento numa pilha do mesmo defId (WP0.2).
  */
-export type ContainerDropKind = 'move' | 'swap' | 'invalid' | 'auto';
+export type ContainerDropKind = 'move' | 'swap' | 'merge' | 'invalid' | 'auto';
 
 export interface ContainerDropPlan {
   readonly kind: ContainerDropKind;
   /** Canto superior esquerdo no destino; `null` em `auto` e `invalid` sem alvo. */
   readonly cell: Cell | null;
-  /** Instância sob o alvo quando a queda é (ou seria) uma troca. */
+  /** Instância sob o alvo quando a queda é (ou seria) troca/empilhamento. */
   readonly targetInstanceId: string | null;
   /** Preenchido quando `kind === 'invalid'` (e como aviso em `auto`). */
   readonly reason: ContainerDropReason | null;
+  /** Unidades previstas de MERGE (prévia; o backend revalida). */
+  readonly mergeQuantity?: number;
 }
 
 export interface ContainerDropInput {
@@ -209,13 +213,56 @@ function weightInGrid(
   return entry ? instanceWeightKg(entry.instance, defs) : 0;
 }
 
+/** Peso de UMA unidade da instância (mods incluídos). */
+function unitWeightKg(
+  instance: InventoryGrid['items'][number]['instance'],
+  defs: ItemDefLookup | null | undefined,
+): number {
+  return instanceWeightKg(
+    { instanceId: instance.instanceId, defId: instance.defId, quantity: 1 },
+    defs,
+  );
+}
+
+/** Soma do espaço de pilha que a grade oferece para a instância. */
+function totalMergeRoom(
+  grid: InventoryGrid,
+  instance: InventoryGrid['items'][number]['instance'],
+  defs: ItemDefLookup | null | undefined,
+): number {
+  let room = 0;
+  for (const entry of grid.items) {
+    room += stackMergeRoomFor(instance, entry.instance, defs);
+  }
+  return room;
+}
+
+/** Unidades que o destino ainda aceita pelo peso (piso); infinito sem limite. */
+function weightCapacity(
+  maxWeightKg: number,
+  currentWeightKg: number,
+  instance: InventoryGrid['items'][number]['instance'],
+  defs: ItemDefLookup | null | undefined,
+): number {
+  const unit = unitWeightKg(instance, defs);
+  if (unit <= 0) {
+    return Number.POSITIVE_INFINITY;
+  }
+
+  return Math.max(
+    0,
+    Math.floor((maxWeightKg - currentWeightKg + WEIGHT_EPSILON_KG) / unit),
+  );
+}
+
 /**
  * Resolve a queda de um arraste entre as duas grades.
  *
  * - Célula válida e livre → `move` com o canto superior esquerdo calculado
  *   (com clamp, o mesmo comportamento que o `InventoryGrid` desenha).
- * - Célula ocupada → `swap` se os dois itens couberem um no lugar do outro;
- *   senão `invalid` com motivo `destino-ocupado`.
+ * - Célula ocupada → `merge` se for uma pilha do mesmo defId com espaço;
+ *   senão `swap` se os dois itens couberem um no lugar do outro; senão
+ *   `invalid` com motivo `destino-ocupado`.
  * - Célula inválida por limite/footprint → `invalid` com `sem-espaco`.
  * - Mochila (+ cinto equipado) acima do limite de peso → `invalid` com
  *   `peso-excedido` (no swap, descontando o item que sai da mochila).
@@ -248,14 +295,27 @@ export function resolveContainerDrop(input: ContainerDropInput): ContainerDropPl
     input.beltWeightKg,
   );
 
-  // Sem célula: o backend decide a posição. O peso é a única falha previsível
-  // (e a falta de espaço, que dá para sondar).
+  // Sem célula: o backend decide a posição. O peso e a falta de espaço são as
+  // únicas falhas previsíveis — completar uma pilha parcial também conta como
+  // destino possível (WP0.2).
   if (!input.pointerCell) {
+    const mergeRoom = totalMergeRoom(targetGrid, sourceItem.instance, input.defs);
+
     if (targetIsBackpack && exceedsLimit(baseWeight + itemWeight, maxWeight)) {
-      return { kind: 'auto', cell: null, targetInstanceId: null, reason: 'peso-excedido' };
+      const capacity = weightCapacity(
+        maxWeight,
+        baseWeight,
+        sourceItem.instance,
+        input.defs,
+      );
+      if (mergeRoom <= 0 || capacity <= 0) {
+        return { kind: 'auto', cell: null, targetInstanceId: null, reason: 'peso-excedido' };
+      }
+
+      return { kind: 'auto', cell: null, targetInstanceId: null, reason: null };
     }
 
-    if (!findFreePlacement(targetGrid, footprint, input.defs)) {
+    if (!findFreePlacement(targetGrid, footprint, input.defs) && mergeRoom <= 0) {
       return { kind: 'auto', cell: null, targetInstanceId: null, reason: 'sem-espaco' };
     }
 
@@ -277,6 +337,38 @@ export function resolveContainerDrop(input: ContainerDropInput): ContainerDropPl
       probe.cell,
       probe.targetInstanceId,
     );
+  }
+
+  // MERGE: o alvo é uma pilha do mesmo defId com espaço; o peso limita quantas
+  // unidades entram, mas um merge parcial continua válido.
+  if (probe.kind === 'merge') {
+    if (targetIsBackpack) {
+      const capacity = weightCapacity(
+        maxWeight,
+        baseWeight,
+        sourceItem.instance,
+        input.defs,
+      );
+      if (capacity <= 0) {
+        return invalid('peso-excedido', probe.cell, probe.targetInstanceId);
+      }
+
+      return {
+        kind: 'merge',
+        cell: probe.cell,
+        targetInstanceId: probe.targetInstanceId,
+        reason: null,
+        mergeQuantity: Math.min(probe.mergeQuantity ?? 0, capacity),
+      };
+    }
+
+    return {
+      kind: 'merge',
+      cell: probe.cell,
+      targetInstanceId: probe.targetInstanceId,
+      reason: null,
+      mergeQuantity: probe.mergeQuantity ?? 0,
+    };
   }
 
   if (targetIsBackpack) {
@@ -320,7 +412,7 @@ export function containerMoveCommand(
 export function dropPreviewFor(
   plan: ContainerDropPlan | null,
   footprint: GridSize,
-): { cell: Cell; footprint: GridSize; kind: 'move' | 'swap' | 'invalid' } | null {
+): { cell: Cell; footprint: GridSize; kind: 'move' | 'swap' | 'merge' | 'invalid' } | null {
   if (!plan || plan.kind === 'auto' || !plan.cell) {
     return null;
   }

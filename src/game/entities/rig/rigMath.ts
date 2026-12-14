@@ -17,6 +17,25 @@ export const RIG_MATH = {
 } as const;
 
 /**
+ * Compensação das poses extremas de mira (handoff v0.8 §4, WP0.1).
+ *
+ * Em -90° (cima) a órbita radial ergueria a empunhadura e o cano atravessaria
+ * o capacete Chibi; em +90° (baixo) o cano afundaria abaixo da linha dos pés
+ * (y = 0). A compensação substitui suavemente o offset radial por um offset
+ * seguro conforme `|sin(ângulo)|` se aproxima de 1 (a partir de ~58°).
+ */
+export const AIM_EXTREME = {
+  /** |sin| a partir do qual a compensação começa a entrar. */
+  onsetSin: 0.85,
+  /** -90°: empurra a arma à frente da silhueta sem erguer a empunhadura. */
+  upForwardPx: 14,
+  upVerticalPx: 3,
+  /** +90°: ergue a empunhadura para o cano ficar acima da linha dos pés. */
+  downForwardPx: 3,
+  downVerticalPx: -10,
+} as const;
+
+/**
  * Geometria do Chibi 1.6H (52 px montado, pés em y = 0).
  *
  * `body` tem 44 px (cabeça ~32 + tronco ~12) e ancora a base em `bodyBaseY`;
@@ -261,11 +280,37 @@ export function idleBreath(timeMs: number): { bobY: number; scaleX: number; scal
   };
 }
 
-/** Offset radial da arma a partir do `weapon_anchor`. */
+/**
+ * Offset da órbita da arma a partir do `weapon_anchor`.
+ *
+ * Fora das extremidades mantém o offset radial original (`cos/sin * radius`).
+ * Perto de ±90° interpola para um offset seguro que impede o cano de cruzar o
+ * capacete (cima) ou os pés (baixo). A transição é contínua, então não há
+ * "salto" visual ao girar a mira.
+ */
 export function weaponOrbitOffset(aimDegrees: number, radius: number): Point {
   const radians = (aimDegrees * Math.PI) / 180;
+  const sin = Math.sin(radians);
+  const cos = Math.cos(radians);
+  const base = { x: cos * radius, y: sin * radius };
+
+  const onset = AIM_EXTREME.onsetSin;
+  const weight = clamp(
+    (Math.abs(sin) - onset) / (1 - onset),
+    0,
+    1,
+  );
+  if (weight <= 0) {
+    return base;
+  }
+
+  // `sin < 0` => mira para cima no espaço local (Y cresce para baixo).
+  const target = sin < 0
+    ? { x: AIM_EXTREME.upForwardPx, y: AIM_EXTREME.upVerticalPx }
+    : { x: AIM_EXTREME.downForwardPx, y: AIM_EXTREME.downVerticalPx };
+
   return {
-    x: Math.cos(radians) * radius,
-    y: Math.sin(radians) * radius,
+    x: base.x + (target.x - base.x) * weight,
+    y: base.y + (target.y - base.y) * weight,
   };
 }

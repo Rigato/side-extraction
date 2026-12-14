@@ -1,16 +1,17 @@
 /**
- * Props decorativos do setor (lote v4, F2).
+ * Props decorativos do setor (lote v4, F2) e hazards inflamáveis (WP0.3).
  *
  * Planejamento puro e determinístico: a mesma seed + sala produzem exatamente
  * os mesmos props. Nada aqui altera `solids`, `aiSolids` ou a colisão — são
- * imagens de cenário (armário, terminal, entulho, válvula, cabos, placa e
- * fumaça) que tornam o setor menos repetitivo.
+ * imagens de cenário (armário, terminal, entulho, válvula, cabos, placa,
+ * fumaça) e, na v0.3 do plano, barris explosivos e poças de óleo reativos.
  *
  * Regras de posicionamento:
  * - props de piso ficam com a base no piso da sala e são mantidos longe de
  *   portas, containers, inimigos e de outros props;
  * - cabos pendem logo abaixo do teto e placas ficam presas na parede;
- * - a sala de spawn não recebe props de piso (leitura limpa do ponto inicial).
+ * - a sala de spawn não recebe props de piso nem hazards (leitura limpa);
+ * - barris vêm antes das poças, que ficam perto de um barril quando possível.
  */
 import { mulberry32, randomInt, type Rng } from '../../shared/rng';
 import { seedForRoom } from '../../shared/procgen/seedMath';
@@ -36,6 +37,41 @@ export const CEILING_PROP_KEYS = [
 export const CEILING_PROP_KEY = CEILING_PROP_KEYS[0];
 export const WALL_PROP_KEY = 'prop_sign_industrial';
 export const SMOKE_PROP_KEY = 'fx_smoke';
+
+/* -------------------------------------------------------------------------- */
+/* WP0.3: hazards inflamáveis (barris explosivos + poças de óleo)             */
+/* -------------------------------------------------------------------------- */
+
+export const BARREL_HAZARD_KEY = 'prop_barrel_explosive';
+export const OIL_HAZARD_KEY = 'prop_oil_pool';
+
+/**
+ * Tamanhos lógicos espelhados do catálogo. O teste de `roomProps` compara com
+ * `asset_catalog.json`, então qualquer mudança de arte quebra o teste em vez
+ * de gerar posicionamento/colisão silenciosamente errados.
+ */
+export const HAZARD_PROP_SIZES = {
+  [BARREL_HAZARD_KEY]: { width: 36, height: 48 },
+  [OIL_HAZARD_KEY]: { width: 64, height: 12 },
+} as const;
+
+export type HazardPropKind = 'barrel' | 'oil';
+
+/** Prop inflamável planejado (o `FireHazardSystem` consome na cena). */
+export interface PlannedHazardProp {
+  readonly id: string;
+  readonly kind: HazardPropKind;
+  readonly key: string;
+  /** Centro horizontal do prop em px de mundo. */
+  readonly x: number;
+  /** Base no piso da sala em px de mundo (pivô de chão). */
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly roomId: string;
+  /** Seed determinística do prop (queima/cadeia usam este valor). */
+  readonly seed: number;
+}
 
 /** Margem mínima em relação à borda da sala (meio tile). */
 const EDGE_MARGIN = 48;
@@ -317,6 +353,221 @@ export function planRoomProps(layout: SectorLayout): PlannedRoomProp[] {
     planCeilingProp(room, rng, out);
     planWallProp(room, rng, floorPlacements, out);
     planSmoke(layout, room, rng, floorPlacements, out);
+  }
+
+  return out;
+}
+
+/* -------------------------------------------------------------------------- */
+/* WP0.3: planejamento determinístico dos hazards inflamáveis                 */
+/* -------------------------------------------------------------------------- */
+
+/** Quantidade de barris explosivos por tipo de sala (0 = sala sem hazards). */
+function hazardBarrelCount(room: SectorRoom): number {
+  switch (room.kind) {
+    case 'vault':
+    case 'hall':
+      return 2;
+    case 'walkway':
+    case 'corridor':
+    case 'extraction':
+      return 1;
+    default:
+      // Spawn fica limpo; poços são profundos demais para maquinário.
+      return 0;
+  }
+}
+
+function distanceToSpawn(layout: SectorLayout, room: SectorRoom, x: number): boolean {
+  if (layout.spawn.y < room.bounds.y || layout.spawn.y > room.bounds.y + room.bounds.height) {
+    return false;
+  }
+  return Math.abs(layout.spawn.x - x) < 160;
+}
+
+/** Largura lógica de um prop de piso decorativo (para não sobrepor hazard). */
+function floorDecorWidth(key: string): number {
+  const entry = FLOOR_PROPS.find((prop) => prop.key === key);
+  return entry ? entry.width : 24;
+}
+
+/** Barreira completa: portas, containers, inimigos, extração e spawn. */
+function fitsHazard(
+  layout: SectorLayout,
+  room: SectorRoom,
+  x: number,
+  halfWidth: number,
+  placed: readonly FloorPlacement[],
+  clearance = PROP_CLEARANCE,
+  decor: readonly PlannedRoomProp[] = [],
+): boolean {
+  if (overlapsDoorway(room, x, halfWidth)) {
+    return false;
+  }
+  if (overlapsContainer(layout, room.id, x, halfWidth)) {
+    return false;
+  }
+  if (overlapsEnemy(layout, room.id, x, halfWidth)) {
+    return false;
+  }
+  if (overlapsExtraction(layout, room.id, x, halfWidth)) {
+    return false;
+  }
+  if (distanceToSpawn(layout, room, x)) {
+    return false;
+  }
+  if (
+    decor.some(
+      (prop) =>
+        Math.abs(prop.x - x) < halfWidth + floorDecorWidth(prop.key) / 2 + 12,
+    )
+  ) {
+    return false;
+  }
+  return placed.every(
+    (other) =>
+      Math.abs(other.x - x) >= other.width / 2 + halfWidth + clearance,
+  );
+}
+
+function pickHazardX(
+  layout: SectorLayout,
+  room: SectorRoom,
+  rng: Rng,
+  halfWidth: number,
+  placed: readonly FloorPlacement[],
+  clearance: number,
+  decor: readonly PlannedRoomProp[],
+): number | null {
+  const minX = room.bounds.x + EDGE_MARGIN + halfWidth;
+  const maxX = room.bounds.x + room.bounds.width - EDGE_MARGIN - halfWidth;
+  if (maxX < minX) {
+    return null;
+  }
+
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const candidate = quantize(minX + rng() * (maxX - minX), minX, maxX);
+    if (fitsHazard(layout, room, candidate, halfWidth, placed, clearance, decor)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Plano determinístico de barris explosivos e poças de óleo.
+ *
+ * Stream de RNG próprio (`<sala>:hazards`) — não altera a posição dos props
+ * decorativos existentes. Barris vêm primeiro; as poças ficam perto de um
+ * barril (para a cadeia) ou num trecho livre do corredor, sempre longe de
+ * portas, containers, inimigos, extração e do spawn.
+ */
+export function planHazardProps(layout: SectorLayout): PlannedHazardProp[] {
+  const out: PlannedHazardProp[] = [];
+
+  const decorByRoom = new Map<string, PlannedRoomProp[]>();
+  for (const prop of planRoomProps(layout)) {
+    if (prop.layer !== 'floor') {
+      continue;
+    }
+    const list = decorByRoom.get(prop.roomId) ?? [];
+    list.push(prop);
+    decorByRoom.set(prop.roomId, list);
+  }
+
+  for (const room of layout.rooms) {
+    const barrels = hazardBarrelCount(room);
+    if (barrels === 0) {
+      continue;
+    }
+
+    const rng = mulberry32(seedForRoom(layout.seed, `${room.id}:hazards`));
+    const floorTop = room.bounds.y + room.bounds.height - 48;
+    const placed: FloorPlacement[] = [];
+    const decor = decorByRoom.get(room.id) ?? [];
+    const barrelSize = HAZARD_PROP_SIZES[BARREL_HAZARD_KEY];
+
+    let barrelCount = 0;
+    for (let index = 0; index < barrels; index += 1) {
+      const x = pickHazardX(
+        layout,
+        room,
+        rng,
+        barrelSize.width / 2,
+        placed,
+        PROP_CLEARANCE,
+        decor,
+      );
+      if (x === null) {
+        continue;
+      }
+
+      placed.push({ x, width: barrelSize.width });
+      out.push({
+        id: `hazard-barrel-${room.id}-${barrelCount}`,
+        kind: 'barrel',
+        key: BARREL_HAZARD_KEY,
+        x,
+        y: floorTop,
+        width: barrelSize.width,
+        height: barrelSize.height,
+        roomId: room.id,
+        seed: randomInt(0, 0xffffffff, rng),
+      });
+      barrelCount += 1;
+    }
+
+    if (barrelCount === 0) {
+      continue;
+    }
+
+    const oilSize = HAZARD_PROP_SIZES[OIL_HAZARD_KEY];
+    const oilHalfWidth = oilSize.width / 2;
+    const oilCount = rng() < 0.55 ? 2 : 1;
+    let oilPlaced = 0;
+
+    for (let index = 0; index < oilCount; index += 1) {
+      let x: number | null = null;
+
+      // 80% das poças nascem encostadas a um barril (propagação legível).
+      if (rng() < 0.8) {
+        const anchor = placed[randomInt(0, placed.length - 1, rng)];
+        if (anchor) {
+          const side = rng() < 0.5 ? -1 : 1;
+          const gap = 10 + rng() * 34;
+          const minX = room.bounds.x + EDGE_MARGIN + oilHalfWidth;
+          const maxX = room.bounds.x + room.bounds.width - EDGE_MARGIN - oilHalfWidth;
+          const raw = anchor.x + side * (anchor.width / 2 + oilHalfWidth + gap);
+          if (maxX >= minX) {
+            const candidate = quantize(raw, minX, maxX);
+            if (fitsHazard(layout, room, candidate, oilHalfWidth, placed, 10, decor)) {
+              x = candidate;
+            }
+          }
+        }
+      }
+
+      if (x === null) {
+        x = pickHazardX(layout, room, rng, oilHalfWidth, placed, 10, decor);
+      }
+      if (x === null) {
+        continue;
+      }
+
+      placed.push({ x, width: oilSize.width });
+      out.push({
+        id: `hazard-oil-${room.id}-${oilPlaced}`,
+        kind: 'oil',
+        key: OIL_HAZARD_KEY,
+        x,
+        y: floorTop,
+        width: oilSize.width,
+        height: oilSize.height,
+        roomId: room.id,
+        seed: randomInt(0, 0xffffffff, rng),
+      });
+      oilPlaced += 1;
+    }
   }
 
   return out;

@@ -143,6 +143,12 @@ export class LootSystem {
     }
 
     this.removePickup(tracked);
+    gameBus.emit('audio:sfx', {
+      key: 'loot_pickup',
+      volume: 0.7,
+      x: tracked.interactionPoint.x,
+      y: tracked.interactionPoint.y,
+    });
     return true;
   }
 

@@ -25,6 +25,13 @@ import {
   planPlatformEndcaps,
 } from '../src/game/scenes/raidLevelAssembly';
 import {
+  RAID_BACKDROP_HEIGHT,
+  RAID_BACKDROP_KEYS,
+  RAID_BACKDROP_LAYERS,
+  createRaidBackdrop,
+  planRaidBackdrop,
+} from '../src/game/scenes/raidBackdrop';
+import {
   PLATFORM_VISUAL_HEIGHT,
   getOneWayPlatforms,
   solidCollisionFlags,
@@ -59,11 +66,15 @@ interface FakeSprite {
   origin: readonly [number, number] | null;
   depth: number | null;
   tint: number | null;
+  alpha: number | null;
+  scrollFactor: readonly [number, number] | null;
   tileScale: readonly [number, number] | null;
   setOrigin(x: number, y: number): FakeSprite;
   setTileScale(x: number, y: number): FakeSprite;
   setDepth(depth: number): FakeSprite;
   setTint(color: number): FakeSprite;
+  setAlpha(alpha: number): FakeSprite;
+  setScrollFactor(x: number, y?: number): FakeSprite;
   getBounds(): FakeBounds;
 }
 
@@ -187,6 +198,8 @@ function createFakeSprite(
     origin: null,
     depth: null,
     tint: null,
+    alpha: null,
+    scrollFactor: null,
     tileScale: null,
     setOrigin: (originX: number, originY: number): FakeSprite => {
       sprite.origin = [originX, originY];
@@ -202,6 +215,14 @@ function createFakeSprite(
     },
     setTint: (color: number): FakeSprite => {
       sprite.tint = color;
+      return sprite;
+    },
+    setAlpha: (alpha: number): FakeSprite => {
+      sprite.alpha = alpha;
+      return sprite;
+    },
+    setScrollFactor: (x: number, y = x): FakeSprite => {
+      sprite.scrollFactor = [x, y];
       return sprite;
     },
     getBounds: (): FakeBounds => {
@@ -819,5 +840,109 @@ describe('planLevelAssembly — variações de tile v4 (F5)', () => {
         keys.has(TILE_VARIANT_KEYS.grate);
       expect(hasVariant, `seed ${seed} sem variação`).toBe(true);
     }
+  });
+});
+
+describe('planRaidBackdrop — profundidade de cenário (WP0.3)', () => {
+  it('é determinístico, omite a sala de spawn e fica abaixo do piso', () => {
+    for (const seed of SEEDS) {
+      const layout = buildSector(seed);
+      const first = planRaidBackdrop(layout);
+      const second = planRaidBackdrop(layout);
+
+      expect(first).toEqual(second);
+      expect(first.length, `seed ${seed}`).toBeGreaterThan(0);
+
+      const spawnRoomIds = new Set(
+        layout.rooms.filter((room) => room.kind === 'spawn').map((room) => room.id),
+      );
+
+      for (const placement of first) {
+        expect(spawnRoomIds.has(placement.roomId)).toBe(false);
+        expect(placement.depth).toBeLessThan(0);
+        expect(placement.alpha).toBeGreaterThan(0);
+        expect(placement.alpha).toBeLessThan(0.3);
+        expect(placement.scrollFactorX).toBeLessThanOrEqual(1);
+        expect(placement.scrollFactorY).toBeLessThanOrEqual(1);
+        expect(placement.height).toBe(RAID_BACKDROP_HEIGHT);
+        expect(placement.key).toBe(
+          RAID_BACKDROP_KEYS[placement.id],
+        );
+
+        const room = layout.rooms.find((candidate) => candidate.id === placement.roomId);
+        expect(room).toBeDefined();
+        if (!room) {
+          continue;
+        }
+        expect(placement.x).toBe(room.bounds.x);
+        expect(placement.width).toBe(room.bounds.width + 48);
+        expect(placement.y).toBe(
+          room.bounds.y + room.bounds.height - 48 - RAID_BACKDROP_HEIGHT,
+        );
+      }
+    }
+  });
+
+  it('usa as três camadas do catálogo, com parallax sutil', () => {
+    const keys = new Set(RAID_BACKDROP_LAYERS.map((layer) => layer.key));
+    expect(keys).toEqual(
+      new Set([
+        RAID_BACKDROP_KEYS.arches,
+        RAID_BACKDROP_KEYS.machinery,
+        RAID_BACKDROP_KEYS.pipes,
+      ]),
+    );
+
+    const depths = RAID_BACKDROP_LAYERS.map((layer) => layer.depth);
+    expect(new Set(depths).size).toBe(depths.length);
+    for (const layer of RAID_BACKDROP_LAYERS) {
+      expect(layer.scrollFactorX).toBeGreaterThan(0.9);
+      expect(layer.scrollFactorX).toBeLessThanOrEqual(1);
+      expect(layer.alpha).toBeLessThan(0.3);
+    }
+  });
+
+  it('createRaidBackdrop omite camada sem textura disponível', () => {
+    const layout = buildSector(42);
+    const plan = planRaidBackdrop(layout);
+    expect(plan.length).toBeGreaterThan(0);
+
+    const fake = createFakeScene();
+    const entries = [...new Set(plan.map((placement) => placement.key))].map(
+      (key) => ({
+        key,
+        width: 216,
+        height: 96,
+        pixelDensity: 3,
+        pivot: { x: 108, y: 96 },
+        available: true,
+      }),
+    );
+    const available = {
+      assets: Object.fromEntries(entries.map((entry) => [entry.key, entry])),
+    } as unknown as CatalogLike;
+
+    const sprites = createRaidBackdrop(fake.scene, layout, available);
+    expect(sprites).toHaveLength(plan.length);
+    expect(fake.sprites).toHaveLength(plan.length);
+    fake.sprites.forEach((sprite, index) => {
+      expect(sprite.depth).toBe(plan[index]?.depth);
+      expect(sprite.alpha).toBe(plan[index]?.alpha);
+      expect(sprite.scrollFactor).toEqual([
+        plan[index]?.scrollFactorX,
+        plan[index]?.scrollFactorY,
+      ]);
+      expect(sprite.tileScale).toEqual([1 / 3, 1 / 3]);
+    });
+
+    const unavailable = {
+      assets: Object.fromEntries(
+        entries.map((entry) => [entry.key, { ...entry, available: false }]),
+      ),
+    } as unknown as CatalogLike;
+
+    const skipped = createFakeScene();
+    expect(createRaidBackdrop(skipped.scene, layout, unavailable)).toEqual([]);
+    expect(skipped.sprites).toEqual([]);
   });
 });

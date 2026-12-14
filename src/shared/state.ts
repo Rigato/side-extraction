@@ -104,6 +104,14 @@ export interface InventoryUiState {
    * teste e lab).
    */
   stashAvailable: boolean;
+  /**
+   * WP0.4: saldo de CR publicado pelo `InventorySystem` junto do inventário.
+   *
+   * Opcional no tipo apenas para manter fixtures/writers antigos compilando
+   * (mesmo padrão de `belt`/`equipment`). Contrato-alvo: obrigatório; o
+   * backend sempre publica e a UI lê ausência como `0`.
+   */
+  credits?: number;
   weight: {
     kg: number;
     maxKg: number;

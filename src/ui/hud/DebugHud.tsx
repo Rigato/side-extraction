@@ -14,6 +14,7 @@ import {
   resolveEquipment,
   resolveItemDef,
 } from '../inventory/inventoryViewMath';
+import { AudioControls } from './AudioControls';
 import { RaidStatus } from './RaidStatus';
 import { WeaponPanel } from './WeaponPanel';
 
@@ -493,6 +494,8 @@ export function DebugHud() {
   return (
     <div className="absolute inset-0">
       <RaidStatus />
+
+      <AudioControls className="absolute left-4 top-4 max-md:left-2 max-md:top-24" />
 
       <button
         type="button"

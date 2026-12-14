@@ -1083,3 +1083,61 @@ describe('inventoryViewMath — sockets de mod da arma (v0.3.2)', () => {
     expect(unknown[0]?.reason).toBe('INCOMPATÍVEL COM O MOD EM MÃOS');
   });
 });
+
+describe('inventoryViewMath — EMPILHAR no arraste (WP0.2)', () => {
+  it('oferece merge quando a célula tem pilha do mesmo defId com espaço', () => {
+    const source = gridItem('fixture_ammo', 0, 0, 40);
+    const target = gridItem('fixture_ammo', 4, 0, 30);
+    const grid = makeGrid(8, 6, [source, target]);
+
+    expect(
+      probeDrop({
+        sourceGrid: grid,
+        targetGrid: grid,
+        defs: FIXTURE_DEFS,
+        instance: source.instance,
+        pointerCell: { x: 4, y: 0 },
+        grabOffset: { x: 0, y: 0 },
+      }),
+    ).toMatchObject({
+      kind: 'merge',
+      cell: { x: 4, y: 0 },
+      targetInstanceId: target.instance.instanceId,
+      mergeQuantity: 30,
+    });
+  });
+
+  it('cai no swap quando a pilha de destino está cheia', () => {
+    const source = gridItem('fixture_ammo', 0, 0, 40);
+    const target = gridItem('fixture_ammo', 4, 0, 60);
+    const grid = makeGrid(8, 6, [source, target]);
+
+    expect(
+      probeDrop({
+        sourceGrid: grid,
+        targetGrid: grid,
+        defs: FIXTURE_DEFS,
+        instance: source.instance,
+        pointerCell: { x: 4, y: 0 },
+        grabOffset: { x: 0, y: 0 },
+      }).kind,
+    ).toBe('swap');
+  });
+
+  it('não empilha itens não empilháveis', () => {
+    const source = gridItem('fixture_scrap', 0, 0);
+    const target = gridItem('fixture_scrap', 4, 0);
+    const grid = makeGrid(8, 6, [source, target]);
+
+    expect(
+      probeDrop({
+        sourceGrid: grid,
+        targetGrid: grid,
+        defs: FIXTURE_DEFS,
+        instance: source.instance,
+        pointerCell: { x: 4, y: 0 },
+        grabOffset: { x: 0, y: 0 },
+      }).kind,
+    ).not.toBe('merge');
+  });
+});

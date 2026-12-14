@@ -90,7 +90,7 @@ export interface SwapPlan {
   readonly moves: readonly GridMovePlan[];
 }
 
-export type DropKind = 'move' | 'swap' | 'invalid';
+export type DropKind = 'move' | 'swap' | 'merge' | 'invalid';
 
 export interface DropProbeInput {
   /** Grade que contém a instância arrastada. */
@@ -116,9 +116,11 @@ export interface DropProbeResult {
   readonly kind: DropKind;
   /** Canto superior esquerdo da prévia na grade de destino. */
   readonly cell: Cell;
-  /** Instância sob o ponteiro, quando a queda é uma troca. */
+  /** Instância sob o ponteiro, quando a queda é troca ou empilhamento. */
   readonly targetInstanceId: string | null;
   readonly footprint: GridSize;
+  /** Unidades previstas de MERGE (informação de prévia, não de contrato). */
+  readonly mergeQuantity?: number;
 }
 
 export interface FreePlacementOptions {
@@ -678,8 +680,35 @@ export function planSwapMoves(
 }
 
 /**
+ * Unidades de `source` que cabem em `target` usando um lookup de definições.
+ *
+ * Espelha `inventoryMath.stackMergeRoom` no nível da UI (aceita `FIXTURE_DEFS`,
+ * que não está em `ITEM_DEFS`).
+ */
+export function stackMergeRoomFor(
+  source: ItemInstance,
+  target: ItemInstance,
+  defs: ItemDefLookup | null | undefined,
+): number {
+  if (source.instanceId === target.instanceId) {
+    return 0;
+  }
+
+  const def = resolveItemDef(defs, source.defId);
+  if (!def || def.stackMax <= 1 || source.defId !== target.defId) {
+    return 0;
+  }
+
+  return Math.max(
+    0,
+    Math.min(Math.max(0, source.quantity), def.stackMax - Math.max(0, target.quantity)),
+  );
+}
+
+/**
  * Resolve a prévia de uma queda: mover para célula vazia, trocar com o item
- * sob o ponteiro ou rejeitar. Não emite comandos; apenas matemática.
+ * sob o ponteiro, empilhar (MERGE) numa pilha do mesmo defId com espaço ou
+ * rejeitar. Não emite comandos; apenas matemática.
  */
 export function probeDrop(input: DropProbeInput): DropProbeResult {
   const footprint = itemFootprint(
@@ -715,6 +744,22 @@ export function probeDrop(input: DropProbeInput): DropProbeResult {
   }
 
   if (occupant) {
+    const mergeRoom = stackMergeRoomFor(
+      input.instance,
+      occupant.instance,
+      input.defs,
+    );
+
+    if (mergeRoom > 0) {
+      return {
+        kind: 'merge',
+        cell: { x: occupant.x, y: occupant.y },
+        targetInstanceId: occupant.instance.instanceId,
+        footprint,
+        mergeQuantity: mergeRoom,
+      };
+    }
+
     const swap = canSwapItems(
       input.sourceGrid,
       input.instance.instanceId,

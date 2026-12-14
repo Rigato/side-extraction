@@ -108,3 +108,36 @@ describe('LightingSystem v2 — flicker industrial determinístico', () => {
     expect(hashLightId('fixture-1')).toBe(hashLightId('fixture-1'));
   });
 });
+
+describe('LightingSystem v2 — luz âmbar do fogo (WP0.3)', () => {
+  it('tem tuning de foco de fogo positivo e quente', () => {
+    expect(LIGHTING_TUNING.fireLightRadiusPx).toBeGreaterThan(
+      LIGHTING_TUNING.visorLightRadiusPx,
+    );
+    expect(LIGHTING_TUNING.fireHoleAlpha).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.fireHoleAlpha).toBeLessThanOrEqual(1);
+    expect(LIGHTING_TUNING.fireGlowRadiusPx).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.fireGlowAlpha).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.fireTint).toBe(EMISSIVE_COLORS.amber);
+  });
+
+  it('os assets de fogo/hazard/fundo do WP0.3 estão disponíveis no catálogo', () => {
+    const keys = [
+      'prop_barrel_explosive',
+      'prop_oil_pool',
+      'fx_fire_1',
+      'fx_fire_2',
+      'fx_fire_3',
+      'bg_industrial_pipes',
+      'bg_industrial_machinery',
+      'bg_industrial_arches',
+    ];
+
+    for (const key of keys) {
+      const entry = catalog.assets[key];
+      expect(entry, `asset ausente no catálogo: ${key}`).toBeDefined();
+      expect(entry?.available, `asset indisponível: ${key}`).toBe(true);
+      expect(entry?.path, `asset sem path: ${key}`).toMatch(/^assets\/.+\.png$/);
+    }
+  });
+});

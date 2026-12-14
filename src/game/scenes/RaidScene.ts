@@ -43,6 +43,7 @@ import { getGameBootContext } from '../assets/bootstrap';
 import { getCatalogDisplayScale } from '../assets/catalogDisplay';
 import { createFallbackTexture } from '../assets/fallbackFactory';
 import { Container } from '../entities/Container';
+import { FireHazardView } from '../entities/fx/fireHazardView';
 import { spawnDustPuff, spawnExplosionBurst } from '../entities/fx/fxSprites';
 import type { ContainerDefinition } from '../entities/Container';
 import type { EnemySpawnConfig } from '../entities/enemies/enemyArchetypes';
@@ -56,6 +57,7 @@ import {
   type ExplosionRenderObject,
 } from '../systems/ExplosionSystem';
 import { ExtractionSystem } from '../systems/ExtractionSystem';
+import { FireHazardSystem } from '../systems/FireHazardSystem';
 import {
   FogOfWarSystem,
   visionBlockersFromSector,
@@ -89,7 +91,8 @@ import {
   type PlannedLevel,
 } from './raidLevelAssembly';
 import { GAMEPLAY_CAMERA_ZOOM } from './cameraTuning';
-import { planRoomProps } from './roomProps';
+import { createRaidBackdrop } from './raidBackdrop';
+import { planHazardProps, planRoomProps } from './roomProps';
 
 /**
  * Seed de desenvolvimento quando nada é passado ao iniciar a cena.
@@ -285,6 +288,9 @@ export class RaidScene extends Phaser.Scene {
 
   /** v0.4/D3: granadas + explosões; `world` aponta os arrays compartilhados. */
   private explosions: ExplosionSystem | null = null;
+  /** WP0.3: barris explosivos, óleo, DoT, luz âmbar e cadeia. */
+  private fireHazards: FireHazardSystem | null = null;
+  private fireView: FireHazardView | null = null;
   private fragileEntries: Array<{
     readonly id: string;
     readonly index: number;
@@ -379,6 +385,8 @@ export class RaidScene extends Phaser.Scene {
     this.fogTargets = [];
     this.fogFades = [];
     this.explosions = null;
+    this.fireHazards = null;
+    this.fireView = null;
     this.fragileEntries = [];
     this.destroyedFragileIndexes = new Set<number>();
     this.fragileRenderObjects = [];
@@ -403,6 +411,7 @@ export class RaidScene extends Phaser.Scene {
     this.layout = buildSector(this.runSeed);
     this.plan = planLevelAssembly(this.layout);
     this.drawBackdrop();
+    this.createBackgroundLayers();
 
     // Sólidos/tiles ANTES de qualquer sistema: `this.solids` é o array
     // compartilhado que Grapple/Locomotion/Projectile consomem (e os
@@ -521,6 +530,10 @@ export class RaidScene extends Phaser.Scene {
       getSolids: () => this.solids,
       getTargets: () => this.getProjectileTargets(),
       onTargetHit: (hit) => {
+        // WP0.3: barril explosivo absorve o projétil de qualquer facção.
+        if (this.fireHazards?.hitBarrel(hit.targetId, hit.damage)) {
+          return;
+        }
         this.combat.applyDamageById(hit.targetId, hit.damage, hit.faction);
       },
     });
@@ -589,6 +602,7 @@ export class RaidScene extends Phaser.Scene {
     }
 
     this.createExplosions();
+    this.createFireHazards();
     this.createLightingAndFog();
 
     // PLUG WP7: ExtractionSystem (WP5) e RaidClockSystem (WP5).
@@ -751,6 +765,7 @@ export class RaidScene extends Phaser.Scene {
       this.enemyAi.update(delta);
       this.projectiles.update(delta);
       this.updateExplosions(delta);
+      this.updateFireHazards(delta);
       this.handleInteractionInput();
 
       // Tempo de run: só gameplay acumula (pausa de UI congela o relógio).
@@ -905,6 +920,10 @@ export class RaidScene extends Phaser.Scene {
     this.runStatus = 'dead';
     this.extractionChannelMs = null;
     this.player.arcadeBody.setVelocity(0, 0);
+
+    if (cause === 'killed') {
+      gameBus.emit('audio:sfx', { key: 'player_death', volume: 0.9 });
+    }
 
     // Regra do WP2 + E4 (v0.3.2): o que foi perdido é capturado antes de a
     // mochila voltar ao kit e de o cinto esvaziar no `handleDeath`. O `lost[]`
@@ -1163,6 +1182,14 @@ export class RaidScene extends Phaser.Scene {
       .setOrigin(0.5, 1)
       .setAlpha(0.72)
       .setDepth(1);
+  }
+
+  /**
+   * WP0.3: camadas de fundo industrial em parallax sutil (abaixo do piso e
+   * dos props, sem colisão). Camada sem textura disponível é omitida.
+   */
+  private createBackgroundLayers(): void {
+    createRaidBackdrop(this, this.layout, this.catalog);
   }
 
   /**
@@ -1469,6 +1496,85 @@ export class RaidScene extends Phaser.Scene {
     }
   }
 
+  /**
+   * WP0.3: instancia o estado dos hazards a partir do planejamento puro e
+   * conecta as portas de dano/explosão já existentes. A view só desenha.
+   */
+  private createFireHazards(): void {
+    this.fireHazards = new FireHazardSystem({
+      getActors: () => this.getAliveActors(),
+      damage: {
+        applyFireDamage: (target: Damageable, amount: number) =>
+          this.combat.applyExplosionDamage(target, amount),
+      },
+      explode: (center, spec, faction) =>
+        this.explosions?.detonatePoint(center, spec, { faction })?.destroyedSolidIds ?? [],
+      shake: (intensity, durationMs) => {
+        this.cameras.main.shake(durationMs, intensity);
+      },
+    });
+
+    for (const prop of planHazardProps(this.layout)) {
+      if (prop.kind === 'barrel') {
+        this.fireHazards.addBarrel({
+          id: prop.id,
+          roomId: prop.roomId,
+          x: prop.x,
+          y: prop.y,
+          width: prop.width,
+          height: prop.height,
+          seed: prop.seed,
+        });
+      } else {
+        this.fireHazards.addOilPool({
+          id: prop.id,
+          roomId: prop.roomId,
+          x: prop.x,
+          y: prop.y,
+          width: prop.width,
+          height: prop.height,
+          seed: prop.seed,
+        });
+      }
+    }
+
+    this.fireView = new FireHazardView(this, this.catalog);
+    this.fireView.sync(this.fireHazards);
+  }
+
+  /** Avança fogo/cadeia e sincroniza visuais; emite o burst da detonação. */
+  private updateFireHazards(deltaMs: number): void {
+    if (!this.fireHazards) {
+      return;
+    }
+
+    this.fireHazards.update(deltaMs);
+    this.fireView?.sync(this.fireHazards);
+
+    // Crepitar procedural: a cena publica a intensidade e o AudioSystem faz o
+    // throttle/sorteio (nenhum timer extra no sistema de fogo).
+    const fireIntensity = this.fireHazards.getFireIntensity();
+    if (fireIntensity > 0) {
+      gameBus.emit('audio:fire', { intensity: fireIntensity });
+    }
+
+    let changed = false;
+    for (const event of this.fireHazards.drainEvents()) {
+      if (event.type !== 'barrelExploded') {
+        continue;
+      }
+      this.spawnExplosionFx(event.x, event.y, event.radiusPx);
+      for (const id of event.destroyedSolidIds) {
+        if (this.markFragileDestroyed(id)) {
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      this.rebuildVisionBlockers();
+    }
+  }
+
   private createLightingAndFog(): void {
     this.fog = new FogOfWarSystem();
     this.fog.setBlockers(this.visionBlockers);
@@ -1522,6 +1628,7 @@ export class RaidScene extends Phaser.Scene {
       getTerminalPoints: () => this.terminalPoints,
       getReaderPoints: () => this.readerPoints,
       getWispPoints: () => this.wispPoints,
+      getFirePoints: () => this.fireHazards?.getLightPoints() ?? [],
     });
     this.lighting.init();
   }
@@ -1645,6 +1752,16 @@ export class RaidScene extends Phaser.Scene {
   }
 
   private getExplosionTargets(): readonly Damageable[] {
+    const targets: Damageable[] = [...this.getAliveActors()];
+    // WP0.3: barris entram como alvos de explosão (adaptadores Damageable).
+    if (this.fireHazards) {
+      targets.push(...this.fireHazards.getExplosionTargets());
+    }
+    return targets;
+  }
+
+  /** Jogador + inimigos vivos (sem os barris, que são cenário). */
+  private getAliveActors(): Damageable[] {
     const targets: Damageable[] = [];
     if (this.player.isAlive()) {
       targets.push(this.player);
@@ -1665,10 +1782,13 @@ export class RaidScene extends Phaser.Scene {
     let changed = false;
     for (const detonation of detonations) {
       this.spawnExplosionFx(detonation.x, detonation.y, detonation.radiusPx);
+      // WP0.3: explosão de granada incendeia poças de óleo no raio.
+      this.fireHazards?.handleExplosion(
+        { x: detonation.x, y: detonation.y },
+        detonation.radiusPx,
+      );
       for (const id of detonation.destroyedSolidIds) {
-        const entry = this.fragileEntries.find((candidate) => candidate.id === id);
-        if (entry && !this.destroyedFragileIndexes.has(entry.index)) {
-          this.destroyedFragileIndexes.add(entry.index);
+        if (this.markFragileDestroyed(id)) {
           changed = true;
         }
       }
@@ -1676,6 +1796,16 @@ export class RaidScene extends Phaser.Scene {
     if (changed) {
       this.rebuildVisionBlockers();
     }
+  }
+
+  /** Marca uma barricada frágil abatida (uma única vez) para os blockers. */
+  private markFragileDestroyed(id: string): boolean {
+    const entry = this.fragileEntries.find((candidate) => candidate.id === id);
+    if (!entry || this.destroyedFragileIndexes.has(entry.index)) {
+      return false;
+    }
+    this.destroyedFragileIndexes.add(entry.index);
+    return true;
   }
 
   private publishTactical(): void {
@@ -1778,6 +1908,7 @@ export class RaidScene extends Phaser.Scene {
 
     const keycard = this.findCarried(KEYCARD_ITEM_ID);
     if (!keycard) {
+      gameBus.emit('audio:sfx', { key: 'ui_denied', volume: 0.7 });
       gameBus.emit('ui:toast', {
         tone: 'warning',
         message: 'COFRE TRAVADO — KEYCARD NECESSÁRIO.',
@@ -1817,6 +1948,8 @@ export class RaidScene extends Phaser.Scene {
 
     // Novo array de blockers (mesma referência) para luz, FoW e IA.
     this.rebuildVisionBlockers();
+    gameBus.emit('audio:sfx', { key: 'vault_open', volume: 0.85 });
+    gameBus.emit('audio:sfx', { key: 'loot_pickup', volume: 0.6 });
     gameBus.emit('ui:toast', { tone: 'success', message: 'COFRE ABERTO — KEYCARD CONSUMIDO.' });
     this.publishTactical();
   }
@@ -1863,6 +1996,11 @@ export class RaidScene extends Phaser.Scene {
       );
     }
 
+    // WP0.3: barris explosivos são alvos neutros (qualquer facção os atinge).
+    if (this.fireHazards) {
+      targets.push(...this.fireHazards.getProjectileTargets());
+    }
+
     return targets;
   }
 
@@ -1899,6 +2037,10 @@ export class RaidScene extends Phaser.Scene {
     this.lighting = null;
     this.fog?.shutdown();
     this.fog = null;
+    this.fireView?.destroy();
+    this.fireView = null;
+    this.fireHazards?.destroy();
+    this.fireHazards = null;
     this.explosions?.destroy();
     this.explosions = null;
     this.vaultDoorCollider?.destroy();

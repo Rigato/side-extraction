@@ -1,4 +1,5 @@
 import type { CatalogReport, CatalogStatus } from './assets';
+import { DEFAULT_AUDIO_SETTINGS, type AudioChannelSettings } from './audio';
 import { TypedEventBus, type EventHandler, type Unsubscribe } from './eventBus';
 import type { GameEventMap } from './events';
 import type {
@@ -25,6 +26,7 @@ export class GameBus {
   private lastTacticalHud: TacticalHudState | null = null;
   private lastUiMode: UiMode = 'game';
   private lastRunEnded: GameEventMap['run:ended'] | null = null;
+  private lastAudio: AudioChannelSettings = DEFAULT_AUDIO_SETTINGS;
 
   on<K extends keyof GameEventMap & string>(
     event: K,
@@ -65,6 +67,7 @@ export class GameBus {
     this.lastTacticalHud = null;
     this.lastUiMode = 'game';
     this.lastRunEnded = null;
+    this.lastAudio = DEFAULT_AUDIO_SETTINGS;
   }
 
   publishState(state: GameState): void {
@@ -117,6 +120,16 @@ export class GameBus {
   publishRunEnded(payload: GameEventMap['run:ended']): void {
     this.lastRunEnded = payload;
     this.bus.emit('run:ended', payload);
+  }
+
+  /** WP0.4: mixer publica as configurações para a UI de áudio. */
+  publishAudio(settings: AudioChannelSettings): void {
+    this.lastAudio = settings;
+    this.bus.emit('audio:state', settings);
+  }
+
+  getAudio(): AudioChannelSettings {
+    return this.lastAudio;
   }
 
   getInventory(): InventoryUiState | null {

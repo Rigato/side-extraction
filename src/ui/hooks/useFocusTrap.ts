@@ -46,10 +46,52 @@ function focusFirst(root: HTMLElement): void {
   first.focus();
 }
 
+/** Alvo do foco inicial quando o overlay abre. */
+export type FocusTrapInitialFocus =
+  /** Primeiro elemento focável do overlay (default histórico). */
+  | 'first'
+  /** O próprio container `role="dialog"` (`tabIndex=-1` programático). */
+  | 'container'
+  /** Elemento escolhido pelo overlay (ex.: botão de fechar). */
+  | (() => HTMLElement | null);
+
+export interface FocusTrapOptions {
+  /**
+   * Foco inicial. `'container'` evita que grades focáveis pareçam
+   * selecionadas/roubem o primeiro gesto do item (WP0.2, caixa de loot).
+   */
+  readonly initialFocus?: FocusTrapInitialFocus;
+}
+
+function focusInitial(root: HTMLElement, options: FocusTrapOptions): void {
+  const target = options.initialFocus;
+
+  if (target === 'container') {
+    if (!root.hasAttribute('tabindex')) {
+      root.tabIndex = -1;
+    }
+    root.focus();
+    return;
+  }
+
+  if (typeof target === 'function') {
+    const element = target();
+    if (element) {
+      element.focus();
+      return;
+    }
+  }
+
+  focusFirst(root);
+}
+
 /**
  * Focus trap de overlays modais (v0.4, T3).
  *
- * - ao montar/abrir, o foco entra no primeiro elemento focável do overlay;
+ * - ao montar/abrir, o foco entra no overlay conforme `initialFocus`
+ *   (`'first'` = primeiro elemento focável, o default histórico; `'container'`
+ *   = o próprio dialog, usado pela caixa de loot para não elevar uma célula de
+ *   fundo acima do item no primeiro gesto);
  * - Tab e Shift+Tab ciclam dentro dele, sem vazar para o DOM por trás;
  * - ao desmontar/fechar, o foco volta para o elemento que o tinha antes;
  * - a troca do nó (ex.: `ResultOverlay` do estado "aguardando" para o
@@ -62,12 +104,15 @@ function focusFirst(root: HTMLElement): void {
  */
 export function useFocusTrap<T extends HTMLElement>(
   active = true,
+  options: FocusTrapOptions = {},
 ): (node: T | null) => void {
   const nodeRef = useRef<T | null>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
   const engagedRef = useRef(false);
   const activeRef = useRef(active);
   activeRef.current = active;
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
 
   const release = useCallback((): void => {
     if (!engagedRef.current) {
@@ -110,7 +155,7 @@ export function useFocusTrap<T extends HTMLElement>(
       if (previousNode !== node) {
         const current = document.activeElement;
         if (!node.contains(current) || current === node) {
-          focusFirst(node);
+          focusInitial(node, optionsRef.current);
         }
       }
     },

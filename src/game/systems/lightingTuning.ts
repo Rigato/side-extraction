@@ -185,6 +185,13 @@ export const LIGHTING_TUNING = {
   readerLightRadiusPx: 64,
   readerLightAlpha: 0.42,
 
+  /** WP0.3: focos de fogo (barris/óleo) — âmbar oscilante e quente. */
+  fireLightRadiusPx: 150,
+  fireHoleAlpha: 0.5,
+  fireGlowRadiusPx: 54,
+  fireGlowAlpha: 0.36,
+  fireTint: EMISSIVE_COLORS.amber,
+
   /** Vinheta e camadas atmosféricas. */
   vignetteAlpha: 0.4,
   vignetteDepthOffset: 3,

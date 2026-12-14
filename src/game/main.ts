@@ -3,6 +3,7 @@ import { gameBus } from '../shared/gameBus';
 import type { GameMode } from '../shared/routes';
 import { loadGameData } from './assets/bootstrap';
 import { createGameConfig } from './config';
+import { startAudioHost, stopAudioHost } from './systems/AudioSystem';
 
 /**
  * Única ponte de criação autorizada para a UI.
@@ -22,8 +23,17 @@ export async function createGame(
 
   try {
     const data = await loadGameData();
-    return new Phaser.Game(createGameConfig(parent, { mode, data }));
+    // O mixer é único por App Phaser: sobrevive a restarts de cena (Raid →
+    // Abrigo → Raid) e é descartado junto com o jogo.
+    startAudioHost();
+    const game = new Phaser.Game(createGameConfig(parent, { mode, data }));
+    game.events.once(Phaser.Core.Events.DESTROY, () => {
+      stopAudioHost();
+    });
+    return game;
   } catch (error) {
+    // Sem jogo não há destroy para limpar o mixer.
+    stopAudioHost();
     const message = error instanceof Error ? error.message : String(error);
     gameBus.publishCatalogStatus({
       state: 'error',

@@ -431,3 +431,126 @@ describe('moveOrSwapBetweenGrids — mesma grade', () => {
     expect(grid.items).toHaveLength(0);
   });
 });
+
+describe('moveOrSwapBetweenGrids — empilhamento (WP0.2)', () => {
+  function ammo(
+    instanceId: string,
+    defId: string,
+    quantity: number,
+    x: number,
+    y: number,
+  ): GridItem {
+    return { instance: { instanceId, defId, quantity }, x, y };
+  }
+
+  it('arrastar pilha sobre pilha do mesmo defId funde em vez de trocar', () => {
+    const from = makeGrid(4, 3, [ammo('box-9mm', 'ammo_9mm', 60, 1, 1)]);
+    const to = makeGrid(8, 6, [ammo('bag-9mm', 'ammo_9mm', 90, 2, 2)]);
+
+    const result = moveOrSwapBetweenGrids({
+      from,
+      to,
+      instanceId: 'box-9mm',
+      x: 2,
+      y: 2,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(occupancy(from)).toEqual(['box-9mm@1,1']);
+    expect(from.items[0]?.instance.quantity).toBe(30);
+    expect(to.items).toHaveLength(1);
+    expect(to.items[0]?.instance.quantity).toBe(120);
+  });
+
+  it('mantém o resto na origem quando a pilha de destino enche', () => {
+    const from = makeGrid(4, 3, [ammo('box-9mm', 'ammo_9mm', 100, 1, 1)]);
+    const to = makeGrid(8, 6, [ammo('bag-9mm', 'ammo_9mm', 50, 2, 2)]);
+
+    const result = moveOrSwapBetweenGrids({
+      from,
+      to,
+      instanceId: 'box-9mm',
+      x: 2,
+      y: 2,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(occupancy(from)).toEqual(['box-9mm@1,1']);
+    const source = from.items[0]?.instance;
+    expect(source?.quantity).toBe(30);
+    expect(to.items[0]?.instance.quantity).toBe(120);
+  });
+
+  it('limita o merge pelo peso do destino', () => {
+    const from = makeGrid(4, 3, [ammo('box-9mm', 'ammo_9mm', 100, 1, 1)]);
+    const to = makeGrid(8, 6, [ammo('bag-9mm', 'ammo_9mm', 90, 2, 2)]);
+    // 90 × 0,01 = 0,9 kg já no destino; teto 1,0 kg deixa 10 unidades.
+    const result = moveOrSwapBetweenGrids({
+      from,
+      to,
+      instanceId: 'box-9mm',
+      x: 2,
+      y: 2,
+      toMaxWeightKg: 1,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(to.items[0]?.instance.quantity).toBe(100);
+    expect(from.items[0]?.instance.quantity).toBe(90);
+  });
+
+  it('sem célula completa pilhas parciais antes de alocar célula nova', () => {
+    const from = makeGrid(4, 3, [ammo('box-9mm', 'ammo_9mm', 100, 1, 1)]);
+    const to = makeGrid(8, 6, [ammo('bag-9mm', 'ammo_9mm', 80, 3, 3)]);
+
+    const result = moveOrSwapBetweenGrids({
+      from,
+      to,
+      instanceId: 'box-9mm',
+    });
+
+    expect(result.ok).toBe(true);
+    expect(occupancy(from)).toEqual([]);
+    const quantities = to.items
+      .map((entry) => entry.instance.quantity)
+      .sort((a, b) => a - b);
+    // Pilha cheia 120 + nova pilha com o resto 60.
+    expect(quantities).toEqual([60, 120]);
+  });
+
+  it('sem célula e sem peso só absorve o que cabe, mantendo o resto na origem', () => {
+    const from = makeGrid(4, 3, [ammo('box-9mm', 'ammo_9mm', 100, 1, 1)]);
+    const to = makeGrid(8, 6, [ammo('bag-9mm', 'ammo_9mm', 90, 3, 3)]);
+
+    const result = moveOrSwapBetweenGrids({
+      from,
+      to,
+      instanceId: 'box-9mm',
+      // 0,9 kg + 0,01/uni: 1,0 kg deixa 10 unidades.
+      toMaxWeightKg: 1,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(to.items).toHaveLength(1);
+    expect(to.items[0]?.instance.quantity).toBe(100);
+    expect(from.items[0]?.instance.quantity).toBe(90);
+  });
+
+  it('falha com peso-excedido quando nenhuma unidade cabe', () => {
+    const from = makeGrid(4, 3, [ammo('box-9mm', 'ammo_9mm', 100, 1, 1)]);
+    const to = makeGrid(8, 6, [ammo('bag-9mm', 'ammo_9mm', 120, 3, 3)]);
+    const beforeFrom = snapshot(from);
+    const beforeTo = snapshot(to);
+
+    const result = moveOrSwapBetweenGrids({
+      from,
+      to,
+      instanceId: 'box-9mm',
+      toMaxWeightKg: 0,
+    });
+
+    expect(result).toEqual({ ok: false, reason: 'peso-excedido' });
+    expect(snapshot(from)).toBe(beforeFrom);
+    expect(snapshot(to)).toBe(beforeTo);
+  });
+});

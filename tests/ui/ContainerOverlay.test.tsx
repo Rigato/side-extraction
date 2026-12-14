@@ -188,3 +188,87 @@ describe('ContainerOverlay — caixa (T1/T3)', () => {
     ).toBe(false);
   });
 });
+
+describe('ContainerOverlay — regressão do 1º item (WP0.2)', () => {
+  it('abre com foco no dialog (sem célula falsamente selecionada) e arrasta o 1º item no primeiro gesto', () => {
+    const system = new InventorySystem({
+      bus: gameBus,
+      initialSave: makeSave({
+        backpack: makeGrid(8, 6, []),
+      }),
+      saveSink: null,
+      now: fixedNow,
+    });
+    const definition = CONTAINER_DEFINITIONS.find(
+      (entry) => entry.id === 'crate_common_1',
+    );
+    if (!definition) {
+      throw new Error('Definição de container ausente');
+    }
+    const container = new Container(definition, { inventory: system });
+    expect(container.open()).toBe(true);
+
+    render(<ContainerOverlay />);
+
+    const dialog = screen.getByRole('dialog');
+    // O foco inicial é o próprio dialog: nenhuma célula ganha foco visível
+    // enganoso e o card do item segue clicável no primeiro gesto.
+    expect(document.activeElement).toBe(dialog);
+
+    const opened = gameBus.getContainer();
+    if (!opened || opened.grid.items.length === 0) {
+      throw new Error('Container aberto sem itens');
+    }
+    const first = opened.grid.items[0];
+    if (!first) {
+      throw new Error('Container sem o primeiro item');
+    }
+
+    const boxGrid = document.querySelector<HTMLElement>(
+      '[data-drop-grid="container"]',
+    );
+    const bagGrid = document.querySelector<HTMLElement>(
+      '[data-drop-grid="backpack"]',
+    );
+    const cell = boxGrid?.querySelector<HTMLElement>('[data-cell-index="0"]');
+    const card = boxGrid?.querySelector<HTMLButtonElement>(
+      `button[title*="${first.instance.instanceId}"]`,
+    );
+    if (!boxGrid || !bagGrid || !cell || !card) {
+      throw new Error('Grade/card do container não renderizado');
+    }
+
+    // Hierarquia de stacking: célula de fundo abaixo do card do item.
+    expect(cell.className).toContain('z-0');
+    expect(cell.className).toContain('focus-visible:z-[2]');
+    expect(card.className).toContain('z-10');
+
+    const pointer = (type: string, clientX: number, clientY: number): Event => {
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX,
+        clientY,
+        button: 0,
+      });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      return event;
+    };
+    const originalElementFromPoint = document.elementFromPoint;
+    document.elementFromPoint = () => bagGrid;
+    try {
+      fireEvent(card, pointer('pointerdown', 100, 100));
+      fireEvent(window, pointer('pointermove', 5, 5));
+      fireEvent(window, pointer('pointerup', 5, 5));
+    } finally {
+      document.elementFromPoint = originalElementFromPoint;
+    }
+
+    const backpackAfter = gameBus.getInventory()?.backpack;
+    expect(
+      backpackAfter?.items.some(
+        (entry) => entry.instance.instanceId === first.instance.instanceId,
+      ),
+    ).toBe(true);
+  });
+});

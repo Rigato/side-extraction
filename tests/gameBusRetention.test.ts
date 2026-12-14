@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { DEFAULT_AUDIO_SETTINGS } from '../src/shared/audio';
 import type { GameEventMap } from '../src/shared/events';
 import { GameBus } from '../src/shared/gameBus';
 import type {
@@ -128,6 +129,21 @@ describe('GameBus — retenção de inventário, container e modo de UI', () => 
     bus.publishRunEnded(runEndedPayload(3));
     expect(listener).toHaveBeenCalledTimes(2);
     expect(bus.getRunEnded()?.stats.seed).toBe(3);
+  });
+
+  it('retém audio:state e volta ao default no clear', () => {
+    const bus = new GameBus();
+    const listener = vi.fn();
+    bus.on('audio:state', listener);
+
+    expect(bus.getAudio()).toEqual(DEFAULT_AUDIO_SETTINGS);
+
+    bus.publishAudio({ muted: true, sfx: 0.4, ambience: 0.2 });
+    expect(bus.getAudio()).toEqual({ muted: true, sfx: 0.4, ambience: 0.2 });
+    expect(listener).toHaveBeenCalledWith({ muted: true, sfx: 0.4, ambience: 0.2 });
+
+    bus.clear();
+    expect(bus.getAudio()).toEqual(DEFAULT_AUDIO_SETTINGS);
   });
 
   it('mantém inventário/container/ui:mode independentes entre si', () => {

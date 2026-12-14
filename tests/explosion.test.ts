@@ -356,6 +356,56 @@ describe('auto-dano e armadura (decisão v0.4)', () => {
   });
 });
 
+describe('ExplosionSystem — detonatePoint (WP0.3)', () => {
+  it('reutiliza o pipeline da granada com dano/raio próprios do barril', () => {
+    const near = new FakeTarget('near', 'scavenger', { x: 50, y: 0 });
+    const far = new FakeTarget('far', 'corporate', { x: 400, y: 0 });
+    const damage = new FakeDamage();
+    const noise = new FakeNoise();
+    const fragileRect = { x: -10, y: -10, width: 20, height: 20 };
+    const fragileRender = new FakeRender(-10, -10, 20, 20);
+    const solids = [fragileRect];
+    const aiSolids = [fragileRect];
+    const system = new ExplosionSystem({
+      combat: damage,
+      noise,
+      getTargets: () => [near, far],
+      getSolids: () => solids,
+      world: { solids, aiSolids, renderObjects: [fragileRender] },
+    });
+    system.registerFragile(fragileRect, 'barricade-1');
+
+    const detonation = system.detonatePoint(
+      { x: 0, y: 0 },
+      { damage: 38, radiusPx: 120 },
+      { faction: 'player', noiseRadiusPx: 300 },
+    );
+
+    expect(detonation).toEqual({
+      x: 0,
+      y: 0,
+      radiusPx: 120,
+      hits: [{ id: 'near', damage: 38 * (1 - 50 / 120) }],
+      destroyedSolidIds: ['barricade-1'],
+    });
+    expect(damage.calls).toEqual([
+      { id: 'near', damage: 38 * (1 - 50 / 120) },
+    ]);
+    expect(noise.calls).toEqual([
+      { x: 0, y: 0, faction: 'player', radius: 300 },
+    ]);
+    expect(explosions).toEqual([{ x: 0, y: 0, radiusPx: 120 }]);
+    expect(solids).toEqual([]);
+    expect(aiSolids).toEqual([]);
+    expect(fragileRender.destroyed).toBe(true);
+    expect(system.getLastDetonation()).toBe(detonation);
+
+    expect(system.detonatePoint({ x: Number.NaN, y: 0 })).toBeNull();
+    system.destroy();
+    expect(system.detonatePoint({ x: 0, y: 0 })).toBeNull();
+  });
+});
+
 describe('publishTacticalHud — API deixada para a Onda 3', () => {
   it('publica a contagem de tacticalHudMath sem reimplementar a regra', () => {
     const state = publishTacticalHud(

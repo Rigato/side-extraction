@@ -1,8 +1,8 @@
 /**
  * Matemática pura do abrigo (`UiMode 'base'`).
  *
- * O gate do EQUIPAMENTO BÁSICO espelha o backend: computa a munição real da
- * mochila por tipo e chama `buildBasicKitGrant` (o mesmo grant do
+ * O gate do EQUIPAMENTO BÁSICO espelha o backend: computa a munição real de
+ * mochila + cinto por tipo e chama `buildBasicKitGrant` (o mesmo grant do
  * `InventorySystem`). A convenção de arma do grant é a primeira arma válida na
  * ordem dos slots (slot 0, depois slot 1) — `activeIndex` NÃO reordena, igual
  * ao backend. Munição parada na stash não conta: não é utilizável na raid.
@@ -25,10 +25,17 @@ export interface GridItemsView {
   readonly items: readonly GridItem[];
 }
 
+/** Visão mínima do cinto vestível (o snapshot publica `{ grid, slots }`). */
+export interface BeltGridView {
+  readonly grid: GridItemsView;
+}
+
 /** Visão mínima do inventário necessária para decidir o kit básico. */
 export interface BasicKitView {
   readonly loadout: LoadoutWeaponsView;
   readonly backpack: GridItemsView;
+  /** Conteúdo do cinto equipado; também conta como reserva utilizável. */
+  readonly belt?: BeltGridView | null;
 }
 
 /** Visão do abrigo: grades de stash/mochila e loadout. */
@@ -56,9 +63,8 @@ export function countArmedSlots(
 }
 
 /**
- * Soma a munição da mochila por tipo, exatamente como o `countAmmo` do
- * `InventorySystem`: itens com `ammoType` em `ITEM_DEFS`, quantidade bruta,
- * ignorando stash e itens de outras categorias.
+ * Soma a munição de UMA grade por tipo. Mantida com o nome histórico; para a
+ * reserva real usada na raid (mochila + cinto) use `collectCarriedAmmo`.
  */
 export function collectBackpackAmmo(
   backpack: GridItemsView | null | undefined,
@@ -74,6 +80,25 @@ export function collectBackpackAmmo(
     if (def?.ammoType) {
       totals[def.ammoType] += entry.instance.quantity;
     }
+  }
+
+  return totals;
+}
+
+/**
+ * Reserva utilizável na raid: mochila + cinto (WP0.2), espelhando
+ * `InventorySystem.countAmmo`.
+ */
+export function collectCarriedAmmo(
+  backpack: GridItemsView | null | undefined,
+  belt: GridItemsView | null | undefined,
+): Readonly<Record<AmmoType, number>> {
+  const totals = { ...collectBackpackAmmo(backpack) };
+
+  if (belt) {
+    const beltTotals = collectBackpackAmmo(belt);
+    totals['9mm'] += beltTotals['9mm'];
+    totals['12g'] += beltTotals['12g'];
   }
 
   return totals;
@@ -96,7 +121,7 @@ export function isBasicKitGrantEmpty(grant: BasicKitGrant): boolean {
 export function computeBasicKitGrant(view: BasicKitView): BasicKitGrant {
   return buildBasicKitGrant(
     view.loadout.weapons,
-    collectBackpackAmmo(view.backpack),
+    collectCarriedAmmo(view.backpack, view.belt?.grid ?? null),
   );
 }
 

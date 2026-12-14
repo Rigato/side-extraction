@@ -1,4 +1,5 @@
 import type { CatalogReport, CatalogStatus } from './assets';
+import type { AudioBusId, AudioChannelSettings, SfxKey } from './audio';
 import type { FactionId } from './combat';
 import type { ContainerId, EquipmentSlotId, EquipSlot } from './items';
 import type { RunEndCause, RunOutcome, RunStats } from './raid';
@@ -69,6 +70,24 @@ export interface GameEventMap {
     y?: number;
   };
   'cmd:closeContainer': undefined;
+  /**
+   * WP0.2: reorganiza uma grade com o algoritmo puro `sortGrid`
+   * (consolida pilhas, ordena por categoria e reempacota). O backend mantém o
+   * layout anterior se algo não couber — nunca descarta itens.
+   */
+  'cmd:sortGrid': { target: 'stash' | 'backpack' };
+  /**
+   * WP0.4: vender a pilha inteira de `instanceId` na stash/mochila. O backend
+   * bloqueia `item_keycard` e recusa quando a stash está travada na incursão.
+   */
+  'cmd:sellItem': { instanceId: string; from: 'stash' | 'backpack' };
+  /**
+   * WP0.4: vender em massa só itens `loot`; `from` default = `'both'` e o
+   * cartão-chave é sempre preservado (mesmo sendo categoria loot).
+   */
+  'cmd:sellAllLoot': { from?: 'stash' | 'backpack' | 'both' };
+  /** WP0.4: comprar uma oferta fixa do catálogo do comerciante. */
+  'cmd:buyItem': { offerId: string };
   'cmd:resetSave': undefined;
   'cmd:simulateDeath': undefined;
   'cmd:startRun': { seed?: number };
@@ -87,6 +106,33 @@ export interface GameEventMap {
    * procura `item_keycard` no inventário, consome-o e abre; sem chave, toast.
    */
   'cmd:openVaultDoor': { doorId: string };
+
+  /**
+   * WP0.4: pedido genérico de SFX procedural. A união `SfxKey` é fechada, então
+   * um emissor novo não pode inventar chave fora do catálogo. `pitch` é razão
+   * de frequência (1 = sem variação); o `AudioSystem` aplica a variação por
+   * chave por cima do valor pedido.
+   */
+  'audio:sfx': {
+    key: SfxKey;
+    volume?: number;
+    pitch?: number;
+    pan?: number;
+    /** Posição de mundo opcional: o mixer aplica distância/pan automáticos. */
+    x?: number;
+    y?: number;
+  };
+  /**
+   * WP0.4: intensidade de fogo ativo (0..1) para o crepitar estocástico.
+   * A cena emite a cada frame durante um incêndio; o `AudioSystem` faz o
+   * gate/throttle e sorteia o timbre.
+   */
+  'audio:fire': { intensity: number };
+  /** WP0.4: configurações de áudio publicadas pelo mixer (retenção no bus). */
+  'audio:state': AudioChannelSettings;
+  /** WP0.4: comandos da UI de áudio para o mixer. */
+  'cmd:audio:setMute': { muted: boolean };
+  'cmd:audio:setBusVolume': { bus: AudioBusId; volume: number };
 
   // Estado publicado pelo Phaser para a UI.
   'inventory:state': InventoryUiState;

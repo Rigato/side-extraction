@@ -172,7 +172,8 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite implements Damageable {
     this.visual.setFogAlpha(alpha);
   }
 
-  setAiState(state: EnemyAiState): void {    if (this.aiState === state) {
+  setAiState(state: EnemyAiState): void {
+    if (this.aiState === state) {
       return;
     }
 

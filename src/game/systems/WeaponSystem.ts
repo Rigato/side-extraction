@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import type { SfxKey } from '../../shared/audio';
 import { gameBus } from '../../shared/gameBus';
 import type { EquipSlot, ItemInstance } from '../../shared/items';
 import { getItemDef } from '../../shared/items';
@@ -41,6 +42,31 @@ const MOD_SLOTS: readonly EquipSlot[] = [
 ];
 
 const MAX_RECOVERY_STEP_MS = 250;
+/** Intervalo mínimo entre cliques secos (auto vazio não vira metralhadora). */
+const DRY_FIRE_INTERVAL_MS = 240;
+
+/** Mapa defId → chave procedural normal/silenciada. */
+const WEAPON_SHOT_SFX: Readonly<
+  Record<string, { readonly normal: SfxKey; readonly suppressed: SfxKey }>
+> = {
+  weapon_pistol: {
+    normal: 'pistol_shot',
+    suppressed: 'pistol_shot_suppressed',
+  },
+  weapon_smg: { normal: 'smg_shot', suppressed: 'smg_shot_suppressed' },
+  weapon_shotgun: {
+    normal: 'shotgun_shot',
+    suppressed: 'shotgun_shot_suppressed',
+  },
+};
+
+function shotSfxKey(defId: string, suppressed: boolean): SfxKey | null {
+  const entry = WEAPON_SHOT_SFX[defId];
+  if (!entry) {
+    return null;
+  }
+  return suppressed ? entry.suppressed : entry.normal;
+}
 
 /** Alvo do provider de recuo visual (AimSystem implementa estruturalmente). */
 export interface RecoilProviderTarget {
@@ -80,6 +106,7 @@ export class WeaponSystem {
   private visualDefId: string | null | undefined = undefined;
   private recoilTarget: RecoilProviderTarget | null = null;
   private semiShotQueued = false;
+  private nextDryFireAt = 0;
   private destroyed = false;
 
   constructor(
@@ -166,6 +193,14 @@ export class WeaponSystem {
     const wantsFire = active.def.fireMode === 'auto' ? held : semiQueued;
     if (wantsFire && canFire(state, now, stats)) {
       this.fire(active, now);
+    } else if (
+      wantsFire &&
+      state.ammoInMagazine <= 0 &&
+      state.reloadingUntil <= now &&
+      now >= this.nextDryFireAt
+    ) {
+      this.nextDryFireAt = now + DRY_FIRE_INTERVAL_MS;
+      gameBus.emit('audio:sfx', { key: 'dry_fire', volume: 0.6 });
     }
   }
 
@@ -220,6 +255,7 @@ export class WeaponSystem {
     this.active = null;
     this.visualDefId = null;
     this.semiShotQueued = false;
+    this.nextDryFireAt = 0;
     this.player.rig.setWeaponVisual(null);
   }
 
@@ -447,7 +483,8 @@ export class WeaponSystem {
 
   private readMods(
     weapon: ItemInstance | null,
-  ): Partial<Record<EquipSlot, ModDef>> {    const mods: Partial<Record<EquipSlot, ModDef>> = {};
+  ): Partial<Record<EquipSlot, ModDef>> {
+    const mods: Partial<Record<EquipSlot, ModDef>> = {};
     if (!weapon?.mods) {
       return mods;
     }
@@ -477,6 +514,7 @@ export class WeaponSystem {
     }
 
     startReload(active.state, now, active.stats);
+    gameBus.emit('audio:sfx', { key: 'reload', volume: 0.75 });
   }
 
   private completeReload(active: ActiveWeapon): void {
@@ -548,6 +586,20 @@ export class WeaponSystem {
       y: muzzle.y,
       faction: 'player',
     });
+
+    // Variante silenciada lê o `mod_suppressor` do slot muzzle da arma ativa.
+    const suppressed =
+      this.inventoryPort.getEquippedWeapon()?.mods?.muzzle?.defId ===
+      'mod_suppressor';
+    const sfxKey = shotSfxKey(active.defId, suppressed);
+    if (sfxKey) {
+      gameBus.emit('audio:sfx', {
+        key: sfxKey,
+        volume: suppressed ? 0.8 : 0.9,
+        x: muzzle.x,
+        y: muzzle.y,
+      });
+    }
 
     this.noiseSystem.emitShot(muzzle.x, muzzle.y, stats.noiseRadius);
     this.player.rig.flashMuzzle();

@@ -1,3 +1,5 @@
+import { GRAPPLE } from './grappleMath';
+
 /**
  * Decisões puras de locomoção (sem Phaser).
  *
@@ -59,4 +61,22 @@ export interface CrouchSpeedInput {
 /** Multiplicador aplicado à velocidade horizontal no frame. */
 export function resolveCrouchSpeedMultiplier(input: CrouchSpeedInput): number {
   return input.crouching && input.grounded ? input.crouchMultiplier : 1;
+}
+
+/**
+ * Velocidade vertical do pulo (Y crescendo para baixo, então negativo sobe).
+ *
+ * O pulo normal do chão usa `baseJumpVelocity * profileJumpMultiplier`
+ * integralmente. O pulo disparado enquanto a corda está ancorada (o "pulo de
+ * saída" do grapple) aplica `GRAPPLE.releaseJumpMultiplier` para não somar
+ * 100% da força do pulo normal ao impulso do pêndulo — o redutor é exclusivo
+ * desse caso (WP0.1).
+ */
+export function resolveJumpVelocity(
+  baseJumpVelocity: number,
+  profileJumpMultiplier: number,
+  anchored: boolean,
+): number {
+  const base = baseJumpVelocity * profileJumpMultiplier;
+  return anchored ? base * GRAPPLE.releaseJumpMultiplier : base;
 }

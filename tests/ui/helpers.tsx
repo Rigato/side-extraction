@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { useState } from 'react';
+import { STARTING_CREDITS } from '../../src/shared/economy';
 import type {
   GridItem,
   InventoryGrid,
@@ -68,6 +69,7 @@ export function makeInventoryState(
       },
     },
     stashAvailable: true,
+    credits: STARTING_CREDITS,
     weight: { kg: 3.4, maxKg: 48, ratio: 3.4 / 48, band: 'light' },
     ...overrides,
   };

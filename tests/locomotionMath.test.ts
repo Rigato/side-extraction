@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import { GRAPPLE } from '../src/game/systems/grappleMath';
 import {
   resolveCrouchSpeedMultiplier,
   resolveCrouchState,
+  resolveJumpVelocity,
   type CrouchStateInput,
 } from '../src/game/systems/locomotionMath';
+
+/** `LOCOMOTION.jumpVelocity` (o módulo da cena depende de Phaser). */
+const BASE_JUMP_VELOCITY = -1050;
 
 const IDLE: CrouchStateInput = {
   anchored: false,
@@ -57,6 +62,34 @@ describe('resolveCrouchState', () => {
 
   it('não inventa agachamento quando solto e sem estado anterior', () => {
     expect(resolveCrouchState(IDLE)).toBe(false);
+  });
+});
+
+describe('resolveJumpVelocity — WP0.1 (pulo pós-hook)', () => {
+  it('pulo normal do chão mantém a velocidade cheia do perfil de peso', () => {
+    expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 1, false)).toBe(-1050);
+    expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 0.78, false)).toBeCloseTo(
+      -819,
+    );
+    expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 0.65, false)).toBeCloseTo(
+      -682.5,
+    );
+  });
+
+  it('pulo ancorado aplica somente o redutor releaseJumpMultiplier', () => {
+    expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 1, true)).toBeCloseTo(-756);
+    expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 0.78, true)).toBeCloseTo(
+      -1050 * 0.78 * 0.72,
+    );
+
+    const ratio =
+      resolveJumpVelocity(BASE_JUMP_VELOCITY, 1, true) /
+      resolveJumpVelocity(BASE_JUMP_VELOCITY, 1, false);
+    expect(ratio).toBeCloseTo(GRAPPLE.releaseJumpMultiplier);
+  });
+
+  it('o redutor corta ~48% da altura extra (h proporcional a v²)', () => {
+    expect(1 - GRAPPLE.releaseJumpMultiplier ** 2).toBeCloseTo(0.4816, 4);
   });
 });
 

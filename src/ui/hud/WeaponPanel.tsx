@@ -187,7 +187,10 @@ function WeaponBody({
           <p className="mt-0.5 text-[9px] leading-none tracking-[0.08em] text-muted">
             / {weapon.magazineSize}
           </p>
-          <p className="mt-1 text-[9px] leading-none tracking-[0.08em] text-cyan">
+          <p
+            className="mt-1 text-[9px] leading-none tracking-[0.08em] text-cyan"
+            title={`Reserva real: mochila + cinto (${weapon.reserveAmmo})`}
+          >
             RES {weapon.reserveAmmo}
           </p>
         </div>

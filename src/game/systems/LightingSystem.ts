@@ -93,6 +93,12 @@ export interface LightingSystemOptions {
   readonly getReaderPoints?: () => readonly LightingPoint[];
   /** Pontos de névoa rasteira (piso de salas/poços). */
   readonly getWispPoints?: () => readonly LightingPoint[];
+  /**
+   * WP0.3: focos de fogo (barris/óleo). Cada ponto vira uma poça âmbar no
+   * `holesRT` e um glow aditivo ACIMA da escuridão. O `alpha` já carrega o
+   * pulso oscilante/fade de vida calculado por `fireMath`.
+   */
+  readonly getFirePoints?: () => readonly LightingPoint[];
   /** Viewport em unidades do jogo; default = câmera principal. */
   readonly viewport?: { readonly width: number; readonly height: number };
   readonly depth?: number;
@@ -233,6 +239,7 @@ export class LightingSystem {
   private terminals: readonly LightingPoint[] = EMPTY_POINTS;
   private readers: readonly LightingPoint[] = EMPTY_POINTS;
   private wisps: readonly LightingPoint[] = EMPTY_POINTS;
+  private fires: readonly LightingPoint[] = EMPTY_POINTS;
   private initialized = false;
   private destroyed = false;
 
@@ -415,6 +422,7 @@ export class LightingSystem {
     this.terminals = this.options.getTerminalPoints?.() ?? EMPTY_POINTS;
     this.readers = this.options.getReaderPoints?.() ?? EMPTY_POINTS;
     this.wisps = this.options.getWispPoints?.() ?? EMPTY_POINTS;
+    this.fires = this.options.getFirePoints?.() ?? EMPTY_POINTS;
 
     const hasOrigin = origin !== null && Number.isFinite(aimDeg);
     if (hasOrigin) {
@@ -572,6 +580,7 @@ export class LightingSystem {
     this.terminals = EMPTY_POINTS;
     this.readers = EMPTY_POINTS;
     this.wisps = EMPTY_POINTS;
+    this.fires = EMPTY_POINTS;
   }
 
   /* ---------------------------------------------------------------------- */
@@ -988,6 +997,21 @@ export class LightingSystem {
       );
     }
 
+    // WP0.3: fogo abre a escuridão com pulso âmbar vindo do FireHazardSystem.
+    for (const fire of this.fires) {
+      const alpha = clamp01(fire.alpha ?? 1);
+      if (alpha <= 0) {
+        continue;
+      }
+      stamp(
+        fire.x,
+        fire.y,
+        LIGHTING_TUNING.fireLightRadiusPx,
+        LIGHTING_TUNING.fireHoleAlpha * alpha,
+        200,
+      );
+    }
+
     for (const visor of this.visors) {
       stamp(
         visor.x,
@@ -1175,6 +1199,27 @@ export class LightingSystem {
         graphics.fillStyle(EMISSIVE_COLORS.cyan, 0.14);
         graphics.fillCircle(reader.x, reader.y - 8, 18);
       }
+    }
+
+    // WP0.3: bloom âmbar dos focos de fogo, acima da escuridão (ADD).
+    for (const fire of this.fires) {
+      const alpha = clamp01(fire.alpha ?? 1);
+      if (alpha <= 0) {
+        continue;
+      }
+      glow(
+        fire.x,
+        fire.y,
+        LIGHTING_TUNING.fireGlowRadiusPx,
+        LIGHTING_TUNING.fireTint,
+        LIGHTING_TUNING.fireGlowAlpha * alpha,
+      );
+      if (!hasGlow) {
+        graphics.fillStyle(LIGHTING_TUNING.fireTint, 0.18 * alpha);
+        graphics.fillCircle(fire.x, fire.y, LIGHTING_TUNING.fireGlowRadiusPx);
+      }
+      graphics.fillStyle(LIGHTING_TUNING.fireTint, 0.5 * alpha);
+      graphics.fillCircle(fire.x, fire.y - 8, 3);
     }
 
     for (const visor of this.visors) {

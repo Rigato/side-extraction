@@ -1,8 +1,17 @@
 import Phaser from 'phaser';
+import { gameBus } from '../../shared/gameBus';
+import { clamp } from '../../shared/math';
 import { PLAYER_PHYSICS, type Player } from '../entities/Player';
+import {
+  findLedgeMantle,
+  mantleFeetAt,
+  type LedgeBody,
+  type LedgeMantle,
+} from '../../shared/ledgeMath';
 import {
   resolveCrouchSpeedMultiplier,
   resolveCrouchState,
+  resolveJumpVelocity,
 } from './locomotionMath';
 import { getWeightProfile, type WeightProfile } from './WeightSystem';
 
@@ -23,6 +32,15 @@ export const LOCOMOTION = {
 } as const;
 
 const STANDING_EPSILON = 0.02;
+/** Duração da subida suave da borda (auto-mantle). */
+const MANTLE_DURATION_MS = 210;
+
+interface ActiveMantle {
+  readonly mantle: LedgeMantle;
+  readonly startFeet: { x: number; y: number };
+  readonly body: LedgeBody;
+  elapsedMs: number;
+}
 
 interface MovementKeys {
   readonly left: Phaser.Input.Keyboard.Key;
@@ -47,6 +65,10 @@ export interface LocomotionOptions {
 
 /** Queda mínima (px/s) para emitir a poeira de aterrissagem. */
 const LANDING_FX_MIN_SPEED = 320;
+/** Velocidade horizontal mínima para acumular passos. */
+const FOOTSTEP_MIN_SPEED = 34;
+/** Distância por passo (px) por faixa de peso. */
+const FOOTSTEP_STRIDE_PX = { light: 96, heavy: 120 } as const;
 
 function approach(value: number, target: number, maxDelta: number): number {
   if (value < target) {
@@ -79,6 +101,8 @@ export class LocomotionSystem {
   private jumpCutAvailable = false;
   private wasGrounded = true;
   private lastFallSpeed = 0;
+  private stepAccumulatorPx = 0;
+  private activeMantle: ActiveMantle | null = null;
 
   constructor(scene: Phaser.Scene, player: Player, options: LocomotionOptions = {}) {
     this.player = player;
@@ -125,6 +149,14 @@ export class LocomotionSystem {
     }
 
     const body = this.player.arcadeBody;
+
+    // Auto-mantle em curso: a física é suspensa e os pés são interpolados pela
+    // curva pura `mantleFeetAt`, sem atravessar teto nem travar na quina.
+    if (this.activeMantle) {
+      this.advanceMantle(delta, body);
+      return;
+    }
+
     const deltaMs = Math.min(delta, 100);
     const deltaSeconds = Math.min(delta, 50) / 1000;
     const grounded = body.blocked.down || body.touching.down;
@@ -133,6 +165,10 @@ export class LocomotionSystem {
     if (grounded) {
       if (!this.wasGrounded && this.lastFallSpeed > LANDING_FX_MIN_SPEED) {
         this.onLand?.(this.lastFallSpeed);
+        gameBus.emit('audio:sfx', {
+          key: 'land',
+          volume: Math.min(1, 0.42 + this.lastFallSpeed / 1400),
+        });
       }
       this.lastFallSpeed = 0;
     } else {
@@ -169,6 +205,29 @@ export class LocomotionSystem {
       Phaser.Input.Keyboard.JustDown(this.keys.jumpW) ||
       Phaser.Input.Keyboard.JustDown(this.keys.jumpSpace);
     const jumpHeld = this.keys.jumpW.isDown || this.keys.jumpSpace.isDown;
+    const axis = this.readAxis();
+
+    // Ledge climb (GDD §4.1): no ar, segurando W/Espaço + direção da parede,
+    // uma quina superior próxima com espaço livre acima vira uma subida suave.
+    // A detecção é geométrica pura (`ledgeMath`), sem depender de Phaser.
+    if (
+      !grounded &&
+      !anchored &&
+      jumpHeld &&
+      axis !== 0 &&
+      !this.player.crouching
+    ) {
+      const mantle = findLedgeMantle({
+        feet: { x: this.player.x, y: this.player.y },
+        direction: axis,
+        solids: this.solids,
+        body: this.playerBody(),
+      });
+      if (mantle) {
+        this.beginMantle(mantle, body, axis);
+        return;
+      }
+    }
 
     if (jumpPressed) {
       this.jumpBufferMs = LOCOMOTION.jumpBufferMs;
@@ -177,25 +236,39 @@ export class LocomotionSystem {
     }
 
     if (anchored) {
-      // Pular ancorado solta a corda e aplica o pulo normal. O buffer/coyote
-      // são zerados para o pulo não disparar de novo ao sair da corda.
+      // Pular ancorado solta a corda e aplica o pulo com o redutor de saída do
+      // grapple (WP0.1). O buffer/coyote são zerados para o pulo não disparar
+      // de novo ao sair da corda.
       if (jumpPressed) {
         this.onAnchoredJump?.();
-        body.setVelocityY(LOCOMOTION.jumpVelocity * this.profile.jumpMultiplier);
+        body.setVelocityY(
+          resolveJumpVelocity(
+            LOCOMOTION.jumpVelocity,
+            this.profile.jumpMultiplier,
+            true,
+          ),
+        );
         this.jumpBufferMs = 0;
         this.coyoteMs = 0;
         this.jumpCutAvailable = true;
+        gameBus.emit('audio:sfx', { key: 'jump', volume: 0.55 });
       }
     } else if (this.jumpBufferMs > 0 && this.coyoteMs > 0) {
       // Pulo agachado é permitido: o collider de 1 bloco é mantido na subida e
       // na aterrissagem enquanto S estiver segurado (ver `resolveCrouchState`).
-      // Mesma velocidade do perfil de peso atual — sem multiplicador próprio
-      // por enquanto; um ajuste fica para o playtest.
-      body.setVelocityY(LOCOMOTION.jumpVelocity * this.profile.jumpMultiplier);
+      // Pulo normal inalterado: velocidade cheia do perfil de peso.
+      body.setVelocityY(
+        resolveJumpVelocity(
+          LOCOMOTION.jumpVelocity,
+          this.profile.jumpMultiplier,
+          false,
+        ),
+      );
       this.jumpBufferMs = 0;
       this.coyoteMs = 0;
       this.jumpCutAvailable = true;
       this.onJump?.();
+      gameBus.emit('audio:sfx', { key: 'jump', volume: 0.65 });
     }
 
     if (
@@ -207,7 +280,6 @@ export class LocomotionSystem {
       this.jumpCutAvailable = false;
     }
 
-    const axis = this.readAxis();
     if (axis !== 0) {
       this.player.setFacing(axis > 0 ? 1 : -1);
     }
@@ -245,12 +317,129 @@ export class LocomotionSystem {
     if (body.velocity.y > LOCOMOTION.maxFallSpeed) {
       body.setVelocityY(LOCOMOTION.maxFallSpeed);
     }
+
+    this.updateFootsteps(body.velocity.x, grounded, deltaSeconds);
+  }
+
+  /**
+   * Passos por distância percorrida (não por timer): correr acelera a cadência
+   * e a faixa de peso escolhe o timbre. Agachado, o passo fica mais longo e
+   * baixo, como uma infiltração.
+   */
+  private updateFootsteps(
+    velocityX: number,
+    grounded: boolean,
+    deltaSeconds: number,
+  ): void {
+    const speed = Math.abs(velocityX);
+    if (!grounded || speed < FOOTSTEP_MIN_SPEED) {
+      this.stepAccumulatorPx = 0;
+      return;
+    }
+
+    const heavy =
+      this.profile.band === 'heavy' || this.profile.band === 'overloaded';
+    const crouching = this.player.crouching;
+    const stride =
+      (heavy ? FOOTSTEP_STRIDE_PX.heavy : FOOTSTEP_STRIDE_PX.light) *
+      (crouching ? 1.65 : 1);
+
+    this.stepAccumulatorPx += speed * deltaSeconds;
+    if (this.stepAccumulatorPx < stride) {
+      return;
+    }
+    this.stepAccumulatorPx = 0;
+
+    const speedRatio = Math.min(1, speed / LOCOMOTION.runSpeed);
+    gameBus.emit('audio:sfx', {
+      key: heavy ? 'footstep_heavy' : 'footstep_light',
+      volume: (crouching ? 0.3 : 0.5) + speedRatio * 0.38,
+    });
   }
 
   reset(): void {
     this.coyoteMs = 0;
     this.jumpBufferMs = 0;
     this.jumpCutAvailable = false;
+    this.endMantle(this.player.arcadeBody);
+  }
+
+  private playerBody(): LedgeBody {
+    return {
+      halfWidth: PLAYER_PHYSICS.width / 2,
+      height: this.player.crouching
+        ? PLAYER_PHYSICS.crouchHeight
+        : PLAYER_PHYSICS.height,
+    };
+  }
+
+  /** Inicia a subida: desliga a física e guarda os pés de origem. */
+  private beginMantle(
+    mantle: LedgeMantle,
+    body: Phaser.Physics.Arcade.Body,
+    direction: -1 | 1,
+  ): void {
+    this.activeMantle = {
+      mantle,
+      startFeet: { x: this.player.x, y: this.player.y },
+      body: this.playerBody(),
+      elapsedMs: 0,
+    };
+    this.player.setFacing(direction);
+    this.player.setCrouching(false);
+    this.player.grounded = false;
+    this.jumpBufferMs = 0;
+    this.coyoteMs = 0;
+    this.jumpCutAvailable = false;
+    body.setVelocity(0, 0);
+    body.setAllowGravity(false);
+    // Sem colisão durante a subida: a curva já garante folga acima da quina e
+    // o assentamento final deixa o corpo inteiro sobre o topo do bloco.
+    body.enable = false;
+  }
+
+  /** Avança a subida suave e assenta o corpo no topo ao terminar. */
+  private advanceMantle(delta: number, body: Phaser.Physics.Arcade.Body): void {
+    const active = this.activeMantle;
+    if (!active) {
+      return;
+    }
+
+    active.elapsedMs += Math.min(Math.max(delta, 0), 100);
+    const progress = clamp(active.elapsedMs / MANTLE_DURATION_MS, 0, 1);
+    const feet = mantleFeetAt({
+      startFeet: active.startFeet,
+      mantle: active.mantle,
+      body: active.body,
+      progress,
+    });
+
+    this.player.setPosition(feet.x, feet.y);
+    body.updateFromGameObject();
+    body.prev.copy(body.position);
+    body.prevFrame.copy(body.position);
+    body.setVelocity(0, 0);
+    this.player.grounded = false;
+
+    if (progress >= 1) {
+      this.endMantle(body);
+    }
+  }
+
+  /** Reativa a física após a subida (ou em `reset()`). */
+  private endMantle(body: Phaser.Physics.Arcade.Body): void {
+    if (!this.activeMantle) {
+      return;
+    }
+    this.activeMantle = null;
+    body.enable = true;
+    body.setAllowGravity(true);
+    body.setVelocity(0, 0);
+    body.updateFromGameObject();
+    body.prev.copy(body.position);
+    body.prevFrame.copy(body.position);
+    this.wasGrounded = true;
+    this.lastFallSpeed = 0;
   }
 
   private readAxis(): -1 | 0 | 1 {

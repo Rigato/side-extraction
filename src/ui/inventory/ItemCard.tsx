@@ -175,11 +175,11 @@ export function ItemCard({
       }}
       className={`group/item absolute touch-none select-none overflow-hidden border p-1 text-left transition-colors ${
         selected
-          ? 'z-10 border-cyan bg-cyan/10 ring-1 ring-cyan'
-          : `${tone.border} ${tone.background} hover:border-ink/60 hover:bg-panel-2`
+          ? 'z-[15] border-cyan bg-cyan/10 ring-1 ring-cyan'
+          : `z-10 ${tone.border} ${tone.background} hover:border-ink/60 hover:bg-panel-2`
       } ${
         dragging ? 'cursor-grabbing opacity-40' : 'cursor-grab'
-      } focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus ${
+      } focus-visible:z-[15] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus ${
         className ?? ''
       }`}
       style={{

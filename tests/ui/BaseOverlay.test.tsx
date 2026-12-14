@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { GameEventMap } from '../../src/shared/events';
 import { gameBus } from '../../src/shared/gameBus';
 import { BaseOverlay } from '../../src/ui/base/BaseOverlay';
-import { makeInventoryState } from './helpers';
+import { makeGrid, makeInventoryState, makeItem } from './helpers';
 
 function ShelterHarness() {
   const [open, setOpen] = useState(false);
@@ -81,12 +81,114 @@ describe('BaseOverlay — abrigo (T1/T3)', () => {
       commands.push(payload);
     });
 
-    render(<BaseOverlay state={makeInventoryState()} seed={null} />);
+    // WP0.2: munição no CINTO conta como reserva. O fixture padrão tem 12× 9mm
+    // no cinto, então esvaziamos o cinto para o grant continuar necessário.
+    const state = makeInventoryState();
+    render(
+      <BaseOverlay
+        state={{
+          ...state,
+          belt: state.belt ? { ...state.belt, grid: { ...state.belt.grid, items: [] } } : null,
+        }}
+        seed={null}
+      />,
+    );
     const button = screen.getByRole('button', { name: 'EQUIPAMENTO BÁSICO' });
     expect((button as HTMLButtonElement).disabled).toBe(false);
 
     await user.click(button);
 
     expect(commands).toEqual([undefined]);
+  });
+
+  it('munição no cinto conta na reserva e desabilita o kit básico', () => {
+    render(<BaseOverlay state={makeInventoryState()} seed={null} />);
+    const button = screen.getByRole('button', {
+      name: 'EQUIPAMENTO BÁSICO',
+    });
+
+    // SMG (9mm) + 12× 9mm no cinto ⇒ não há grant pendente.
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('BaseOverlay — economia (WP0.4)', () => {
+  it('exibe o saldo de CR permanentemente no cabeçalho', () => {
+    render(<BaseOverlay state={makeInventoryState({ credits: 1234 })} seed={null} />);
+
+    expect(screen.getByText('SALDO 1234 CR')).toBeTruthy();
+  });
+
+  it('alterna entre LOADOUT & STASH e COMERCIANTE', async () => {
+    const user = userEvent.setup();
+    render(<BaseOverlay state={makeInventoryState()} seed={null} />);
+
+    expect(screen.getAllByText('OPERADOR').length).toBeGreaterThan(0);
+    expect(screen.queryByText('CATÁLOGO DO COMERCIANTE')).toBeNull();
+
+    await user.click(screen.getByRole('tab', { name: 'COMERCIANTE' }));
+
+    expect(screen.getByRole('tab', { name: 'COMERCIANTE' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByText('CATÁLOGO DO COMERCIANTE')).toBeTruthy();
+    expect(screen.queryAllByText('OPERADOR')).toHaveLength(0);
+
+    await user.click(screen.getByRole('tab', { name: 'LOADOUT & STASH' }));
+
+    expect(screen.getAllByText('OPERADOR').length).toBeGreaterThan(0);
+    expect(screen.queryByText('CATÁLOGO DO COMERCIANTE')).toBeNull();
+  });
+
+  it('desabilita COMPRAR sem saldo', async () => {
+    const user = userEvent.setup();
+    render(<BaseOverlay state={makeInventoryState({ credits: 0 })} seed={null} />);
+    await user.click(screen.getByRole('tab', { name: 'COMERCIANTE' }));
+
+    const buy = screen.getByRole('button', { name: /Comprar Granada/ }) as HTMLButtonElement;
+    expect(buy.disabled).toBe(true);
+  });
+
+  it('VENDER publica cmd:sellItem com instância e origem', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:sellItem'][] = [];
+    const unsubscribe = gameBus.on('cmd:sellItem', (payload) => {
+      commands.push(payload);
+    });
+
+    const state = makeInventoryState({
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('sell-scrap', 'loot_scrap'), x: 0, y: 0 },
+      ]),
+    });
+    render(<BaseOverlay state={state} seed={null} />);
+    await user.click(screen.getByRole('tab', { name: 'COMERCIANTE' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Vender Sucata ×1 da stash' }),
+    );
+
+    expect(commands).toEqual([{ instanceId: 'sell-scrap', from: 'stash' }]);
+    unsubscribe();
+  });
+
+  it('VENDER TODO LOOT publica both e sinaliza que o keycard é preservado', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:sellAllLoot'][] = [];
+    const unsubscribe = gameBus.on('cmd:sellAllLoot', (payload) => {
+      commands.push(payload);
+    });
+
+    const state = makeInventoryState({
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('loot-scrap', 'loot_scrap'), x: 0, y: 0 },
+        { instance: makeItem('loot-key', 'item_keycard'), x: 2, y: 0 },
+      ]),
+    });
+    render(<BaseOverlay state={state} seed={null} />);
+    await user.click(screen.getByRole('tab', { name: 'COMERCIANTE' }));
+
+    expect(screen.getByText(/CARTÃO-CHAVE PRESERVADO/)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'VENDER TODO LOOT' }));
+
+    expect(commands).toEqual([{ from: 'both' }]);
+    unsubscribe();
   });
 });

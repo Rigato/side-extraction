@@ -28,6 +28,7 @@ const KIND_STYLE: Record<
 > = {
   move: { border: 'border-cyan', text: 'text-cyan', tag: 'SOLTAR' },
   swap: { border: 'border-amber', text: 'text-amber', tag: 'TROCAR' },
+  merge: { border: 'border-olive', text: 'text-olive', tag: 'EMPILHAR' },
   invalid: { border: 'border-rust', text: 'text-rust', tag: 'NÃO CABE' },
   neutral: { border: 'border-line', text: 'text-muted', tag: 'ARRASTAR' },
 };

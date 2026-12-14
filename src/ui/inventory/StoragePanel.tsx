@@ -27,6 +27,12 @@ export interface StoragePanelProps {
   emptyMinHeight?: number;
   /** A grade em si (ou qualquer conteúdo do bloco). */
   children?: ReactNode;
+  /**
+   * Ação `ORDENAR` no cabeçalho (WP0.2). Quando ausente, o botão não aparece.
+   */
+  onSort?: () => void;
+  /** Desabilita o `ORDENAR` por regra externa (default: ≤ 1 item desabilita). */
+  sortDisabled?: boolean;
   className?: string;
 }
 
@@ -49,12 +55,15 @@ export function StoragePanel({
   emptyClassName = 'min-h-[11.25rem]',
   emptyMinHeight,
   children,
+  onSort,
+  sortDisabled = false,
   className,
 }: StoragePanelProps) {
   const defs = defsOverride ?? ITEM_DEFS;
   const usedCells = grid ? gridUsedCells(grid, defs) : 0;
   const totalCells = grid ? grid.width * grid.height : 0;
   const weight = grid ? gridWeightKg(grid, defs) : 0;
+  const canSort = grid !== null && grid.items.length > 1 && !sortDisabled;
 
   return (
     <section
@@ -93,18 +102,43 @@ export function StoragePanel({
           )}
         </div>
 
-        {grid && (
-          <div
-            className={`shrink-0 text-right leading-relaxed tracking-[0.12em] text-muted ${
-              compact ? 'text-[8px]' : 'text-[9px]'
-            }`}
-          >
-            <span>
-              {grid.width}×{grid.height} · {usedCells}/{totalCells} CÉL ·{' '}
-              {formatWeightKg(weight)}
-            </span>
-          </div>
-        )}
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          {grid && (
+            <div
+              className={`shrink-0 text-right leading-relaxed tracking-[0.12em] text-muted ${
+                compact ? 'text-[8px]' : 'text-[9px]'
+              }`}
+            >
+              <span>
+                {grid.width}×{grid.height} · {usedCells}/{totalCells} CÉL ·{' '}
+                {formatWeightKg(weight)}
+              </span>
+            </div>
+          )}
+
+          {onSort && (
+            <button
+              type="button"
+              onClick={onSort}
+              disabled={!canSort}
+              aria-label={`Ordenar ${title.toLowerCase()}`}
+              title={
+                canSort
+                  ? `Consolida pilhas e reorganiza ${title} por categoria.`
+                  : `ORDENAR precisa de ao menos 2 itens em ${title}.`
+              }
+              className={`shrink-0 border px-2 py-1 tracking-[0.16em] transition-colors ${
+                compact ? 'text-[8px]' : 'text-[9px]'
+              } ${
+                canSort
+                  ? 'border-line/80 text-muted hover:border-cyan/60 hover:bg-cyan/[0.07] hover:text-cyan focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus'
+                  : 'cursor-not-allowed border-line/50 text-muted/40'
+              }`}
+            >
+              [ ORDENAR ]
+            </button>
+          )}
+        </div>
       </div>
 
       {grid ? (

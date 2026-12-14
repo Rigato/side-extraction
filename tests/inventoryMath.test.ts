@@ -6,10 +6,16 @@ import {
   canPlaceInBelt,
   carriedWeight,
   findItem,
+  itemAtCell,
+  mergeInstanceIntoGrid,
+  mergeStacksBetweenGrids,
   moveItem,
   placeItem,
   removeItem,
+  sortGrid,
   splitStack,
+  stackMergeRoom,
+  totalStackRoom,
 } from '../src/shared/inventoryMath';
 import type { InventoryGrid, ItemInstance } from '../src/shared/items';
 
@@ -405,3 +411,287 @@ describe('splitStack', () => {
     expect(first.quantity).toBe(60);
   });
 });
+
+describe('empilhamento — itemAtCell / stackMergeRoom (WP0.2)', () => {
+  it('encontra o item que cobre a célula e ignora a instância pedida', () => {
+    const medkit = makeItem('item_medkit');
+    const scrap = makeItem('loot_scrap');
+    const grid = makeGrid(4, 4);
+    placeItem(grid, medkit, 1, 0);
+    placeItem(grid, scrap, 3, 3);
+
+    expect(itemAtCell(grid, 1, 1)?.instance).toBe(medkit);
+    expect(itemAtCell(grid, 2, 2)).toBeNull();
+    expect(itemAtCell(grid, 1, 0, medkit.instanceId)).toBeNull();
+    expect(itemAtCell(grid, 3, 3)?.instance).toBe(scrap);
+  });
+
+  it('calcula o espaço restante respeitando stackMax', () => {
+    expect(stackMergeRoom(makeItem('ammo_9mm', 60), makeItem('ammo_9mm', 60))).toBe(60);
+    expect(stackMergeRoom(makeItem('ammo_9mm', 60), makeItem('ammo_9mm', 120))).toBe(0);
+    expect(stackMergeRoom(makeItem('ammo_9mm', 60), makeItem('ammo_12g', 0))).toBe(0);
+    expect(stackMergeRoom(makeItem('loot_scrap'), makeItem('loot_scrap'))).toBe(0);
+
+    const same = makeItem('ammo_9mm', 10);
+    expect(stackMergeRoom(same, same)).toBe(0);
+  });
+
+  it('soma o espaço de pilha disponível na grade', () => {
+    const grid = makeGrid(4, 4);
+    placeItem(grid, makeItem('ammo_9mm', 100), 0, 0);
+    placeItem(grid, makeItem('ammo_9mm', 120), 1, 0);
+    placeItem(grid, makeItem('ammo_12g', 10), 2, 0);
+
+    expect(totalStackRoom(grid, makeItem('ammo_9mm', 50))).toBe(20);
+    expect(totalStackRoom(grid, makeItem('ammo_12g', 20))).toBe(20);
+    expect(totalStackRoom(grid, makeItem('loot_scrap'))).toBe(0);
+  });
+});
+
+describe('mergeStacksBetweenGrids (WP0.2)', () => {
+  it('funde A em B e remove A quando a pilha zera', () => {
+    const grid = makeGrid(4, 4);
+    const source = makeItem('ammo_9mm', 60);
+    const target = makeItem('ammo_9mm', 40);
+    placeItem(grid, source, 0, 0);
+    placeItem(grid, target, 1, 0);
+
+    const result = mergeStacksBetweenGrids({
+      from: grid,
+      to: grid,
+      sourceInstanceId: source.instanceId,
+      targetInstanceId: target.instanceId,
+    });
+
+    expect(result).toEqual({
+      moved: 60,
+      remainingSource: 0,
+      removedSource: true,
+      targetQuantity: 100,
+    });
+    expect(findItem(grid, source.instanceId)).toBeUndefined();
+    expect(findItem(grid, target.instanceId)?.instance.quantity).toBe(100);
+  });
+
+  it('mantém o resto em A quando B enche antes', () => {
+    const grid = makeGrid(4, 4);
+    const source = makeItem('ammo_9mm', 100);
+    const target = makeItem('ammo_9mm', 50);
+    placeItem(grid, source, 0, 0);
+    placeItem(grid, target, 1, 0);
+
+    const result = mergeStacksBetweenGrids({
+      from: grid,
+      to: grid,
+      sourceInstanceId: source.instanceId,
+      targetInstanceId: target.instanceId,
+    });
+
+    expect(result).toMatchObject({ moved: 70, remainingSource: 30, removedSource: false });
+    expect(source.quantity).toBe(30);
+    expect(target.quantity).toBe(120);
+  });
+
+  it('respeita maxQuantity (peso) e é no-op sem espaço', () => {
+    const from = makeGrid(4, 4);
+    const to = makeGrid(4, 4);
+    const source = makeItem('ammo_12g', 40);
+    const target = makeItem('ammo_12g', 20);
+    placeItem(from, source, 0, 0);
+    placeItem(to, target, 0, 0);
+
+    const capped = mergeStacksBetweenGrids({
+      from,
+      to,
+      sourceInstanceId: source.instanceId,
+      targetInstanceId: target.instanceId,
+      maxQuantity: 5,
+    });
+    expect(capped.moved).toBe(5);
+    expect(target.quantity).toBe(25);
+    expect(source.quantity).toBe(35);
+
+    const unchanged = mergeStacksBetweenGrids({
+      from,
+      to,
+      sourceInstanceId: source.instanceId,
+      targetInstanceId: target.instanceId,
+      maxQuantity: 0,
+    });
+    expect(unchanged.moved).toBe(0);
+    expect(source.quantity).toBe(35);
+    expect(target.quantity).toBe(25);
+  });
+
+  it('não funde defIds diferentes nem itens não empilháveis', () => {
+    const grid = makeGrid(4, 4);
+    const pistol = makeItem('weapon_pistol');
+    const otherPistol = makeItem('weapon_pistol');
+    placeItem(grid, pistol, 0, 0);
+    placeItem(grid, otherPistol, 1, 0);
+
+    expect(
+      mergeStacksBetweenGrids({
+        from: grid,
+        to: grid,
+        sourceInstanceId: pistol.instanceId,
+        targetInstanceId: otherPistol.instanceId,
+      }).moved,
+    ).toBe(0);
+  });
+});
+
+describe('mergeInstanceIntoGrid — transferência rápida (WP0.2)', () => {
+  it('completa pilhas parciais antes de alocar célula nova', () => {
+    const grid = makeGrid(4, 4);
+    const target = makeItem('ammo_9mm', 100);
+    placeItem(grid, target, 2, 2);
+
+    const incoming = makeItem('ammo_9mm', 50);
+    const result = mergeInstanceIntoGrid(grid, incoming);
+
+    expect(result).toEqual({ mergedQuantity: 20, remainingQuantity: 30 });
+    expect(target.quantity).toBe(120);
+    expect(incoming.quantity).toBe(30);
+    expect(grid.items).toHaveLength(1);
+  });
+
+  it('respeita maxQuantity e nunca passa de stackMax', () => {
+    const grid = makeGrid(4, 4);
+    placeItem(grid, makeItem('ammo_9mm', 110), 0, 0);
+    placeItem(grid, makeItem('ammo_9mm', 100), 1, 0);
+
+    const incoming = makeItem('ammo_9mm', 100);
+    const result = mergeInstanceIntoGrid(grid, incoming, 15);
+
+    expect(result.mergedQuantity).toBe(15);
+    expect(result.remainingQuantity).toBe(85);
+    expect(grid.items.map((entry) => entry.instance.quantity)).toEqual([120, 105]);
+  });
+
+  it('não consome nada para itens não empilháveis', () => {
+    const grid = makeGrid(4, 4);
+    placeItem(grid, makeItem('loot_scrap'), 0, 0);
+
+    const incoming = makeItem('loot_scrap');
+    expect(mergeInstanceIntoGrid(grid, incoming)).toEqual({
+      mergedQuantity: 0,
+      remainingQuantity: 1,
+    });
+  });
+});
+
+describe('sortGrid (WP0.2)', () => {
+  it('consolida pilhas do mesmo defId em stacks cheios + 1 parcial', () => {
+    const grid = makeGrid(8, 6);
+    const a = makeItem('ammo_9mm', 50);
+    const b = makeItem('ammo_9mm', 40);
+    const c = makeItem('ammo_9mm', 30);
+    placeItem(grid, a, 5, 4);
+    placeItem(grid, b, 0, 3);
+    placeItem(grid, c, 2, 1);
+
+    const sorted = sortGrid(grid);
+    expect(sorted).not.toBeNull();
+    if (!sorted) {
+      return;
+    }
+
+    const ammo = sorted.items.filter((entry) => entry.instance.defId === 'ammo_9mm');
+    expect(ammo).toHaveLength(1);
+    expect(ammo[0]?.instance.quantity).toBe(120);
+    expect(ammo[0]?.instance.instanceId).toBe(a.instanceId);
+    // A grade de entrada permanece intacta.
+    expect(grid.items).toHaveLength(3);
+    expect(countQuantity(grid, 'ammo_9mm')).toBe(120);
+  });
+
+  it('ordena por categoria, área, altura, defId e quantidade', () => {
+    const grid = makeGrid(8, 6);
+    placeItem(grid, makeItem('loot_scrap'), 0, 0);
+    placeItem(grid, makeItem('item_medkit'), 2, 0);
+    placeItem(grid, makeItem('mod_optic'), 4, 2);
+    placeItem(grid, makeItem('weapon_pistol'), 0, 2);
+    placeItem(grid, makeItem('equip_body_armor_basic'), 4, 0);
+    placeItem(grid, makeItem('item_grenade'), 6, 0);
+    placeItem(grid, makeItem('ammo_9mm', 30), 6, 2);
+
+    const sorted = sortGrid(grid);
+    expect(sorted).not.toBeNull();
+    if (!sorted) {
+      return;
+    }
+
+    const defs = sorted.items.map((entry) => entry.instance.defId);
+    expect(defs).toEqual([
+      'weapon_pistol', // weapon
+      'equip_body_armor_basic', // equipment
+      'mod_optic', // mod
+      'ammo_9mm', // ammo
+      'item_medkit', // consumable 1×2 (h 2)
+      'item_grenade', // explosive
+      'loot_scrap', // loot
+    ]);
+    // Empacotamento topo→base, esquerda→direita.
+    expect(sorted.items[0]).toMatchObject({ x: 0, y: 0 });
+    expect(sorted.items[1]).toMatchObject({ x: 2, y: 0 });
+  });
+
+  it('desempata por área e altura dentro da categoria', () => {
+    const grid = makeGrid(10, 8);
+    placeItem(grid, makeItem('weapon_pistol'), 0, 0); // 2×1
+    placeItem(grid, makeItem('weapon_shotgun'), 3, 0); // 4×2
+    placeItem(grid, makeItem('weapon_smg'), 0, 3); // 3×2
+
+    const sorted = sortGrid(grid);
+    expect(sorted).not.toBeNull();
+    if (!sorted) {
+      return;
+    }
+
+    // Área: shotgun (8) → smg (6) → pistol (2).
+    expect(sorted.items.map((entry) => entry.instance.defId)).toEqual([
+      'weapon_shotgun',
+      'weapon_smg',
+      'weapon_pistol',
+    ]);
+    expect(sorted.items.map((entry) => ({ x: entry.x, y: entry.y }))).toEqual([
+      { x: 0, y: 0 },
+      { x: 4, y: 0 },
+      { x: 7, y: 0 },
+    ]);
+  });
+
+  it('aborta sem perda quando um defId é desconhecido (mantém layout)', () => {
+    const grid = makeGrid(4, 4);
+    placeItem(grid, makeItem('loot_scrap'), 0, 0);
+    // Entrada inválida/hostil: `placeItem` recusaria, então injetamos direto.
+    grid.items.push({
+      instance: makeItem('def_desconhecido'),
+      x: 2,
+      y: 2,
+    });
+
+    expect(sortGrid(grid)).toBeNull();
+    expect(grid.items).toHaveLength(2);
+  });
+
+  it('aborta quando uma instância acima de stackMax exigiria ID novo', () => {
+    const grid = makeGrid(4, 4);
+    placeItem(grid, makeItem('ammo_9mm', 200), 0, 0);
+
+    expect(sortGrid(grid)).toBeNull();
+    expect(grid.items[0]?.instance.quantity).toBe(200);
+  });
+
+  it('devolve grade vazia equivalente para grade vazia', () => {
+    const sorted = sortGrid(makeGrid(2, 2));
+    expect(sorted).toEqual({ width: 2, height: 2, items: [] });
+  });
+});
+
+function countQuantity(grid: InventoryGrid, defId: string): number {
+  return grid.items
+    .filter((entry) => entry.instance.defId === defId)
+    .reduce((total, entry) => total + entry.instance.quantity, 0);
+}

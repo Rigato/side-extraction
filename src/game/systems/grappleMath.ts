@@ -17,13 +17,14 @@ import type { GrapplePhase } from '../../shared/state';
  * o equilíbrio parado no ar causado pela remoção da componente radial.
  */
 export const GRAPPLE = {
-  maxRange: 768,
+  /** Alcance máximo do raio (~10,5 tiles); rebalanceado de 768 no WP0.1. */
+  maxRange: 504,
   minRopeLength: 160,
   cooldownMs: 150,
   /** Aceleração de A/D: tangencial no pêndulo taut e horizontal no ar em folga (px/s²). */
-  swingAcceleration: 1200,
+  swingAcceleration: 880,
   /** Recolhimento contínuo enquanto RMB/E fica pressionado (px/s). */
-  reelSpeed: 900,
+  reelSpeed: 580,
   /** Pixels de corda por unidade de deltaY da roda do mouse. */
   wheelReelFactor: 0.55,
   /** Tempo em fase `reeling` após um ajuste/passo de recolhimento (feedback). */
@@ -33,7 +34,14 @@ export const GRAPPLE = {
   /** Amortecimento angular do pêndulo taut (1/s). */
   angularDamping: 0.35,
   /** Limite de segurança para |omega| (rad/s). */
-  maxOmega: 8,
+  maxOmega: 6.0,
+  /**
+   * Redutor do pulo disparado enquanto a corda está ancorada (WP0.1).
+   * Aplicado EXCLUSIVAMENTE no solto do grapple via `resolveJumpVelocity`;
+   * o pulo normal do chão mantém 100% da velocidade do perfil de peso.
+   * Como a altura é ∝ v², 0,72² ≈ 0,52 reduz ~48% da altura extra do pulo.
+   */
+  releaseJumpMultiplier: 0.72,
   color: 0x4fd1c5,
 } as const;
 

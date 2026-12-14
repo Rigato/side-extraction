@@ -7,8 +7,10 @@ import {
   Projectile,
   ProjectilePool,
 } from '../src/game/entities/Projectile';
-import { makeProjectileTarget } from '../src/game/systems/ProjectileSystem';
-
+import {
+  canProjectileHit,
+  makeProjectileTarget,
+} from '../src/game/systems/ProjectileSystem';
 const BEAM_16: RectLike = { x: 20, y: -50, width: 16, height: 100 };
 
 function makeProjectile(overrides: Partial<Projectile> = {}): Projectile {
@@ -138,6 +140,35 @@ describe('alvo de projétil', () => {
       width: 28,
       height: 92,
     });
+  });
+
+  it('marca alvos de cenário como neutros e os deixa elegíveis a qualquer facção', () => {
+    const barrel = makeProjectileTarget(
+      'hazard-barrel-hall-1-0',
+      'corporate',
+      { x: 0, y: 0, width: 36, height: 48 },
+      true,
+    );
+    expect(barrel.neutral).toBe(true);
+    expect(canProjectileHit('player', barrel)).toBe(true);
+    expect(canProjectileHit('scavenger', barrel)).toBe(true);
+    expect(canProjectileHit('corporate', barrel)).toBe(true);
+
+    const ally = makeProjectileTarget('enemy-1', 'scavenger', {
+      x: 0,
+      y: 0,
+      width: 20,
+      height: 50,
+    });
+    const enemy = makeProjectileTarget('enemy-2', 'corporate', {
+      x: 0,
+      y: 0,
+      width: 20,
+      height: 50,
+    });
+    expect(canProjectileHit('scavenger', ally)).toBe(false);
+    expect(canProjectileHit('scavenger', enemy)).toBe(true);
+    expect(canProjectileHit('player', enemy)).toBe(true);
   });
 });
 

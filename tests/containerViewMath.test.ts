@@ -497,3 +497,109 @@ describe('containerViewMath — peso fino do rodapé', () => {
     expect(thinWeightView(undefined).percent).toBe(0);
   });
 });
+
+describe('containerViewMath — MERGE no arraste (WP0.2)', () => {
+  it('prevê empilhamento quando a célula tem o mesmo calibre com espaço', () => {
+    const plan = resolveContainerDrop(
+      dropInput({
+        instanceId: 'box-ammo',
+        container: grid(8, 4, [item('box-ammo', 'ammo_9mm', 0, 0, 60)]),
+        backpack: grid(8, 6, [item('bag-ammo', 'ammo_9mm', 2, 2, 90)]),
+        pointerCell: { x: 2, y: 2 },
+        backpackWeightKg: 0.9,
+      }),
+    );
+
+    expect(plan).toMatchObject({
+      kind: 'merge',
+      cell: { x: 2, y: 2 },
+      targetInstanceId: 'bag-ammo',
+      mergeQuantity: 30,
+      reason: null,
+    });
+  });
+
+  it('limita o merge previsto pelo peso disponível', () => {
+    const plan = resolveContainerDrop(
+      dropInput({
+        instanceId: 'box-ammo',
+        container: grid(8, 4, [item('box-ammo', 'ammo_9mm', 0, 0, 100)]),
+        backpack: grid(8, 6, [item('bag-ammo', 'ammo_9mm', 2, 2, 90)]),
+        pointerCell: { x: 2, y: 2 },
+        backpackWeightKg: 0.95,
+        backpackMaxWeightKg: 1,
+      }),
+    );
+
+    expect(plan).toMatchObject({ kind: 'merge', mergeQuantity: 5 });
+  });
+
+  it('rejeita por peso quando nenhuma unidade cabe no merge', () => {
+    const plan = resolveContainerDrop(
+      dropInput({
+        instanceId: 'box-ammo',
+        container: grid(8, 4, [item('box-ammo', 'ammo_9mm', 0, 0, 60)]),
+        backpack: grid(8, 6, [item('bag-ammo', 'ammo_9mm', 2, 2, 90)]),
+        pointerCell: { x: 2, y: 2 },
+        backpackWeightKg: 1,
+        backpackMaxWeightKg: 1,
+      }),
+    );
+
+    expect(plan.kind).toBe('invalid');
+    expect(plan.reason).toBe('peso-excedido');
+  });
+
+  it('swap continua quando a pilha de destino está cheia', () => {
+    const plan = resolveContainerDrop(
+      dropInput({
+        instanceId: 'box-ammo',
+        container: grid(8, 4, [item('box-ammo', 'ammo_9mm', 0, 0, 60)]),
+        backpack: grid(8, 6, [item('bag-ammo', 'ammo_9mm', 2, 2, 120)]),
+        pointerCell: { x: 2, y: 2 },
+        backpackWeightKg: 1.2,
+      }),
+    );
+
+    expect(plan).toMatchObject({ kind: 'swap', targetInstanceId: 'bag-ammo' });
+  });
+
+  it('transferência rápida sem célula aceita merge parcial mesmo sem espaço livre', () => {
+    const plan = resolveContainerDrop(
+      dropInput({
+        instanceId: 'box-ammo',
+        container: grid(8, 4, [item('box-ammo', 'ammo_9mm', 0, 0, 60)]),
+        // Mochila 1×1 ocupada pela pilha parcial do mesmo calibre.
+        backpack: grid(1, 1, [item('bag-ammo', 'ammo_9mm', 0, 0, 90)]),
+        pointerCell: null,
+        backpackWeightKg: 0.9,
+      }),
+    );
+
+    expect(plan).toEqual({
+      kind: 'auto',
+      cell: null,
+      targetInstanceId: null,
+      reason: null,
+    });
+  });
+
+  it('dropPreviewFor preserva o kind merge', () => {
+    const preview = dropPreviewFor(
+      {
+        kind: 'merge',
+        cell: { x: 2, y: 2 },
+        targetInstanceId: 'bag-ammo',
+        reason: null,
+        mergeQuantity: 15,
+      },
+      { w: 1, h: 1 },
+    );
+
+    expect(preview).toEqual({
+      cell: { x: 2, y: 2 },
+      footprint: { w: 1, h: 1 },
+      kind: 'merge',
+    });
+  });
+});

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InventorySystem } from '../src/game/systems/InventorySystem';
 import { SaveSystem } from '../src/game/systems/SaveSystem';
 import type { StorageLike } from '../src/game/systems/SaveSystem';
+import { STARTING_CREDITS } from '../src/shared/economy';
 import type { ToastPayload } from '../src/shared/events';
 import { GameBus } from '../src/shared/gameBus';
 import type { ItemInstance } from '../src/shared/items';
@@ -49,6 +50,7 @@ function makeSave(
       },
     },
     raidWasActive: false,
+    credits: STARTING_CREDITS,
   };
 }
 
@@ -813,5 +815,34 @@ describe('Integração InventorySystem + SaveSystem', () => {
     expect(inventoryB.getActiveWeaponSlot()).toBe(0);
     expect(inventoryB.getEquippedWeapon()?.defId).toBe('weapon_smg');
     expect(inventoryB.getWeaponSlots()[1]?.defId).toBe('weapon_pistol');
+  });
+
+  it('persiste o saldo de CR entre sessões após venda e compra (WP0.4)', () => {
+    const storage = new MemoryStorage();
+    const busA = new GameBus();
+    const savesA = new SaveSystem({ storage, bus: busA, now: FIXED_NOW });
+    const inventoryA = new InventorySystem({
+      bus: busA,
+      initialSave: savesA.load(),
+      saveSink: savesA,
+      now: FIXED_NOW,
+    });
+
+    expect(inventoryA.getCredits()).toBe(STARTING_CREDITS);
+    expect(inventoryA.buyItem('offer_item_medkit')).toBe(true);
+    expect(inventoryA.getCredits()).toBe(STARTING_CREDITS - 60);
+    inventoryA.saveNow();
+
+    const busB = new GameBus();
+    const savesB = new SaveSystem({ storage, bus: busB, now: FIXED_NOW });
+    const inventoryB = new InventorySystem({
+      bus: busB,
+      initialSave: savesB.load(),
+      saveSink: savesB,
+      now: FIXED_NOW,
+    });
+
+    expect(inventoryB.getCredits()).toBe(STARTING_CREDITS - 60);
+    expect(inventoryB.getInventoryUiState().credits).toBe(STARTING_CREDITS - 60);
   });
 });

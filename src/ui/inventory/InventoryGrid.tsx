@@ -77,6 +77,10 @@ const PREVIEW_STYLE: Record<DropKind, { readonly box: string; readonly tag: stri
       box: 'border-amber bg-amber/15',
       tag: 'text-amber',
     },
+    merge: {
+      box: 'border-olive bg-olive/15',
+      tag: 'text-olive',
+    },
     invalid: {
       box: 'border-rust bg-rust/15',
       tag: 'text-rust',
@@ -86,6 +90,7 @@ const PREVIEW_STYLE: Record<DropKind, { readonly box: string; readonly tag: stri
 const PREVIEW_TAG: Record<DropKind, string> = {
   move: 'SOLTAR',
   swap: 'TROCAR',
+  merge: 'EMPILHAR',
   invalid: 'NÃO CABE',
 };
 
@@ -262,7 +267,7 @@ export function InventoryGrid({
                   onFocus={() => setFocusIndex(index)}
                   onKeyDown={(event) => handleCellKeyDown(index, event)}
                   onClick={() => activateCell(cell)}
-                  className={`group/cell relative border-b border-r border-line/50 transition-colors focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus ${
+                  className={`group/cell relative z-0 border-b border-r border-line/50 transition-colors focus-visible:z-[2] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus ${
                     emptyCellsInteractive
                       ? 'cursor-pointer hover:bg-ink/[0.07]'
                       : 'cursor-default'

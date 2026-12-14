@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import type { AssetCatalog, Point } from '../../shared/assets';
+import { gameBus } from '../../shared/gameBus';
 import { clamp } from '../../shared/math';
 import type { GrapplePhase } from '../../shared/state';
 import { createFallbackTexture } from '../assets/fallbackFactory';
@@ -76,6 +77,8 @@ export class GrappleSystem {
   private interactionGuard: (() => boolean) | null = null;
   private feedbackUntil = 0;
   private reelVisualUntil = 0;
+  private reelEngaged = false;
+  private reelSfxAt = 0;
 
   constructor(
     scene: Phaser.Scene,
@@ -187,13 +190,21 @@ export class GrappleSystem {
     if (this.isAttached()) {
       if (held) {
         this.reelHeld = true;
+        if (!this.reelEngaged) {
+          this.reelEngaged = true;
+          gameBus.emit('audio:sfx', { key: 'grapple_attach', volume: 0.7 });
+        }
         this.reelBy(delta, time);
+      } else {
+        this.reelEngaged = false;
       }
 
       this.updatePendulum(delta);
 
       this.phase =
         this.reelHeld || time < this.reelVisualUntil ? 'reeling' : 'attached';
+    } else {
+      this.reelEngaged = false;
     }
 
     this.updateFeedback(time);
@@ -227,6 +238,7 @@ export class GrappleSystem {
     body.setAllowGravity(true);
     this.pendulum = null;
     this.reelHeld = false;
+    this.reelEngaged = false;
     this.reelVisualUntil = 0;
     this.phase = 'cooldown';
     this.cooldownUntil = time + GRAPPLE.cooldownMs;
@@ -244,6 +256,8 @@ export class GrappleSystem {
     this.feedbackUntil = 0;
     this.reelVisualUntil = 0;
     this.reelHeld = false;
+    this.reelEngaged = false;
+    this.reelSfxAt = 0;
     this.wasHeld =
       this.scene.input.activePointer.rightButtonDown() || this.keyE.isDown;
     this.feedbackText.setVisible(false);
@@ -292,6 +306,7 @@ export class GrappleSystem {
     this.player.arcadeBody.setAllowGravity(true);
     this.reelVisualUntil = 0;
     this.phase = 'attached';
+    gameBus.emit('audio:sfx', { key: 'grapple_fire', volume: 0.75 });
   }
 
   /**
@@ -417,6 +432,12 @@ export class GrappleSystem {
     const deltaSeconds = Math.min(delta, MAX_STEP_MS) / 1000;
     this.applyRopeLength(reelRopeLength(this.ropeLength, deltaSeconds), time);
     this.reelVisualUntil = time + GRAPPLE.reelVisualMs;
+
+    // Catraca do guincho em ticks curtos; o Web Audio descarta cada um sozinho.
+    if (time - this.reelSfxAt >= 190) {
+      this.reelSfxAt = time;
+      gameBus.emit('audio:sfx', { key: 'grapple_reel', volume: 0.5 });
+    }
   }
 
   /**

@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { formatCredits } from '../../shared/economy';
 import { gameBus } from '../../shared/gameBus';
 import { ITEM_DEFS } from '../../shared/items';
 import type { InventoryUiState } from '../../shared/state';
@@ -6,15 +8,21 @@ import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useGameState } from '../hooks/useGameState';
 import { useInventory } from '../hooks/useInventory';
 import { InventoryWorkspace } from '../inventory/InventoryWorkspace';
+import type { ItemDefLookup } from '../inventory/inventoryViewMath';
+import { emitUiClick } from '../audio/uiSfx';
+import { AudioControls } from '../hud/AudioControls';
 import { ThinWeightBar } from '../inventory/ThinWeightBar';
 import { useResponsiveCellSize } from '../inventory/useResponsiveCellSize';
-import type { ItemDefLookup } from '../inventory/inventoryViewMath';import { formatSeed } from '../raid/resultViewMath';
+import { formatSeed } from '../raid/resultViewMath';
 import {
   baseLoadoutLabel,
   computeBasicKitGrant,
   isBasicKitNeeded,
   summarizeBase,
 } from './baseViewMath';
+import { TraderPanel } from './TraderPanel';
+
+type BaseTab = 'stash' | 'trader';
 
 const FOCUS_RING =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus';
@@ -60,6 +68,11 @@ export function BaseOverlay({
   const dialogRef = useFocusTrap<HTMLElement>();
   const autoCellSize = useResponsiveCellSize();
   const size = cellSize ?? autoCellSize;
+  const [tab, setTab] = useState<BaseTab>('stash');
+
+  // Saldo sempre visível no cabeçalho, independente da aba ativa. O backend
+  // publica `credits` junto de `inventory:state`; ausência => 0.
+  const credits = state?.credits ?? 0;
 
   const seed =
     seedOverride !== undefined
@@ -89,6 +102,13 @@ export function BaseOverlay({
         subtitle="STASH PERSISTENTE · EQUIPAMENTO, MOCHILA E CINTO VÃO COM VOCÊ"
         badges={
           <>
+            <TerminalBadge
+              tone="amber"
+              title="Créditos disponíveis no comerciante (WP0.4)"
+              className="tabular-nums"
+            >
+              SALDO {formatCredits(credits)}
+            </TerminalBadge>
             <TerminalBadge tone="cyan" title="Seed da última incursão">
               SEED {seedLabel}
             </TerminalBadge>
@@ -123,9 +143,14 @@ export function BaseOverlay({
             <div className="flex flex-wrap items-center gap-2">
               {state && <ThinWeightBar weight={state.weight} />}
 
+              <AudioControls className="border-0 bg-transparent px-0" />
+
               <button
                 type="button"
-                onClick={() => gameBus.emit('cmd:requestBasicKit', undefined)}
+                onClick={() => {
+                  emitUiClick(0.6);
+                  gameBus.emit('cmd:requestBasicKit', undefined);
+                }}
                 disabled={!kitNeeded}
                 title={
                   !kitGrant
@@ -147,7 +172,10 @@ export function BaseOverlay({
 
               <button
                 type="button"
-                onClick={() => gameBus.emit('cmd:startRun', {})}
+                onClick={() => {
+                  emitUiClick(0.8);
+                  gameBus.emit('cmd:startRun', {});
+                }}
                 title="Inicia uma nova incursão com seed aleatória; equipamento, mochila e cinto atuais seguem com você."
                 className={PRIMARY_ACTION}
               >
@@ -157,26 +185,78 @@ export function BaseOverlay({
           </div>
         }
       >
-        {state ? (
-          <InventoryWorkspace
-            state={state}
-            defs={defs}
-            cellSize={size}
-            stashAvailable
-            allowUse={false}
-          />
-        ) : (
-          <div className="flex min-h-[18rem] items-center justify-center border border-dashed border-line px-4 py-12 text-center">
-            <div>
-              <p className="text-[10px] tracking-[0.2em] text-muted">
-                AGUARDANDO INVENTÁRIO DO ABRIGO...
-              </p>
-              <p className="mt-2 text-[9px] leading-relaxed tracking-[0.08em] text-muted/85">
-                O setor publica stash, mochila e loadout ao entrar no modo base.
-              </p>
+        <div className="mb-2 flex flex-wrap gap-1.5" role="tablist" aria-label="Seções do abrigo">
+          <button
+            type="button"
+            role="tab"
+            id="base-tab-stash"
+            aria-controls="base-panel-stash"
+            aria-selected={tab === 'stash'}
+            onClick={() => {
+              emitUiClick(0.6);
+              setTab('stash');
+            }}
+            className={`border px-3 py-1.5 text-[10px] tracking-[0.16em] transition-colors ${FOCUS_RING} ${
+              tab === 'stash'
+                ? 'border-amber/70 bg-amber/15 text-amber'
+                : 'border-line/70 text-muted hover:border-cyan/50 hover:text-cyan'
+            }`}
+          >
+            LOADOUT &amp; STASH
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="base-tab-trader"
+            aria-controls="base-panel-trader"
+            aria-selected={tab === 'trader'}
+            onClick={() => {
+              emitUiClick(0.6);
+              setTab('trader');
+            }}
+            className={`border px-3 py-1.5 text-[10px] tracking-[0.16em] transition-colors ${FOCUS_RING} ${
+              tab === 'trader'
+                ? 'border-amber/70 bg-amber/15 text-amber'
+                : 'border-line/70 text-muted hover:border-cyan/50 hover:text-cyan'
+            }`}
+          >
+            COMERCIANTE
+          </button>
+        </div>
+
+        <div
+          role="tabpanel"
+          id={`base-panel-${tab}`}
+          aria-labelledby={`base-tab-${tab}`}
+        >
+          {!state ? (
+            <div className="flex min-h-[18rem] items-center justify-center border border-dashed border-line px-4 py-12 text-center">
+              <div>
+                <p className="text-[10px] tracking-[0.2em] text-muted">
+                  AGUARDANDO INVENTÁRIO DO ABRIGO...
+                </p>
+                <p className="mt-2 text-[9px] leading-relaxed tracking-[0.08em] text-muted/85">
+                  O setor publica stash, mochila e loadout ao entrar no modo base.
+                </p>
+              </div>
             </div>
-          </div>
-        )}
+          ) : tab === 'stash' ? (
+            <InventoryWorkspace
+              state={state}
+              defs={defs}
+              cellSize={size}
+              stashAvailable
+              allowUse={false}
+            />
+          ) : (
+            <TraderPanel
+              credits={credits}
+              stash={state.stash}
+              backpack={state.backpack}
+              defs={defs}
+            />
+          )}
+        </div>
       </TerminalFrame>
     </div>
   );

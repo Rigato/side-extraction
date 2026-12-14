@@ -8,7 +8,15 @@
  * Nenhuma dessas funções importa Phaser ou React.
  */
 import { ITEM_DEFS, requireItemDef } from './items';
-import type { GridItem, GridSize, InventoryGrid, ItemDef, ItemId, ItemInstance } from './items';
+import type {
+  GridItem,
+  GridSize,
+  InventoryGrid,
+  ItemCategory,
+  ItemDef,
+  ItemId,
+  ItemInstance,
+} from './items';
 
 export interface Placement {
   readonly x: number;
@@ -62,6 +70,35 @@ export function itemWeight(
 
 export function findItem(grid: InventoryGrid, instanceId: string): GridItem | undefined {
   return grid.items.find((item) => item.instance.instanceId === instanceId);
+}
+
+/**
+ * Item cujo footprint cobre a célula `x`,`y` (o último vence, como no hit test
+ * visual). `ignoreInstanceId` permite perguntar "o que está ATRÁS do item que
+ * estou arrastando?".
+ */
+export function itemAtCell(
+  grid: InventoryGrid,
+  x: number,
+  y: number,
+  ignoreInstanceId?: string,
+): GridItem | null {
+  for (let index = grid.items.length - 1; index >= 0; index -= 1) {
+    const entry = grid.items[index];
+    if (!entry) {
+      continue;
+    }
+    if (ignoreInstanceId !== undefined && entry.instance.instanceId === ignoreInstanceId) {
+      continue;
+    }
+
+    const { w, h } = sizeOf(entry.instance);
+    if (x >= entry.x && x < entry.x + w && y >= entry.y && y < entry.y + h) {
+      return entry;
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -300,6 +337,178 @@ export function addItem(grid: InventoryGrid, item: ItemInstance): AddItemResult 
   };
 }
 
+/* ------------------------------------------------------------------------ */
+/* Empilhamento (WP0.2)                                                      */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * Quantas unidades de `source` ainda cabem em `target`.
+ *
+ * Só empilha mesmo `defId` com `stackMax > 1`; devolve `0` para instâncias
+ * iguais, itens não empilháveis ou pilha de destino cheia.
+ */
+export function stackMergeRoom(source: ItemInstance, target: ItemInstance): number {
+  if (source.instanceId === target.instanceId) {
+    return 0;
+  }
+
+  const def = ITEM_DEFS[source.defId];
+  if (!def || def.stackMax <= 1 || source.defId !== target.defId) {
+    return 0;
+  }
+
+  const targetQuantity = Math.max(0, target.quantity);
+  return Math.max(
+    0,
+    Math.min(Math.max(0, source.quantity), def.stackMax - targetQuantity),
+  );
+}
+
+/** Soma do espaço de pilha que `grid` oferece para `instance` (ignora ela própria). */
+export function totalStackRoom(grid: InventoryGrid, instance: ItemInstance): number {
+  let room = 0;
+
+  for (const entry of grid.items) {
+    room += stackMergeRoom(instance, entry.instance);
+  }
+
+  return room;
+}
+
+export interface MergeStacksResult {
+  /** Unidades transferidas de A para B. */
+  readonly moved: number;
+  /** Quantidade que restou em A (0 quando A foi removida). */
+  readonly remainingSource: number;
+  readonly removedSource: boolean;
+  /** Quantidade final de B. */
+  readonly targetQuantity: number;
+}
+
+export interface MergeStacksOptions {
+  readonly from: InventoryGrid;
+  readonly to: InventoryGrid;
+  readonly sourceInstanceId: string;
+  readonly targetInstanceId: string;
+  /** Teto de unidades que podem entrar no destino (limite de peso). */
+  readonly maxQuantity?: number;
+}
+
+/**
+ * Funde a pilha A na pilha B do mesmo `defId` (arrastar A sobre B).
+ *
+ * Transfere `min(A.quantity, stackMax − B.quantity, maxQuantity)`; remove A da
+ * origem quando zera, senão mantém o resto em A. Sem pilhas compatíveis ou sem
+ * espaço (`maxQuantity = 0`) devolve `moved: 0` **sem mutar nada**.
+ */
+export function mergeStacksBetweenGrids(options: MergeStacksOptions): MergeStacksResult {
+  const { from, to, sourceInstanceId, targetInstanceId, maxQuantity } = options;
+  const source = findItem(from, sourceInstanceId);
+  const target = findItem(to, targetInstanceId);
+
+  if (!source || !target) {
+    return {
+      moved: 0,
+      remainingSource: source?.instance.quantity ?? 0,
+      removedSource: false,
+      targetQuantity: target?.instance.quantity ?? 0,
+    };
+  }
+
+  const room = stackMergeRoom(source.instance, target.instance);
+  const cap =
+    maxQuantity === undefined || !Number.isFinite(maxQuantity)
+      ? Number.POSITIVE_INFINITY
+      : Math.max(0, Math.floor(maxQuantity));
+  const moved = Math.min(room, cap);
+
+  if (moved <= 0) {
+    return {
+      moved: 0,
+      remainingSource: source.instance.quantity,
+      removedSource: false,
+      targetQuantity: target.instance.quantity,
+    };
+  }
+
+  target.instance.quantity += moved;
+  source.instance.quantity -= moved;
+
+  let removedSource = false;
+  if (source.instance.quantity <= 0) {
+    removeItem(from, sourceInstanceId);
+    removedSource = true;
+  }
+
+  return {
+    moved,
+    remainingSource: source.instance.quantity,
+    removedSource,
+    targetQuantity: target.instance.quantity,
+  };
+}
+
+export interface MergeIntoGridResult {
+  /** Unidades absorvidas por pilhas já existentes na grade. */
+  readonly mergedQuantity: number;
+  /** Quantidade que sobrou na instância de origem (nunca alocada aqui). */
+  readonly remainingQuantity: number;
+}
+
+/**
+ * Completa pilhas parciais de `grid` com a quantidade de `instance`,
+ * **sem posicionar** a sobra (o chamador decide célula/peso).
+ *
+ * Consome `instance.quantity` (mutação) e devolve quanto entrou nas pilhas
+ * existentes. É o passo "completar stacks antes de alocar célula nova" da
+ * transferência rápida; `maxQuantity` limita pelo peso do destino.
+ */
+export function mergeInstanceIntoGrid(
+  grid: InventoryGrid,
+  instance: ItemInstance,
+  maxQuantity = Number.POSITIVE_INFINITY,
+): MergeIntoGridResult {
+  const def = ITEM_DEFS[instance.defId];
+  if (!def || def.stackMax <= 1 || instance.quantity <= 0) {
+    return { mergedQuantity: 0, remainingQuantity: Math.max(0, instance.quantity) };
+  }
+
+  const cap = Number.isFinite(maxQuantity)
+    ? Math.max(0, Math.floor(maxQuantity))
+    : Number.POSITIVE_INFINITY;
+  let merged = 0;
+
+  for (const entry of grid.items) {
+    if (merged >= cap) {
+      break;
+    }
+    if (entry.instance.instanceId === instance.instanceId) {
+      continue;
+    }
+    if (entry.instance.defId !== instance.defId) {
+      continue;
+    }
+
+    const room = Math.max(
+      0,
+      Math.min(
+        def.stackMax - entry.instance.quantity,
+        instance.quantity - merged,
+      ),
+    );
+    const allowed = Math.min(room, cap - merged);
+    if (allowed <= 0) {
+      continue;
+    }
+
+    entry.instance.quantity += allowed;
+    merged += allowed;
+  }
+
+  instance.quantity -= merged;
+  return { mergedQuantity: merged, remainingQuantity: instance.quantity };
+}
+
 /**
  * Separa `quantity` unidades de uma pilha, reduzindo a origem.
  *
@@ -366,4 +575,157 @@ export function carriedWeight(
   const backpack = sumGridWeight(backpackGrid, ITEM_DEFS);
   const belt = beltGrid ? sumGridWeight(beltGrid, ITEM_DEFS) : 0;
   return backpack + belt;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Auto-sort (WP0.2)                                                         */
+/* ------------------------------------------------------------------------ */
+
+/** Ordem determinística de categorias do `ORDENAR` (WP0.2). */
+export const SORT_CATEGORY_ORDER: readonly ItemCategory[] = [
+  'weapon',
+  'equipment',
+  'mod',
+  'ammo',
+  'consumable',
+  'explosive',
+  'loot',
+];
+
+const SORT_CATEGORY_RANK: Readonly<Record<ItemCategory, number>> = {
+  weapon: 0,
+  equipment: 1,
+  mod: 2,
+  ammo: 3,
+  consumable: 4,
+  explosive: 5,
+  loot: 6,
+};
+
+function sortRank(def: ItemDef | undefined): number {
+  return def ? SORT_CATEGORY_RANK[def.category] : SORT_CATEGORY_ORDER.length;
+}
+
+function sortArea(def: ItemDef | undefined): number {
+  return def ? def.grid.w * def.grid.h : 0;
+}
+
+function sortHeight(def: ItemDef | undefined): number {
+  return def ? def.grid.h : 0;
+}
+
+/**
+ * Consolida pilhas empilháveis do mesmo `defId` no menor número possível de
+ * stacks cheios + até 1 parcial, preservando os `instanceId` originais.
+ *
+ * Devolve `null` quando a consolidação exigiria mais isto que instâncias
+ * disponíveis (ex.: uma instância acima de `stackMax`), caso em que o chamador
+ * mantém o layout anterior.
+ */
+function consolidateStacks(
+  grid: InventoryGrid,
+): ItemInstance[] | null {
+  const grouped = new Map<string, ItemInstance[]>();
+  const instances: ItemInstance[] = [];
+
+  for (const entry of grid.items) {
+    const def = ITEM_DEFS[entry.instance.defId];
+    if (def && def.stackMax > 1) {
+      const list = grouped.get(entry.instance.defId) ?? [];
+      list.push(entry.instance);
+      grouped.set(entry.instance.defId, list);
+    } else {
+      instances.push({ ...entry.instance });
+    }
+  }
+
+  for (const [defId, originals] of grouped) {
+    const def = ITEM_DEFS[defId];
+    if (!def) {
+      continue;
+    }
+
+    let remaining = originals.reduce(
+      (total, instance) => total + Math.max(0, instance.quantity),
+      0,
+    );
+    let index = 0;
+
+    while (remaining > 0) {
+      const template = originals[index];
+      if (!template) {
+        // Sem instanceId livre para o próximo stack: aborta (o chamador mantém
+        // o layout original — nunca inventamos IDs nem descartamos itens).
+        return null;
+      }
+
+      const quantity = Math.min(remaining, def.stackMax);
+      instances.push({ ...template, quantity });
+      remaining -= quantity;
+      index += 1;
+    }
+  }
+
+  return instances;
+}
+
+/** Comparador determinístico do `sortGrid`. */
+function compareForSort(a: ItemInstance, b: ItemInstance): number {
+  const defA = ITEM_DEFS[a.defId];
+  const defB = ITEM_DEFS[b.defId];
+
+  const categoryDelta = sortRank(defA) - sortRank(defB);
+  if (categoryDelta !== 0) {
+    return categoryDelta;
+  }
+
+  const areaDelta = sortArea(defB) - sortArea(defA);
+  if (areaDelta !== 0) {
+    return areaDelta;
+  }
+
+  const heightDelta = sortHeight(defB) - sortHeight(defA);
+  if (heightDelta !== 0) {
+    return heightDelta;
+  }
+
+  if (a.defId !== b.defId) {
+    return a.defId < b.defId ? -1 : 1;
+  }
+
+  return b.quantity - a.quantity;
+}
+
+/**
+ * `ORDENAR` (WP0.2): consolida pilhas, ordena por categoria e reempacota
+ * topo→base/esquerda→direita de forma **atômica**.
+ *
+ * Devolve uma grade NOVA ou `null` se qualquer item não couber no novo layout
+ * (o chamador mantém o layout anterior: nunca se perde item). A grade de
+ * entrada não é mutada.
+ */
+export function sortGrid(grid: InventoryGrid): InventoryGrid | null {
+  const instances = consolidateStacks(grid);
+  if (!instances) {
+    return null;
+  }
+
+  instances.sort(compareForSort);
+
+  const sorted: InventoryGrid = {
+    width: grid.width,
+    height: grid.height,
+    items: [],
+  };
+
+  for (const instance of instances) {
+    const placement = autoPlace(sorted, instance);
+    if (!placement) {
+      return null;
+    }
+
+    sorted.items.push({ instance, x: placement.x, y: placement.y });
+  }
+
+  return sorted;
 }

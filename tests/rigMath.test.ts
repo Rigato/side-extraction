@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { validateCatalog } from '../src/game/assets/catalogValidator';
 import type { AssetEntry, Point } from '../src/shared/assets';
 import {
+  AIM_EXTREME,
   CHIBI_POSE,
   CHIBI_PROPORTIONS,
   advanceRunPhase,
@@ -203,9 +204,60 @@ describe('Chibi 1.6H — geometria e animação', () => {
     const right = weaponOrbitOffset(0, 4);
     expect(right.x).toBeCloseTo(4, 6);
     expect(right.y).toBeCloseTo(0, 6);
+    const down = weaponOrbitOffset(45, 4);
+    expect(down.x).toBeCloseTo(4 * Math.SQRT1_2, 6);
+    expect(down.y).toBeCloseTo(4 * Math.SQRT1_2, 6);
+  });
+});
+
+describe('mira extrema ±90° — compensação do WeaponMount', () => {
+  it('em +90° ergue a empunhadura e mantém o cano acima da linha dos pés', () => {
     const down = weaponOrbitOffset(90, 4);
-    expect(down.x).toBeCloseTo(0, 6);
-    expect(down.y).toBeCloseTo(4, 6);
+    expect(down.x).toBeCloseTo(AIM_EXTREME.downForwardPx, 6);
+    expect(down.y).toBeCloseTo(AIM_EXTREME.downVerticalPx, 6);
+    expect(down.y).toBeLessThan(0);
+
+    // Ponto do ombro/âncora do rig em coordenadas locais (Y crescente abaixo).
+    const body = requireEntry('char_operator_body');
+    const anchor = requireSocket(body, 'weapon_anchor');
+    const anchorLocal = {
+      x: anchor.x - body.pivot.x,
+      y: CHIBI_PROPORTIONS.bodyBaseY + anchor.y - body.pivot.y,
+    };
+    const grip = {
+      x: anchorLocal.x + down.x,
+      y: anchorLocal.y + down.y,
+    };
+    const smg = requireEntry('weapon_smg');
+    const muzzleLocal = {
+      x: smg.sockets.muzzle!.x - smg.sockets.grip!.x,
+      y: smg.sockets.muzzle!.y - smg.sockets.grip!.y,
+    };
+    const muzzle = {
+      x: grip.x + rotatePoint(muzzleLocal, 90).x,
+      y: grip.y + rotatePoint(muzzleLocal, 90).y,
+    };
+
+    expect(muzzle.y).toBeLessThan(0);
+  });
+
+  it('em -90° empurra a arma à frente sem erguer a empunhadura', () => {
+    const up = weaponOrbitOffset(-90, 4);
+    expect(up.x).toBeCloseTo(AIM_EXTREME.upForwardPx, 6);
+    expect(up.y).toBeCloseTo(AIM_EXTREME.upVerticalPx, 6);
+    expect(up.y).toBeGreaterThanOrEqual(0);
+    expect(up.x).toBeGreaterThan(0);
+  });
+
+  it('faz a transição de forma contínua e monotônica até a extremidade', () => {
+    const down = [70, 80, 90].map((angle) => weaponOrbitOffset(angle, 4));
+    expect(down[0]!.y).toBeGreaterThan(down[1]!.y);
+    expect(down[1]!.y).toBeGreaterThan(down[2]!.y);
+    expect(down[2]!.y).toBeCloseTo(AIM_EXTREME.downVerticalPx, 6);
+
+    const up = [-70, -80, -90].map((angle) => weaponOrbitOffset(angle, 4));
+    expect(up[0]!.y).toBeLessThan(up[1]!.y);
+    expect(up[1]!.y).toBeLessThan(up[2]!.y);
   });
 });
 

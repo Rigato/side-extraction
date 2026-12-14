@@ -19,6 +19,7 @@ import type {
 import { ItemIcon } from '../components/ItemIcon';
 import { SegmentedBar } from '../components/SegmentedBar';
 import { TerminalBadge, TerminalFrame } from '../components/TerminalFrame';
+import { emitUiClick, emitUiSfx } from '../audio/uiSfx';
 import { containerCommands, useContainerView } from '../hooks/useContainer';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { DragGhost } from '../inventory/DragGhost';
@@ -196,7 +197,7 @@ export function ContainerOverlay({
   const [hover, setHover] = useState<HoverState | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);
   const rejectionId = useRef(0);
-  const dialogRef = useFocusTrap<HTMLElement>();
+  const dialogRef = useFocusTrap<HTMLElement>(true, { initialFocus: 'container' });
   const autoCellSize = useResponsiveCellSize();
   const size =
     cellSize !== undefined && Number.isFinite(cellSize) && cellSize > 0
@@ -206,6 +207,7 @@ export function ContainerOverlay({
   const reject = (message: string) => {
     rejectionId.current += 1;
     setRejection({ id: rejectionId.current, message });
+    emitUiSfx('ui_denied', 0.5);
   };
 
   const planDrop = (
@@ -292,6 +294,7 @@ export function ContainerOverlay({
       command.x,
       command.y,
     );
+    emitUiSfx('ui_drop', 0.72);
   };
 
   const pointerDrag = usePointerDrag<ContainerDragMeta>({
@@ -387,6 +390,7 @@ export function ContainerOverlay({
   const boxValue = gridValueSer(openContainer.grid, defs);
 
   const handleClose = () => {
+    emitUiClick(0.6);
     if (onClose) {
       onClose();
       return;
@@ -406,6 +410,7 @@ export function ContainerOverlay({
     const def = resolveItemDef(defs, item.instance.defId);
     const footprint = itemFootprint(def);
     const rect = event.currentTarget.getBoundingClientRect();
+    emitUiSfx('ui_drag', 0.5);
     const grabX = Math.min(
       footprint.w * size,
       Math.max(0, event.clientX - rect.left),
@@ -435,6 +440,7 @@ export function ContainerOverlay({
     if (pointerDrag.consumeClickSuppression()) {
       return;
     }
+    emitUiClick(0.55);
     setSelectedId(item.instance.instanceId);
   };
 
@@ -448,6 +454,7 @@ export function ContainerOverlay({
       selectionDirection,
       selection.item.instance.instanceId,
     );
+    emitUiSfx('ui_drop', 0.7);
   };
 
   /**

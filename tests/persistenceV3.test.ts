@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { STARTING_CREDITS } from '../src/shared/economy';
 import type { ItemInstance } from '../src/shared/items';
 import {
   SAVE_BACKUP_KEY,
@@ -620,5 +621,58 @@ describe('compatibilidade de escrita (InventorySystem/SaveSystem pré-WP1)', () 
       expect(taken.has(id)).toBe(false);
     }
     expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe('créditos (WP0.4) — migração aditiva na v4', () => {
+  it('saves novos começam com STARTING_CREDITS', () => {
+    expect(STARTING_CREDITS).toBe(500);
+    expect(createDefaultSave({ now: FIXED_NOW }).credits).toBe(STARTING_CREDITS);
+  });
+
+  it('saves antigos (v1/v3) sem credits recebem 500 CR', () => {
+    expect(requireOk(SAVE_V3_FIXTURE).credits).toBe(STARTING_CREDITS);
+
+    const v1: SaveV1 = {
+      version: 1,
+      savedAt: '2026-12-07T12:00:00.000Z',
+      stash: SAVE_V3_FIXTURE.stash,
+      loadout: {
+        weapon: { instanceId: 'legacy-gun', defId: 'weapon_pistol', quantity: 1 },
+      },
+    };
+    expect(requireOk(v1).credits).toBe(STARTING_CREDITS);
+  });
+
+  it('preserva um saldo explícito no round-trip', () => {
+    const save = { ...SAVE_V4_FIXTURE, credits: 1234 };
+    const parsed = requireOk(serializeSave(save));
+
+    expect(parsed.credits).toBe(1234);
+  });
+
+  it('writer legado que omite credits é preenchido pelo serializeSave', () => {
+    const partial: SaveData = {
+      version: 4,
+      savedAt: '2026-12-09T12:00:00.000Z',
+      stash: SAVE_V4_FIXTURE.stash,
+      backpack: SAVE_V4_FIXTURE.backpack,
+      belt: SAVE_V4_FIXTURE.belt,
+      loadout: SAVE_V4_FIXTURE.loadout,
+      raidWasActive: false,
+    };
+    expect(requireOk(serializeSave(partial)).credits).toBe(STARTING_CREDITS);
+  });
+
+  it('rejeita credits inválido (negativo, fracionário, não-numérico)', () => {
+    for (const credits of [-1, 1.5, '500', null, Number.NaN]) {
+      const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<string, unknown>;
+      raw['credits'] = Number.isNaN(credits as number) ? 'NaN' : credits;
+      const parsed = parseSave(raw);
+      expect(parsed.ok).toBe(false);
+      if (!parsed.ok) {
+        expect(parsed.reason).toContain('credits');
+      }
+    }
   });
 });

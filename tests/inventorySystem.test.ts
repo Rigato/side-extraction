@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { STARTING_CREDITS, sellValue } from '../src/shared/economy';
 import { InventorySystem } from '../src/game/systems/InventorySystem';
 import type { InventorySystemOptions } from '../src/game/systems/InventorySystem';
 import type { SaveSink } from '../src/game/systems/SaveSystem';
@@ -7,6 +8,7 @@ import { GameBus } from '../src/shared/gameBus';
 import { BACKPACK_GRID, STASH_GRID } from '../src/shared/items';
 import type { InventoryGrid, ItemDef, ItemInstance } from '../src/shared/items';
 import type { SaveData } from '../src/shared/persistence';
+import { createDefaultSave } from '../src/shared/persistence';
 
 function makeSystem(options: Partial<InventorySystemOptions> = {}): {
   system: InventorySystem;
@@ -329,7 +331,7 @@ describe('InventorySystem — movimentação', () => {
     expect(system.getBackpack().items).toHaveLength(3);
   });
 
-  it('swap não funde pilhas: cada pilha mantém a quantidade', () => {
+  it('arrastar pilha sobre pilha empilhável funde até stackMax', () => {
     const { system } = makeSystem();
     expect(system.addLoot('ammo_9mm', 100)).toBe(true);
 
@@ -344,16 +346,17 @@ describe('InventorySystem — movimentação', () => {
       throw new Error('Pilhas de munição inesperadas');
     }
 
+    // WP0.2: mesma pilha empilhável com espaço ⇒ MERGE, não swap.
     expect(system.moveItem('backpack', 'backpack', big.instance.instanceId, small.x, small.y)).toBe(
       true,
     );
 
     const after = system.getBackpack().items;
     expect(
-      after.find((entry) => entry.instance.instanceId === big.instance.instanceId),
+      after.find((entry) => entry.instance.instanceId === small.instance.instanceId),
     ).toMatchObject({ x: small.x, y: small.y, instance: { quantity: 120 } });
     expect(
-      after.find((entry) => entry.instance.instanceId === small.instance.instanceId),
+      after.find((entry) => entry.instance.instanceId === big.instance.instanceId),
     ).toMatchObject({ x: big.x, y: big.y, instance: { quantity: 40 } });
     expect(countBackpack(system, 'ammo_9mm')).toBe(160);
   });
@@ -893,5 +896,412 @@ describe('InventorySystem — uso, morte e comandos', () => {
     expect(save?.loadout.weapons[0]?.defId).toBe('weapon_smg');
     expect(save?.loadout.weapons[1]?.defId).toBe('weapon_pistol');
     expect(save?.loadout.activeIndex).toBe(1);
+  });
+});
+
+describe('InventorySystem — empilhamento, munição no cinto e auto-sort (WP0.2)', () => {
+  function ammoItem(instanceId: string, quantity: number) {
+    return { instanceId, defId: 'ammo_9mm', quantity };
+  }
+
+  /** Save padrão (kit inicial na mochila) com a stash trocada. */
+  function defaultSaveWithStash(
+    items: SaveData['stash']['items'],
+  ): SaveData {
+    return { ...createDefaultSave(), stash: { width: STASH_GRID.w, height: STASH_GRID.h, items } };
+  }
+
+  function saveWithBelt(): SaveData {
+    return {
+      version: 4,
+      savedAt: '2026-12-09T12:00:00.000Z',
+      stash: { width: STASH_GRID.w, height: STASH_GRID.h, items: [] },
+      backpack: {
+        width: BACKPACK_GRID.w,
+        height: BACKPACK_GRID.h,
+        items: [{ instance: ammoItem('bag-ammo', 30), x: 0, y: 0 }],
+      },
+      belt: {
+        width: 3,
+        height: 1,
+        items: [{ instance: ammoItem('belt-ammo', 20), x: 0, y: 0 }],
+      },
+      loadout: {
+        weapons: [null, null],
+        activeIndex: 0,
+        equipment: {
+          armor: null,
+          belt: { instanceId: 'belt-equip', defId: 'equip_belt_basic', quantity: 1 },
+          backpack: null,
+        },
+      },
+      raidWasActive: false,
+    };
+  }
+
+  it('countAmmo soma mochila + cinto e consumeAmmo tira do cinto primeiro', () => {
+    const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
+    const { system } = makeSystem({ initialSave: saveWithBelt(), saveSink: sink });
+
+    expect(system.countAmmo('9mm')).toBe(50);
+
+    expect(system.consumeAmmo('9mm', 5)).toBe(true);
+    expect(system.getBeltGrid()?.items[0]?.instance.quantity).toBe(15);
+    expect(countBackpack(system, 'ammo_9mm')).toBe(30);
+    expect(sink.schedule).toHaveBeenCalled();
+
+    // 15 do cinto + 10 da mochila.
+    expect(system.consumeAmmo('9mm', 25)).toBe(true);
+    expect(system.getBeltGrid()?.items).toHaveLength(0);
+    expect(countBackpack(system, 'ammo_9mm')).toBe(20);
+    expect(system.countAmmo('9mm')).toBe(20);
+
+    expect(system.consumeAmmo('9mm', 21)).toBe(false);
+  });
+
+  it('moveItem entre grades funde pilhas empilháveis do mesmo defId', () => {
+    const { system } = makeSystem({
+      initialSave: defaultSaveWithStash([
+        { instance: ammoItem('stash-ammo', 100), x: 0, y: 0 },
+      ]),
+    });
+    // Mochila do kit inicial tem 60× 9mm.
+    const bagBefore = countBackpack(system, 'ammo_9mm');
+    expect(bagBefore).toBe(60);
+
+    const stashEntry = system.getStash().items[0];
+    if (!stashEntry) {
+      throw new Error('Munição ausente na stash');
+    }
+
+    expect(
+      system.moveItem('stash', 'backpack', stashEntry.instance.instanceId),
+    ).toBe(true);
+
+    // Kit inicial 60 + 100 da stash: 60 completam a pilha parcial (120) e os
+    // 40 restantes abrem uma segunda pilha — nada fica na stash.
+    expect(countBackpack(system, 'ammo_9mm')).toBe(160);
+    expect(countStash(system, 'ammo_9mm')).toBe(0);
+  });
+
+  it('transferência rápida completa stacks parciais antes de alocar célula nova', () => {
+    const { system } = makeSystem({
+      initialSave: defaultSaveWithStash([
+        { instance: ammoItem('stash-ammo', 50), x: 0, y: 0 },
+      ]),
+    });
+    const stashEntry = system.getStash().items[0];
+    if (!stashEntry) {
+      throw new Error('Munição ausente na stash');
+    }
+
+    expect(
+      system.moveItem('stash', 'backpack', stashEntry.instance.instanceId),
+    ).toBe(true);
+
+    const stacks = system
+      .getBackpack()
+      .items.filter((entry) => entry.instance.defId === 'ammo_9mm')
+      .map((entry) => entry.instance.quantity)
+      .sort((a, b) => a - b);
+
+    // Não abriu terceira pilha: 60 do kit + 50 fundidos = 110.
+    expect(stacks).toEqual([110]);
+  });
+
+  it('cmd:sortGrid consolida e ordena a stash, persistindo o save', () => {
+    const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
+    const { system, bus } = makeSystem({
+      initialSave: makeGridSave([
+        { instance: { instanceId: 'scrap', defId: 'loot_scrap', quantity: 1 }, x: 4, y: 4 },
+        { instance: ammoItem('ammo-a', 50), x: 2, y: 2 },
+        { instance: ammoItem('ammo-b', 40), x: 0, y: 3 },
+      ]),
+      saveSink: sink,
+    });
+
+    bus.emit('cmd:sortGrid', { target: 'stash' });
+
+    const stash = system.getStash();
+    const ammo = stash.items.filter((entry) => entry.instance.defId === 'ammo_9mm');
+    expect(ammo).toHaveLength(1);
+    expect(ammo[0]?.instance.quantity).toBe(90);
+    // Ammo (categoria 4) antes de loot (categoria 7).
+    expect(stash.items.map((entry) => entry.instance.defId)).toEqual([
+      'ammo_9mm',
+      'loot_scrap',
+    ]);
+    expect(sink.schedule).toHaveBeenCalled();
+    expect(countStash(system, 'ammo_9mm')).toBe(90);
+  });
+
+  it('cmd:sortGrid na mochila reorganiza sem criar/descartar item', () => {
+    const { system, bus } = makeSystem();
+    const before = system.getBackpack().items.length;
+
+    bus.emit('cmd:sortGrid', { target: 'backpack' });
+
+    const after = system.getBackpack().items;
+    expect(after).toHaveLength(before);
+    // Ammo (3) → consumable (4) → loot (7).
+    expect(after.map((entry) => entry.instance.defId)).toEqual([
+      'ammo_9mm',
+      'item_medkit',
+      'loot_scrap',
+    ]);
+    expect(countBackpack(system, 'ammo_9mm')).toBe(60);
+  });
+
+  it('cmd:sortGrid aborta sem mutação quando o layout não pode ser reempacotado', () => {
+    const save = makeGridSave([
+      { instance: { instanceId: 'scrap', defId: 'loot_scrap', quantity: 1 }, x: 0, y: 0 },
+      { instance: { instanceId: 'unknown', defId: 'def_desconhecido', quantity: 1 }, x: 2, y: 2 },
+    ]);
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({ bus, initialSave: save });
+
+    bus.emit('cmd:sortGrid', { target: 'stash' });
+
+    expect(system.getStash().items).toHaveLength(2);
+    expect(toasts.at(-1)?.tone).toBe('warning');
+  });
+});
+
+describe('InventorySystem — economia e comerciante (WP0.4)', () => {
+  function economySave(overrides: {
+    stash?: InventoryGrid;
+    backpack?: InventoryGrid;
+    credits?: number;
+  } = {}): SaveData {
+    return {
+      version: 4,
+      savedAt: '2026-12-09T12:00:00.000Z',
+      stash: overrides.stash ?? { width: STASH_GRID.w, height: STASH_GRID.h, items: [] },
+      backpack: overrides.backpack ?? {
+        width: BACKPACK_GRID.w,
+        height: BACKPACK_GRID.h,
+        items: [],
+      },
+      belt: { width: 3, height: 1, items: [] },
+      loadout: {
+        weapons: [null, null],
+        activeIndex: 0,
+        equipment: {
+          armor: null,
+          belt: null,
+          backpack: { instanceId: 'bag-equip', defId: 'equip_backpack_basic', quantity: 1 },
+        },
+      },
+      raidWasActive: false,
+      credits: overrides.credits ?? STARTING_CREDITS,
+    };
+  }
+
+  function fullOfScrap(width: number, height: number): InventoryGrid {
+    const items: InventoryGrid['items'] = [];
+    let index = 0;
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        items.push({
+          instance: { instanceId: `full-${index}`, defId: 'loot_scrap', quantity: 1 },
+          x,
+          y,
+        });
+        index += 1;
+      }
+    }
+    return { width, height, items };
+  }
+
+  it('carrega credits do save, publica na UI e persiste no save gerado', () => {
+    const { system } = makeSystem({ initialSave: economySave({ credits: 777 }) });
+
+    expect(system.getCredits()).toBe(777);
+    expect(system.getInventoryUiState().credits).toBe(777);
+    expect(system.createSaveData().credits).toBe(777);
+  });
+
+  it('save sem credits começa com 500 CR (migração no sistema)', () => {
+    const legacy = economySave();
+    const { system } = makeSystem({ initialSave: { ...legacy, credits: undefined } });
+    expect(system.getCredits()).toBe(STARTING_CREDITS);
+  });
+
+  it('cmd:sellItem credita 100% do loot, remove a pilha e persiste', () => {
+    const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({
+      bus,
+      saveSink: sink,
+      initialSave: economySave({
+        stash: {
+          width: STASH_GRID.w,
+          height: STASH_GRID.h,
+          items: [
+            { instance: { instanceId: 'scrap', defId: 'loot_scrap', quantity: 1 }, x: 0, y: 0 },
+          ],
+        },
+      }),
+    });
+
+    bus.emit('cmd:sellItem', { instanceId: 'scrap', from: 'stash' });
+
+    expect(system.getCredits()).toBe(STARTING_CREDITS + sellValue('loot_scrap', 1));
+    expect(system.getStash().items).toHaveLength(0);
+    expect(system.createSaveData().credits).toBe(STARTING_CREDITS + 10);
+    expect(sink.schedule).toHaveBeenCalled();
+    expect(toasts.at(-1)?.tone).toBe('success');
+  });
+
+  it('cmd:sellItem bloqueia o cartão-chave com toast dedicado', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({
+      bus,
+      initialSave: economySave({
+        stash: {
+          width: STASH_GRID.w,
+          height: STASH_GRID.h,
+          items: [
+            { instance: { instanceId: 'key', defId: 'item_keycard', quantity: 1 }, x: 0, y: 0 },
+          ],
+        },
+      }),
+    });
+
+    bus.emit('cmd:sellItem', { instanceId: 'key', from: 'stash' });
+
+    expect(system.getCredits()).toBe(STARTING_CREDITS);
+    expect(system.getStash().items).toHaveLength(1);
+    expect(toasts.at(-1)?.tone).toBe('warning');
+    expect(toasts.at(-1)?.message).toContain('Cartão-chave');
+  });
+
+  it('cmd:sellAllLoot vende só loot e preserva o cartão-chave', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({
+      bus,
+      initialSave: economySave({
+        stash: {
+          width: STASH_GRID.w,
+          height: STASH_GRID.h,
+          items: [
+            { instance: { instanceId: 'scrap', defId: 'loot_scrap', quantity: 1 }, x: 0, y: 0 },
+            { instance: { instanceId: 'elec', defId: 'loot_electronics', quantity: 1 }, x: 2, y: 0 },
+            { instance: { instanceId: 'key', defId: 'item_keycard', quantity: 1 }, x: 4, y: 0 },
+          ],
+        },
+        backpack: {
+          width: BACKPACK_GRID.w,
+          height: BACKPACK_GRID.h,
+          items: [
+            { instance: { instanceId: 'bag-scrap', defId: 'loot_scrap', quantity: 1 }, x: 0, y: 0 },
+            { instance: { instanceId: 'bag-gun', defId: 'weapon_pistol', quantity: 1 }, x: 2, y: 0 },
+          ],
+        },
+      }),
+    });
+
+    bus.emit('cmd:sellAllLoot', { from: 'both' });
+
+    // 10 (sucata) + 35 (eletrônicos) + 10 (sucata da mochila).
+    expect(system.getCredits()).toBe(STARTING_CREDITS + 55);
+    expect(system.getStash().items.map((entry) => entry.instance.defId)).toEqual([
+      'item_keycard',
+    ]);
+    expect(system.getBackpack().items.map((entry) => entry.instance.defId)).toEqual([
+      'weapon_pistol',
+    ]);
+    expect(toasts.at(-1)?.message).toContain('Cartão-chave preservado');
+  });
+
+  it('cmd:buyItem debita CR e guarda a compra na stash', () => {
+    const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({ bus, saveSink: sink, initialSave: economySave() });
+
+    bus.emit('cmd:buyItem', { offerId: 'offer_item_medkit' });
+
+    expect(system.getCredits()).toBe(STARTING_CREDITS - 60);
+    expect(system.getStash().items[0]?.instance.defId).toBe('item_medkit');
+    expect(system.getInventoryUiState().credits).toBe(440);
+    expect(sink.schedule).toHaveBeenCalled();
+    expect(toasts.at(-1)?.tone).toBe('success');
+  });
+
+  it('cmd:buyItem sem saldo não debita nem altera a stash', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({
+      bus,
+      initialSave: economySave({ credits: 10 }),
+    });
+
+    bus.emit('cmd:buyItem', { offerId: 'offer_weapon_shotgun' });
+
+    expect(system.getCredits()).toBe(10);
+    expect(system.getStash().items).toHaveLength(0);
+    expect(toasts.at(-1)?.tone).toBe('warning');
+    expect(toasts.at(-1)?.message).toContain('insuficientes');
+  });
+
+  it('cmd:buyItem sem espaço não debita', () => {
+    const { system } = makeSystem({
+      initialSave: economySave({
+        stash: fullOfScrap(STASH_GRID.w, STASH_GRID.h),
+        backpack: fullOfScrap(BACKPACK_GRID.w, BACKPACK_GRID.h),
+      }),
+    });
+
+    expect(system.buyItem('offer_item_medkit')).toBe(false);
+    expect(system.getCredits()).toBe(STARTING_CREDITS);
+    expect(system.getStash().items).toHaveLength(STASH_GRID.w * STASH_GRID.h);
+  });
+
+  it('compra cai na mochila quando a stash está cheia', () => {
+    const { system } = makeSystem({
+      initialSave: economySave({
+        stash: fullOfScrap(STASH_GRID.w, STASH_GRID.h),
+      }),
+    });
+
+    expect(system.buyItem('offer_item_medkit')).toBe(true);
+    expect(system.getBackpack().items[0]?.instance.defId).toBe('item_medkit');
+    expect(system.getCredits()).toBe(STARTING_CREDITS - 60);
+  });
+
+  it('compra respeita o limite de peso da mochila quando a stash está travada', () => {
+    const { system } = makeSystem({
+      initialSave: economySave({
+        backpack: {
+          width: BACKPACK_GRID.w,
+          height: BACKPACK_GRID.h,
+          items: [
+            {
+              instance: { instanceId: 'heavy', defId: 'equip_body_armor_basic', quantity: 20 },
+              x: 0,
+              y: 0,
+            },
+          ],
+        },
+      }),
+    });
+    system.setStashAvailable(false);
+
+    expect(system.buyItem('offer_item_medkit')).toBe(false);
+    expect(system.getCredits()).toBe(STARTING_CREDITS);
+  });
+
+  it('resetSave devolve o saldo inicial', () => {
+    const { system } = makeSystem({ initialSave: economySave() });
+    expect(system.buyItem('offer_item_medkit')).toBe(true);
+    expect(system.getCredits()).toBe(STARTING_CREDITS - 60);
+
+    system.resetSave();
+    expect(system.getCredits()).toBe(STARTING_CREDITS);
   });
 });

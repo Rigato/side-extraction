@@ -49,22 +49,30 @@ function integratePendulum(
 }
 
 describe('GRAPPLE', () => {
-  it('mantém alcance 768, recolhimento 900 e swing tangencial de 1200', () => {
-    expect(GRAPPLE.maxRange).toBe(768);
+  it('usa o rebalanceamento WP0.1: alcance 504, recolhimento 580, swing 880', () => {
+    expect(GRAPPLE.maxRange).toBe(504);
     expect(GRAPPLE.minRopeLength).toBe(160);
     expect(GRAPPLE.cooldownMs).toBe(150);
-    expect(GRAPPLE.swingAcceleration).toBe(1200);
-    expect(GRAPPLE.reelSpeed).toBe(900);
+    expect(GRAPPLE.swingAcceleration).toBe(880);
+    expect(GRAPPLE.reelSpeed).toBe(580);
     expect(GRAPPLE.wheelReelFactor).toBe(0.55);
     expect(GRAPPLE.reelVisualMs).toBe(120);
     expect(GRAPPLE.gravity).toBe(2200);
     expect(GRAPPLE.angularDamping).toBe(0.35);
-    expect(GRAPPLE.maxOmega).toBe(8);
+    expect(GRAPPLE.maxOmega).toBe(6.0);
+    expect(GRAPPLE.releaseJumpMultiplier).toBe(0.72);
+  });
+
+  it('mantém o novo alcance e recolhimento dentro das faixas aceitáveis', () => {
+    expect(GRAPPLE.maxRange).toBeGreaterThanOrEqual(480);
+    expect(GRAPPLE.maxRange).toBeLessThanOrEqual(528);
+    expect(GRAPPLE.reelSpeed).toBeGreaterThanOrEqual(540);
+    expect(GRAPPLE.reelSpeed).toBeLessThanOrEqual(620);
   });
 });
 
 describe('initialRopeLength', () => {
-  it('mantém a distância dentro de [160, 768]', () => {
+  it('mantém a distância dentro de [160, 504]', () => {
     expect(initialRopeLength(500)).toBe(500);
     expect(initialRopeLength(100)).toBe(GRAPPLE.minRopeLength);
     expect(initialRopeLength(2000)).toBe(GRAPPLE.maxRange);
@@ -74,9 +82,9 @@ describe('initialRopeLength', () => {
 
 describe('wheelRopeLength', () => {
   it('scroll up recolhe e scroll down solta na razão de 0,55 px/unidade', () => {
-    expect(wheelRopeLength(760, -100)).toBeCloseTo(705);
-    expect(wheelRopeLength(700, 100)).toBeCloseTo(755);
-    expect(wheelRopeLength(760, -1)).toBeCloseTo(759.45);
+    expect(wheelRopeLength(480, -100)).toBeCloseTo(425);
+    expect(wheelRopeLength(300, 100)).toBeCloseTo(355);
+    expect(wheelRopeLength(300, -1)).toBeCloseTo(299.45);
   });
 
   it('satura no mínimo e no máximo', () => {
@@ -88,8 +96,9 @@ describe('wheelRopeLength', () => {
 });
 
 describe('reelRopeLength', () => {
-  it('recolhe a 900 px/s sem estender', () => {
-    expect(reelRopeLength(760, 0.1)).toBeCloseTo(670);
+  it('recolhe a 580 px/s sem estender', () => {
+    // 760 satura em 504; 0,1 s de recolhimento desconta 58 px.
+    expect(reelRopeLength(760, 0.1)).toBeCloseTo(446);
     expect(reelRopeLength(500, 0)).toBe(500);
     expect(reelRopeLength(500, -0.5)).toBe(500);
   });
@@ -295,13 +304,13 @@ describe('pêndulo: integração', () => {
         gravity: GRAPPLE.gravity,
         angularDamping: 0,
       }),
-    ).toBeCloseTo(3);
+    ).toBeCloseTo(2.2);
     expect(
       pendulumAcceleration(bottom, 400, -1, {
         gravity: GRAPPLE.gravity,
         angularDamping: 0,
       }),
-    ).toBeCloseTo(-3);
+    ).toBeCloseTo(-2.2);
     expect(
       pendulumAcceleration({ theta: 0.5, omega: 0 }, 400, 0, {
         gravity: GRAPPLE.gravity,
@@ -579,10 +588,10 @@ describe('raycastInDirection', () => {
     expect(hit?.distance).toBe(400);
   });
 
-  it('ancora no limite do novo alcance de 768 px', () => {
+  it('ancora no limite do alcance de 504 px', () => {
     const nearMax: SolidBounds = {
-      left: 750,
-      right: 760,
+      left: 490,
+      right: 500,
       top: -10,
       bottom: 10,
     };
@@ -594,13 +603,13 @@ describe('raycastInDirection', () => {
         GRAPPLE.maxRange,
         [nearMax],
       )?.x,
-    ).toBe(750);
+    ).toBe(490);
   });
 
-  it('não ancora quando a parede fica além de 768 px', () => {
+  it('não ancora quando a parede fica além de 504 px', () => {
     const beyondRange: SolidBounds = {
-      left: 800,
-      right: 810,
+      left: 530,
+      right: 540,
       top: -10,
       bottom: 10,
     };

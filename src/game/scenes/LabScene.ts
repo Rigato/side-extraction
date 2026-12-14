@@ -41,6 +41,20 @@ const COLORS = {
   amber: '#d9a441',
 } as const;
 
+/** Marcadores/labels adaptativos para assets compactos (armas curtas). */
+const MARKER_LAYOUT = {
+  /** Abaixo desta largura o asset é tratado como compacto. */
+  compactWidthPx: 30,
+  markerCompactPx: 3,
+  markerFullPx: 4,
+  fontCompactPx: 6,
+  fontFullPx: 7,
+  spacingCompactPx: 12,
+  spacingFullPx: 11,
+  gapCompactPx: 6,
+  gapFullPx: 8,
+} as const;
+
 function formatNumber(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }
@@ -333,6 +347,21 @@ export class LabScene extends Phaser.Scene {
     const { pivot } = entry;
     const markers = this.add.graphics();
 
+    // Assets compactos (pistola, por exemplo) usam marcadores menores e
+    // espaçamento maior para os labels não se sobreporem.
+    const compact = entry.width <= MARKER_LAYOUT.compactWidthPx;
+    const markerSize = compact
+      ? MARKER_LAYOUT.markerCompactPx
+      : MARKER_LAYOUT.markerFullPx;
+    const halfMarker = markerSize / 2;
+    const fontPx = compact
+      ? MARKER_LAYOUT.fontCompactPx
+      : MARKER_LAYOUT.fontFullPx;
+    const spacing = compact
+      ? MARKER_LAYOUT.spacingCompactPx
+      : MARKER_LAYOUT.spacingFullPx;
+    const gap = compact ? MARKER_LAYOUT.gapCompactPx : MARKER_LAYOUT.gapFullPx;
+
     markers.lineStyle(1, COLORS.line, 0.9);
     markers.strokeRect(-pivot.x, -pivot.y, entry.width, entry.height);
 
@@ -341,25 +370,25 @@ export class LabScene extends Phaser.Scene {
     markers.lineBetween(0, -pivot.y, 0, entry.height - pivot.y);
 
     markers.fillStyle(COLORS.pivot, 1);
-    markers.fillCircle(0, 0, 4);
+    markers.fillCircle(0, 0, markerSize);
     markers.lineStyle(1, 0x080a09, 0.9);
-    markers.strokeCircle(0, 0, 4);
+    markers.strokeCircle(0, 0, markerSize);
 
     for (const point of Object.values(entry.sockets)) {
       const x = point.x - pivot.x;
       const y = point.y - pivot.y;
       markers.fillStyle(COLORS.socket, 1);
-      markers.fillRect(x - 2.5, y - 2.5, 5, 5);
+      markers.fillRect(x - halfMarker, y - halfMarker, markerSize, markerSize);
       markers.lineStyle(1, 0x080a09, 0.9);
-      markers.strokeRect(x - 2.5, y - 2.5, 5, 5);
+      markers.strokeRect(x - halfMarker, y - halfMarker, markerSize, markerSize);
     }
 
     layer.add(markers);
 
     const pivotLabel = this.add
-      .text(0, -8, 'P', {
+      .text(0, -(markerSize + 6), 'P', {
         fontFamily: 'monospace',
-        fontSize: '9px',
+        fontSize: `${compact ? 8 : 9}px`,
         color: '#f2c14e',
         fontStyle: 'bold',
       })
@@ -367,11 +396,6 @@ export class LabScene extends Phaser.Scene {
     pivotLabel.setBackgroundColor('rgba(8, 10, 9, 0.72)');
     pivotLabel.setPadding(1, 0, 1, 0);
     layer.add(pivotLabel);
-
-    // Nomes à esquerda do asset, em coluna, com linhas-guia e espaçamento mínimo.
-    const labelX = -pivot.x - 8;
-    const minSpacing = 10;
-    let lastLabelY = Number.NEGATIVE_INFINITY;
 
     const sockets = Object.entries(entry.sockets)
       .map(([name, point]) => ({
@@ -381,20 +405,43 @@ export class LabScene extends Phaser.Scene {
       }))
       .sort((first, second) => first.socketY - second.socketY);
 
-    for (const socket of sockets) {
-      const labelY = Math.max(socket.socketY, lastLabelY + minSpacing);
-      lastLabelY = labelY;
+    // Em armas compactas os sockets ficam muito próximos: alternamos as colunas
+    // para que os labels não se empilhem sobre o mesmo ponto.
+    const twoColumns = compact || sockets.length > 2;
+    const leftX = -pivot.x - gap;
+    const rightX = entry.width - pivot.x + gap;
+    const lastLabelY: Record<'left' | 'right', number> = {
+      left: Number.NEGATIVE_INFINITY,
+      right: Number.NEGATIVE_INFINITY,
+    };
+
+    for (let index = 0; index < sockets.length; index += 1) {
+      const socket = sockets[index]!;
+      const column: 'left' | 'right' = twoColumns && index % 2 === 1
+        ? 'right'
+        : 'left';
+      const labelX = column === 'left' ? leftX : rightX;
+      const labelY = Math.max(
+        socket.socketY,
+        lastLabelY[column] + spacing,
+      );
+      lastLabelY[column] = labelY;
 
       markers.lineStyle(1, COLORS.socket, 0.32);
-      markers.lineBetween(socket.socketX, socket.socketY, labelX + 2, labelY);
+      markers.lineBetween(
+        socket.socketX,
+        socket.socketY,
+        labelX + (column === 'left' ? 2 : -2),
+        labelY,
+      );
 
       const label = this.add
         .text(labelX, labelY, socket.name, {
           fontFamily: 'monospace',
-          fontSize: '7px',
+          fontSize: `${fontPx}px`,
           color: COLORS.cyan,
         })
-        .setOrigin(1, 0.5);
+        .setOrigin(column === 'left' ? 1 : 0, 0.5);
       label.setBackgroundColor('rgba(8, 10, 9, 0.72)');
       label.setPadding(1, 0, 1, 0);
       layer.add(label);

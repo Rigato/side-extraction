@@ -218,3 +218,63 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
     });
   });
 });
+
+describe('InventoryWorkspace — ORDENAR (WP0.2)', () => {
+  it('publica cmd:sortGrid da stash e da mochila pelo cabeçalho', async () => {
+    const user = userEvent.setup();
+    const { system } = setup({
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('sort-ammo-a', 'ammo_9mm', 50), x: 2, y: 2 },
+        { instance: makeItem('sort-ammo-b', 'ammo_9mm', 40), x: 0, y: 3 },
+        { instance: makeItem('sort-scrap', 'loot_scrap'), x: 5, y: 5 },
+      ]),
+    });
+    const commands: GameEventMap['cmd:sortGrid'][] = [];
+    gameBus.on('cmd:sortGrid', (payload) => {
+      commands.push(payload);
+    });
+    render(<InventoryOverlay />);
+
+    const stashPanel = screen.getByRole('region', { name: /^STASH/ });
+    const stashSort = within(stashPanel).getByRole('button', {
+      name: 'Ordenar stash',
+    });
+    expect((stashSort as HTMLButtonElement).disabled).toBe(false);
+    await user.click(stashSort);
+
+    expect(commands).toEqual([{ target: 'stash' }]);
+    const stash = system.getStash();
+    expect(
+      stash.items.filter((entry) => entry.instance.defId === 'ammo_9mm'),
+    ).toHaveLength(1);
+
+    const bagPanel = screen.getByRole('region', { name: /^MOCHILA/ });
+    await user.click(
+      within(bagPanel).getByRole('button', { name: 'Ordenar mochila' }),
+    );
+    expect(commands.at(-1)).toEqual({ target: 'backpack' });
+    expect(system.getBackpack().items[0]?.instance.defId).toBe('ammo_9mm');
+  });
+
+  it('ORDENAR fica desabilitado com 0 ou 1 item na grade', () => {
+    setup({
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('only-stash', 'loot_scrap'), x: 0, y: 0 },
+      ]),
+      backpack: makeGrid(8, 6, [
+        { instance: makeItem('only-bag', 'loot_scrap'), x: 0, y: 0 },
+      ]),
+    });
+    render(<InventoryOverlay />);
+
+    const stashSort = within(
+      screen.getByRole('region', { name: /^STASH/ }),
+    ).getByRole('button', { name: 'Ordenar stash' });
+    const bagSort = within(
+      screen.getByRole('region', { name: /^MOCHILA/ }),
+    ).getByRole('button', { name: 'Ordenar mochila' });
+
+    expect((stashSort as HTMLButtonElement).disabled).toBe(true);
+    expect((bagSort as HTMLButtonElement).disabled).toBe(true);
+  });
+});

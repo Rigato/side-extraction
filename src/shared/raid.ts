@@ -357,10 +357,17 @@ function collectTakenIds(save: SaveV3): Set<string> {
  * sem checar a flag antes. `savedAt` é renovado a partir de `now`; o default
  * `new Date()` espelha `createDefaultSave`, e os testes injetam uma data fixa.
  */
-export function applyAbandonedRun(save: SaveV3, now: Date = new Date()): SaveV3 {
+export function applyAbandonedRun(
+  save: SaveV3,
+  now: Date = new Date(),
+): SaveV3 & { readonly credits?: number } {
   if (!save.raidWasActive) {
     return save;
   }
+
+  // WP0.4: `credits` é aditivo na v4 (fora do tipo SaveV3). Preservá-lo aqui
+  // evita que abandonar uma run zere o saldo do comerciante na regravação.
+  const credits = (save as SaveV3 & { readonly credits?: number }).credits;
 
   return {
     version: save.version,
@@ -369,5 +376,6 @@ export function applyAbandonedRun(save: SaveV3, now: Date = new Date()): SaveV3 
     backpack: createDefaultBackpack({ takenIds: collectTakenIds(save) }),
     loadout: save.loadout,
     raidWasActive: false,
+    ...(credits === undefined ? {} : { credits }),
   };
 }

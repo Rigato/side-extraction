@@ -18,12 +18,23 @@
  *
  * Não importa Phaser: o `GameBus` é a única ponte de I/O.
  */
+import {
+  STARTING_CREDITS,
+  formatCredits,
+  getTraderOffer,
+  isSellable,
+  planBuy,
+  sellValue,
+  sellValueOf,
+  type BuyDestination,
+} from '../../shared/economy';
 import type { ToastPayload } from '../../shared/events';
 import { GameBus, gameBus } from '../../shared/gameBus';
 import {
   BACKPACK_GRID,
   BELT_GRID,
   ITEM_DEFS,
+  KEYCARD_ITEM_ID,
   MAX_CARRY_WEIGHT_KG,
   MAX_WEIGHT_RATIO,
   getItemDef,
@@ -46,10 +57,15 @@ import {
   canPlaceInBelt,
   carriedWeight,
   findItem,
+  itemAtCell,
   itemWeight,
+  mergeInstanceIntoGrid,
+  mergeStacksBetweenGrids,
   moveItem as moveGridItem,
   placeItem,
   removeItem,
+  sortGrid as sortGridPure,
+  stackMergeRoom,
   sumGridWeight,
 } from '../../shared/inventoryMath';
 import type { SaveData } from '../../shared/persistence';
@@ -225,6 +241,8 @@ export class InventorySystem implements InventoryPort {
   private beltGrid: InventoryGrid | null;
   private weapons: [ItemInstance | null, ItemInstance | null];
   private activeIndex: WeaponSlotIndex;
+  /** WP0.4: saldo de CR; persistido junto do inventário e publicado na UI. */
+  private credits = STARTING_CREDITS;
   private revision = 0;
   private nextId = 0;
   /** `true` enquanto a run está ativa; persiste no save v3 (D14). */
@@ -310,6 +328,9 @@ export class InventorySystem implements InventoryPort {
         }
       : this.createInitialBackpack();
     this.raidWasActive = initialSave.raidWasActive ?? false;
+    // WP0.4: save antigo/sem campo começa com 500 CR (o parse já migra; aqui
+    // também cobre chamadores diretos que passam um SaveData legado).
+    this.credits = initialSave.credits ?? STARTING_CREDITS;
 
     for (const entry of this.backpack.items) {
       this.collectInstanceIds(entry.instance);
@@ -346,6 +367,18 @@ export class InventorySystem implements InventoryPort {
       this.bus.on('cmd:discardItem', (payload) => {
         this.discardItem(payload.from, payload.instanceId);
       }),
+      this.bus.on('cmd:sortGrid', (payload) => {
+        this.sortGrid(payload.target);
+      }),
+      this.bus.on('cmd:sellItem', (payload) => {
+        this.sellItem(payload.instanceId, payload.from);
+      }),
+      this.bus.on('cmd:sellAllLoot', (payload) => {
+        this.sellAllLoot(payload.from);
+      }),
+      this.bus.on('cmd:buyItem', (payload) => {
+        this.buyItem(payload.offerId);
+      }),
       this.bus.on('cmd:requestBasicKit', () => {
         this.requestBasicKit();
       }),
@@ -370,9 +403,45 @@ export class InventorySystem implements InventoryPort {
   /* ---------------------------------------------------------------------- */
 
   countAmmo(type: AmmoType): number {
+    let total = this.countAmmoInGrid(this.backpack, type);
+
+    if (this.beltGrid) {
+      total += this.countAmmoInGrid(this.beltGrid, type);
+    }
+
+    return total;
+  }
+
+  /**
+   * Consome munição do cinto primeiro (acesso rápido tático) e o restante da
+   * mochila (WP0.2). O cinto é persistido quando consumido; a mochila é de
+   * sessão.
+   */
+  consumeAmmo(type: AmmoType, amount: number): boolean {
+    if (!Number.isInteger(amount) || amount <= 0 || this.countAmmo(type) < amount) {
+      return false;
+    }
+
+    let remaining = amount;
+    let beltConsumed = 0;
+
+    if (this.beltGrid) {
+      beltConsumed = this.consumeAmmoFromGrid(this.beltGrid, type, remaining);
+      remaining -= beltConsumed;
+    }
+
+    if (remaining > 0) {
+      this.consumeAmmoFromGrid(this.backpack, type, remaining);
+    }
+
+    this.commit(true, beltConsumed > 0);
+    return true;
+  }
+
+  private countAmmoInGrid(grid: InventoryGrid, type: AmmoType): number {
     let total = 0;
 
-    for (const entry of this.backpack.items) {
+    for (const entry of grid.items) {
       const def = getItemDef(entry.instance.defId);
       if (def?.ammoType === type) {
         total += entry.instance.quantity;
@@ -382,15 +451,23 @@ export class InventorySystem implements InventoryPort {
     return total;
   }
 
-  consumeAmmo(type: AmmoType, amount: number): boolean {
-    if (!Number.isInteger(amount) || amount <= 0 || this.countAmmo(type) < amount) {
-      return false;
+  /**
+   * Remove até `amount` unidades de munição `type` da grade, devolvendo quanto
+   * foi efetivamente consumido. Entradas que zeram saem da grade.
+   */
+  private consumeAmmoFromGrid(
+    grid: InventoryGrid,
+    type: AmmoType,
+    amount: number,
+  ): number {
+    if (amount <= 0) {
+      return 0;
     }
 
     let remaining = amount;
     const nextItems: GridItem[] = [];
 
-    for (const entry of this.backpack.items) {
+    for (const entry of grid.items) {
       if (remaining <= 0) {
         nextItems.push(entry);
         continue;
@@ -411,9 +488,8 @@ export class InventorySystem implements InventoryPort {
       }
     }
 
-    this.backpack.items = nextItems;
-    this.commit(true, false);
-    return true;
+    grid.items = nextItems;
+    return amount - remaining;
   }
 
   addLoot(defId: ItemId, quantity: number): boolean {
@@ -502,6 +578,29 @@ export class InventorySystem implements InventoryPort {
     }
 
     if (from === to) {
+      // WP0.2: soltar uma pilha sobre outra do mesmo defId empilha (MERGE) em
+      // vez de trocar. Tem precedência sobre o swap.
+      if (x !== undefined && y !== undefined) {
+        const sourceEntry = findItem(sourceGrid, instanceId);
+        const mergeCandidate = itemAtCell(sourceGrid, x, y, instanceId);
+        if (
+          sourceEntry &&
+          mergeCandidate &&
+          stackMergeRoom(sourceEntry.instance, mergeCandidate.instance) > 0
+        ) {
+          const merged = mergeStacksBetweenGrids({
+            from: sourceGrid,
+            to: sourceGrid,
+            sourceInstanceId: instanceId,
+            targetInstanceId: mergeCandidate.instance.instanceId,
+          });
+          if (merged.moved > 0) {
+            this.commit(false, from === 'stash' || from === 'belt');
+            return true;
+          }
+        }
+      }
+
       // Destino ocupado por outro item: tenta a troca atômica antes do move.
       const swap = this.simulateSwap(sourceGrid, instanceId, x, y);
       if (swap === 'no-space') {
@@ -535,6 +634,90 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
+    const hasTarget = x !== undefined && y !== undefined;
+    const sourceDef = getItemDef(entry.instance.defId);
+
+    /**
+     * Empilhamento entre grades (WP0.2). O teto de unidades considera o peso
+     * carregado: tirar da stash aumenta mochila + cinto; entre mochila/cinto o
+     * total não muda.
+     */
+    if (sourceDef && sourceDef.stackMax > 1) {
+      const mergeCapacity = this.mergeWeightCapacity(from, to, sourceDef);
+
+      if (hasTarget) {
+        const mergeCandidate = itemAtCell(targetGrid, x, y, instanceId);
+        if (
+          mergeCandidate &&
+          stackMergeRoom(entry.instance, mergeCandidate.instance) > 0
+        ) {
+          if (mergeCapacity <= 0) {
+            this.toast('warning', 'Peso máximo da mochila excedido (48 kg).');
+            return false;
+          }
+
+          const merged = mergeStacksBetweenGrids({
+            from: sourceGrid,
+            to: targetGrid,
+            sourceInstanceId: instanceId,
+            targetInstanceId: mergeCandidate.instance.instanceId,
+            maxQuantity: mergeCapacity,
+          });
+
+          if (merged.moved > 0) {
+            this.commit(
+              from === 'stash' || to === 'stash',
+              from === 'stash' ||
+                to === 'stash' ||
+                from === 'belt' ||
+                to === 'belt',
+            );
+            return true;
+          }
+        }
+      } else {
+        // Transferência rápida: completar pilhas parciais do destino antes de
+        // alocar uma célula nova.
+        const capacity = mergeCapacity;
+        if (capacity <= 0) {
+          this.toast('warning', 'Peso máximo da mochila excedido (48 kg).');
+          return false;
+        }
+
+        const originalQuantity = entry.instance.quantity;
+        const merged = mergeInstanceIntoGrid(targetGrid, entry.instance, capacity);
+        let remaining = entry.instance.quantity;
+        const wholeFitsByWeight =
+          !Number.isFinite(capacity) || originalQuantity <= capacity;
+
+        if (remaining > 0 && wholeFitsByWeight) {
+          const placement = autoPlace(targetGrid, entry.instance);
+          if (placement) {
+            removeItem(sourceGrid, instanceId);
+            targetGrid.items.push({
+              instance: entry.instance,
+              x: placement.x,
+              y: placement.y,
+            });
+            remaining = 0;
+          }
+        } else if (remaining <= 0) {
+          removeItem(sourceGrid, instanceId);
+        }
+
+        if (merged.mergedQuantity > 0 || remaining === 0) {
+          this.commit(
+            from === 'stash' || to === 'stash',
+            from === 'stash' ||
+              to === 'stash' ||
+              from === 'belt' ||
+              to === 'belt',
+          );
+          return true;
+        }
+      }
+    }
+
     // Tirar da stash aumenta o peso carregado (mochila + cinto). Entre
     // mochila e cinto o total não muda.
     if (from === 'stash') {
@@ -546,7 +729,6 @@ export class InventorySystem implements InventoryPort {
       }
     }
 
-    const hasTarget = x !== undefined && y !== undefined;
     const fits =
       to === 'belt'
         ? hasTarget
@@ -564,6 +746,59 @@ export class InventorySystem implements InventoryPort {
     const weightChanged = from === 'stash' || to === 'stash';
     const persist = from === 'stash' || to === 'stash' || from === 'belt' || to === 'belt';
     this.commit(weightChanged, persist);
+    return true;
+  }
+
+  /**
+   * Unidades que o destino aceita pelo peso carregado (48 kg) num MERGE.
+   * Só restringe quando o item sai da stash para mochila/cinto; entre grades
+   * carregadas o peso total não muda.
+   */
+  private mergeWeightCapacity(from: ContainerId, to: ContainerId, def: ItemDef): number {
+    if (from !== 'stash' || to === 'stash') {
+      return Number.POSITIVE_INFINITY;
+    }
+
+    if (def.weightKg <= 0) {
+      return Number.POSITIVE_INFINITY;
+    }
+
+    const headroom =
+      MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO - this.getCarriedWeightKg();
+    return Math.max(0, Math.floor((headroom + WEIGHT_EPSILON) / def.weightKg));
+  }
+
+  /**
+   * `ORDENAR` (WP0.2): consolida pilhas, ordena por categoria e reempacota via
+   * `sortGrid`. Falha atômica: se o novo layout não couber, mantém o anterior.
+   */
+  sortGrid(target: 'stash' | 'backpack'): boolean {
+    if (target === 'stash') {
+      if (!this.stashAvailable) {
+        this.stashLockedToast();
+        return false;
+      }
+
+      const sorted = sortGridPure(this.stash);
+      if (!sorted) {
+        this.toast('warning', 'Não foi possível reorganizar a stash sem perder itens.');
+        return false;
+      }
+
+      this.stash = sorted;
+      this.commit(false, true);
+      return true;
+    }
+
+    const sorted = sortGridPure(this.backpack);
+    if (!sorted) {
+      this.toast('warning', 'Não foi possível reorganizar a mochila sem perder itens.');
+      return false;
+    }
+
+    this.backpack = sorted;
+    // Persiste sempre que possível; dentro da raid a mochila é de sessão.
+    this.commit(false, !this.raidWasActive);
     return true;
   }
 
@@ -1247,13 +1482,208 @@ export class InventorySystem implements InventoryPort {
     return true;
   }
 
+  /* ---------------------------------------------------------------------- */
+  /* Economia / comerciante (WP0.4)                                          */
+  /* ---------------------------------------------------------------------- */
+
+  /**
+   * Vende a PILHA INTEIRA de `instanceId` (decisão v0.1: sem venda parcial;
+   * para vender parte, use o split/drag antes). Keycard é bloqueado com toast
+   * dedicado — nunca entra no cálculo de CR.
+   */
+  sellItem(instanceId: string, from: 'stash' | 'backpack'): boolean {
+    if (from !== 'stash' && from !== 'backpack') {
+      this.toast('error', 'Origem de venda inválida.');
+      return false;
+    }
+
+    if (from === 'stash' && !this.stashAvailable) {
+      this.stashLockedToast();
+      return false;
+    }
+
+    const grid = this.gridFor(from);
+    if (!grid) {
+      this.toast('error', 'Item não encontrado para venda.');
+      return false;
+    }
+
+    const entry = findItem(grid, instanceId);
+    if (!entry) {
+      this.toast('error', 'Item não encontrado para venda.');
+      return false;
+    }
+
+    if (entry.instance.defId === KEYCARD_ITEM_ID) {
+      this.toast('warning', 'Cartão-chave não pode ser vendido.');
+      return false;
+    }
+
+    const def = getItemDef(entry.instance.defId);
+    if (!def || !isSellable(entry.instance.defId)) {
+      this.toast('error', 'Este item não pode ser vendido.');
+      return false;
+    }
+
+    const value = sellValue(entry.instance.defId, entry.instance.quantity);
+    if (value <= 0) {
+      this.toast('warning', 'Este item não tem valor de venda.');
+      return false;
+    }
+
+    const name = def.name;
+    const quantity = entry.instance.quantity;
+    removeItem(grid, instanceId);
+    this.credits += value;
+    this.commit(from === 'backpack', true);
+    this.toast('success', `Vendido: ${name} ×${quantity} · +${formatCredits(value)}.`);
+    return true;
+  }
+
+  /**
+   * Atalho `VENDER TODO LOOT`: vende só itens de categoria `loot`, de `stash`,
+   * `backpack` ou `both` (default). O `item_keycard` é preservado mesmo sendo
+   * `loot` — a política do plano é explícita nesse ponto.
+   *
+   * Nada é debitado/creditado se não houver loot vendável.
+   */
+  sellAllLoot(from: 'stash' | 'backpack' | 'both' = 'both'): boolean {
+    if (from !== 'stash' && from !== 'backpack' && from !== 'both') {
+      this.toast('error', 'Origem de venda inválida.');
+      return false;
+    }
+
+    if (from !== 'backpack' && !this.stashAvailable) {
+      this.stashLockedToast();
+      return false;
+    }
+
+    const targets: readonly ('stash' | 'backpack')[] =
+      from === 'both' ? ['stash', 'backpack'] : [from];
+
+    let sold = 0;
+    let total = 0;
+    let weightChanged = false;
+    for (const target of targets) {
+      const grid = this.gridFor(target);
+      if (!grid) {
+        continue;
+      }
+
+      for (const entry of [...grid.items]) {
+        const def = getItemDef(entry.instance.defId);
+        if (!def || def.category !== 'loot') {
+          continue;
+        }
+        if (entry.instance.defId === KEYCARD_ITEM_ID) {
+          // O cartão é loot na tabela, mas a política WP0.4 o preserva.
+          continue;
+        }
+
+        const value = sellValueOf(entry.instance);
+        if (value <= 0) {
+          continue;
+        }
+
+        removeItem(grid, entry.instance.instanceId);
+        sold += 1;
+        total += value;
+        if (target === 'backpack') {
+          weightChanged = true;
+        }
+      }
+    }
+
+    if (sold === 0) {
+      this.toast('info', 'Nenhum loot vendável no stash ou na mochila.');
+      return false;
+    }
+
+    this.credits += total;
+    this.commit(weightChanged, true);
+    this.toast(
+      'success',
+      `Vendido ${sold}× loot · +${formatCredits(total)}. Cartão-chave preservado.`,
+    );
+    return true;
+  }
+
+  /**
+   * Compra de uma oferta fixa. Ordem atômica: resolve oferta → `planBuy`
+   * (saldo + espaço na Stash, depois Mochila, com peso) → só então debita e
+   * aloca. Sem espaço, NENHUM crédito é debitado.
+   */
+  buyItem(offerId: string): boolean {
+    const offer = getTraderOffer(offerId);
+    if (!offer) {
+      this.toast('error', `Oferta desconhecida: ${String(offerId)}.`);
+      return false;
+    }
+
+    const destinations: BuyDestination[] = [];
+    if (this.stashAvailable) {
+      destinations.push({ target: 'stash', grid: this.stash });
+    }
+    destinations.push({
+      target: 'backpack',
+      grid: this.backpack,
+      weightKg: this.getCarriedWeightKg(),
+      maxWeightKg: MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO,
+    });
+
+    const plan = planBuy(offerId, this.credits, destinations);
+    if (!plan.ok) {
+      const def = getItemDef(offer.defId);
+      const name = def?.name ?? offer.defId;
+      if (plan.reason === 'insufficient-credits') {
+        this.toast(
+          'warning',
+          `Créditos insuficientes: ${name} custa ${formatCredits(offer.price)}.`,
+        );
+      } else if (plan.reason === 'no-space') {
+        this.toast('warning', 'Sem espaço na stash ou na mochila para a compra.');
+      } else {
+        this.toast('error', `Oferta desconhecida: ${String(offerId)}.`);
+      }
+      return false;
+    }
+
+    const targetGrid = plan.target === 'stash' ? this.stash : this.backpack;
+    const instance: ItemInstance = {
+      instanceId: this.createInstanceId(),
+      defId: offer.defId,
+      quantity: offer.quantity,
+    };
+    const result = addItem(targetGrid, instance);
+    if (result.remainingQuantity > 0) {
+      // Defensivo: `planBuy` já simulou o mesmo `addItem`. Nada é debitado.
+      this.toast('error', 'Falha ao alocar a compra.');
+      return false;
+    }
+
+    this.credits -= plan.cost;
+    this.commit(plan.target === 'backpack', true);
+
+    const def = getItemDef(offer.defId);
+    this.toast(
+      'success',
+      `Comprado: ${def?.name ?? offer.defId} ×${offer.quantity} · -${formatCredits(plan.cost)}.`,
+    );
+    return true;
+  }
+
+  /** Saldo de CR atual (espelho do campo publicado na UI/save). */
+  getCredits(): number {
+    return this.credits;
+  }
+
   /**
    * EQUIPAMENTO BÁSICO (D17). O grant é decidido por `buildBasicKitGrant`:
    * desarmado ⇒ pistola + 45× 9mm + 1 medkit; armado sem munição do tipo ⇒ só
    * munição; armado e com munição ⇒ grant vazio (toast informativo, nada muda).
    *
-   * Fonte de munição: `countAmmo` (reserva real da mochila, a mesma que o
-   * `WeaponSystem` consome). Munição parada na stash não conta — não é
+   * Fonte de munição: `countAmmo` (reserva real de mochila + cinto, a mesma
+   * que o `WeaponSystem` consome). Munição parada na stash não conta — não é
    * utilizável durante a raid.
    */
   requestBasicKit(): boolean {
@@ -1475,8 +1905,9 @@ export class InventorySystem implements InventoryPort {
       this.collectInstanceIds(entry.instance);
     }
     // RESET GERAL também rearma a run: a flag v3 fica explícita aqui, em vez
-    // de depender do restart da cena para zerá-la.
+    // de depender do restart da cena para zerá-la. Saldo volta ao inicial.
     this.raidWasActive = false;
+    this.credits = STARTING_CREDITS;
 
     this.commit(true, false);
     this.toast('success', 'Save resetado. Stash, equipamento e loadout padrão restaurados.');
@@ -1619,6 +2050,7 @@ export class InventorySystem implements InventoryPort {
         equipment: cloneEquipment(this.equipment),
       },
       belt,
+      credits: this.credits,
       weight: {
         kg: weightKg,
         maxKg: MAX_CARRY_WEIGHT_KG,
@@ -1748,6 +2180,7 @@ export class InventorySystem implements InventoryPort {
       },
       belt,
       raidWasActive: this.raidWasActive,
+      credits: this.credits,
       loadout: {
         weapons: [
           this.weapons[0] ? cloneInstance(this.weapons[0]) : null,

@@ -4,6 +4,7 @@ import type { LoadoutState } from '../src/shared/state';
 import {
   baseLoadoutLabel,
   collectBackpackAmmo,
+  collectCarriedAmmo,
   computeBasicKitGrant,
   countArmedSlots,
   isBasicKitGrantEmpty,
@@ -293,5 +294,35 @@ describe('baseViewMath — resumo do abrigo', () => {
     expect(view.stash.items).toEqual([]);
     expect(view.backpack.items).toHaveLength(1);
     expect(view.loadout.weapons).toEqual([PISTOL, SHOTGUN]);
+  });
+});
+
+describe('baseViewMath — munição do cinto (WP0.2)', () => {
+  it('collectCarriedAmmo soma mochila + cinto por tipo', () => {
+    expect(
+      collectCarriedAmmo(
+        { items: [ammoItem('ammo_9mm', 30), ammoItem('ammo_12g', 4)] },
+        { items: [ammoItem('ammo_9mm', 12), ammoItem('ammo_12g', 6)] },
+      ),
+    ).toEqual({ '9mm': 42, '12g': 10 });
+
+    expect(
+      collectCarriedAmmo({ items: [ammoItem('ammo_9mm', 5)] }, null),
+    ).toEqual({ '9mm': 5, '12g': 0 });
+  });
+
+  it('o grant do kit conta munição no cinto', () => {
+    const view: BaseShelterView = {
+      ...makeView(PISTOL_FIRST),
+      belt: { grid: { items: [ammoItem('ammo_9mm', 8)] } },
+    };
+
+    expect(isBasicKitNeeded(view)).toBe(false);
+    expect(
+      isBasicKitNeeded({
+        ...makeView(SHOTGUN_FIRST),
+        belt: { grid: { items: [ammoItem('ammo_12g', 2)] } },
+      }),
+    ).toBe(false);
   });
 });

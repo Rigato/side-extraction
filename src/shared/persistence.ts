@@ -13,6 +13,10 @@
  * ausentes; mochila básica fica equipada; cinto nasce vazio). A chave física
  * continua `...:v1` de propósito: saves antigos são lidos, migrados em
  * memória e regravados como v4.
+ *
+ * WP0.4: `credits` é um campo ADITIVO dentro da v4 (sem bump de versão, como
+ * `raidWasActive`). Saves antigos/v1..v4 sem o campo — e writers legados que
+ * ainda não o gravam — recebem `STARTING_CREDITS` (500 CR) no parse/serialize.
  */
 import {
   BACKPACK_GRID,
@@ -29,6 +33,7 @@ import type {
   ItemId,
   ItemInstance,
 } from './items';
+import { STARTING_CREDITS } from './economy';
 import { addItem, autoPlace, canPlace, placeItem } from './inventoryMath';
 import type { WeaponSlotIndex } from './state';
 import { getModDef, getWeaponDef } from './weapons';
@@ -117,6 +122,8 @@ export interface SaveV4 {
   readonly belt: SerializedGrid;
   readonly loadout: SerializedLoadoutV4;
   readonly raidWasActive: boolean;
+  /** Saldo de créditos do comerciante (WP0.4). */
+  readonly credits: number;
 }
 
 /**
@@ -133,12 +140,14 @@ export interface SaveV4 {
  */
 export type SaveData = Omit<
   SaveV4,
-  'version' | 'backpack' | 'belt' | 'raidWasActive' | 'loadout'
+  'version' | 'backpack' | 'belt' | 'raidWasActive' | 'loadout' | 'credits'
 > & {
   readonly version: number;
   readonly backpack?: SerializedGrid;
   readonly belt?: SerializedGrid;
   readonly raidWasActive?: boolean;
+  /** Ausente em saves/writers antigos ⇒ `STARTING_CREDITS` no parse. */
+  readonly credits?: number;
   readonly loadout: SerializedLoadoutV2 &
     Partial<Pick<SerializedLoadoutV4, 'equipment'>>;
 };
@@ -722,6 +731,23 @@ function parseRaidWasActive(raw: unknown): Parsed<boolean> {
 }
 
 /**
+ * Créditos (WP0.4): campo ausente vira `STARTING_CREDITS` em qualquer versão
+ * (migração retrocompatível). Um valor inválido é corrupção, não é clampado —
+ * o mesmo rigor usado para `raidWasActive`/quantidades.
+ */
+function parseCredits(raw: unknown): Parsed<number> {
+  if (raw === undefined) {
+    return { ok: true, value: STARTING_CREDITS };
+  }
+
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || !Number.isInteger(raw) || raw < 0) {
+    return fail(`save.credits: inteiro ≥ 0 esperado (${String(raw)})`);
+  }
+
+  return { ok: true, value: raw };
+}
+
+/**
  * Migração v1/v2/v3→v4 (E5): stash aditiva + equipamento padrão.
  *
  * A mochila básica entra EQUIPADA (preserva a experiência 8×6), armadura/
@@ -735,6 +761,7 @@ function buildMigratedSave(
   backpack: SerializedGrid,
   loadout: SerializedLoadoutV2,
   raidWasActive: boolean,
+  credits: number,
   seenIds: Set<string>,
 ): SaveV4 {
   const migratedStash = ensureStashEquipment(stash, seenIds);
@@ -748,6 +775,7 @@ function buildMigratedSave(
     belt: createEmptyBelt(),
     loadout: { weapons: loadout.weapons, activeIndex: loadout.activeIndex, equipment },
     raidWasActive,
+    credits,
   };
 }
 
@@ -767,6 +795,13 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
   const savedAt = raw['savedAt'];
   if (typeof savedAt !== 'string' || !Number.isFinite(Date.parse(savedAt))) {
     return fail('save: savedAt inválido');
+  }
+
+  // WP0.4: créditos são aditivos em TODAS as versões; validar cedo mantém uma
+  // única mensagem de erro para saves v1..v4 corrompidos nesse campo.
+  const creditsResult = parseCredits(raw['credits']);
+  if (!creditsResult.ok) {
+    return creditsResult;
   }
 
   const seenIds = new Set<string>();
@@ -790,6 +825,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         createDefaultBackpack({ takenIds: seenIds }),
         { weapons: [legacyLoadout.value.weapon, null], activeIndex: 0 },
         false,
+        creditsResult.value,
         seenIds,
       ),
     };
@@ -809,6 +845,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         createDefaultBackpack({ takenIds: seenIds }),
         legacyLoadout.value,
         false,
+        creditsResult.value,
         seenIds,
       ),
     };
@@ -870,6 +907,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         backpack,
         loadoutResult.value,
         raidWasActiveResult.value,
+        creditsResult.value,
         seenIds,
       ),
     };
@@ -895,6 +933,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         equipment,
       },
       raidWasActive: raidWasActiveResult.value,
+      credits: creditsResult.value,
     },
   };
 }
@@ -944,7 +983,7 @@ function collectGridIds(grid: SerializedGrid, into: Set<string>): void {
  * `backpack`/`belt`/`raidWasActive`/`loadout.equipment`; aqui os campos
  * ausentes são preenchidos com os defaults (mochila kit, cinto VAZIO,
  * equipamento padrão com a mochila básica equipada, `raidWasActive: false`,
- * versão atual) para que todo JSON gravado por este módulo seja um v4
+ * `credits: STARTING_CREDITS` e versão atual) para que todo JSON gravado por este módulo seja um v4
  * estruturalmente completo. A stash NÃO é alterada aqui: adicionar
  * armadura/cinto é exclusivo da migração de saves antigos (o jogador pode
  * tê-los descartado legitimamente). O `belt` fornecido é preservado — apenas
@@ -979,6 +1018,7 @@ export function serializeSave(save: SaveData): string {
   const belt = save.belt ?? createEmptyBelt();
   const resolvedEquipment = equipment ?? createDefaultEquipment({ takenIds });
   const raidWasActive = save.raidWasActive ?? false;
+  const credits = save.credits ?? STARTING_CREDITS;
 
   return JSON.stringify({
     ...save,
@@ -987,6 +1027,7 @@ export function serializeSave(save: SaveData): string {
     belt,
     loadout: { ...save.loadout, equipment: resolvedEquipment },
     raidWasActive,
+    credits,
   });
 }
 
@@ -1085,5 +1126,6 @@ export function createDefaultSave(options: DefaultSaveOptions = {}): SaveV4 {
     belt: createEmptyBelt(),
     loadout: { weapons: [weapon, null], activeIndex: 0, equipment },
     raidWasActive: false,
+    credits: STARTING_CREDITS,
   };
 }

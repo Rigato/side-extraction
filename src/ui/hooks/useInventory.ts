@@ -86,6 +86,14 @@ export const inventoryCommands = {
     gameBus.emit('cmd:useItem', { instanceId });
   },
 
+  /**
+   * WP0.2: reorganiza a grade (consolida pilhas + ordena por categoria).
+   * O backend mantém o layout anterior se algo não couber.
+   */
+  sortGrid(target: 'stash' | 'backpack'): void {
+    gameBus.emit('cmd:sortGrid', { target });
+  },
+
   resetSave(): void {
     gameBus.emit('cmd:resetSave', undefined);
   },

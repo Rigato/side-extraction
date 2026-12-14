@@ -16,6 +16,11 @@ import {
 /** Alvo de projétil: retângulo de varredura + facção para friendly fire. */
 export interface ProjectileTarget extends SweepTarget {
   readonly faction: FactionId;
+  /**
+   * WP0.3: alvo de cenário (barril explosivo) — a bala de QUALQUER facção
+   * acerta, ignorando a matriz de relações (mas nunca aliados vivos).
+   */
+  readonly neutral?: boolean;
 }
 
 /** Adapta um corpo/retângulo (Phaser Body, Enemy, Player) para alvo de sweep. */
@@ -23,15 +28,28 @@ export function makeProjectileTarget(
   id: string,
   faction: FactionId,
   rect: RectLike,
+  neutral = false,
 ): ProjectileTarget {
   return {
     id,
     faction,
+    ...(neutral ? { neutral: true } : {}),
     x: rect.x,
     y: rect.y,
     width: rect.width,
     height: rect.height,
   };
+}
+
+/**
+ * Elegibilidade de alvo para a varredura: alvos neutros (barril de cenário)
+ * são atingidos por qualquer facção; o restante respeita `canDamage`.
+ */
+export function canProjectileHit(
+  faction: FactionId,
+  target: ProjectileTarget,
+): boolean {
+  return target.neutral === true || canDamage(faction, target.faction);
 }
 
 /** Hit resolvido por um projétil, com contexto para o CombatSystem (WP7). */
@@ -153,7 +171,7 @@ export class ProjectileSystem implements ProjectileSpawner {
       }
 
       const filtered = rawTargets.filter((target) =>
-        canDamage(faction, target.faction),
+        canProjectileHit(faction, target),
       );
       targetsByFaction.set(faction, filtered);
       return filtered;
@@ -169,6 +187,15 @@ export class ProjectileSystem implements ProjectileSpawner {
       );
 
       if (result.hit === 'target' && result.targetId !== null) {
+        // Impacto de projétil: carne em atores, metal em cenário (barril).
+        const target = rawTargets.find((entry) => entry.id === result.targetId);
+        gameBus.emit('audio:sfx', {
+          key: target?.neutral === true ? 'impact_metal' : 'impact_flesh',
+          volume: target?.neutral === true ? 0.5 : 0.6,
+          x: result.x,
+          y: result.y,
+        });
+
         const hit: ProjectileHit = {
           targetId: result.targetId,
           damage: projectile.damage,
@@ -194,6 +221,12 @@ export class ProjectileSystem implements ProjectileSpawner {
       }
 
       if (result.hit === 'solid') {
+        gameBus.emit('audio:sfx', {
+          key: 'impact_metal',
+          volume: 0.42,
+          x: result.x,
+          y: result.y,
+        });
         this.pool.release(projectile);
         continue;
       }
