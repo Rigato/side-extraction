@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   BIOME_IDS,
   DEFAULT_BIOME,
   createDefaultBiomeProgress,
   type BiomeId,
 } from '../../shared/biomes';
+import { createDefaultProgression, skillModifiers } from '../../shared/skills';
 import { formatCredits } from '../../shared/economy';
 import { gameBus } from '../../shared/gameBus';
 import { ITEM_DEFS, SAFE_GRID } from '../../shared/items';
@@ -31,6 +32,12 @@ import {
 import { buildBiomeCard } from './biomeCardMath';
 import { CraftingPanel } from './CraftingPanel';
 import { TraderPanel } from './TraderPanel';
+import { SkillTreeOverlay } from '../skills/SkillTreeOverlay';
+import {
+  closeSkillTree,
+  openSkillTree,
+  useSkillTreeOpen,
+} from '../skills/useSkillTree';
 
 type BaseTab = 'stash' | 'craft' | 'trader';
 
@@ -83,6 +90,12 @@ export function BaseOverlay({
   const autoCellSize = useResponsiveCellSize();
   const size = cellSize ?? autoCellSize;
   const [tab, setTab] = useState<BaseTab>('stash');
+  const skillTreeOpen = useSkillTreeOpen();
+
+  // Ao sair do Abrigo (troca de cena/overlay), o modal de talentos fecha.
+  useEffect(() => () => closeSkillTree(), []);
+
+  const progression = state?.progression ?? createDefaultProgression();
 
   // WP2.3: `?test=1` e `?biome=` liberam todos os cards na UI (modo teste),
   // sem tocar no progresso persistido nem debitar CR.
@@ -117,6 +130,7 @@ export function BaseOverlay({
   const seedLabel = seed === null ? '—' : formatSeed(seed);
 
   return (
+    <>
     <div
       className={`pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-void/90 p-2 md:p-3 ${
         className ?? ''
@@ -149,6 +163,13 @@ export function BaseOverlay({
             </TerminalBadge>
             <TerminalBadge tone="cyan" title="Seed da última incursão">
               SEED {seedLabel}
+            </TerminalBadge>
+            <TerminalBadge
+              tone={progression.unspentPoints > 0 ? 'amber' : 'ink'}
+              title="Nível e pontos de talento disponíveis (WP3.2)"
+            >
+              NÍVEL {progression.level.toString().padStart(2, '0')} ·{' '}
+              {progression.unspentPoints} PT
             </TerminalBadge>
             {state && (
               <TerminalBadge>
@@ -194,6 +215,22 @@ export function BaseOverlay({
 
               <AudioControls className="border-0 bg-transparent px-0" />
 
+              <button
+                type="button"
+                onClick={() => {
+                  emitUiClick(0.6);
+                  openSkillTree();
+                }}
+                title="Abrir a Árvore de Talentos (XP, níveis e RESPEC)."
+                className={`${KIT_ACTION} ${
+                  progression.unspentPoints > 0
+                    ? 'border-amber/60 text-amber hover:border-amber hover:bg-amber/10'
+                    : 'border-cyan/40 text-cyan hover:border-cyan hover:bg-cyan/10'
+                }`}
+              >
+                TALENTOS
+              </button>
+
               <HardResetAction />
 
               <button
@@ -225,6 +262,7 @@ export function BaseOverlay({
                 type="button"
                 onClick={() => {
                   emitUiClick(0.8);
+                  closeSkillTree();
                   gameBus.emit('cmd:startRun', { biome: selected });
                 }}
                 title={`Inicia uma nova incursão em ${cards.find((card) => card.biome === selected)?.name ?? 'Complexo Industrial'} com seed aleatória; equipamento, mochila e cinto atuais seguem com você.`}
@@ -425,10 +463,15 @@ export function BaseOverlay({
               stash={state.stash}
               backpack={state.backpack}
               defs={defs}
+              sellMultiplier={skillModifiers(progression.allocated).sellValueMultiplier}
             />
           )}
         </div>
       </TerminalFrame>
     </div>
+    {skillTreeOpen && (
+      <SkillTreeOverlay state={state} onClose={closeSkillTree} />
+    )}
+    </>
   );
 }

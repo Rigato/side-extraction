@@ -7,6 +7,12 @@ import {
 import { STARTING_CREDITS } from '../src/shared/economy';
 import type { ItemInstance } from '../src/shared/items';
 import {
+  allocateSkill,
+  applyXp,
+  createDefaultProgression,
+  type Progression,
+} from '../src/shared/skills';
+import {
   SAVE_BACKUP_KEY,
   SAVE_CORRUPT_KEY,
   SAVE_STORAGE_KEY,
@@ -23,6 +29,7 @@ import type {
   SaveV3,
   SaveV4,
 } from '../src/shared/persistence';
+import { applyAbandonedRun } from '../src/shared/raid';
 import { SAVE_V3_FIXTURE } from './fixtures/etapa3';
 import { SAVE_V4_FIXTURE } from './fixtures/etapa4';
 
@@ -1546,5 +1553,138 @@ describe('WP2.3 — biomeProgress aditivo na v4', () => {
     };
     const raw = JSON.parse(serializeSave(partial)) as Record<string, unknown>;
     expect(raw['biomeProgress']).toEqual(createDefaultBiomeProgress());
+  });
+});
+
+describe('SaveV4 — progressão RPG (WP3.2)', () => {
+  it('createDefaultSave inclui progressão padrão nível 1 com 1 ponto', () => {
+    const save = createDefaultSave({ now: FIXED_NOW });
+    expect(save.progression).toEqual(createDefaultProgression());
+  });
+
+  it('save sem progression (v4 antigo e v1..v3) migra para o padrão preservando o resto', () => {
+    const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<string, unknown>;
+    delete raw['progression'];
+    const parsed = requireOk(raw);
+
+    expect(parsed.progression).toEqual(createDefaultProgression());
+    expect(parsed.stash).toEqual(SAVE_V4_FIXTURE.stash);
+    expect(parsed.backpack).toEqual(SAVE_V4_FIXTURE.backpack);
+    expect(parsed.belt).toEqual(SAVE_V4_FIXTURE.belt);
+    expect(parsed.loadout).toEqual(SAVE_V4_FIXTURE.loadout);
+    expect(parsed.credits).toBe(SAVE_V4_FIXTURE.credits);
+    expect(parsed.biomeProgress).toEqual(SAVE_V4_FIXTURE.biomeProgress);
+
+    const legacyV3 = requireOk(SAVE_V3_FIXTURE);
+    expect(legacyV3.progression).toEqual(createDefaultProgression());
+  });
+
+  it('faz round-trip de XP, nível, pontos e talentos alocados', () => {
+    let progression: Progression = applyXp(createDefaultProgression(), 450).progress;
+    progression = allocateSkill(progression, 'combat_reload');
+    progression = allocateSkill(progression, 'combat_recoil');
+
+    const save: SaveV4 = {
+      ...SAVE_V4_FIXTURE,
+      credits: 777,
+      progression,
+    };
+    const parsed = requireOk(serializeSave(save));
+
+    expect(parsed.progression).toEqual(progression);
+    expect(parsed.credits).toBe(777);
+    expect(parsed.stash).toEqual(SAVE_V4_FIXTURE.stash);
+  });
+
+  it('serializeSave normaliza progressão ausente ou parcial', () => {
+    const partial: SaveData = {
+      version: 4,
+      savedAt: '2026-12-09T12:00:00.000Z',
+      stash: SAVE_V4_FIXTURE.stash,
+      loadout: SAVE_V4_FIXTURE.loadout,
+    };
+    const raw = JSON.parse(serializeSave(partial)) as Record<string, unknown>;
+    expect(raw['progression']).toEqual(createDefaultProgression());
+  });
+
+  it('rejeita progression malformada com motivo claro', () => {
+    const base = () =>
+      JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<string, unknown>;
+
+    const badCases: Record<string, unknown>[] = [
+      { ...base(), progression: 'invalid' },
+      { ...base(), progression: { xp: -1, level: 1, unspentPoints: 1, allocated: {} } },
+      { ...base(), progression: { xp: 0, level: 0, unspentPoints: 1, allocated: {} } },
+      { ...base(), progression: { xp: 0, level: 16, unspentPoints: 1, allocated: {} } },
+      { ...base(), progression: { xp: 0, level: 1, unspentPoints: -1, allocated: {} } },
+      { ...base(), progression: { xp: 0, level: 1, unspentPoints: 1, allocated: [] } },
+      {
+        ...base(),
+        progression: {
+          xp: 0,
+          level: 1,
+          unspentPoints: 1,
+          allocated: { combat_reload: 2 },
+        },
+      },
+      {
+        ...base(),
+        progression: {
+          xp: 0,
+          level: 1,
+          unspentPoints: 1,
+          allocated: { node_desconhecido: 1 },
+        },
+      },
+      {
+        ...base(),
+        progression: {
+          xp: 100,
+          level: 1,
+          unspentPoints: 1,
+          allocated: {},
+        },
+      },
+      {
+        ...base(),
+        progression: {
+          xp: 0,
+          level: 1,
+          unspentPoints: 0,
+          allocated: {},
+        },
+      },
+      {
+        ...base(),
+        progression: {
+          xp: 0,
+          level: 1,
+          unspentPoints: 1,
+          allocated: { combat_reload: 1 },
+        },
+      },
+    ];
+
+    for (const raw of badCases) {
+      const parsed = parseSave(raw);
+      expect(parsed.ok).toBe(false);
+      if (!parsed.ok) {
+        expect(parsed.reason).toContain('progression');
+      }
+    }
+  });
+
+  it('applyAbandonedRun preserva a progressão conquistada', () => {
+    const progression = allocateSkill(
+      applyXp(createDefaultProgression(), 300).progress,
+      'survival_medkit',
+    );
+    const save = {
+      ...JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)),
+      raidWasActive: true,
+      progression,
+    };
+    const abandoned = applyAbandonedRun(save);
+    expect(abandoned.progression).toEqual(progression);
   });
 });

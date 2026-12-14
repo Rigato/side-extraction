@@ -18,6 +18,7 @@ import {
   MAX_WEIGHT_RATIO,
 } from '../../shared/items';
 import { sumGridWeight } from '../../shared/inventoryMath';
+import { skillModifiers } from '../../shared/skills';
 import type { InventoryUiState } from '../../shared/state';
 import {
   CATALOG_ICON_KEYS,
@@ -62,12 +63,18 @@ export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
     state.weight.kg - sumGridWeight(state.backpack, ITEM_DEFS),
   );
 
+  // WP3.2: talentos de logística refletem no preview (desconto de custo e
+  // capacidade extra de peso) exatamente como no backend.
+  const skillMods = skillModifiers(state.progression?.allocated);
+  const maxWeightKg =
+    (MAX_CARRY_WEIGHT_KG + skillMods.maxCarryWeightBonusKg) * MAX_WEIGHT_RATIO;
   const views: RecipeView[] = CRAFT_RECIPES.map((recipe) => ({
     recipe,
     plan: planCraft(recipe.recipeId, state.stash, state.backpack, {
       stashAvailable: state.stashAvailable,
       beltWeightKg,
-      maxWeightKg: MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO,
+      maxWeightKg,
+      costMultiplier: skillMods.repairCraftCostMultiplier,
     }),
   }));
 
@@ -136,7 +143,7 @@ export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
                   {recipe.outputQuantity > 1 ? ` ×${recipe.outputQuantity}` : ''}
                 </p>
                 <ul className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
-                  {recipe.ingredients.map((ingredient) => {
+                  {(plan.consume.length > 0 ? plan.consume : recipe.ingredients).map((ingredient) => {
                     const have = available[ingredient.defId] ?? 0;
                     const name =
                       resolveItemDef(lookup, ingredient.defId)?.name ?? ingredient.defId;

@@ -123,6 +123,16 @@ export const inventoryCommands = {
     gameBus.emit('cmd:unlockBiome', { biome });
   },
 
+  /** WP3.2: aloca 1 ponto de talento em um nó da árvore. */
+  allocateSkill(nodeId: string): void {
+    gameBus.emit('cmd:allocateSkill', { nodeId });
+  },
+
+  /** WP3.2: RESPEC pago em CR — devolve todos os pontos alocados. */
+  respecSkills(): void {
+    gameBus.emit('cmd:respecSkills', undefined);
+  },
+
   resetSave(): void {
     gameBus.emit('cmd:resetSave', undefined);
   },

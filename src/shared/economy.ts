@@ -74,7 +74,11 @@ export function isSellable(defId: ItemId): boolean {
  * total (`def.value × quantidade × taxa`). DefId desconhecido, quantidade
  * inválida e keycard valem 0 — nunca debitamos/créditamos valores inválidos.
  */
-export function sellValue(defId: ItemId, quantity: number): number {
+export function sellValue(
+  defId: ItemId,
+  quantity: number,
+  valueMultiplier = 1,
+): number {
   if (!isSellable(defId) || !Number.isInteger(quantity) || quantity <= 0) {
     return 0;
   }
@@ -84,12 +88,17 @@ export function sellValue(defId: ItemId, quantity: number): number {
     return 0;
   }
 
-  return roundCredits(def.value * quantity * sellRateFor(def.category));
+  const multiplier =
+    Number.isFinite(valueMultiplier) && valueMultiplier >= 0
+      ? valueMultiplier
+      : 1;
+
+  return roundCredits(def.value * quantity * sellRateFor(def.category) * multiplier);
 }
 
 /** Valor de venda de uma instância já existente (pilha inteira). */
-export function sellValueOf(instance: ItemInstance): number {
-  return sellValue(instance.defId, instance.quantity);
+export function sellValueOf(instance: ItemInstance, valueMultiplier = 1): number {
+  return sellValue(instance.defId, instance.quantity, valueMultiplier);
 }
 
 /** Saldo cobre o preço? Valores não finitos nunca são suficientes. */

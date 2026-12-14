@@ -299,6 +299,13 @@ function toCompleteSave(save: SaveData): SaveV3 {
     loadout: save.loadout,
     raidWasActive: save.raidWasActive ?? false,
     ...(save.safeGrid === undefined ? {} : { safeGrid: save.safeGrid }),
+    ...(save.credits === undefined ? {} : { credits: save.credits }),
+    ...(save.biomeProgress === undefined
+      ? {}
+      : { biomeProgress: save.biomeProgress }),
+    ...(save.progression === undefined
+      ? {}
+      : { progression: save.progression }),
   };
 }
 
@@ -588,6 +595,11 @@ export class RaidScene extends Phaser.Scene {
           this.player.y,
           Math.min(1.6, 0.6 + speed / 1600),
         ),
+      // WP3.2: passos emitem ruído investigável; o NoiseSystem aplica o
+      // multiplicador de furtividade do talento `survival_stealth`.
+      onFootstepNoise: (x, y, radiusPx) => {
+        this.noise?.emitFootstep(x, y, radiusPx, 'player');
+      },
       // Backspace: registramos um no-op explícito. Sem `onReset`, o
       // LocomotionSystem chamaria o `reset()` interno e limparia
       // coyote/jump buffer; em raid a tecla é literalmente inerte.
@@ -628,7 +640,9 @@ export class RaidScene extends Phaser.Scene {
             return false;
           }
 
-          const healed = this.player.heal(MEDKIT_HEAL_AMOUNT);
+          const healMultiplier =
+            this.inventory.getSkillModifiers().medkitHealMultiplier;
+          const healed = this.player.heal(MEDKIT_HEAL_AMOUNT * healMultiplier);
           if (healed <= 0) {
             gameBus.emit('ui:toast', {
               tone: 'warning',
@@ -676,6 +690,12 @@ export class RaidScene extends Phaser.Scene {
       },
     });
 
+    // WP3.2: liga os providers de talentos aos sistemas reais (default
+    // neutro quando nada está alocado).
+    this.grapple.setSkillModifiersProvider(() =>
+      this.inventory.getSkillModifiers(),
+    );
+
     this.combat = new CombatSystem();
     this.combat.register(this.player);
 
@@ -703,6 +723,9 @@ export class RaidScene extends Phaser.Scene {
     });
 
     this.noise = new NoiseSystem(gameBus);
+    this.noise.setFootstepNoiseMultiplierProvider(
+      () => this.inventory.getSkillModifiers().footstepNoiseMultiplier,
+    );
 
     // PLUG WP7: substituir por derivePopulation(layout) (WP6).
     const population = this.createPopulation(this.layout);
@@ -766,6 +789,7 @@ export class RaidScene extends Phaser.Scene {
       { isGameplayActive: () => this.isGameplayActive() },
       this.noise,
       this.aim,
+      () => this.inventory.getSkillModifiers(),
     );
 
     this.reticle = new ReticleSystem(
@@ -1910,12 +1934,22 @@ export class RaidScene extends Phaser.Scene {
   private createFireHazards(): void {
     this.fireHazards = new FireHazardSystem({
       getActors: () => this.getAliveActors(),
+      targetDamageMultiplier: (target: Damageable) =>
+        target.id === 'player'
+          ? this.inventory.getSkillModifiers().hazardDamageMultiplier
+          : 1,
       damage: {
         applyFireDamage: (target: Damageable, amount: number) =>
           this.combat.applyExplosionDamage(target, amount),
       },
       explode: (center, spec, faction) =>
-        this.explosions?.detonatePoint(center, spec, { faction })?.destroyedSolidIds ?? [],
+        this.explosions?.detonatePoint(center, spec, {
+          faction,
+          damageMultiplier: (target: Damageable) =>
+            target.id === 'player'
+              ? this.inventory.getSkillModifiers().hazardDamageMultiplier
+              : 1,
+        })?.destroyedSolidIds ?? [],
       shake: (intensity, durationMs) => {
         this.cameras.main.shake(durationMs, intensity);
       },
@@ -2084,6 +2118,10 @@ export class RaidScene extends Phaser.Scene {
   private createAnomalies(): void {
     this.anomalies = new AnomalySystem({
       getActors: () => this.getAliveActors(),
+      targetDamageMultiplier: (target: Damageable) =>
+        target.id === 'player'
+          ? this.inventory.getSkillModifiers().hazardDamageMultiplier
+          : 1,
       damage: {
         applyAnomalyDamage: (target, amount) =>
           this.combat.applyExplosionDamage(target, amount),
@@ -2152,6 +2190,10 @@ export class RaidScene extends Phaser.Scene {
   private createBiomeHazards(): void {
     this.biomeHazards = new BiomeHazardSystem({
       getActors: () => this.getAliveActors(),
+      targetDamageMultiplier: (target: Damageable) =>
+        target.id === 'player'
+          ? this.inventory.getSkillModifiers().hazardDamageMultiplier
+          : 1,
       applyDamage: (target, amount) =>
         this.combat.applyExplosionDamage(target, amount),
       // Máscara de Gás: lê o capacete equipado pelo inventário publicado

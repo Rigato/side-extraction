@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_AUDIO_SETTINGS } from '../src/shared/audio';
 import type { GameEventMap } from '../src/shared/events';
 import { GameBus } from '../src/shared/gameBus';
+import type { XpGainedSummary } from '../src/shared/skills';
 import type {
   ContainerUiState,
   InventoryUiState,
@@ -196,5 +197,37 @@ describe('GameBus — retenção de inventário, container e modo de UI', () => 
     expect(bus.getContainer()?.id).toBe('crate-d');
     expect(bus.getUiMode()).toBe('inventory');
     expect(bus.getRunEnded()?.stats.seed).toBe(8);
+  });
+
+  it('retém e limpa progression:xpGained e o estado ui:skillTree', () => {
+    const bus = new GameBus();
+    const summaries: XpGainedSummary[] = [];
+    const skillEvents: boolean[] = [];
+    bus.on('progression:xpGained', (payload) => summaries.push(payload));
+    bus.on('ui:skillTree', ({ open }) => skillEvents.push(open));
+
+    expect(bus.getXpGained()).toBeNull();
+    expect(bus.getSkillTreeOpen()).toBe(false);
+
+    const summary: XpGainedSummary = {
+      xp: 208,
+      levelBefore: 1,
+      levelAfter: 2,
+      pointsGained: 1,
+      leveledUp: true,
+      source: 'run',
+    };
+    bus.publishXpGained(summary);
+    expect(bus.getXpGained()).toBe(summary);
+    expect(summaries).toEqual([summary]);
+
+    bus.publishSkillTreeOpen(true);
+    bus.publishSkillTreeOpen(false);
+    expect(bus.getSkillTreeOpen()).toBe(false);
+    expect(skillEvents).toEqual([true, false]);
+
+    bus.clear();
+    expect(bus.getXpGained()).toBeNull();
+    expect(bus.getSkillTreeOpen()).toBe(false);
   });
 });

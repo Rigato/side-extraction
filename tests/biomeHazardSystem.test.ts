@@ -236,6 +236,28 @@ describe('BiomeHazardSystem — água eletrificada (metro)', () => {
     expect(player.hp).toBe(100 - BIOME_HAZARD_DAMAGE.electrified_water.tickDamage);
   });
 
+  it('targetDamageMultiplier escala água eletrificada apenas no alvo configurado', () => {
+    const harness = makeHarness({
+      targetDamageMultiplier: (target) => (target.id === 'player' ? 0.75 : 1),
+    });
+    const { system, actors } = harness;
+    system.addZone(zone());
+    const player = new FakeActor('player', { x: 300, y: 460 }, 'player');
+    const enemy = new FakeActor('enemy', { x: 300, y: 460 }, 'scavenger');
+    actors.push(player, enemy);
+    advanceTo(system, 3000);
+    advanceBy(system, 1000);
+
+    const playerCall = harness.damageCalls.find((call) => call.id === 'player');
+    const enemyCall = harness.damageCalls.find((call) => call.id === 'enemy');
+    expect(playerCall?.amount).toBeGreaterThan(0);
+    expect(enemyCall?.amount).toBeGreaterThan(0);
+    expect((playerCall?.amount ?? 0) / (enemyCall?.amount ?? 1)).toBeCloseTo(
+      0.75,
+      10,
+    );
+  });
+
   it('update congela durante a pausa de UI (modo != game)', () => {
     const harness = makeHarness();
     const { system, actors } = harness;

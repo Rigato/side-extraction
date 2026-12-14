@@ -291,3 +291,17 @@ describe('economia — canAfford / planBuy', () => {
     expect(plan.reason).toBe('unknown-offer');
   });
 });
+
+describe('economia — multiplicador de venda (WP3.2)', () => {
+  it('aplica +15% de venda sem alterar o default neutro', () => {
+    expect(sellValue('loot_scrap', 1)).toBe(10);
+    expect(sellValue('loot_scrap', 1, 1)).toBe(10);
+    expect(sellValue('loot_scrap', 10, 1.15)).toBe(115);
+    expect(sellValue('weapon_pistol', 1, 1.15)).toBe(124); // 108 × 1,15 = 124,2
+    expect(
+      sellValueOf({ instanceId: 'scrap', defId: 'loot_scrap', quantity: 2 }, 1.15),
+    ).toBe(23);
+    expect(sellValue('item_keycard', 1, 1.15)).toBe(0);
+    expect(sellValue('loot_scrap', 1, Number.NaN)).toBe(10);
+  });
+});

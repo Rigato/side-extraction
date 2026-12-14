@@ -152,6 +152,8 @@ export interface BackpackGridPort {
    * consumidores antigos; o `InventorySystem` do WP1 já o expõe.
    */
   getBeltGrid?(): InventoryGrid | null;
+  /** WP3.2: teto efetivo de peso (48 kg + talento logistics_capacity). */
+  getMaxCarryLimitKg?(): number;
 }
 
 /** Detecta a porta de mochila em um `InventoryPort` (o InventorySystem real). */
@@ -220,6 +222,7 @@ function cloneGrid(grid: InventoryGrid): InventoryGrid {
 function transferFailureMessage(
   reason: string | undefined,
   direction: 'toBackpack' | 'toContainer',
+  maxCarryLimitKg: number = MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO,
 ): string {
   switch (reason) {
     case 'item-ausente':
@@ -227,7 +230,7 @@ function transferFailureMessage(
         ? 'Item não encontrado na caixa.'
         : 'Item não encontrado na mochila.';
     case 'peso-excedido':
-      return `Peso máximo da mochila excedido (${MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO} kg).`;
+      return `Peso máximo da mochila excedido (${maxCarryLimitKg} kg).`;
     case 'destino-ocupado':
       return 'Destino ocupado: o item não cabe na troca.';
     case 'sem-espaco':
@@ -639,10 +642,9 @@ export class Container implements Interactable {
     // 'peso-excedido' (toast preciso) em vez de 'mochila-recusou'.
     const beltGrid = port.getBeltGrid?.() ?? null;
     const beltWeightKg = beltGrid ? sumGridWeight(beltGrid, ITEM_DEFS) : 0;
-    const backpackWeightLimitKg = Math.max(
-      0,
-      MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO - beltWeightKg,
-    );
+    const maxCarryLimitKg =
+      port.getMaxCarryLimitKg?.() ?? MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO;
+    const backpackWeightLimitKg = Math.max(0, maxCarryLimitKg - beltWeightKg);
 
     const result =
       direction === 'toBackpack'
@@ -663,7 +665,10 @@ export class Container implements Interactable {
           });
 
     if (!result.ok) {
-      this.toast('warning', transferFailureMessage(result.reason, direction));
+      this.toast(
+        'warning',
+        transferFailureMessage(result.reason, direction, maxCarryLimitKg),
+      );
       return result;
     }
 

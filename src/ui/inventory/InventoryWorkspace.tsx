@@ -22,6 +22,7 @@ import {
   type ItemInstance,
 } from '../../shared/items';
 import { canPlaceInBelt, stackMergeRoom } from '../../shared/inventoryMath';
+import { skillModifiers } from '../../shared/skills';
 import type {
   InventoryUiState,
   WeaponSlotIndex,
@@ -627,7 +628,11 @@ export function InventoryWorkspace({
 
     const itemDef =
       resolved.def ?? resolveItemDef(defs, resolved.item.defId) ?? null;
-    const costs = getRepairCosts(resolved.item, itemDef);
+    const costs = getRepairCosts(
+      resolved.item,
+      itemDef,
+      skillModifiers(state.progression?.allocated).repairCraftCostMultiplier,
+    );
     if (!costs) {
       return null;
     }
@@ -665,7 +670,12 @@ export function InventoryWorkspace({
    */
   const disassembleYield =
     allowDisassemble && resolved?.kind === 'container' && resolved.container === 'backpack'
-      ? disassemblyYield(resolved.item.defId, resolved.item.quantity)
+      ? disassemblyYield(
+          resolved.item.defId,
+          resolved.item.quantity,
+          ITEM_DEFS,
+          skillModifiers(state.progression?.allocated).disassemblyScrapBonus,
+        )
       : null;
 
   /** Mod em mãos resolvido no snapshot atual (some ao acoplar/descartar). */

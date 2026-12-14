@@ -141,4 +141,34 @@ describe('ResultOverlay — morte/extração (T1/T3)', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
+
+  it('exibe XP ganho, level-up e pontos quando o resumo existe', () => {
+    render(
+      <ResultOverlay
+        result={extraction}
+        progression={{
+          xp: 208,
+          levelBefore: 1,
+          levelAfter: 2,
+          pointsGained: 1,
+          leveledUp: true,
+          source: 'run',
+        }}
+      />,
+    );
+
+    expect(screen.getByRole('region', { name: 'Progressão' })).toBeTruthy();
+    expect(document.body.textContent).toContain('+208');
+    expect(document.body.textContent).toContain('XP GANHO');
+    expect(document.body.textContent).toContain('LEVEL UP · NÍVEL 2');
+    expect(document.body.textContent).toContain('1 → 2');
+    expect(document.body.textContent).toContain('+1');
+    expect(document.body.textContent).toContain('PONTO DE TALENTO');
+  });
+
+  it('sem resumo de progressão continua retrocompatível (não mostra seção)', () => {
+    render(<ResultOverlay result={extraction} progression={null} />);
+    expect(screen.queryByRole('region', { name: 'Progressão' })).toBeNull();
+    expect(document.body.textContent).not.toContain('XP GANHO');
+  });
 });

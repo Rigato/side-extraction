@@ -8,6 +8,7 @@ import type { RectLike } from './combat';
 import { durabilitySpreadMultiplier } from './durability';
 import { getItemDef, type EquipSlot } from './items';
 import { clamp, degToRad } from './math';
+import { NEUTRAL_SKILL_MODIFIERS, type SkillModifiers } from './skills';
 import type { Vec2 } from './state';
 import type {
   EffectiveWeaponStats,
@@ -89,6 +90,7 @@ export function effectiveWeaponStats(
   weapon: WeaponDef,
   mods: Partial<Record<EquipSlot, ModDef | undefined>>,
   durability?: WeaponDurabilityInput,
+  skills?: SkillModifiers,
 ): EffectiveWeaponStats {
   let damage = weapon.damage;
   let spreadBaseDeg = weapon.spreadBaseDeg;
@@ -126,6 +128,13 @@ export function effectiveWeaponStats(
   spreadBaseDeg *= durabilitySpread;
   spreadPerShotDeg *= durabilitySpread;
   spreadMaxDeg *= durabilitySpread;
+
+  // WP3.2: talentos de combate (default neutro = mesmos números da tabela).
+  const skillMods = skills ?? NEUTRAL_SKILL_MODIFIERS;
+  damage *= modifier(skillMods.damageMultiplier);
+  reloadMs *= modifier(skillMods.reloadTimeMultiplier);
+  recoilKickDeg *= modifier(skillMods.recoilMultiplier);
+  recoilLateralDeg *= modifier(skillMods.recoilMultiplier);
 
   return {
     damage,

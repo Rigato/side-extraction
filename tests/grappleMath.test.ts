@@ -725,3 +725,21 @@ describe('grapple no bloco plataforma (D1)', () => {
     ).toBeNull();
   });
 });
+
+describe('grapple — bônus de alcance/velocidade (WP3.2)', () => {
+  const boostedRange = GRAPPLE.maxRange * 1.12;
+
+  it('initialRopeLength/wheelRopeLength aceitam alcance efetivo maior', () => {
+    expect(initialRopeLength(2000)).toBe(GRAPPLE.maxRange);
+    expect(initialRopeLength(2000, boostedRange)).toBeCloseTo(boostedRange, 10);
+    expect(wheelRopeLength(500, 1000, boostedRange)).toBeCloseTo(boostedRange, 10);
+    // Default continua 504.
+    expect(initialRopeLength(2000, 10)).toBe(GRAPPLE.maxRange);
+  });
+
+  it('reelRopeLength aplica +12% de velocidade mantendo o default neutro', () => {
+    expect(reelRopeLength(500, 0.1)).toBeCloseTo(442, 10);
+    expect(reelRopeLength(500, 0.1, 1.12)).toBeCloseTo(435.04, 10);
+    expect(reelRopeLength(500, 0.1, Number.NaN)).toBeCloseTo(442, 10);
+  });
+});

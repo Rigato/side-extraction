@@ -2,6 +2,7 @@ import type { CatalogReport, CatalogStatus } from './assets';
 import { DEFAULT_AUDIO_SETTINGS, type AudioChannelSettings } from './audio';
 import { TypedEventBus, type EventHandler, type Unsubscribe } from './eventBus';
 import type { GameEventMap } from './events';
+import type { XpGainedSummary } from './skills';
 import type {
   ContainerUiState,
   GameState,
@@ -27,6 +28,8 @@ export class GameBus {
   private lastUiMode: UiMode = 'game';
   private lastRunEnded: GameEventMap['run:ended'] | null = null;
   private lastAudio: AudioChannelSettings = DEFAULT_AUDIO_SETTINGS;
+  private lastXpGained: XpGainedSummary | null = null;
+  private lastSkillTreeOpen = false;
 
   on<K extends keyof GameEventMap & string>(
     event: K,
@@ -68,6 +71,8 @@ export class GameBus {
     this.lastUiMode = 'game';
     this.lastRunEnded = null;
     this.lastAudio = DEFAULT_AUDIO_SETTINGS;
+    this.lastXpGained = null;
+    this.lastSkillTreeOpen = false;
   }
 
   publishState(state: GameState): void {
@@ -126,6 +131,26 @@ export class GameBus {
   publishAudio(settings: AudioChannelSettings): void {
     this.lastAudio = settings;
     this.bus.emit('audio:state', settings);
+  }
+
+  /** WP3.2: resumo de XP retido para o ResultOverlay. */
+  publishXpGained(payload: XpGainedSummary): void {
+    this.lastXpGained = payload;
+    this.bus.emit('progression:xpGained', payload);
+  }
+
+  getXpGained(): XpGainedSummary | null {
+    return this.lastXpGained;
+  }
+
+  /** WP3.2: abre/fecha o SkillTreeOverlay (retido e reemitido). */
+  publishSkillTreeOpen(open: boolean): void {
+    this.lastSkillTreeOpen = open;
+    this.bus.emit('ui:skillTree', { open });
+  }
+
+  getSkillTreeOpen(): boolean {
+    return this.lastSkillTreeOpen;
   }
 
   getAudio(): AudioChannelSettings {

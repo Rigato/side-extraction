@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { RectLike } from '../src/shared/combat';
 import { mulberry32 } from '../src/shared/rng';
+import {
+  NEUTRAL_SKILL_MODIFIERS,
+  skillModifiers,
+} from '../src/shared/skills';
 import type {
   EffectiveWeaponStats,
   SweepTarget,
@@ -1105,5 +1109,36 @@ describe('WP2.1 — coronhas (5º slot), stats efetivas e lança-granadas', () =
     expect(stats.weightKg).toBe(BASE_WEAPON.weightKg ?? 0);
     expect(stats.aimMs).toBe(BASE_WEAPON.aimMs ?? 0);
     expect(stats.explosion).toBeNull();
+  });
+
+  it('sem talentos (ou com modificadores neutros) mantém os atributos base', () => {
+    const base = effectiveWeaponStats(BASE_WEAPON, {});
+    const neutral = effectiveWeaponStats(
+      BASE_WEAPON,
+      {},
+      undefined,
+      NEUTRAL_SKILL_MODIFIERS,
+    );
+    expect(neutral).toEqual(base);
+  });
+
+  it('aplica −12% recarga, −12% recuo e +10% dano dos talentos de combate', () => {
+    const mods = skillModifiers({
+      combat_reload: 1,
+      combat_recoil: 1,
+      combat_damage: 1,
+    });
+    const stats = effectiveWeaponStats(BASE_WEAPON, {}, undefined, mods);
+
+    expect(stats.reloadMs).toBeCloseTo(BASE_WEAPON.reloadMs * 0.88, 10);
+    expect(stats.recoilKickDeg).toBeCloseTo(BASE_WEAPON.recoilKickDeg * 0.88, 10);
+    expect(stats.recoilLateralDeg).toBeCloseTo(
+      BASE_WEAPON.recoilLateralDeg * 0.88,
+      10,
+    );
+    expect(stats.damage).toBeCloseTo(BASE_WEAPON.damage * 1.1, 10);
+    // Talentos não mexem em dispersão nem em cadência.
+    expect(stats.spreadBaseDeg).toBe(BASE_WEAPON.spreadBaseDeg);
+    expect(stats.rpm).toBe(BASE_WEAPON.rpm);
   });
 });

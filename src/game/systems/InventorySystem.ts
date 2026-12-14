@@ -65,15 +65,13 @@ import {
   weaponDurabilitySpreadMultiplier,
   type RepairPayment,
 } from '../../shared/durability';
-import type { ToastPayload } from '../../shared/events';
+import type { GameEventMap, ToastPayload } from '../../shared/events';
 import { GameBus, gameBus } from '../../shared/gameBus';
 import {
   BACKPACK_GRID,
   BELT_GRID,
   ITEM_DEFS,
   KEYCARD_ITEM_ID,
-  MAX_CARRY_WEIGHT_KG,
-  MAX_WEIGHT_RATIO,
   SAFE_GRID,
   getItemDef,
 } from '../../shared/items';
@@ -123,6 +121,25 @@ import {
   resolveSafeGridDimensions,
   safeRejectionReason,
 } from '../../shared/safeContainer';
+import {
+  allocateSkill as allocateSkillPure,
+  applyXp,
+  canAllocate,
+  createDefaultProgression,
+  getSkillNode,
+  isSkillNodeId,
+  normalizeProgression,
+  prerequisitesMet,
+  respecCostCr,
+  respecSkills as respecSkillsPure,
+  skillModifiers,
+  xpForRun,
+  type Progression,
+  type SkillModifiers,
+  type XpApplication,
+  type XpGainedSummary,
+  type XpSource,
+} from '../../shared/skills';
 import { createEmptyEquipment } from '../../shared/state';
 import type {
   BeltUiState,
@@ -135,7 +152,12 @@ import type {
 } from '../../shared/state';
 import { getModDef, getWeaponDef } from '../../shared/weapons';
 import type { SaveSink } from './SaveSystem';
-import { getWeightBand, kgToWeightRatio } from './WeightSystem';
+import {
+  effectiveMaxWeightKg,
+  effectiveNominalWeightKg,
+  getWeightBand,
+  kgToWeightRatio,
+} from './WeightSystem';
 
 const EQUIP_SLOTS: readonly EquipSlot[] = [
   'muzzle',
@@ -330,6 +352,14 @@ export class InventorySystem implements InventoryPort {
    * (campo aditivo); writer legado sem o campo cai no progresso padrão.
    */
   private biomeProgress: BiomeProgress = createDefaultBiomeProgress();
+  /** WP3.2: progressão RPG (XP, nível, pontos e talentos alocados). */
+  private progression: Progression = createDefaultProgression();
+  /**
+   * WP3.2: resto fracionário do desgaste de arma (ex.: −15% ⇒ 0,85 por
+   * disparo). `ItemInstance.durability` continua inteiro no save; o resíduo
+   * é acumulado em memória e vira 1 ponto quando cruza o inteiro.
+   */
+  private readonly weaponWearCarry = new Map<string, number>();
   private revision = 0;
   private nextId = 0;
   /** `true` enquanto a run está ativa; persiste no save v3 (D14). */
@@ -430,6 +460,10 @@ export class InventorySystem implements InventoryPort {
     this.biomeProgress = normalizeBiomeProgress(
       initialSave.biomeProgress ?? createDefaultBiomeProgress(),
     );
+    // WP3.2: save antigo/sem o campo ⇒ nível 1, 0 XP, 1 ponto e nenhum nó.
+    this.progression = normalizeProgression(
+      initialSave.progression ?? createDefaultProgression(),
+    );
 
     for (const entry of this.backpack.items) {
       this.collectInstanceIds(entry.instance);
@@ -506,13 +540,20 @@ export class InventorySystem implements InventoryPort {
       this.bus.on('cmd:unlockBiome', (payload) => {
         this.unlockBiome(payload.biome);
       }),
-      // WP2.3: só `outcome: 'extracted'` conta. Morte (`dead`) e abandono
-      // (reload com `raidWasActive`) não emitem uma extração, portanto não
-      // incrementam o progresso.
+      // WP3.2: comandos de progressão RPG.
+      this.bus.on('cmd:allocateSkill', (payload) => {
+        this.allocateSkill(payload?.nodeId);
+      }),
+      this.bus.on('cmd:respecSkills', () => {
+        this.respecSkills();
+      }),
+      this.bus.on('cmd:grantXp', (payload) => {
+        this.grantXp(payload?.amount, 'grant');
+      }),
+      // WP2.3/WP3.2: extração incrementa biomas; TODA run encerrada (extração
+      // ou morte/timeout) concede XP conforme `xpForRun` e publica o resumo.
       this.bus.on('run:ended', (payload) => {
-        if (payload.outcome === 'extracted') {
-          this.recordExtraction();
-        }
+        this.handleRunEnded(payload);
       }),
     );
 
@@ -781,7 +822,7 @@ export class InventorySystem implements InventoryPort {
           stackMergeRoom(entry.instance, mergeCandidate.instance) > 0
         ) {
           if (mergeCapacity <= 0) {
-            this.toast('warning', 'Peso máximo da mochila excedido (48 kg).');
+            this.toast('warning', this.weightLimitMessage());
             return false;
           }
 
@@ -809,7 +850,7 @@ export class InventorySystem implements InventoryPort {
         // alocar uma célula nova.
         const capacity = mergeCapacity;
         if (capacity <= 0) {
-          this.toast('warning', 'Peso máximo da mochila excedido (48 kg).');
+          this.toast('warning', this.weightLimitMessage());
           return false;
         }
 
@@ -853,7 +894,7 @@ export class InventorySystem implements InventoryPort {
       const projectedWeight =
         this.getCarriedWeightKg() + itemWeight(entry.instance, ITEM_DEFS);
       if (this.exceedsWeightLimit(projectedWeight)) {
-        this.toast('warning', 'Peso máximo da mochila excedido (48 kg).');
+        this.toast('warning', this.weightLimitMessage());
         return false;
       }
     }
@@ -892,8 +933,7 @@ export class InventorySystem implements InventoryPort {
       return Number.POSITIVE_INFINITY;
     }
 
-    const headroom =
-      MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO - this.getCarriedWeightKg();
+    const headroom = this.getMaxCarryLimitKg() - this.getCarriedWeightKg();
     return Math.max(0, Math.floor((headroom + WEIGHT_EPSILON) / def.weightKg));
   }
 
@@ -1059,7 +1099,7 @@ export class InventorySystem implements InventoryPort {
     }
 
     if (this.exceedsWeightLimit(carriedWeight(workingBackpack, workingBelt))) {
-      this.toast('warning', 'Peso máximo da mochila excedido (48 kg).');
+      this.toast('warning', this.weightLimitMessage());
       return false;
     }
 
@@ -1464,7 +1504,7 @@ export class InventorySystem implements InventoryPort {
     }
 
     if (this.exceedsWeightLimit(carriedWeight(simulated, this.beltGrid))) {
-      this.toast('warning', 'Peso máximo da mochila excedido (48 kg).');
+      this.toast('warning', this.weightLimitMessage());
       return false;
     }
 
@@ -1511,7 +1551,7 @@ export class InventorySystem implements InventoryPort {
     const projectedWeight =
       carriedWeight(simulated, this.beltGrid) + itemWeight(mod, ITEM_DEFS);
     if (this.exceedsWeightLimit(projectedWeight)) {
-      this.toast('warning', 'Peso máximo da mochila excedido (48 kg).');
+      this.toast('warning', this.weightLimitMessage());
       return false;
     }
 
@@ -1717,7 +1757,7 @@ export class InventorySystem implements InventoryPort {
     }
 
     if (this.exceedsWeightLimit(carriedWeight(simBackpack, this.beltGrid))) {
-      this.toast('warning', 'Peso máximo da mochila excedido (48 kg).');
+      this.toast('warning', this.weightLimitMessage());
       return false;
     }
 
@@ -1782,7 +1822,11 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
-    const value = sellValue(entry.instance.defId, entry.instance.quantity);
+    const value = sellValue(
+      entry.instance.defId,
+      entry.instance.quantity,
+      this.getSkillModifiers().sellValueMultiplier,
+    );
     if (value <= 0) {
       this.toast('warning', 'Este item não tem valor de venda.');
       return false;
@@ -1837,7 +1881,10 @@ export class InventorySystem implements InventoryPort {
           continue;
         }
 
-        const value = sellValueOf(entry.instance);
+        const value = sellValueOf(
+          entry.instance,
+          this.getSkillModifiers().sellValueMultiplier,
+        );
         if (value <= 0) {
           continue;
         }
@@ -1885,7 +1932,7 @@ export class InventorySystem implements InventoryPort {
       target: 'backpack',
       grid: this.backpack,
       weightKg: this.getCarriedWeightKg(),
-      maxWeightKg: MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO,
+      maxWeightKg: this.getMaxCarryLimitKg(),
     });
 
     const plan = planBuy(offerId, this.credits, destinations);
@@ -1984,23 +2031,191 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * Chamado uma vez por `run:ended` com `outcome === 'extracted'`. A cena já
-   * publica o evento antes de `saveNow()`, então o commit abaixo agenda a
-   * gravação e o flush imediato da cena a persiste no mesmo tick.
+   * WP3.2: estado de progressão publicado na UI (cópia defensiva).
    */
-  private recordExtraction(): void {
-    const before = this.biomeProgress;
-    this.biomeProgress = withExtractionRecorded(before);
-    const unlockedNow = this.biomeProgress.unlocked.filter(
-      (biome) => !before.unlocked.includes(biome),
-    );
+  getProgression(): Progression {
+    return {
+      xp: this.progression.xp,
+      level: this.progression.level,
+      unspentPoints: this.progression.unspentPoints,
+      allocated: { ...this.progression.allocated },
+    };
+  }
+
+  /** Modificadores efetivos dos talentos alocados (neutros se nenhum). */
+  getSkillModifiers(): SkillModifiers {
+    return skillModifiers(this.progression.allocated);
+  }
+
+  /**
+   * `cmd:allocateSkill`: aloca 1 ponto em um nó (rank 1). Valida existência,
+   * já alocado, pré-requisitos e pontos disponíveis; falha = nada muda.
+   */
+  allocateSkill(nodeId: string): boolean {
+    if (!isSkillNodeId(nodeId)) {
+      this.toast('error', `Talento desconhecido: ${String(nodeId)}.`);
+      return false;
+    }
+
+    const node = getSkillNode(nodeId);
+    if (!node) {
+      this.toast('error', `Talento desconhecido: ${String(nodeId)}.`);
+      return false;
+    }
+
+    if ((this.progression.allocated[nodeId] ?? 0) > 0) {
+      this.toast('info', `${node.name} já está alocado.`);
+      return false;
+    }
+
+    if (!prerequisitesMet(this.progression, nodeId)) {
+      this.toast('warning', `Pré-requisito pendente para ${node.name}.`);
+      return false;
+    }
+
+    if (!canAllocate(this.progression, nodeId)) {
+      this.toast('warning', 'Sem pontos de talento disponíveis.');
+      return false;
+    }
+
+    this.progression = allocateSkillPure(this.progression, nodeId);
     this.commit(false, true);
+    this.toast('success', `Talento alocado: ${node.name}.`);
+    return true;
+  }
+
+  /**
+   * `cmd:respecSkills`: devolve todos os pontos alocados pagando 25 CR por
+   * ponto. Validado antes de qualquer mutação (saldo + pontos alocados);
+   * falha = nada muda.
+   */
+  respecSkills(): boolean {
+    const cost = respecCostCr(this.progression);
+    if (cost <= 0) {
+      this.toast('info', 'Nenhum talento alocado para reembolsar.');
+      return false;
+    }
+
+    if (this.credits < cost) {
+      this.toast(
+        'warning',
+        `Créditos insuficientes: RESPEC custa ${formatCredits(cost)} (saldo ${formatCredits(this.credits)}).`,
+      );
+      return false;
+    }
+
+    const refunded = Object.values(this.progression.allocated).reduce(
+      (sum, rank) => sum + (rank > 0 ? 1 : 0),
+      0,
+    );
+    this.credits -= cost;
+    this.progression = respecSkillsPure(this.progression);
+    this.commit(false, true);
+    this.toast(
+      'success',
+      `RESPEC concluído: ${refunded} ponto(s) reembolsado(s) · -${formatCredits(cost)}.`,
+    );
+    return true;
+  }
+
+  /**
+   * Concede XP avulso (Arena/outros modos ou `cmd:grantXp`). Valida inteiro
+   * ≥ 0; aplica nível/pontos, persiste e publica o resumo `xpGained`.
+   */
+  grantXp(amount: number, source: XpSource = 'grant'): boolean {
+    if (
+      typeof amount !== 'number' ||
+      !Number.isFinite(amount) ||
+      !Number.isInteger(amount) ||
+      amount < 0
+    ) {
+      this.toast('error', `XP inválido: inteiro ≥ 0 esperado (${String(amount)}).`);
+      return false;
+    }
+
+    if (amount === 0) {
+      return true;
+    }
+
+    const result = applyXp(this.progression, amount);
+    this.progression = result.progress;
+    this.commit(false, true);
+    this.publishXpSummary(result, source);
+    if (result.leveledUp) {
+      this.toast(
+        'success',
+        `NÍVEL ${result.levelAfter} — +${result.pointsGained} ponto(s) de talento.`,
+      );
+    }
+    return true;
+  }
+
+  /**
+   * Processa `run:ended` uma única vez: mantém o incremento de biomas da
+   * extração (WP2.3), concede XP (extração ou XP parcial na morte/timeout),
+   * persiste e publica o resumo `progression:xpGained` para o ResultOverlay.
+   */
+  private handleRunEnded(payload: GameEventMap['run:ended']): void {
+    let unlockedNow: BiomeId[] = [];
+    let changed = false;
+
+    if (payload.outcome === 'extracted') {
+      const before = this.biomeProgress;
+      this.biomeProgress = withExtractionRecorded(before);
+      unlockedNow = this.biomeProgress.unlocked.filter(
+        (biome) => !before.unlocked.includes(biome),
+      );
+      changed = true;
+    }
+
+    const xp = xpForRun(payload.stats);
+    let xpResult: XpApplication | null = null;
+    if (xp > 0) {
+      xpResult = applyXp(this.progression, xp);
+      this.progression = xpResult.progress;
+      changed = true;
+    }
+
+    if (changed) {
+      this.commit(false, true);
+    }
+
     if (unlockedNow.length > 0) {
       this.toast(
         'success',
         `DESTINO DESBLOQUEADO: ${unlockedNow.map((biome) => BIOMES[biome].name).join(', ')}.`,
       );
     }
+
+    if (xpResult?.leveledUp) {
+      this.toast(
+        'success',
+        `NÍVEL ${xpResult.levelAfter} — +${xpResult.pointsGained} ponto(s) de talento.`,
+      );
+    }
+
+    // Sempre publica um resumo novo por run (inclusive 0 XP) para o overlay
+    // não herdar o resumo retido da incursão anterior.
+    const summary: XpGainedSummary = {
+      xp: xpResult?.xpGained ?? 0,
+      levelBefore: xpResult?.levelBefore ?? this.progression.level,
+      levelAfter: this.progression.level,
+      pointsGained: xpResult?.pointsGained ?? 0,
+      leveledUp: (xpResult?.pointsGained ?? 0) > 0,
+      source: 'run',
+    };
+    this.bus.publishXpGained(summary);
+  }
+
+  private publishXpSummary(result: XpApplication, source: XpSource): void {
+    this.bus.publishXpGained({
+      xp: result.xpGained,
+      levelBefore: result.levelBefore,
+      levelAfter: result.levelAfter,
+      pointsGained: result.pointsGained,
+      leveledUp: result.leveledUp,
+      source,
+    });
   }
 
   /* ---------------------------------------------------------------------- */
@@ -2026,7 +2241,8 @@ export class InventorySystem implements InventoryPort {
     const plan = planCraft(recipeId, simStash, simBackpack, {
       stashAvailable: true,
       beltWeightKg: this.beltWeightKg(),
-      maxWeightKg: MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO,
+      maxWeightKg: this.getMaxCarryLimitKg(),
+      costMultiplier: this.getSkillModifiers().repairCraftCostMultiplier,
     });
 
     if (!plan.ok || !plan.recipe || !plan.output || !plan.target) {
@@ -2067,7 +2283,7 @@ export class InventorySystem implements InventoryPort {
     } else if (reason === 'missing-ingredients') {
       this.toast('warning', 'Faltam ingredientes na stash ou na mochila.');
     } else if (reason === 'overweight') {
-      this.toast('warning', 'Peso máximo da mochila excedido (48 kg).');
+      this.toast('warning', this.weightLimitMessage());
     } else {
       this.toast('warning', 'Sem espaço na stash ou na mochila para o produto.');
     }
@@ -2097,7 +2313,8 @@ export class InventorySystem implements InventoryPort {
     const sim = cloneGrid(this.backpack);
     const plan = planDisassembly(entry.instance, sim, {
       beltWeightKg: this.beltWeightKg(),
-      maxWeightKg: MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO,
+      maxWeightKg: this.getMaxCarryLimitKg(),
+      scrapBonus: this.getSkillModifiers().disassemblyScrapBonus,
     });
 
     if (!plan.ok || !plan.yield) {
@@ -2129,7 +2346,7 @@ export class InventorySystem implements InventoryPort {
     if (plan.reason === 'not-disassemblable') {
       this.toast('warning', 'Este item não pode ser desmontado.');
     } else if (plan.reason === 'overweight') {
-      this.toast('warning', 'Peso máximo da mochila excedido (48 kg).');
+      this.toast('warning', this.weightLimitMessage());
     } else {
       this.toast('warning', 'Sem espaço na mochila para o resultado da desmontagem.');
     }
@@ -2159,14 +2376,13 @@ export class InventorySystem implements InventoryPort {
 
     const def = getItemDef(weapon.defId);
     const max = getItemMaxDurability(def ?? weapon.defId);
-    const wear =
-      Number.isFinite(amount) && amount > 0 ? Math.max(1, Math.round(amount)) : 0;
-    if (max <= 0 || wear <= 0) {
+    if (max <= 0 || !Number.isFinite(amount) || amount <= 0) {
       return false;
     }
 
     const current = getItemDurability(weapon, def);
     if (current <= 0) {
+      this.weaponWearCarry.delete(instanceId);
       if (weapon.durability !== 0) {
         weapon.durability = 0;
         this.commit(false, true);
@@ -2174,8 +2390,27 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
+    // WP3.2: talento de durabilidade reduz o desgaste (×0,85). O total
+    // fracionário é acumulado por instância; com o multiplicador neutro (×1)
+    // cada chamada de 1 ponto continua desgastando exatamente 1.
+    const rawMultiplier = this.getSkillModifiers().weaponWearMultiplier;
+    const multiplier =
+      Number.isFinite(rawMultiplier) && rawMultiplier > 0 ? rawMultiplier : 1;
+    const effectiveWear = amount * multiplier;
+    const carried = (this.weaponWearCarry.get(instanceId) ?? 0) + effectiveWear;
+    const wear = Math.floor(carried + 1e-9);
+    const remainder = Math.max(0, carried - wear);
+    if (wear <= 0) {
+      this.weaponWearCarry.set(instanceId, remainder);
+      return true;
+    }
+    this.weaponWearCarry.set(instanceId, remainder);
+
     const next = Math.max(0, current - wear);
     weapon.durability = next;
+    if (next <= 0) {
+      this.weaponWearCarry.delete(instanceId);
+    }
     this.reportDurabilityChange(
       current,
       next,
@@ -2309,10 +2544,13 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
-    const costs = getRepairCosts(target, def);
+    const costMultiplier = this.getSkillModifiers().repairCraftCostMultiplier;
+    const costs = getRepairCosts(target, def, costMultiplier);
     const creditsCost =
-      costs?.creditsCost ?? repairCostCredits(current, max, def.value);
-    const scrapCost = costs?.scrapCost ?? repairCostScrap(current, max);
+      costs?.creditsCost ??
+      repairCostCredits(current, max, def.value, costMultiplier);
+    const scrapCost =
+      costs?.scrapCost ?? repairCostScrap(current, max, costMultiplier);
     const name = def.name;
 
     if (payment === 'credits') {
@@ -2325,6 +2563,7 @@ export class InventorySystem implements InventoryPort {
       }
 
       target.durability = max;
+      this.weaponWearCarry.delete(instanceId);
       this.credits -= creditsCost;
       this.commit(false, true);
       this.toast('success', `Reparado: ${name} · -${formatCredits(creditsCost)}.`);
@@ -2362,6 +2601,7 @@ export class InventorySystem implements InventoryPort {
     }
 
     simTarget.durability = max;
+    this.weaponWearCarry.delete(instanceId);
     this.stash = simStash;
     this.backpack = simBackpack;
     const weightChanged =
@@ -2705,6 +2945,9 @@ export class InventorySystem implements InventoryPort {
     this.credits = STARTING_CREDITS;
     // WP2.3: o reset também zera extrações e desbloqueios pagos/progresso.
     this.biomeProgress = createDefaultBiomeProgress();
+    // WP3.2: o reset zera XP/nível/talentos (volta ao padrão nível 1).
+    this.progression = createDefaultProgression();
+    this.weaponWearCarry.clear();
 
     this.commit(true, false);
     this.toast(
@@ -2793,10 +3036,26 @@ export class InventorySystem implements InventoryPort {
   }
 
   getWeightRatio(): number {
-    return kgToWeightRatio(this.getCarriedWeightKg());
+    return kgToWeightRatio(
+      this.getCarriedWeightKg(),
+      this.getMaxCarryWeightKg(),
+    );
+  }
+
+  /** Capacidade nominal efetiva em kg (40 kg + bônus de talento). */
+  getMaxCarryWeightKg(): number {
+    return effectiveNominalWeightKg(
+      this.getSkillModifiers().maxCarryWeightBonusKg,
+    );
+  }
+
+  /** Teto absoluto efetivo em kg (nominal × 1,2; 48 kg sem talento). */
+  getMaxCarryLimitKg(): number {
+    return effectiveMaxWeightKg(this.getSkillModifiers().maxCarryWeightBonusKg);
   }
 
   getInventorySummary(): InventorySummary {
+    // Mantido público; o teto efetivo acompanha o talento de capacidade.
     let usedSlots = 0;
     let itemCount = this.backpack.items.length;
     let totalSlots = this.backpack.width * this.backpack.height;
@@ -2821,7 +3080,7 @@ export class InventorySystem implements InventoryPort {
 
     return {
       weightKg: this.getCarriedWeightKg(),
-      maxWeightKg: MAX_CARRY_WEIGHT_KG,
+      maxWeightKg: this.getMaxCarryWeightKg(),
       usedSlots,
       totalSlots,
       itemCount,
@@ -2830,7 +3089,8 @@ export class InventorySystem implements InventoryPort {
 
   getInventoryUiState(): InventoryUiState {
     const weightKg = this.getCarriedWeightKg();
-    const ratio = kgToWeightRatio(weightKg);
+    const maxWeightKg = this.getMaxCarryWeightKg();
+    const ratio = kgToWeightRatio(weightKg, maxWeightKg);
     const weapons: [ItemInstance | null, ItemInstance | null] = [
       this.weapons[0] ? cloneInstance(this.weapons[0]) : null,
       this.weapons[1] ? cloneInstance(this.weapons[1]) : null,
@@ -2858,9 +3118,10 @@ export class InventorySystem implements InventoryPort {
       safeGrid: cloneGrid(this.safeGrid),
       credits: this.credits,
       biomeProgress: this.getBiomeProgress(),
+      progression: this.getProgression(),
       weight: {
         kg: weightKg,
-        maxKg: MAX_CARRY_WEIGHT_KG,
+        maxKg: maxWeightKg,
         ratio,
         band: getWeightBand(ratio),
       },
@@ -3011,6 +3272,7 @@ export class InventorySystem implements InventoryPort {
       raidWasActive: this.raidWasActive,
       credits: this.credits,
       biomeProgress: this.getBiomeProgress(),
+      progression: this.getProgression(),
       loadout: {
         weapons: [
           this.weapons[0] ? cloneInstance(this.weapons[0]) : null,
@@ -3417,10 +3679,14 @@ export class InventorySystem implements InventoryPort {
     return quantity - remaining;
   }
 
+  private weightLimitMessage(): string {
+    return `Peso máximo da mochila excedido (${this.getMaxCarryLimitKg()} kg).`;
+  }
+
   private exceedsWeightLimit(weightKg: number): boolean {
     // Comparar a massa antes do clamp: kgToWeightRatio satura em 1,2 e
-    // esconderia qualquer excesso acima de 48 kg.
-    return weightKg > MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO + WEIGHT_EPSILON;
+    // esconderia qualquer excesso acima do teto efetivo (48 kg sem talento).
+    return weightKg > this.getMaxCarryLimitKg() + WEIGHT_EPSILON;
   }
 
   private commit(weightChanged: boolean, persist: boolean): void {

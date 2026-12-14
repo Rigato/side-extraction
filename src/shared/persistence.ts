@@ -60,6 +60,16 @@ import {
   resolveSafeGridDimensions,
 } from './safeContainer';
 import type { WeaponSlotIndex } from './state';
+import {
+  SKILL_MAX_LEVEL,
+  createDefaultProgression,
+  createEmptyAllocations,
+  isSkillNodeId,
+  levelForXp,
+  normalizeProgression,
+  type Progression,
+  type SkillNodeId,
+} from './skills';
 import { getModDef, getWeaponDef } from './weapons';
 
 export const SAVE_VERSION = 4;
@@ -170,6 +180,8 @@ export interface SaveV4 {
   readonly credits: number;
   /** WP2.3: progresso de extrações/desbloqueio dos biomas (aditivo na v4). */
   readonly biomeProgress: BiomeProgress;
+  /** WP3.2: progressão RPG (XP, nível, pontos e talentos) — aditivo na v4. */
+  readonly progression: Progression;
 }
 
 /**
@@ -194,6 +206,7 @@ export type SaveData = Omit<
   | 'loadout'
   | 'credits'
   | 'biomeProgress'
+  | 'progression'
 > & {
   readonly version: number;
   readonly backpack?: SerializedGrid;
@@ -205,6 +218,8 @@ export type SaveData = Omit<
   readonly credits?: number;
   /** WP2.3: ausente em saves/writers antigos ⇒ progresso padrão no parse. */
   readonly biomeProgress?: BiomeProgress;
+  /** WP3.2: ausente em saves/writers antigos ⇒ nível 1, 0 XP, 1 ponto. */
+  readonly progression?: Progression;
   readonly loadout: SerializedLoadoutV2 &
     Partial<Pick<SerializedLoadoutV4, 'equipment'>>;
 };
@@ -1109,6 +1124,94 @@ function parseBiomeProgress(raw: unknown): Parsed<BiomeProgress> {
 }
 
 /**
+ * WP3.2: progressão RPG é aditiva em TODAS as versões. Ausente ⇒ nível 1,
+ * 0 XP, 1 ponto e `allocated` vazio. Presente mas malformada (tipos, rank
+ * fora de 0/1, nó desconhecido, nível/unspent incoerentes com o XP/alocados)
+ * é corrupção — não é silenciosamente corrigida no parse.
+ */
+function parseProgression(raw: unknown): Parsed<Progression> {
+  if (raw === undefined) {
+    return { ok: true, value: createDefaultProgression() };
+  }
+
+  if (!isRecord(raw)) {
+    return fail('save.progression: estrutura inválida');
+  }
+
+  const xp = raw['xp'];
+  if (typeof xp !== 'number' || !Number.isInteger(xp) || xp < 0) {
+    return fail(`save.progression.xp: inteiro ≥ 0 esperado (${String(xp)})`);
+  }
+
+  const level = raw['level'];
+  if (
+    typeof level !== 'number' ||
+    !Number.isInteger(level) ||
+    level < 1 ||
+    level > SKILL_MAX_LEVEL
+  ) {
+    return fail(
+      `save.progression.level: inteiro 1..${SKILL_MAX_LEVEL} esperado (${String(level)})`,
+    );
+  }
+
+  const unspentPoints = raw['unspentPoints'];
+  if (
+    typeof unspentPoints !== 'number' ||
+    !Number.isInteger(unspentPoints) ||
+    unspentPoints < 0
+  ) {
+    return fail(
+      `save.progression.unspentPoints: inteiro ≥ 0 esperado (${String(unspentPoints)})`,
+    );
+  }
+
+  const rawAllocated = raw['allocated'];
+  if (!isRecord(rawAllocated)) {
+    return fail('save.progression.allocated: estrutura inválida');
+  }
+
+  const allocated = createEmptyAllocations();
+  for (const [key, value] of Object.entries(rawAllocated)) {
+    if (!isSkillNodeId(key)) {
+      return fail(`save.progression.allocated: talento desconhecido (${key})`);
+    }
+    if (value !== 0 && value !== 1) {
+      return fail(
+        `save.progression.allocated.${key}: rank deve ser 0 ou 1 (${String(value)})`,
+      );
+    }
+    allocated[key as SkillNodeId] = value;
+  }
+
+  const expectedLevel = levelForXp(xp);
+  if (level !== expectedLevel) {
+    return fail(
+      `save.progression.level: incoerente com xp (${level} ≠ ${expectedLevel})`,
+    );
+  }
+
+  const spent = Object.values(allocated).reduce((sum, rank) => sum + rank, 0);
+  if (spent > level) {
+    return fail(
+      `save.progression.allocated: ${spent} pontos alocados acima do nível ${level}`,
+    );
+  }
+
+  const expectedUnspent = level - spent;
+  if (unspentPoints !== expectedUnspent) {
+    return fail(
+      `save.progression.unspentPoints: incoerente com nível/alocados (${unspentPoints} ≠ ${expectedUnspent})`,
+    );
+  }
+
+  return {
+    ok: true,
+    value: { xp, level, unspentPoints, allocated },
+  };
+}
+
+/**
  * Migração v1/v2/v3→v4 (E5): stash aditiva + equipamento padrão.
  *
  * A mochila básica entra EQUIPADA (preserva a experiência 8×6), armadura/
@@ -1125,6 +1228,7 @@ function buildMigratedSave(
   raidWasActive: boolean,
   credits: number,
   biomeProgress: BiomeProgress,
+  progression: Progression,
   seenIds: Set<string>,
 ): SaveV4 {
   const migratedStash = ensureStashEquipment(stash, seenIds);
@@ -1141,6 +1245,7 @@ function buildMigratedSave(
     raidWasActive,
     credits,
     biomeProgress,
+    progression,
   };
 }
 
@@ -1173,6 +1278,12 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
   const biomeProgressResult = parseBiomeProgress(raw['biomeProgress']);
   if (!biomeProgressResult.ok) {
     return biomeProgressResult;
+  }
+
+  // WP3.2: progressão RPG é aditiva em TODAS as versões; ausente ⇒ default.
+  const progressionResult = parseProgression(raw['progression']);
+  if (!progressionResult.ok) {
+    return progressionResult;
   }
 
   const seenIds = new Set<string>();
@@ -1211,6 +1322,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         false,
         creditsResult.value,
         biomeProgressResult.value,
+        progressionResult.value,
         seenIds,
       ),
     };
@@ -1233,6 +1345,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         false,
         creditsResult.value,
         biomeProgressResult.value,
+        progressionResult.value,
         seenIds,
       ),
     };
@@ -1302,6 +1415,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         raidWasActiveResult.value,
         creditsResult.value,
         biomeProgressResult.value,
+        progressionResult.value,
         seenIds,
       ),
     };
@@ -1330,6 +1444,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
       raidWasActive: raidWasActiveResult.value,
       credits: creditsResult.value,
       biomeProgress: biomeProgressResult.value,
+      progression: progressionResult.value,
     },
   };
 }
@@ -1471,6 +1586,9 @@ export function serializeSave(save: SaveData): string {
   const biomeProgress = normalizeBiomeProgress(
     save.biomeProgress ?? createDefaultBiomeProgress(),
   );
+  const progression = normalizeProgression(
+    save.progression ?? createDefaultProgression(),
+  );
 
   return JSON.stringify({
     ...save,
@@ -1482,6 +1600,7 @@ export function serializeSave(save: SaveData): string {
     raidWasActive,
     credits,
     biomeProgress,
+    progression,
   });
 }
 
@@ -1583,5 +1702,6 @@ export function createDefaultSave(options: DefaultSaveOptions = {}): SaveV4 {
     raidWasActive: false,
     credits: STARTING_CREDITS,
     biomeProgress: createDefaultBiomeProgress(),
+    progression: createDefaultProgression(),
   };
 }

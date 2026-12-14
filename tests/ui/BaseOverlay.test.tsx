@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -691,5 +691,52 @@ describe('BaseOverlay — seletor de destino (WP2.3)', () => {
     expect(document.body.textContent).toContain('MODO TESTE · LIVRE');
     await user.click(screen.getByRole('button', { name: 'ENTRAR NA INCURSÃO' }));
     expect(commands).toEqual([{ biome: 'metro' }]);
+  });
+});
+
+describe('BaseOverlay — Árvore de Talentos (WP3.2)', () => {
+  it('aba/botão TALENTOS abre o modal, ALOCAR emite comando e FECHAR encerra', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:allocateSkill'][] = [];
+    const unsubscribe = gameBus.on('cmd:allocateSkill', (payload) =>
+      commands.push(payload),
+    );
+    render(<BaseOverlay state={makeInventoryState({ credits: 500 })} seed={42} />);
+
+    expect(document.body.textContent).toContain('NÍVEL 01 · 1 PT');
+    expect(screen.queryByRole('dialog', { name: 'Árvore de Talentos' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'TALENTOS' }));
+    expect(
+      screen.getByRole('dialog', { name: 'Árvore de Talentos' }),
+    ).toBeTruthy();
+    expect(gameBus.getSkillTreeOpen()).toBe(true);
+
+    await user.click(
+      screen.getByRole('button', { name: 'ALOCAR Recarga Tática' }),
+    );
+    expect(commands).toEqual([{ nodeId: 'combat_reload' }]);
+
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'Árvore de Talentos' })).getByRole(
+        'button',
+        { name: 'FECHAR' },
+      ),
+    );
+    expect(screen.queryByRole('dialog', { name: 'Árvore de Talentos' })).toBeNull();
+    expect(gameBus.getSkillTreeOpen()).toBe(false);
+    unsubscribe();
+  });
+
+  it('evento ui:skillTree também abre o overlay (gancho future BaseScene [T])', () => {
+    render(<BaseOverlay state={makeInventoryState()} seed={null} />);
+    expect(screen.queryByRole('dialog', { name: 'Árvore de Talentos' })).toBeNull();
+
+    act(() => {
+      gameBus.publishSkillTreeOpen(true);
+    });
+    expect(
+      screen.getByRole('dialog', { name: 'Árvore de Talentos' }),
+    ).toBeTruthy();
   });
 });

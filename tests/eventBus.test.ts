@@ -240,6 +240,40 @@ describe('TypedEventBus', () => {
     expect(exploded).toHaveBeenCalledWith({ x: 960, y: 540, radiusPx: 160 });
     expect(hud).toHaveBeenCalledWith(tactical);
   });
+
+  it('aceita os payloads de progressão RPG (WP3.2)', () => {
+    const bus = new TypedEventBus<GameEventMap>();
+    const allocate = vi.fn();
+    const respec = vi.fn();
+    const grant = vi.fn();
+    const skillTree = vi.fn();
+    const xp = vi.fn();
+    bus.on('cmd:allocateSkill', allocate);
+    bus.on('cmd:respecSkills', respec);
+    bus.on('cmd:grantXp', grant);
+    bus.on('ui:skillTree', skillTree);
+    bus.on('progression:xpGained', xp);
+
+    bus.emit('cmd:allocateSkill', { nodeId: 'combat_reload' });
+    bus.emit('cmd:respecSkills', undefined);
+    bus.emit('cmd:grantXp', { amount: 120 });
+    bus.emit('ui:skillTree', { open: true });
+    const summary = {
+      xp: 120,
+      levelBefore: 1,
+      levelAfter: 2,
+      pointsGained: 1,
+      leveledUp: true,
+      source: 'grant' as const,
+    };
+    bus.emit('progression:xpGained', summary);
+
+    expect(allocate).toHaveBeenCalledWith({ nodeId: 'combat_reload' });
+    expect(respec).toHaveBeenCalledWith(undefined);
+    expect(grant).toHaveBeenCalledWith({ amount: 120 });
+    expect(skillTree).toHaveBeenCalledWith({ open: true });
+    expect(xp).toHaveBeenCalledWith(summary);
+  });
 });
 
 describe('GameBus', () => {

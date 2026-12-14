@@ -268,6 +268,22 @@ describe('FireHazardSystem — dano contínuo (DoT)', () => {
     expect(damage.calls.some((call) => call.id === 'near')).toBe(true);
   });
 
+  it('targetDamageMultiplier escala apenas o alvo configurado (×0,75)', () => {
+    const { system, actors } = makeHarness({
+      targetDamageMultiplier: (target) => (target.id === 'player' ? 0.75 : 1),
+    });
+    const player = new FakeActor('player', { x: 300, y: 455 });
+    const enemy = new FakeActor('enemy', { x: 300, y: 455 }, 'scavenger');
+    actors.push(player, enemy);
+    system.addOilPool(oil('o1', 300, 5));
+    system.igniteOilAt({ x: 300, y: 480 }, 5);
+    advance(system, oilIgnitionDelayMs(5) + FIRE_TUNING.tickMs);
+
+    expect(player.damageReceived).toBeGreaterThan(0);
+    expect(enemy.damageReceived).toBeGreaterThan(0);
+    expect(player.damageReceived / enemy.damageReceived).toBeCloseTo(0.75, 10);
+  });
+
   it('queima barris dentro da zona (fogo detona barril)', () => {
     const { system } = makeHarness();
     const b = system.addBarrel(barrel('b1', 320, 9));

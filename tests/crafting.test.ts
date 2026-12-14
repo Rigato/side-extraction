@@ -387,3 +387,58 @@ describe('crafting — desmontagem em campo', () => {
     });
   });
 });
+
+describe('crafting — talentos de logística (WP3.2)', () => {
+  it('costMultiplier 0,85 reduz o custo com piso 1 e mantém o plano atômico', () => {
+    const stash = grid(3, 2, [{ instance: item('scrap', 'loot_scrap'), x: 0, y: 0 }]);
+    const backpack = grid(2, 2);
+
+    expect(planCraft('craft_ammo_9mm', stash, backpack).ok).toBe(false);
+    const discounted = planCraft('craft_ammo_9mm', stash, backpack, {
+      costMultiplier: 0.85,
+    });
+    expect(discounted.ok).toBe(true);
+    expect(discounted.consume).toEqual([{ defId: 'loot_scrap', quantity: 1 }]);
+    expect(discounted.steps).toEqual([
+      { target: 'stash', instanceId: 'scrap', quantity: 1 },
+    ]);
+
+    const grenadeStash = grid(4, 2, [
+      { instance: item('s1', 'loot_scrap'), x: 0, y: 0 },
+      { instance: item('e1', 'loot_electronics'), x: 1, y: 0 },
+    ]);
+    const grenade = planCraft('craft_grenade', grenadeStash, grid(2, 2), {
+      costMultiplier: 0.85,
+    });
+    expect(grenade.ok).toBe(true);
+    expect(grenade.consume).toEqual([
+      { defId: 'loot_scrap', quantity: 1 },
+      { defId: 'loot_electronics', quantity: 1 },
+    ]);
+
+    // Neutro continua igual à receita canônica.
+    const neutral = planCraft('craft_ammo_9mm', stash, backpack, {
+      costMultiplier: 1,
+    });
+    expect(neutral.ok).toBe(false);
+    expect(neutral.consume).toEqual([{ defId: 'loot_scrap', quantity: 2 }]);
+  });
+
+  it('scrapBonus soma +1 sucata apenas em itens desmontáveis com rendimento', () => {
+    expect(disassemblyYield('weapon_pistol', 1, ITEM_DEFS, 1)).toEqual({
+      scrap: 3,
+      electronics: 0,
+    });
+    expect(disassemblyYield('item_medkit', 1, ITEM_DEFS, 1)).toBeNull();
+    expect(disassemblyYield('loot_scrap', 1, ITEM_DEFS, 1)).toBeNull();
+
+    const backpack = grid(3, 3, [
+      { instance: item('pistol', 'weapon_pistol'), x: 0, y: 0 },
+    ]);
+    const plan = planDisassembly(backpack.items[0]!.instance, backpack, {
+      scrapBonus: 1,
+    });
+    expect(plan.ok).toBe(true);
+    expect(plan.yield).toEqual({ scrap: 3, electronics: 0 });
+  });
+});

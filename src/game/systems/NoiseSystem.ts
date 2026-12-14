@@ -15,9 +15,16 @@ export type NoiseBus = Pick<GameBus, 'emit'>;
  */
 export class NoiseSystem {
   private readonly bus: NoiseBus;
+  /** WP3.2: multiplicador do ruído de passos (survival_stealth = 0.80). */
+  private footstepNoiseMultiplier: () => number = () => 1;
 
   constructor(bus: NoiseBus = gameBus) {
     this.bus = bus;
+  }
+
+  /** Provider dinâmico do talento de furtividade (default neutro = 1). */
+  setFootstepNoiseMultiplierProvider(provider: (() => number) | null): void {
+    this.footstepNoiseMultiplier = provider ?? (() => 1);
   }
 
   /** Emite um ruído genérico; raios inválidos viram 0. */
@@ -52,5 +59,23 @@ export class NoiseSystem {
     radius: number = EXPLOSION_NOISE_RADIUS,
   ): void {
     this.emit(x, y, radius, faction);
+  }
+
+  /**
+   * Ruído de passos, com o multiplicador do talento `survival_stealth`
+   * aplicado (default ×1, preservando o comportamento legado). O raio base
+   * vem do `LocomotionSystem`.
+   */
+  emitFootstep(
+    x: number,
+    y: number,
+    baseRadius: number,
+    faction: FactionId = 'player',
+  ): void {
+    const raw = this.footstepNoiseMultiplier();
+    const multiplier =
+      typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : 1;
+    const safeRadius = Number.isFinite(baseRadius) ? Math.max(0, baseRadius) : 0;
+    this.emit(x, y, safeRadius * multiplier, faction);
   }
 }

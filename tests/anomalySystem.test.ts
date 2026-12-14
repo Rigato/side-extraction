@@ -190,6 +190,21 @@ describe('AnomalySystem — dano, ticks e efeitos', () => {
     expect(damage.calls.some((call) => call.id === 'enemyNear')).toBe(true);
   });
 
+  it('targetDamageMultiplier escala o dano por alvo (×0,75 no jogador)', () => {
+    const { system, actors } = makeHarness({
+      targetDamageMultiplier: (target) => (target.id === 'player' ? 0.75 : 1),
+    });
+    const player = new FakeActor('player', { x: 300, y: 455 });
+    const enemy = new FakeActor('enemy', { x: 300, y: 455 }, 'scavenger');
+    actors.push(player, enemy);
+    system.addZone(zone('z1', 300));
+
+    advance(system, untilActive('electric') + ANOMALY_CYCLES.electric.tickMs);
+    expect(player.hits[0]).toBeGreaterThan(0);
+    expect(enemy.hits[0]).toBeGreaterThan(0);
+    expect((player.hits[0] ?? 0) / (enemy.hits[0] ?? 1)).toBeCloseTo(0.75, 10);
+  });
+
   it('aplica no máximo um tick por janela e respeita o port de dano', () => {
     const { system, damage, actors } = makeHarness();
     const player = new FakeActor('player', { x: 300, y: 455 });

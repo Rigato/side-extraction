@@ -220,8 +220,15 @@ export function raycastInDirection(
 }
 
 /** Comprimento inicial da corda a partir da distância dos pés até a âncora. */
-export function initialRopeLength(distance: number): number {
-  return clamp(distance, GRAPPLE.minRopeLength, GRAPPLE.maxRange);
+export function initialRopeLength(
+  distance: number,
+  maxRange: number = GRAPPLE.maxRange,
+): number {
+  const ceiling =
+    Number.isFinite(maxRange) && maxRange >= GRAPPLE.minRopeLength
+      ? maxRange
+      : GRAPPLE.maxRange;
+  return clamp(distance, GRAPPLE.minRopeLength, ceiling);
 }
 
 /** `true` quando a distância alcança o comprimento; folga é estritamente menor. */
@@ -260,19 +267,26 @@ export function tautTarget(
 export function reelRopeLength(
   currentLength: number,
   deltaSeconds: number,
+  speedMultiplier = 1,
+  maxRange: number = GRAPPLE.maxRange,
 ): number {
-  const current = clamp(
-    currentLength,
-    GRAPPLE.minRopeLength,
-    GRAPPLE.maxRange,
-  );
+  const ceiling =
+    Number.isFinite(maxRange) && maxRange >= GRAPPLE.minRopeLength
+      ? maxRange
+      : GRAPPLE.maxRange;
+  const current = clamp(currentLength, GRAPPLE.minRopeLength, ceiling);
 
   if (!Number.isFinite(deltaSeconds) || deltaSeconds <= 0) {
     return current;
   }
 
+  const speed =
+    Number.isFinite(speedMultiplier) && speedMultiplier > 0
+      ? speedMultiplier
+      : 1;
+
   return clamp(
-    current - GRAPPLE.reelSpeed * deltaSeconds,
+    current - GRAPPLE.reelSpeed * speed * deltaSeconds,
     GRAPPLE.minRopeLength,
     current,
   );
@@ -282,11 +296,19 @@ export function reelRopeLength(
  * Ajusta a corda pela roda do mouse: `deltaY < 0` (scroll up) recolhe e
  * `deltaY > 0` (scroll down) solta, sempre dentro dos limites.
  */
-export function wheelRopeLength(currentLength: number, deltaY: number): number {
+export function wheelRopeLength(
+  currentLength: number,
+  deltaY: number,
+  maxRange: number = GRAPPLE.maxRange,
+): number {
+  const ceiling =
+    Number.isFinite(maxRange) && maxRange >= GRAPPLE.minRopeLength
+      ? maxRange
+      : GRAPPLE.maxRange;
   return clamp(
     currentLength + deltaY * GRAPPLE.wheelReelFactor,
     GRAPPLE.minRopeLength,
-    GRAPPLE.maxRange,
+    ceiling,
   );
 }
 

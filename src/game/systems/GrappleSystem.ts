@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import type { AssetCatalog, Point } from '../../shared/assets';
 import { gameBus } from '../../shared/gameBus';
 import { clamp } from '../../shared/math';
+import { NEUTRAL_SKILL_MODIFIERS } from '../../shared/skills';
 import type { GrapplePhase } from '../../shared/state';
 import { catalogPivotOrigin, getCatalogDisplayScale } from '../assets/catalogDisplay';
 import { createFallbackTexture } from '../assets/fallbackFactory';
@@ -81,6 +82,10 @@ export class GrappleSystem {
   private reelVisualUntil = 0;
   private reelEngaged = false;
   private reelSfxAt = 0;
+  private skillModifiersProvider: () => {
+    readonly grappleRangeMultiplier: number;
+    readonly grappleSpeedMultiplier: number;
+  } = () => NEUTRAL_SKILL_MODIFIERS;
 
   constructor(
     scene: Phaser.Scene,
@@ -141,6 +146,31 @@ export class GrappleSystem {
 
   setWeightRatio(ratio: number): void {
     this.weightRatio = ratio;
+  }
+
+  /**
+   * WP3.2: provider dos modificadores de talento do grapple (default neutro).
+   * O RaidScene liga em `() => inventory.getSkillModifiers()`.
+   */
+  setSkillModifiersProvider(
+    provider: (() => {
+      readonly grappleRangeMultiplier: number;
+      readonly grappleSpeedMultiplier: number;
+    }) | null,
+  ): void {
+    this.skillModifiersProvider = provider ?? (() => NEUTRAL_SKILL_MODIFIERS);
+  }
+
+  private effectiveMaxRange(): number {
+    const raw = this.skillModifiersProvider().grappleRangeMultiplier;
+    const multiplier =
+      typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : 1;
+    return GRAPPLE.maxRange * multiplier;
+  }
+
+  private effectiveReelSpeedMultiplier(): number {
+    const raw = this.skillModifiersProvider().grappleSpeedMultiplier;
+    return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : 1;
   }
 
   /**
@@ -298,10 +328,11 @@ export class GrappleSystem {
     // fina é só visual e a one-way age no corpo Arcade), a aproximação por
     // baixo também produz âncora — `canGrappleAnchor('metal')` é true no
     // contrato `platformMath`. Nada aqui depende da direção de aproximação.
+    const maxRange = this.effectiveMaxRange();
     const hit = raycastInDirection(
       origin,
       { x: targetX, y: targetY },
-      GRAPPLE.maxRange,
+      maxRange,
       this.solids,
     );
 
@@ -315,7 +346,7 @@ export class GrappleSystem {
       hit.y - this.player.y,
     );
     this.anchor = { x: hit.x, y: hit.y };
-    this.ropeLength = initialRopeLength(feetDistance);
+    this.ropeLength = initialRopeLength(feetDistance, maxRange);
     this.pendulum = null;
     this.player.arcadeBody.setAllowGravity(true);
     this.reelVisualUntil = 0;
@@ -444,7 +475,15 @@ export class GrappleSystem {
     }
 
     const deltaSeconds = Math.min(delta, MAX_STEP_MS) / 1000;
-    this.applyRopeLength(reelRopeLength(this.ropeLength, deltaSeconds), time);
+    this.applyRopeLength(
+      reelRopeLength(
+        this.ropeLength,
+        deltaSeconds,
+        this.effectiveReelSpeedMultiplier(),
+        this.effectiveMaxRange(),
+      ),
+      time,
+    );
     this.reelVisualUntil = time + GRAPPLE.reelVisualMs;
 
     // Catraca do guincho em ticks curtos; o Web Audio descarta cada um sozinho.
@@ -470,7 +509,12 @@ export class GrappleSystem {
     }
 
     const now = this.scene.time.now;
-    if (this.applyRopeLength(wheelRopeLength(this.ropeLength, deltaY), now)) {
+    if (
+      this.applyRopeLength(
+        wheelRopeLength(this.ropeLength, deltaY, this.effectiveMaxRange()),
+        now,
+      )
+    ) {
       this.phase = 'reeling';
       this.reelVisualUntil = now + GRAPPLE.reelVisualMs;
     }
@@ -493,7 +537,7 @@ export class GrappleSystem {
       const targetLength = clamp(
         requested,
         GRAPPLE.minRopeLength,
-        GRAPPLE.maxRange,
+        this.effectiveMaxRange(),
       );
 
       if (targetLength < this.ropeLength) {

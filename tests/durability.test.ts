@@ -722,6 +722,27 @@ describe('Durabilidade — reparo no Abrigo', () => {
   });
 });
 
+describe('Durabilidade — desconto de custo de reparo (WP3.2)', () => {
+  it('aplica multiplicador 0,85 em créditos e sucata sem alterar o neutro ×1', () => {
+    const def = getItemDef('weapon_smg');
+    const damaged = item('w-smg', 'weapon_smg', { durability: 0 });
+    expect(getRepairCosts(damaged, def)).toMatchObject({
+      creditsCost: 192,
+      scrapCost: 4,
+    });
+    expect(getRepairCosts(damaged, def, 0.85)).toMatchObject({
+      creditsCost: 163,
+      scrapCost: 3,
+    });
+    expect(repairCostCredits(0, 300, 320)).toBe(192);
+    expect(repairCostCredits(0, 300, 320, 0.85)).toBe(163);
+    expect(repairCostScrap(0, 300)).toBe(4);
+    expect(repairCostScrap(0, 300, 0.85)).toBe(3);
+    // Nunca desce abaixo de 1 unidade/CR quando há fração faltante.
+    expect(repairCostScrap(199, 200, 0.85)).toBe(1);
+  });
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
 });

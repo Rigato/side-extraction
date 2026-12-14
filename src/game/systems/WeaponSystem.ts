@@ -16,6 +16,10 @@ import type {
   UiModePort,
 } from '../../shared/ports';
 import { mulberry32, type Rng } from '../../shared/rng';
+import {
+  NEUTRAL_SKILL_MODIFIERS,
+  type SkillModifiers,
+} from '../../shared/skills';
 import type { WeaponHudState, WeaponSlotHud } from '../../shared/state';
 import type {
   EffectiveWeaponStats,
@@ -127,6 +131,7 @@ export class WeaponSystem {
   private readonly rng: Rng;
   private readonly states = new Map<string, WeaponRuntimeState>();
   private readonly recoilProvider: () => number;
+  private readonly getSkillModifiers: () => SkillModifiers;
 
   private active: ActiveWeapon | null = null;
   private visualDefId: string | null | undefined = undefined;
@@ -143,6 +148,7 @@ export class WeaponSystem {
     uiModePort: UiModePort,
     noiseSystem: NoiseSystem,
     recoilTarget: RecoilProviderTarget | null = null,
+    skillModifierProvider: (() => SkillModifiers) | null = null,
   ) {
     this.scene = scene;
     this.player = player;
@@ -150,6 +156,8 @@ export class WeaponSystem {
     this.projectileSpawner = projectileSpawner;
     this.uiModePort = uiModePort;
     this.noiseSystem = noiseSystem;
+    this.getSkillModifiers =
+      skillModifierProvider ?? (() => NEUTRAL_SKILL_MODIFIERS);
     this.reloadKey =
       scene.input.keyboard?.addKey(Phaser.Input.Keyboard.KeyCodes.R) ?? null;
     this.rng = mulberry32(Date.now() >>> 0);
@@ -373,7 +381,12 @@ export class WeaponSystem {
         : undefined;
     const stats =
       active && weaponDef
-        ? effectiveWeaponStats(weaponDef, this.readMods(weapon), durabilityStats)
+        ? effectiveWeaponStats(
+            weaponDef,
+            this.readMods(weapon),
+            durabilityStats,
+            this.getSkillModifiers(),
+          )
         : null;
     const magazineSize = stats?.magazineSize ?? weaponDef?.magazineSize ?? 0;
     const ammoInMagazine = active
@@ -496,6 +509,7 @@ export class WeaponSystem {
       def,
       this.readMods(equipped),
       durabilityStats,
+      this.getSkillModifiers(),
     );
     let active = this.active;
 

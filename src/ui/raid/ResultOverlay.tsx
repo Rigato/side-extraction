@@ -26,12 +26,24 @@ const subscribeRunEnded = (onStoreChange: () => void) =>
 const getRunEndedSnapshot = (): GameEventMap['run:ended'] | null =>
   gameBus.getRunEnded();
 
+const subscribeXpGained = (onStoreChange: () => void) =>
+  gameBus.on('progression:xpGained', onStoreChange);
+
+const getXpGainedSnapshot = (): GameEventMap['progression:xpGained'] | null =>
+  gameBus.getXpGained();
+
 export interface ResultOverlayProps {
   /**
    * Override para preview/testes. Sem ele, lê o último `run:ended` retido no
    * GameBus e acompanha atualizações (padrão de retenção do WP0).
    */
   result?: GameEventMap['run:ended'] | null;
+  /**
+   * WP3.2: resumo de XP/level-up. Sem override, lê o último
+   * `progression:xpGained` retido no GameBus; `null`/ausente esconde a seção
+   * (retrocompatível com relatórios antigos).
+   */
+  progression?: GameEventMap['progression:xpGained'] | null;
   className?: string;
 }
 
@@ -99,13 +111,23 @@ function StatGlyph({ kind }: { kind: 'kills' | 'time' | 'seed' }) {
  * a faixa diagonal industrial, stats com ícones e a lista de carga perdida com
  * a arte HD 3× de cada item. O único comando é `cmd:goToBase`.
  */
-export function ResultOverlay({ result, className }: ResultOverlayProps) {
+export function ResultOverlay({
+  result,
+  progression,
+  className,
+}: ResultOverlayProps) {
   const retained = useSyncExternalStore(
     subscribeRunEnded,
     getRunEndedSnapshot,
     getRunEndedSnapshot,
   );
+  const retainedXp = useSyncExternalStore(
+    subscribeXpGained,
+    getXpGainedSnapshot,
+    getXpGainedSnapshot,
+  );
   const payload = result === undefined ? retained : result;
+  const xpSummary = progression === undefined ? retainedXp : progression;
   const dialogRef = useFocusTrap<HTMLElement>();
 
   if (!payload) {
@@ -227,6 +249,58 @@ export function ResultOverlay({ result, className }: ResultOverlayProps) {
             <StatGlyph kind="seed" /> SEED
           </span>
         </div>
+
+        {xpSummary && (
+          <section
+            className="mt-3 border border-amber/45 bg-amber/[0.05]"
+            aria-label="Progressão"
+          >
+            <header className="flex flex-wrap items-center justify-between gap-2 border-b border-amber/30 px-3 py-1.5">
+              <p className="text-[9px] tracking-[0.2em] text-amber">
+                PROGRESSÃO // EXPERIÊNCIA
+              </p>
+              <span
+                className={`border px-1.5 py-0.5 text-[8px] tracking-[0.14em] ${
+                  xpSummary.leveledUp
+                    ? 'border-amber/70 bg-amber/15 text-amber'
+                    : 'border-line/70 text-muted'
+                }`}
+              >
+                {xpSummary.leveledUp
+                  ? `LEVEL UP · NÍVEL ${xpSummary.levelAfter}`
+                  : `NÍVEL ${xpSummary.levelAfter}`}
+              </span>
+            </header>
+            <dl className="grid grid-cols-3 gap-2 px-3 py-2.5">
+              <div className="min-w-0">
+                <dt className="text-[8px] tracking-[0.18em] text-muted">XP GANHO</dt>
+                <dd className="tac-digits mt-0.5 text-[18px] font-bold text-amber">
+                  +{xpSummary.xp}
+                </dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-[8px] tracking-[0.18em] text-muted">NÍVEL</dt>
+                <dd className="tac-digits mt-0.5 text-[14px] text-ink">
+                  {xpSummary.leveledUp
+                    ? `${xpSummary.levelBefore} → ${xpSummary.levelAfter}`
+                    : xpSummary.levelAfter}
+                </dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-[8px] tracking-[0.18em] text-muted">PONTOS</dt>
+                <dd className="tac-digits mt-0.5 text-[14px] text-cyan">
+                  +{xpSummary.pointsGained}
+                </dd>
+              </div>
+            </dl>
+            {xpSummary.leveledUp && xpSummary.pointsGained > 0 && (
+              <p className="border-t border-amber/20 px-3 py-2 text-[8px] leading-relaxed tracking-[0.1em] text-cyan">
+                NOVO NÍVEL — +{xpSummary.pointsGained} PONTO
+                {xpSummary.pointsGained === 1 ? '' : 'S'} DE TALENTO DISPONÍVEL NO ABRIGO.
+              </p>
+            )}
+          </section>
+        )}
 
         {stats.carried && (
           <section

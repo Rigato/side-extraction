@@ -3,9 +3,12 @@ import {
   applyWeightToJump,
   applyWeightToSpeed,
   clampWeightRatio,
+  effectiveMaxWeightKg,
+  effectiveNominalWeightKg,
   getWeightBand,
   getWeightProfile,
   isGrappleAllowed,
+  kgToWeightRatio,
   weightRatioToKg,
 } from '../src/game/systems/WeightSystem';
 
@@ -114,5 +117,15 @@ describe('weightRatioToKg', () => {
     expect(weightRatioToKg(0.5)).toBe(20);
     expect(weightRatioToKg(1)).toBe(40);
     expect(weightRatioToKg(1.2)).toBe(40);
+  });
+
+  it('respeita a capacidade nominal efetiva (+6 kg do talento)', () => {
+    expect(effectiveNominalWeightKg()).toBe(40);
+    expect(effectiveNominalWeightKg(6)).toBe(46);
+    expect(effectiveMaxWeightKg()).toBe(48);
+    expect(effectiveMaxWeightKg(6)).toBeCloseTo(55.2, 10);
+    expect(weightRatioToKg(1, 46)).toBe(46);
+    expect(weightRatioToKg(1.2, 46)).toBe(46);
+    expect(kgToWeightRatio(46, 46)).toBe(1);
   });
 });

@@ -11,6 +11,7 @@ import type {
   ExtractionPhase,
   ExtractionVariant,
 } from './extractionAlarm';
+import type { Progression } from './skills';
 
 export interface Vec2 {
   x: number;
@@ -146,6 +147,12 @@ export interface InventoryUiState {
    * e zero extrações (`createDefaultBiomeProgress()`).
    */
   biomeProgress?: BiomeProgress;
+  /**
+   * WP3.2: progressão RPG (XP, nível, pontos e talentos alocados). Opcional
+   * no tipo para snapshots/fixtures antigos; ausência = progressão padrão
+   * (nível 1, 0 XP, 1 ponto, nenhum talento).
+   */
+  progression?: Progression;
   weight: {
     kg: number;
     maxKg: number;

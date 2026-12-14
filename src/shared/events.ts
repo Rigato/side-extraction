@@ -12,6 +12,7 @@ import type {
 import type { ContainerId, EquipmentSlotId, EquipSlot } from './items';
 import type { LootRoll } from './loot';
 import type { RunEndCause, RunOutcome, RunStats } from './raid';
+import type { XpGainedSummary } from './skills';
 import type {
   ContainerUiState,
   GameState,
@@ -145,6 +146,21 @@ export interface GameEventMap {
    * O backend valida bioma, estado atual e saldo; só debita em sucesso.
    */
   'cmd:unlockBiome': { biome: BiomeId };
+  /**
+   * WP3.2: aloca 1 ponto em um nó da árvore de talentos. O backend valida nó,
+   * pré-requisitos e pontos disponíveis; falha = nada muda.
+   */
+  'cmd:allocateSkill': { nodeId: string };
+  /**
+   * WP3.2: RESPEC pago em CR (25 CR por ponto alocado). O backend valida
+   * saldo e devolve todos os pontos atomicamente.
+   */
+  'cmd:respecSkills': undefined;
+  /**
+   * WP3.2: concede XP avulso (Arena/outros modos). `amount` deve ser inteiro
+   * ≥ 0; o backend aplica level-up/pontos e persiste.
+   */
+  'cmd:grantXp': { amount: number };
   'cmd:discardItem': { from: ContainerId; instanceId: string };
   'cmd:requestBasicKit': undefined;
   'cmd:goToBase': undefined;
@@ -207,6 +223,17 @@ export interface GameEventMap {
   'container:state': ContainerUiState | null;
   'ui:mode': { mode: UiMode };
   'ui:toast': ToastPayload;
+  /**
+   * WP3.2: resumo de XP concedido (run/Arena/grant avulso). Retido no GameBus
+   * para o ResultOverlay montar depois e exibir XP/level-up/pontos.
+   */
+  'progression:xpGained': XpGainedSummary;
+  /**
+   * WP3.2: controle de abertura do SkillTreeOverlay (evento de UI retido no
+   * GameBus). O BaseOverlay publica `true/false` pelo botão TALENTOS; o
+   * atalho `[T]` da BaseScene (WP3.1) pode chamar `publishSkillTreeOpen`.
+   */
+  'ui:skillTree': { open: boolean };
   'run:started': { seed: number; biome?: BiomeId };
   'run:ended': { outcome: RunOutcome; cause: RunEndCause; stats: RunStats };
   'extraction:state': {

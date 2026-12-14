@@ -67,6 +67,11 @@ export interface AnomalySystemOptions {
    * sendo o árbitro final (o port devolve `false` quando bloqueia).
    */
   readonly minHitIntervalMs?: number;
+  /**
+   * WP3.2: escala opcional do dano por alvo (talento `survival_resilience`
+   * aplica ×0,75 apenas no jogador na cena). Ausente/inválido = ×1.
+   */
+  readonly targetDamageMultiplier?: (target: Damageable) => number;
 }
 
 /** Estado mutável de uma zona recorrente (nunca termina; cicla para sempre). */
@@ -390,6 +395,16 @@ export class AnomalySystem {
     }
   }
 
+  private scaleDamage(target: Damageable, amount: number): number {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return 0;
+    }
+    const raw = this.options.targetDamageMultiplier?.(target) ?? 1;
+    const multiplier =
+      typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : 1;
+    return amount * multiplier;
+  }
+
   private applyTick(zone: AnomalyZoneState): void {
     const spec: AnomalyDamageSpec = ANOMALY_DAMAGE[zone.kind];
 
@@ -397,7 +412,10 @@ export class AnomalySystem {
       if (!actor.isAlive()) {
         continue;
       }
-      const damage = anomalyDamageToPoint(zone, actor.center, spec);
+      const damage = this.scaleDamage(
+        actor,
+        anomalyDamageToPoint(zone, actor.center, spec),
+      );
       if (damage <= 0) {
         continue;
       }

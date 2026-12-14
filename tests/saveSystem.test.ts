@@ -4,6 +4,7 @@ import { SaveSystem } from '../src/game/systems/SaveSystem';
 import type { StorageLike } from '../src/game/systems/SaveSystem';
 import { createDefaultBiomeProgress } from '../src/shared/biomes';
 import { STARTING_CREDITS } from '../src/shared/economy';
+import { createDefaultProgression } from '../src/shared/skills';
 import type { ToastPayload } from '../src/shared/events';
 import { GameBus } from '../src/shared/gameBus';
 import type { ItemInstance } from '../src/shared/items';
@@ -55,6 +56,7 @@ function makeSave(
     raidWasActive: false,
     credits: STARTING_CREDITS,
     biomeProgress: createDefaultBiomeProgress(),
+    progression: createDefaultProgression(),
   };
 }
 
@@ -1375,5 +1377,59 @@ describe('F1 — loadout equipado no Abrigo sobrevive ao flush + nova run', () =
         },
       ],
     });
+  });
+});
+
+describe('saveSystem — progressão RPG entre sessões (WP3.2)', () => {
+  it('save v4 sem progression carrega com o padrão e regrava o campo', () => {
+    const storage = new MemoryStorage();
+    const bus = new GameBus();
+    const legacy = JSON.parse(
+      serializeSave(createDefaultSave({ now: FIXED_NOW })),
+    ) as Record<string, unknown>;
+    delete legacy['progression'];
+    storage.setItem(SAVE_STORAGE_KEY, JSON.stringify(legacy));
+
+    const system = new SaveSystem({ storage, bus, now: FIXED_NOW });
+    const loaded = system.load();
+
+    expect(loaded.progression).toEqual(createDefaultProgression());
+    system.saveNow(loaded);
+    const stored = JSON.parse(storage.getItem(SAVE_STORAGE_KEY) ?? '{}') as Record<
+      string,
+      unknown
+    >;
+    expect(stored['progression']).toEqual(createDefaultProgression());
+  });
+
+  it('persiste XP e talentos alocados após reload do InventorySystem', () => {
+    const storage = new MemoryStorage();
+    const bus = new GameBus();
+    const saves = new SaveSystem({ storage, bus, now: FIXED_NOW });
+    const inventory = new InventorySystem({
+      bus,
+      saveSink: saves,
+      now: FIXED_NOW,
+    });
+
+    bus.emit('cmd:grantXp', { amount: 450 });
+    bus.emit('cmd:allocateSkill', { nodeId: 'combat_reload' });
+    inventory.saveNow();
+    inventory.dispose();
+    saves.dispose();
+
+    const loaded = new SaveSystem({ storage, bus, now: FIXED_NOW }).load();
+    const reloaded = new InventorySystem({
+      bus,
+      initialSave: loaded,
+      saveSink: null,
+      now: FIXED_NOW,
+    });
+    expect(reloaded.getProgression()).toMatchObject({
+      xp: 450,
+      level: 4,
+      unspentPoints: 3,
+    });
+    expect(reloaded.getProgression().allocated.combat_reload).toBe(1);
   });
 });

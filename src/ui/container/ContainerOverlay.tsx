@@ -5,12 +5,14 @@ import type {
 } from 'react';
 import {
   ITEM_DEFS,
+  MAX_CARRY_WEIGHT_KG,
   MAX_WEIGHT_RATIO,
   type GridItem,
   type GridSize,
   type InventoryGrid as InventoryGridState,
   type ItemCategory,
 } from '../../shared/items';
+import { skillModifiers } from '../../shared/skills';
 import type {
   ContainerUiState,
   InventoryUiState,
@@ -48,7 +50,6 @@ import {
   BACKPACK_DROP_GRID_ID,
   CONTAINER_DROP_GRID_ID,
   CONTAINER_MOVE_LABEL,
-  CONTAINER_TRANSFER_MAX_WEIGHT_KG,
   CONTAINER_ZONE_LABEL,
   containerDirectionFor,
   containerMoveCommand,
@@ -210,6 +211,12 @@ export function ContainerOverlay({
     emitUiSfx('ui_denied', 0.5);
   };
 
+  // WP3.2: limite de transferência espelha o backend (48 kg + bônus de peso).
+  const transferMaxWeightKg =
+    (MAX_CARRY_WEIGHT_KG +
+      skillModifiers(inventory?.progression?.allocated).maxCarryWeightBonusKg) *
+    MAX_WEIGHT_RATIO;
+
   const planDrop = (
     direction: ContainerDirection,
     instanceId: string,
@@ -231,7 +238,7 @@ export function ContainerOverlay({
       // o teto de 48 kg; `weight.kg` é só para a barra do rodapé.
       backpackWeightKg: gridWeightKg(inventory.backpack, defs),
       beltWeightKg: inventory.belt ? gridWeightKg(inventory.belt.grid, defs) : 0,
-      backpackMaxWeightKg: CONTAINER_TRANSFER_MAX_WEIGHT_KG,
+      backpackMaxWeightKg: transferMaxWeightKg,
       defs,
     });
   };
@@ -552,7 +559,7 @@ export function ContainerOverlay({
               <SegmentedBar
                 label="PESO // CARGA"
                 valueText={`${weightView.percent.toFixed(0)}% · ${weightView.label}`}
-                hint={`LIMITE DE TRANSFERÊNCIA ${CONTAINER_TRANSFER_MAX_WEIGHT_KG} KG`}
+                hint={`LIMITE DE TRANSFERÊNCIA ${transferMaxWeightKg} KG`}
                 value={weightView.ratio}
                 max={MAX_WEIGHT_RATIO}
                 segments={18}
@@ -584,7 +591,7 @@ export function ContainerOverlay({
             defs={defs}
             cellSize={size}
             label="CAIXA"
-            hint={`ARRASTE PARA A MOCHILA · LIMITE ${CONTAINER_TRANSFER_MAX_WEIGHT_KG} KG`}
+            hint={`ARRASTE PARA A MOCHILA · LIMITE ${transferMaxWeightKg} KG`}
             selectedInstanceId={selectedId}
             draggingInstanceId={
               dragSession?.meta.source === 'container'

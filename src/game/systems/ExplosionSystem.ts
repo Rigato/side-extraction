@@ -109,6 +109,11 @@ export interface ExplosionPointOptions {
   readonly faction?: FactionId;
   /** Raio de ruído em px (default: `GRENADE_THROW.noiseRadiusPx`). */
   readonly noiseRadiusPx?: number;
+  /**
+   * WP3.2: escala opcional do dano por alvo (ex.: explosão de barril com
+   * `survival_resilience` aplica ×0,75 só no jogador). Ausente = ×1.
+   */
+  readonly damageMultiplier?: (target: Damageable) => number;
 }
 
 /**
@@ -371,6 +376,7 @@ export class ExplosionSystem {
       spec,
       options.faction ?? 'player',
       options.noiseRadiusPx ?? GRENADE_THROW.noiseRadiusPx,
+      options.damageMultiplier,
     );
   }
 
@@ -411,6 +417,7 @@ export class ExplosionSystem {
     spec: ExplosionSpec,
     faction: FactionId,
     noiseRadiusPx: number,
+    damageMultiplier?: (target: Damageable) => number,
   ): ExplosionDetonation {
     const targets = this.options.getTargets() ?? [];
     const { hits, destroyed } = resolveExplosion(center, targets, this.fragiles, spec);
@@ -420,7 +427,13 @@ export class ExplosionSystem {
     for (const hit of hits) {
       const target = byId.get(hit.id);
       if (target) {
-        this.options.combat.applyExplosionDamage(target, hit.damage);
+        const raw = damageMultiplier?.(target) ?? 1;
+        const multiplier =
+          typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : 1;
+        const damage = hit.damage * multiplier;
+        if (damage > 0) {
+          this.options.combat.applyExplosionDamage(target, damage);
+        }
       }
     }
 

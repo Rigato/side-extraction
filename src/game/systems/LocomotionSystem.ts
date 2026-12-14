@@ -61,6 +61,11 @@ export interface LocomotionOptions {
   isAnchored?: () => boolean;
   /** Aterrissagem com queda acima do limiar (feedback visual). */
   onLand?: (fallSpeed: number) => void;
+  /**
+   * WP3.2: ruído de passo emitido a cada passada (base em px; o
+   * `NoiseSystem.emitFootstep` aplica o talento de furtividade).
+   */
+  onFootstepNoise?: (x: number, y: number, radiusPx: number) => void;
 }
 
 /** Queda mínima (px/s) para emitir a poeira de aterrissagem. */
@@ -69,6 +74,24 @@ const LANDING_FX_MIN_SPEED = 320;
 const FOOTSTEP_MIN_SPEED = 34;
 /** Distância por passo (px) por faixa de peso. */
 const FOOTSTEP_STRIDE_PX = { light: 96, heavy: 120 } as const;
+/** Raio base de ruído de passos (px) por faixa de peso e agachado. */
+export const FOOTSTEP_NOISE_RADIUS_PX = { light: 180, heavy: 260 } as const;
+export const FOOTSTEP_CROUCH_NOISE_MULTIPLIER = 0.55;
+
+/**
+ * Raio de ruído do passo antes de talentos (o `NoiseSystem` aplica o
+ * multiplicador de furtividade). Puro para testes.
+ */
+export function footstepNoiseRadius(
+  band: WeightProfile['band'],
+  crouching: boolean,
+): number {
+  const base =
+    band === 'heavy' || band === 'overloaded'
+      ? FOOTSTEP_NOISE_RADIUS_PX.heavy
+      : FOOTSTEP_NOISE_RADIUS_PX.light;
+  return base * (crouching ? FOOTSTEP_CROUCH_NOISE_MULTIPLIER : 1);
+}
 
 function approach(value: number, target: number, maxDelta: number): number {
   if (value < target) {
@@ -94,6 +117,9 @@ export class LocomotionSystem {
   private readonly onAnchoredJump: (() => void) | undefined;
   private readonly isAnchored: (() => boolean) | undefined;
   private readonly onLand: ((fallSpeed: number) => void) | undefined;
+  private readonly onFootstepNoise:
+    | ((x: number, y: number, radiusPx: number) => void)
+    | undefined;
 
   private profile: WeightProfile = getWeightProfile(0.5);
   private coyoteMs = 0;
@@ -112,6 +138,7 @@ export class LocomotionSystem {
     this.onAnchoredJump = options.onAnchoredJump;
     this.isAnchored = options.isAnchored;
     this.onLand = options.onLand;
+    this.onFootstepNoise = options.onFootstepNoise;
 
     const keyboard = scene.input.keyboard;
     if (!keyboard) {
@@ -355,6 +382,11 @@ export class LocomotionSystem {
       key: heavy ? 'footstep_heavy' : 'footstep_light',
       volume: (crouching ? 0.3 : 0.5) + speedRatio * 0.38,
     });
+    this.onFootstepNoise?.(
+      this.player.x,
+      this.player.y,
+      footstepNoiseRadius(this.profile.band, crouching),
+    );
   }
 
   reset(): void {

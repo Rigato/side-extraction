@@ -115,3 +115,17 @@ describe('WeightBand', () => {
     expect(fromState).toBe('overloaded');
   });
 });
+
+describe('kgToWeightRatio — capacidade efetiva (WP3.2)', () => {
+  it('sem bônus mantém 40 kg nominais e 48 kg de teto', () => {
+    expect(kgToWeightRatio(40, 40)).toBe(1);
+    expect(kgToWeightRatio(48, 40)).toBe(1.2);
+  });
+
+  it('com +6 kg (capacidade 46) desloca nominal e teto', () => {
+    expect(kgToWeightRatio(46, 46)).toBe(1);
+    expect(kgToWeightRatio(48, 46)).toBeCloseTo(48 / 46, 10);
+    expect(kgToWeightRatio(48, 46)).toBeLessThan(1.2);
+    expect(kgToWeightRatio(55.2, 46)).toBeCloseTo(1.2, 10);
+  });
+});

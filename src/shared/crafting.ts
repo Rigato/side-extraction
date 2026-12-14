@@ -385,6 +385,43 @@ export interface CraftOptions {
   readonly beltWeightKg?: number;
   /** Teto de peso da Mochila; default = sem limite. */
   readonly maxWeightKg?: number;
+  /**
+   * WP3.2: multiplicador do custo em ingredientes (talento `logistics_discount`
+   * = 0,85). Cada ingrediente vira `max(1, floor(quantidade × multiplicador))`;
+   * ausente/1 mantém a receita original.
+   */
+  readonly costMultiplier?: number;
+  /**
+   * WP3.2: sucata extra fixa por desmontagem (talento `logistics_scrap` = 1).
+   * Só se aplica quando a tabela base já rende sucata.
+   */
+  readonly scrapBonus?: number;
+}
+
+const CRAFT_COST_EPSILON = 1e-9;
+
+function resolveCostMultiplier(value: number | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : 1;
+}
+
+/** Ingredientes efetivos após o desconto de custo (puro; não muta). */
+export function effectiveRecipeIngredients(
+  recipe: CraftRecipe,
+  costMultiplier = 1,
+): readonly CraftIngredient[] {
+  const multiplier = resolveCostMultiplier(costMultiplier);
+  if (multiplier === 1) {
+    return recipe.ingredients;
+  }
+  return recipe.ingredients.map((ingredient) => ({
+    defId: ingredient.defId,
+    quantity: Math.max(
+      1,
+      Math.floor(ingredient.quantity * multiplier + CRAFT_COST_EPSILON),
+    ),
+  }));
 }
 
 function failedPlan(
@@ -453,13 +490,13 @@ export function applyConsumptionSteps(
 
 /** Consome Stash inteira antes da Mochila, na ordem de `grid.items`. */
 function buildConsumptionSteps(
-  recipe: CraftRecipe,
+  ingredients: readonly CraftIngredient[],
   stash: InventoryGrid,
   backpack: InventoryGrid,
 ): ConsumptionStep[] {
   const steps: ConsumptionStep[] = [];
 
-  for (const ingredient of recipe.ingredients) {
+  for (const ingredient of ingredients) {
     let remaining = ingredient.quantity;
 
     for (const target of ['stash', 'backpack'] as const) {
@@ -559,15 +596,24 @@ export function planCraftRecipe(
   backpack: InventoryGrid,
   options: CraftOptions = {},
 ): CraftPlan {
+  const effective = effectiveRecipeIngredients(
+    recipe,
+    options.costMultiplier ?? 1,
+  );
+  const effectiveRecipe: CraftRecipe =
+    effective === recipe.ingredients ? recipe : { ...recipe, ingredients: effective };
   const available = availableIngredients(stash, backpack);
-  const missing = missingIngredients(recipe, available);
+  const missing = missingIngredients(effectiveRecipe, available);
   if (missing.length > 0) {
-    return failedPlan('missing-ingredients', recipe, missing);
+    return {
+      ...failedPlan('missing-ingredients', recipe, missing),
+      consume: effective,
+    };
   }
 
   const simStash = cloneForPlan(stash);
   const simBackpack = cloneForPlan(backpack);
-  const steps = buildConsumptionSteps(recipe, simStash, simBackpack);
+  const steps = buildConsumptionSteps(effective, simStash, simBackpack);
   applyConsumptionSteps(simStash, simBackpack, steps);
 
   const output: CraftIngredient = {
@@ -576,7 +622,7 @@ export function planCraftRecipe(
   };
   const base: Omit<CraftPlan, 'ok' | 'reason' | 'target'> = {
     recipe,
-    consume: recipe.ingredients,
+    consume: effective,
     steps,
     output,
     missing: [],
@@ -659,6 +705,7 @@ export function disassemblyYield(
   defId: ItemId,
   quantity = 1,
   defs: Readonly<Record<ItemId, ItemDef>> = ITEM_DEFS,
+  scrapBonus = 0,
 ): DisassemblyYield | null {
   const def = getItemDef(defId, defs);
   if (!def) {
@@ -689,8 +736,13 @@ export function disassemblyYield(
   }
 
   const units = Number.isFinite(quantity) ? Math.max(0, Math.floor(quantity)) : 0;
+  const baseScrap = base.scrap * units;
+  const bonus =
+    baseScrap > 0 && typeof scrapBonus === 'number' && Number.isFinite(scrapBonus)
+      ? Math.max(0, Math.floor(scrapBonus))
+      : 0;
   return {
-    scrap: base.scrap * units,
+    scrap: baseScrap + bonus,
     electronics: base.electronics * units,
   };
 }
@@ -753,7 +805,12 @@ export function planDisassembly(
   backpack: InventoryGrid,
   options: CraftOptions = {},
 ): DisassemblyPlan {
-  const yieldResult = disassemblyYield(instance.defId, instance.quantity);
+  const yieldResult = disassemblyYield(
+    instance.defId,
+    instance.quantity,
+    ITEM_DEFS,
+    options.scrapBonus ?? 0,
+  );
   if (!yieldResult || (yieldResult.scrap <= 0 && yieldResult.electronics <= 0)) {
     return { ok: false, reason: 'not-disassemblable', yield: null, target: null };
   }

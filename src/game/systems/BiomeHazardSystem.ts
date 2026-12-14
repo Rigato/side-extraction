@@ -94,6 +94,11 @@ export interface BiomeHazardSystemOptions {
   ) => void;
   /** Gate anti-stack entre zonas sobrepostas (default 300 ms). */
   readonly minHitIntervalMs?: number;
+  /**
+   * WP3.2: escala opcional do dano por alvo (talento `survival_resilience`
+   * aplica ×0,75 apenas no jogador na cena). Ausente/inválido = ×1.
+   */
+  readonly targetDamageMultiplier?: (target: Damageable) => number;
 }
 
 /** Estado mutável de uma zona de hazard de bioma. */
@@ -488,7 +493,10 @@ export class BiomeHazardSystem {
       if (!actor.isAlive()) {
         continue;
       }
-      const damage = hazardDamageToPoint(zone, actor.center, spec);
+      const damage = this.scaleDamage(
+        actor,
+        hazardDamageToPoint(zone, actor.center, spec),
+      );
       if (damage <= 0) {
         continue;
       }
@@ -548,7 +556,10 @@ export class BiomeHazardSystem {
         continue;
       }
       const resistance = this.options.getGasResistance?.(actor) ?? 0;
-      const damage = gasDamageWithResistance(base, resistance);
+      const damage = this.scaleDamage(
+        actor,
+        gasDamageWithResistance(base, resistance),
+      );
       if (damage <= 0) {
         continue;
       }
@@ -668,8 +679,8 @@ export class BiomeHazardSystem {
       this.options.shake?.(SHAKE_GLASS_INTENSITY, SHAKE_GLASS_MS);
 
       if (this.canHit(player.id)) {
-        const damage = glassShatterDamage();
-        if (this.options.applyDamage(player, damage, 'broken_glass')) {
+        const damage = this.scaleDamage(player, glassShatterDamage());
+        if (damage > 0 && this.options.applyDamage(player, damage, 'broken_glass')) {
           this.lastHitAt.set(player.id, this.elapsedMs);
           zone.hits += 1;
           this.events.push({
@@ -727,7 +738,10 @@ export class BiomeHazardSystem {
         ...spec,
         tickDamage: glassDamageForMotion(speed, crouching),
       };
-      const damage = hazardDamageToPoint(zone, player.center, tickSpec);
+      const damage = this.scaleDamage(
+        player,
+        hazardDamageToPoint(zone, player.center, tickSpec),
+      );
       if (damage <= 0) {
         continue;
       }
@@ -746,6 +760,16 @@ export class BiomeHazardSystem {
         y: player.center.y,
       });
     }
+  }
+
+  private scaleDamage(target: Damageable, amount: number): number {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return 0;
+    }
+    const raw = this.options.targetDamageMultiplier?.(target) ?? 1;
+    const multiplier =
+      typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : 1;
+    return amount * multiplier;
   }
 
   private canHit(targetId: string): boolean {

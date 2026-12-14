@@ -190,6 +190,11 @@ export interface FireHazardSystemOptions {
   readonly shake?: (intensity: number, durationMs: number) => void;
   /** Default: `FIRE_DAMAGE_SPEC`. */
   readonly spec?: FireDamageSpec;
+  /**
+   * WP3.2: escala opcional do dano por alvo (talento `survival_resilience`
+   * aplica ×0,75 apenas no jogador na cena). Ausente/inválido = ×1.
+   */
+  readonly targetDamageMultiplier?: (target: Damageable) => number;
 }
 
 /** Detonação atribuída ao ambiente (ruído investigado por todos). */
@@ -579,7 +584,10 @@ export class FireHazardSystem {
       if (distance >= spec.radiusPx) {
         continue;
       }
-      const damage = spec.damage * (1 - distance / spec.radiusPx);
+      const damage = this.scaleDamage(
+        actor,
+        spec.damage * (1 - distance / spec.radiusPx),
+      );
       if (damage > 0) {
         this.options.damage.applyFireDamage(actor, damage);
       }
@@ -683,7 +691,10 @@ export class FireHazardSystem {
       if (!actor.isAlive()) {
         continue;
       }
-      const damage = fireDamageToPoint(zone, actor.center, spec);
+      const damage = this.scaleDamage(
+        actor,
+        fireDamageToPoint(zone, actor.center, spec),
+      );
       if (damage > 0) {
         this.options.damage.applyFireDamage(actor, damage);
       }
@@ -702,6 +713,16 @@ export class FireHazardSystem {
 
     // Fogo propaga para poças sobrepostas/adjacentes.
     this.igniteOilAt(zone, zone.radiusPx);
+  }
+
+  private scaleDamage(target: Damageable, amount: number): number {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return 0;
+    }
+    const raw = this.options.targetDamageMultiplier?.(target) ?? 1;
+    const multiplier =
+      typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : 1;
+    return amount * multiplier;
   }
 
   private makeBarrelDamageable(barrel: FireBarrelState): Damageable {

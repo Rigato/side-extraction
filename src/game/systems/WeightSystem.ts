@@ -110,21 +110,54 @@ export function isGrappleAllowed(ratio: number): boolean {
   return getWeightProfile(ratio).grappleEnabled;
 }
 
-/** Peso em kg exibido no HUD: 1.0 = 40 kg, saturado em 40 kg. */
-export function weightRatioToKg(ratio: number): number {
-  return Math.min(clampWeightRatio(ratio), 1) * WEIGHT_LIMITS.maxKg;
+/**
+ * Capacidade nominal efetiva em kg (40 kg + bônus de talento, ex.: +6 kg do
+ * `logistics_capacity`). Bônus inválido/negativo é ignorado.
+ */
+export function effectiveNominalWeightKg(bonusKg = 0): number {
+  const bonus =
+    typeof bonusKg === 'number' && Number.isFinite(bonusKg) && bonusKg > 0
+      ? bonusKg
+      : 0;
+  return WEIGHT_LIMITS.maxKg + bonus;
+}
+
+/** Teto absoluto efetivo em kg (nominal × 1,2; 48 kg sem talento). */
+export function effectiveMaxWeightKg(bonusKg = 0): number {
+  return effectiveNominalWeightKg(bonusKg) * WEIGHT_LIMITS.maxRatio;
+}
+
+/** Peso em kg exibido no HUD: 1.0 = capacidade nominal, saturado nela. */
+export function weightRatioToKg(
+  ratio: number,
+  nominalCapacityKg: number = WEIGHT_LIMITS.maxKg,
+): number {
+  const capacity =
+    Number.isFinite(nominalCapacityKg) && nominalCapacityKg > 0
+      ? nominalCapacityKg
+      : WEIGHT_LIMITS.maxKg;
+  return Math.min(clampWeightRatio(ratio), 1) * capacity;
 }
 
 /**
- * Converte massa em kg para o ratio de peso: `clamp(kg / 40, 0, 1.2)`.
+ * Converte massa em kg para o ratio de peso: `clamp(kg / capacidade, 0, 1.2)`.
  *
- * 40 kg ⇒ 1.0 (capacidade nominal) e 48 kg ⇒ 1.2 (teto). `NaN` cai em 0;
- * infinito satura no limite correspondente.
+ * Sem bônus: 40 kg ⇒ 1.0 (capacidade nominal) e 48 kg ⇒ 1.2 (teto). Com o
+ * talento de +6 kg a capacidade nominal vira 46 kg (1.0) e o teto 55,2 kg.
+ * `NaN` cai em 0; infinito satura no limite correspondente.
  */
-export function kgToWeightRatio(kg: number): number {
+export function kgToWeightRatio(
+  kg: number,
+  nominalCapacityKg: number = WEIGHT_LIMITS.maxKg,
+): number {
   if (Number.isNaN(kg)) {
     return WEIGHT_LIMITS.minRatio;
   }
 
-  return clamp(kg / WEIGHT_LIMITS.maxKg, WEIGHT_LIMITS.minRatio, WEIGHT_LIMITS.maxRatio);
+  const capacity =
+    Number.isFinite(nominalCapacityKg) && nominalCapacityKg > 0
+      ? nominalCapacityKg
+      : WEIGHT_LIMITS.maxKg;
+
+  return clamp(kg / capacity, WEIGHT_LIMITS.minRatio, WEIGHT_LIMITS.maxRatio);
 }

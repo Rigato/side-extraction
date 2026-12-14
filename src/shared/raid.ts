@@ -10,6 +10,7 @@ import type { AmmoType, GridItem, ItemInstance } from './items';
 import { itemWeight } from './inventoryMath';
 import { createDefaultBackpack } from './persistence';
 import type { SaveV3, SerializedGrid } from './persistence';
+import type { Progression } from './skills';
 import { getWeaponDef } from './weapons';
 
 export type RunOutcome = 'extracted' | 'dead';
@@ -415,6 +416,7 @@ export function applyAbandonedRun(
   readonly credits?: number;
   readonly safeGrid?: SerializedGrid;
   readonly biomeProgress?: BiomeProgress;
+  readonly progression?: Progression;
 } {
   if (!save.raidWasActive) {
     return save;
@@ -432,6 +434,11 @@ export function applyAbandonedRun(
   const biomeProgress = (
     save as SaveV3 & { readonly biomeProgress?: BiomeProgress }
   ).biomeProgress;
+  // WP3.2: XP/níveis/talentos também SOBREVIVEM ao abandono (abandonar não
+  // concede XP, mas não pode desfazer a progressão já conquistada).
+  const progression = (
+    save as SaveV3 & { readonly progression?: Progression }
+  ).progression;
   // P2.1: a mochila recriada acompanha a grade da mochila equipada (6×5/8×6/10×7).
   const equipment = (
     save.loadout as unknown as {
@@ -456,5 +463,6 @@ export function applyAbandonedRun(
     ...(credits === undefined ? {} : { credits }),
     ...(safeGrid === undefined ? {} : { safeGrid }),
     ...(biomeProgress === undefined ? {} : { biomeProgress }),
+    ...(progression === undefined ? {} : { progression }),
   };
 }

@@ -7,6 +7,7 @@
  */
 import { createDefaultBiomeProgress } from '../../src/shared/biomes';
 import { STARTING_CREDITS } from '../../src/shared/economy';
+import { createDefaultProgression } from '../../src/shared/skills';
 import type {
   EquipmentSlotId,
   GridItem,
@@ -193,6 +194,7 @@ export const SAVE_V4_FIXTURE: SaveV4 = {
   raidWasActive: false,
   credits: STARTING_CREDITS,
   biomeProgress: createDefaultBiomeProgress(),
+  progression: createDefaultProgression(),
 };
 
 /** Nomes de slot na ordem canônica (útil em asserts). */

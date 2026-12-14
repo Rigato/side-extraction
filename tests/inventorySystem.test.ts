@@ -16,6 +16,15 @@ import type {
 import type { SaveData } from '../src/shared/persistence';
 import { createDefaultSave } from '../src/shared/persistence';
 import {
+  allocateSkill as allocateSkillPure,
+  applyXp,
+  createDefaultProgression,
+  skillModifiers,
+  type Progression,
+  type SkillNodeId,
+  type XpGainedSummary,
+} from '../src/shared/skills';
+import {
   fitsSafeGrid,
   isSafeEligibleDef,
   safeRejectionReason,
@@ -2086,5 +2095,420 @@ describe('InventorySystem — WP2.1 munições, calibres e coronha', () => {
     expect(bus.getInventory()?.loadout.weapons[0]?.durability).toBe(199);
     expect(bus.getInventory()?.revision).toBe(revision + 1);
     expect(vi.mocked(sink.schedule).mock.calls.at(-1)?.[0].loadout.weapons[0]?.durability).toBe(199);
+  });
+});
+
+describe('InventorySystem — Progressão RPG (WP3.2)', () => {
+  function progressionWithXp(
+    xp: number,
+    nodes: readonly SkillNodeId[] = [],
+  ): Progression {
+    let progress = applyXp(createDefaultProgression(), xp).progress;
+    for (const node of nodes) {
+      progress = allocateSkillPure(progress, node);
+    }
+    return progress;
+  }
+
+  function saveWithProgression(
+    progression: Progression,
+    overrides: Partial<SaveData> = {},
+  ): SaveData {
+    return {
+      ...createDefaultSave({ now: () => new Date('2026-12-14T12:00:00.000Z') }),
+      progression,
+      ...overrides,
+    };
+  }
+
+  function runStats(
+    outcome: 'extracted' | 'dead',
+    cause: 'extraction' | 'killed' | 'timeout',
+    overrides: {
+      kills?: number;
+      value?: number;
+    } = {},
+  ) {
+    const carried =
+      outcome === 'extracted'
+        ? {
+            itemCount: 1,
+            weightKg: 1,
+            value: overrides.value ?? 0,
+          }
+        : null;
+    return {
+      outcome,
+      cause,
+      seed: 42,
+      elapsedMs: 60_000,
+      kills: overrides.kills ?? 0,
+      carried,
+      lost: outcome === 'dead' ? [] : null,
+    };
+  }
+
+  it('nasce com nível 1, 0 XP, 1 ponto e publica/persiste a progressão', () => {
+    const { system } = makeSystem();
+    const expected = createDefaultProgression();
+
+    expect(system.getProgression()).toEqual(expected);
+    expect(system.getInventoryUiState().progression).toEqual(expected);
+    expect(system.createSaveData().progression).toEqual(expected);
+    expect(system.getSkillModifiers()).toEqual(skillModifiers({}));
+  });
+
+  it('run:ended extraído concede XP, sobe de nível, persiste e publica o resumo', () => {
+    const bus = new GameBus();
+    const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
+    const toasts = captureToasts(bus);
+    const summaries: XpGainedSummary[] = [];
+    bus.on('progression:xpGained', (payload) => summaries.push(payload));
+    const { system } = makeSystem({ bus, saveSink: sink });
+
+    const stats = runStats('extracted', 'extraction', { kills: 5, value: 340 });
+    bus.publishRunEnded({ outcome: 'extracted', cause: 'extraction', stats });
+
+    // 100 base + 5×8 abates + floor(340/5) loot = 208 XP → nível 2.
+    expect(system.getProgression()).toMatchObject({
+      xp: 208,
+      level: 2,
+      unspentPoints: 2,
+    });
+    expect(summaries).toEqual([
+      {
+        xp: 208,
+        levelBefore: 1,
+        levelAfter: 2,
+        pointsGained: 1,
+        leveledUp: true,
+        source: 'run',
+      },
+    ]);
+    expect(bus.getXpGained()).toEqual(summaries[0]);
+    expect(bus.getInventory()?.progression).toMatchObject({
+      xp: 208,
+      level: 2,
+      unspentPoints: 2,
+    });
+    expect(system.getBiomeProgress().extractions).toBe(1);
+    expect(sink.schedule).toHaveBeenCalled();
+    const lastSave = vi.mocked(sink.schedule).mock.calls.at(-1)?.[0];
+    expect(lastSave?.progression).toMatchObject({ xp: 208, level: 2 });
+    expect(toasts.some((toast) => /NÍVEL 2/.test(toast.message))).toBe(true);
+  });
+
+  it('morte/timeout dão XP parcial e resumo sem level-up; 0 XP ainda publica resumo', () => {
+    const bus = new GameBus();
+    const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
+    const summaries: XpGainedSummary[] = [];
+    bus.on('progression:xpGained', (payload) => summaries.push(payload));
+    const { system } = makeSystem({ bus, saveSink: sink });
+
+    const deadStats = runStats('dead', 'killed', { kills: 2 });
+    bus.emit('run:ended', { outcome: 'dead', cause: 'killed', stats: deadStats });
+
+    // 2 abates × 3 XP = 6 XP; sem base nem loot.
+    expect(system.getProgression()).toMatchObject({
+      xp: 6,
+      level: 1,
+      unspentPoints: 1,
+    });
+    expect(system.getBiomeProgress().extractions).toBe(0);
+    expect(summaries.at(-1)).toEqual({
+      xp: 6,
+      levelBefore: 1,
+      levelAfter: 1,
+      pointsGained: 0,
+      leveledUp: false,
+      source: 'run',
+    });
+    expect(sink.schedule).toHaveBeenCalledTimes(1);
+
+    const savesBefore = vi.mocked(sink.schedule).mock.calls.length;
+    bus.emit('run:ended', {
+      outcome: 'dead',
+      cause: 'timeout',
+      stats: runStats('dead', 'timeout'),
+    });
+    expect(system.getProgression().xp).toBe(6);
+    expect(summaries.at(-1)).toEqual({
+      xp: 0,
+      levelBefore: 1,
+      levelAfter: 1,
+      pointsGained: 0,
+      leveledUp: false,
+      source: 'run',
+    });
+    // Sem mudança de estado não agenda gravação extra.
+    expect(vi.mocked(sink.schedule).mock.calls.length).toBe(savesBefore);
+  });
+
+  it('cmd:grantXp valida inteiro ≥ 0, aplica XP/pontos e publica resumo grant', () => {
+    const bus = new GameBus();
+    const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({ bus, saveSink: sink });
+    const summaries: XpGainedSummary[] = [];
+    bus.on('progression:xpGained', (payload) => summaries.push(payload));
+
+    bus.emit('cmd:grantXp', { amount: 342 });
+    expect(system.getProgression()).toMatchObject({
+      xp: 342,
+      level: 3,
+      unspentPoints: 3,
+    });
+    expect(summaries.at(-1)).toEqual({
+      xp: 342,
+      levelBefore: 1,
+      levelAfter: 3,
+      pointsGained: 2,
+      leveledUp: true,
+      source: 'grant',
+    });
+    expect(sink.schedule).toHaveBeenCalledTimes(1);
+
+    expect(system.grantXp(-1)).toBe(false);
+    expect(system.grantXp(1.5)).toBe(false);
+    expect(system.grantXp(Number.NaN)).toBe(false);
+    expect(system.grantXp(0)).toBe(true);
+    expect(system.getProgression().xp).toBe(342);
+    expect(sink.schedule).toHaveBeenCalledTimes(1);
+    expect(summaries).toHaveLength(1);
+    expect(toasts.at(-1)?.tone).toBe('error');
+  });
+
+  it('cmd:allocateSkill respeita pré-requisitos, pontos e rank único', () => {
+    const bus = new GameBus();
+    const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({ bus, saveSink: sink });
+
+    bus.emit('cmd:allocateSkill', { nodeId: 'combat_recoil' });
+    expect(system.getProgression().allocated.combat_recoil).toBe(0);
+    expect(system.getProgression().unspentPoints).toBe(1);
+    expect(sink.schedule).not.toHaveBeenCalled();
+    expect(toasts.at(-1)?.tone).toBe('warning');
+
+    bus.emit('cmd:allocateSkill', { nodeId: 'combat_reload' });
+    expect(system.getProgression().allocated.combat_reload).toBe(1);
+    expect(system.getProgression().unspentPoints).toBe(0);
+    expect(bus.getInventory()?.progression?.allocated.combat_reload).toBe(1);
+    expect(sink.schedule).toHaveBeenCalledTimes(1);
+
+    bus.emit('cmd:allocateSkill', { nodeId: 'combat_reload' });
+    bus.emit('cmd:allocateSkill', { nodeId: 'nao_existe' });
+    expect(sink.schedule).toHaveBeenCalledTimes(1);
+    expect(system.getProgression().unspentPoints).toBe(0);
+
+    // Sem pontos: o próximo nó (mesmo com pré-requisito atendido) é recusado.
+    bus.emit('cmd:allocateSkill', { nodeId: 'combat_recoil' });
+    expect(system.getProgression().allocated.combat_recoil).toBe(0);
+    expect(sink.schedule).toHaveBeenCalledTimes(1);
+  });
+
+  it('cmd:respecSkills valida saldo, é atômico e devolve todos os pontos', () => {
+    const progress = progressionWithXp(700, ['combat_reload', 'combat_recoil']);
+    const poorBus = new GameBus();
+    const poorSink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
+    const poorToasts = captureToasts(poorBus);
+    const poor = makeSystem({
+      bus: poorBus,
+      saveSink: poorSink,
+      initialSave: saveWithProgression(progress, { credits: 30 }),
+    }).system;
+
+    poorBus.emit('cmd:respecSkills', undefined);
+    expect(poor.getCredits()).toBe(30);
+    expect(poor.getProgression().allocated.combat_reload).toBe(1);
+    expect(poor.getProgression().unspentPoints).toBe(3);
+    expect(poorSink.schedule).not.toHaveBeenCalled();
+    expect(poorToasts.at(-1)?.tone).toBe('warning');
+
+    const bus = new GameBus();
+    const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({
+      bus,
+      saveSink: sink,
+      initialSave: saveWithProgression(progress, { credits: 100 }),
+    });
+
+    bus.emit('cmd:respecSkills', undefined);
+    expect(system.getCredits()).toBe(50);
+    expect(system.getProgression().level).toBe(progress.level);
+    expect(system.getProgression().xp).toBe(700);
+    expect(system.getProgression().unspentPoints).toBe(progress.level);
+    expect(Object.values(system.getProgression().allocated).every((rank) => rank === 0)).toBe(
+      true,
+    );
+    expect(bus.getInventory()?.credits).toBe(50);
+    expect(sink.schedule).toHaveBeenCalledTimes(1);
+    expect(toasts.at(-1)?.tone).toBe('success');
+
+    bus.emit('cmd:respecSkills', undefined);
+    expect(system.getCredits()).toBe(50);
+    expect(sink.schedule).toHaveBeenCalledTimes(1);
+  });
+
+  it('logistics_capacity aumenta a capacidade nominal (+6 kg) e o teto efetivo', () => {
+    const progress = progressionWithXp(5950, ['logistics_capacity']);
+    const { system } = makeSystem({
+      initialSave: saveWithProgression(progress),
+    });
+
+    expect(system.getMaxCarryWeightKg()).toBe(46);
+    expect(system.getMaxCarryLimitKg()).toBeCloseTo(55.2, 10);
+    expect(system.getInventorySummary().maxWeightKg).toBe(46);
+    expect(system.getInventoryUiState().weight.maxKg).toBe(46);
+
+    // Acima de 48 kg (limite sem talento) ainda é aceito.
+    expect(system.addLoot('ammo_12g', 1150)).toBe(true);
+    expect(system.getCarriedWeightKg()).toBeCloseTo(48, 6);
+    expect(system.addLoot('ammo_12g', 1)).toBe(true);
+    expect(system.getCarriedWeightKg()).toBeGreaterThan(48);
+    expect(system.getWeightRatio()).toBeLessThan(1.2);
+    expect(system.getInventoryUiState().weight.band).toBe('overloaded');
+
+    // Acima do teto efetivo (55,2 kg) é recusado.
+    expect(system.addLoot('ammo_12g', 250)).toBe(false);
+  });
+
+  it('logistics_sell aplica +15% na venda e sellAllLoot', () => {
+    const progress = progressionWithXp(5950, [
+      'logistics_capacity',
+      'logistics_sell',
+    ]);
+    const bus = new GameBus();
+    const { system } = makeSystem({
+      bus,
+      initialSave: saveWithProgression(progress, {
+        stash: {
+          width: STASH_GRID.w,
+          height: STASH_GRID.h,
+          items: [
+            {
+              instance: { instanceId: 'sell-scrap', defId: 'loot_scrap', quantity: 1 },
+              x: 0,
+              y: 0,
+            },
+          ],
+        },
+        backpack: { width: BACKPACK_GRID.w, height: BACKPACK_GRID.h, items: [] },
+        credits: 0,
+      }),
+    });
+
+    bus.emit('cmd:sellItem', { instanceId: 'sell-scrap', from: 'stash' });
+    // 10 CR × 1,15 = 11,5 → 12 CR.
+    expect(system.getCredits()).toBe(12);
+  });
+
+  it('logistics_discount reduz crafting e reparo; logistics_scrap soma +1 sucata', () => {
+    const progress = progressionWithXp(5950, [
+      'logistics_capacity',
+      'logistics_sell',
+      'logistics_scrap',
+      'logistics_discount',
+    ]);
+
+    const craft = makeSystem({
+      initialSave: saveWithProgression(progress, {
+        stash: {
+          width: STASH_GRID.w,
+          height: STASH_GRID.h,
+          items: [
+            {
+              instance: { instanceId: 'c-scrap', defId: 'loot_scrap', quantity: 1 },
+              x: 0,
+              y: 0,
+            },
+          ],
+        },
+        backpack: { width: BACKPACK_GRID.w, height: BACKPACK_GRID.h, items: [] },
+      }),
+    }).system;
+    // craft_ammo_9mm normalmente exige 2 sucatas; com 0,85 vira 1.
+    expect(craft.craftItem('craft_ammo_9mm')).toBe(true);
+    expect(countStash(craft, 'ammo_9mm')).toBe(30);
+
+    const disassemble = makeSystem({
+      initialSave: saveWithProgression(progress, {
+        backpack: {
+          width: BACKPACK_GRID.w,
+          height: BACKPACK_GRID.h,
+          items: [
+            {
+              instance: { instanceId: 'd-pistol', defId: 'weapon_pistol', quantity: 1 },
+              x: 0,
+              y: 0,
+            },
+          ],
+        },
+      }),
+    }).system;
+    expect(disassemble.disassembleItem('d-pistol')).toBe(true);
+    expect(countBackpack(disassemble, 'loot_scrap')).toBe(3);
+
+    const repair = makeSystem({
+      initialSave: saveWithProgression(progress, {
+        stash: {
+          width: STASH_GRID.w,
+          height: STASH_GRID.h,
+          items: [
+            {
+              instance: {
+                instanceId: 'r-smg',
+                defId: 'weapon_smg',
+                quantity: 1,
+                durability: 0,
+              },
+              x: 0,
+              y: 0,
+            },
+          ],
+        },
+        credits: 500,
+      }),
+    }).system;
+    expect(repair.repairItem('r-smg', 'credits')).toBe(true);
+    // 192 CR × 0,85 = 163,2 → 163 CR.
+    expect(repair.getCredits()).toBe(337);
+    expect(findEntry(repair.getStash(), 'weapon_smg')?.instance.durability).toBe(300);
+  });
+
+  it('combat_durability reduz o desgaste médio em 15% (acumulador fracionário)', () => {
+    const progress = progressionWithXp(5950, [
+      'combat_reload',
+      'combat_recoil',
+      'combat_damage',
+      'combat_durability',
+    ]);
+    const base = createDefaultSave({ now: () => new Date('2026-12-14T12:00:00.000Z') });
+    const { system } = makeSystem({
+      initialSave: {
+        ...base,
+        progression: progress,
+        loadout: {
+          ...base.loadout,
+          weapons: [
+            {
+              instanceId: 'w-durable',
+              defId: 'weapon_pistol',
+              quantity: 1,
+              durability: 100,
+            },
+            null,
+          ],
+          activeIndex: 0,
+        },
+      },
+    });
+
+    for (let index = 0; index < 20; index += 1) {
+      expect(system.wearWeaponDurability('w-durable')).toBe(true);
+    }
+    // 20 × 0,85 = 17 pontos de desgaste (em vez de 20).
+    expect(system.getWeaponSlots()[0]?.durability).toBe(83);
   });
 });

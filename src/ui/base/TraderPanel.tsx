@@ -45,6 +45,8 @@ export interface TraderPanelProps {
   offers?: readonly TraderOffer[];
   /** Tabela de definições; padrão `ITEM_DEFS`. */
   defs?: ItemDefLookup;
+  /** WP3.2: multiplicador de venda (logistics_sell = 1,15; default 1). */
+  sellMultiplier?: number;
   className?: string;
 }
 
@@ -68,6 +70,7 @@ export function TraderPanel({
   backpack,
   offers = TRADER_OFFERS,
   defs,
+  sellMultiplier = 1,
   className,
 }: TraderPanelProps) {
   const catalog = useCatalog().catalog;
@@ -107,7 +110,7 @@ export function TraderPanel({
         continue;
       }
 
-      const value = sellValueOf(entry.instance);
+      const value = sellValueOf(entry.instance, sellMultiplier);
       if (value <= 0) {
         continue;
       }

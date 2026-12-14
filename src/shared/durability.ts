@@ -274,11 +274,33 @@ export function durabilityMissingFraction(current: number, max: number): number 
   return Math.min(1, Math.max(0, (max - safeCurrent) / max));
 }
 
-/** Custo em créditos: `max(1, ceil(fraçãoFaltante × value × 0,6))`. */
+function repairCostMultiplier(value: number | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : 1;
+}
+
+/**
+ * Aplica o desconto de custo (WP3.2) ao custo inteiro base: com multiplicador
+ * 1 devolve o próprio inteiro; com 0,85 arredonda para baixo com mínimo 1.
+ */
+function discountedCost(baseCost: number, multiplier: number | undefined): number {
+  if (baseCost <= 0) {
+    return 0;
+  }
+  const factor = repairCostMultiplier(multiplier);
+  if (factor === 1) {
+    return baseCost;
+  }
+  return Math.max(1, Math.floor(baseCost * factor + 1e-9));
+}
+
+/** Custo em créditos: `max(1, ceil(fraçãoFaltante × value × 0,6))` (× desconto). */
 export function repairCostCredits(
   current: number,
   max: number,
   value: number,
+  costMultiplier = 1,
 ): number {
   const fraction = durabilityMissingFraction(current, max);
   if (fraction <= 0) {
@@ -286,22 +308,29 @@ export function repairCostCredits(
   }
   const baseValue =
     typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0;
-  return Math.max(1, Math.ceil(fraction * baseValue * REPAIR_CREDITS_FACTOR));
+  const base = Math.max(1, Math.ceil(fraction * baseValue * REPAIR_CREDITS_FACTOR));
+  return discountedCost(base, costMultiplier);
 }
 
-/** Custo em sucata: `ceil(1 + fraçãoFaltante × 3)`. */
-export function repairCostScrap(current: number, max: number): number {
+/** Custo em sucata: `ceil(1 + fraçãoFaltante × 3)` (× desconto). */
+export function repairCostScrap(
+  current: number,
+  max: number,
+  costMultiplier = 1,
+): number {
   const fraction = durabilityMissingFraction(current, max);
   if (fraction <= 0) {
     return 0;
   }
-  return Math.ceil(REPAIR_SCRAP_BASE + fraction * REPAIR_SCRAP_FACTOR);
+  const base = Math.ceil(REPAIR_SCRAP_BASE + fraction * REPAIR_SCRAP_FACTOR);
+  return discountedCost(base, costMultiplier);
 }
 
 /** Resumo de reparo de uma instância, ou `null` para item sem durabilidade. */
 export function getRepairCosts(
   instance: ItemInstance | null | undefined,
   def?: ItemDef | null,
+  costMultiplier = 1,
 ): RepairCostView | null {
   if (!instance) {
     return null;
@@ -325,7 +354,7 @@ export function getRepairCosts(
     fraction,
     percent: Math.round(durabilityRatio(current, max) * 100),
     full: missing <= 0,
-    creditsCost: repairCostCredits(current, max, value),
-    scrapCost: repairCostScrap(current, max),
+    creditsCost: repairCostCredits(current, max, value, costMultiplier),
+    scrapCost: repairCostScrap(current, max, costMultiplier),
   };
 }
