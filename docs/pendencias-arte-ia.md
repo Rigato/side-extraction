@@ -44,4 +44,15 @@ Este documento registra todos os assets que foram produzidos em **modo vetorial/
 | **Anomalias (4)** | `fx_anomaly_electric_1/2`, `fx_anomaly_thermal_1/2` | `48×48` → `144×144` | **Média** (FX gráficos já leem muito bem; 1 prancha 2×2 se quiser) |
 | **Boss Warden (4)** | `boss_warden_body` (`52×64`), `boss_warden_backpack` (`28×34`), `boss_warden_foot` (`20×14`), `boss_warden_hand` (`14×14`) | `156×192`..`42×42` | **Alta** (chefe de setor; 1 prancha 2×2 mantendo sockets proporcionais) |
 
+---
+
+## Onda P2-C — 24 Assets Provisórios Vetoriais (Script `./scripts/assets/generate_p2c_vector_assets.py`)
+
+| Bioma | Chaves (`asset_catalog.json`) | Lógico → HD 3× | Prioridade de Upgrade IA |
+| :--- | :--- | :---: | :---: |
+| **Shopping Soterrado (`mall`, 8)** | `tile_mall_floor/wall/platform`, `bg_mall_storefront`, `prop_mall_kiosk`, `prop_mall_neon_sign`, `prop_mall_mannequin`, `fx_mall_glass_shatter` | `48×48`..`216×96` (×3) | **Média** (1 prancha tiles/props + 1 painel bg quando resetar) |
+| **Metrô Alagado (`metro`, 8)** | `tile_metro_floor/wall/platform`, `bg_metro_tunnel`, `prop_metro_turnstile`, `prop_metro_car_wreck`, `prop_water_electrified_1/2` | `48×48`..`216×96` (×3) | **Média** (vagão e azulejos ganham muito detalhe pintado via IA) |
+| **Laboratórios (`labs`, 8)** | `tile_labs_floor/wall/platform`, `bg_labs_containment`, `prop_labs_cryo_pod`, `prop_labs_console`, `fx_gas_cloud_1/2` | `48×48`..`216×96` (×3) | **Média** (cápsula cryo e painéis estéreis) |
+
+
 

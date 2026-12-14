@@ -3810,6 +3810,625 @@
         "ai-upgrade-pending"
       ],
       "available": true
+    },
+    "tile_mall_floor": {
+      "key": "tile_mall_floor",
+      "category": "world/tiles",
+      "path": "assets/world/tiles/mall_floor.png",
+      "width": 48,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#48443d",
+        "label": "MALL FLR"
+      },
+      "tags": [
+        "world",
+        "tile",
+        "biome:mall",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "tile_mall_wall": {
+      "key": "tile_mall_wall",
+      "category": "world/tiles",
+      "path": "assets/world/tiles/mall_wall.png",
+      "width": 48,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#2c2b28",
+        "label": "MALL WALL"
+      },
+      "tags": [
+        "world",
+        "tile",
+        "biome:mall",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "tile_mall_platform": {
+      "key": "tile_mall_platform",
+      "category": "world/tiles",
+      "path": "assets/world/tiles/mall_platform.png",
+      "width": 48,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#58554d",
+        "label": "MALL PLAT"
+      },
+      "tags": [
+        "world",
+        "tile",
+        "platform",
+        "biome:mall",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "bg_mall_storefront": {
+      "key": "bg_mall_storefront",
+      "category": "world/props",
+      "path": "assets/world/props/bg_mall_storefront.png",
+      "width": 216,
+      "height": 96,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 108,
+        "y": 96
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#1f1e1d",
+        "label": "BG MALL"
+      },
+      "tags": [
+        "world",
+        "background",
+        "parallax",
+        "biome:mall",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_mall_kiosk": {
+      "key": "prop_mall_kiosk",
+      "category": "world/props",
+      "path": "assets/world/props/mall_kiosk.png",
+      "width": 52,
+      "height": 44,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 26,
+        "y": 44
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#4b4740",
+        "label": "KIOSK"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "biome:mall",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_mall_neon_sign": {
+      "key": "prop_mall_neon_sign",
+      "category": "world/props",
+      "path": "assets/world/props/mall_neon_sign.png",
+      "width": 48,
+      "height": 22,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 24,
+        "y": 11
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#f59e0b",
+        "label": "NEON"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "emissive",
+        "biome:mall",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_mall_mannequin": {
+      "key": "prop_mall_mannequin",
+      "category": "world/props",
+      "path": "assets/world/props/mall_mannequin.png",
+      "width": 22,
+      "height": 46,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 11,
+        "y": 46
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "capsule",
+        "color": "#7b766c",
+        "label": "MANNEQ"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "biome:mall",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "fx_mall_glass_shatter": {
+      "key": "fx_mall_glass_shatter",
+      "category": "world/props",
+      "path": "assets/world/props/fx_mall_glass_shatter.png",
+      "width": 32,
+      "height": 16,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#647e82",
+        "label": "GLASS"
+      },
+      "tags": [
+        "fx",
+        "hazard",
+        "biome:mall",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "tile_metro_floor": {
+      "key": "tile_metro_floor",
+      "category": "world/tiles",
+      "path": "assets/world/tiles/metro_floor.png",
+      "width": 48,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#343c3c",
+        "label": "METRO FLR"
+      },
+      "tags": [
+        "world",
+        "tile",
+        "biome:metro",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "tile_metro_wall": {
+      "key": "tile_metro_wall",
+      "category": "world/tiles",
+      "path": "assets/world/tiles/metro_wall.png",
+      "width": 48,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#263433",
+        "label": "METRO WALL"
+      },
+      "tags": [
+        "world",
+        "tile",
+        "biome:metro",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "tile_metro_platform": {
+      "key": "tile_metro_platform",
+      "category": "world/tiles",
+      "path": "assets/world/tiles/metro_platform.png",
+      "width": 48,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#583c2b",
+        "label": "METRO PLAT"
+      },
+      "tags": [
+        "world",
+        "tile",
+        "platform",
+        "biome:metro",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "bg_metro_tunnel": {
+      "key": "bg_metro_tunnel",
+      "category": "world/props",
+      "path": "assets/world/props/bg_metro_tunnel.png",
+      "width": 216,
+      "height": 96,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 108,
+        "y": 96
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#182222",
+        "label": "BG METRO"
+      },
+      "tags": [
+        "world",
+        "background",
+        "parallax",
+        "biome:metro",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_metro_turnstile": {
+      "key": "prop_metro_turnstile",
+      "category": "world/props",
+      "path": "assets/world/props/metro_turnstile.png",
+      "width": 32,
+      "height": 36,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 36
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#4f5958",
+        "label": "GATE"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "biome:metro",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_metro_car_wreck": {
+      "key": "prop_metro_car_wreck",
+      "category": "world/props",
+      "path": "assets/world/props/metro_car_wreck.png",
+      "width": 96,
+      "height": 54,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 48,
+        "y": 54
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#3c4c4b",
+        "label": "TRAIN"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "biome:metro",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_water_electrified_1": {
+      "key": "prop_water_electrified_1",
+      "category": "world/props",
+      "path": "assets/world/props/water_electrified_1.png",
+      "width": 64,
+      "height": 14,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 32,
+        "y": 14
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#2dd4bf",
+        "label": "ELEC H2O"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "hazard",
+        "electric",
+        "emissive",
+        "biome:metro",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_water_electrified_2": {
+      "key": "prop_water_electrified_2",
+      "category": "world/props",
+      "path": "assets/world/props/water_electrified_2.png",
+      "width": 64,
+      "height": 14,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 32,
+        "y": 14
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#38bdf8",
+        "label": "ELEC H2O"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "hazard",
+        "electric",
+        "emissive",
+        "biome:metro",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "tile_labs_floor": {
+      "key": "tile_labs_floor",
+      "category": "world/tiles",
+      "path": "assets/world/tiles/labs_floor.png",
+      "width": 48,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#3c4647",
+        "label": "LABS FLR"
+      },
+      "tags": [
+        "world",
+        "tile",
+        "biome:labs",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "tile_labs_wall": {
+      "key": "tile_labs_wall",
+      "category": "world/tiles",
+      "path": "assets/world/tiles/labs_wall.png",
+      "width": 48,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#485454",
+        "label": "LABS WALL"
+      },
+      "tags": [
+        "world",
+        "tile",
+        "biome:labs",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "tile_labs_platform": {
+      "key": "tile_labs_platform",
+      "category": "world/tiles",
+      "path": "assets/world/tiles/labs_platform.png",
+      "width": 48,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#586666",
+        "label": "LABS PLAT"
+      },
+      "tags": [
+        "world",
+        "tile",
+        "platform",
+        "biome:labs",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "bg_labs_containment": {
+      "key": "bg_labs_containment",
+      "category": "world/props",
+      "path": "assets/world/props/bg_labs_containment.png",
+      "width": 216,
+      "height": 96,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 108,
+        "y": 96
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#1a2425",
+        "label": "BG LABS"
+      },
+      "tags": [
+        "world",
+        "background",
+        "parallax",
+        "biome:labs",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_labs_cryo_pod": {
+      "key": "prop_labs_cryo_pod",
+      "category": "world/props",
+      "path": "assets/world/props/labs_cryo_pod.png",
+      "width": 36,
+      "height": 60,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18,
+        "y": 60
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#2dd4bf",
+        "label": "CRYO POD"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "emissive",
+        "biome:labs",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_labs_console": {
+      "key": "prop_labs_console",
+      "category": "world/props",
+      "path": "assets/world/props/labs_console.png",
+      "width": 44,
+      "height": 42,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 22,
+        "y": 42
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#455252",
+        "label": "CONSOLE"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "emissive",
+        "biome:labs",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "fx_gas_cloud_1": {
+      "key": "fx_gas_cloud_1",
+      "category": "world/props",
+      "path": "assets/world/props/fx_gas_cloud_1.png",
+      "width": 64,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 32,
+        "y": 48
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "circle",
+        "color": "#84cc16",
+        "label": "TOX GAS"
+      },
+      "tags": [
+        "fx",
+        "hazard",
+        "gas",
+        "emissive",
+        "biome:labs",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "fx_gas_cloud_2": {
+      "key": "fx_gas_cloud_2",
+      "category": "world/props",
+      "path": "assets/world/props/fx_gas_cloud_2.png",
+      "width": 64,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 32,
+        "y": 48
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "circle",
+        "color": "#a3e635",
+        "label": "TOX GAS"
+      },
+      "tags": [
+        "fx",
+        "hazard",
+        "gas",
+        "emissive",
+        "biome:labs",
+        "ai-upgrade-pending"
+      ],
+      "available": true
     }
   }
 }
