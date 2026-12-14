@@ -860,8 +860,8 @@ describe('planRaidBackdrop — profundidade de cenário (WP0.3)', () => {
       for (const placement of first) {
         expect(spawnRoomIds.has(placement.roomId)).toBe(false);
         expect(placement.depth).toBeLessThan(0);
-        expect(placement.alpha).toBeGreaterThan(0);
-        expect(placement.alpha).toBeLessThan(0.3);
+        expect(placement.alpha).toBeGreaterThanOrEqual(0.35);
+        expect(placement.alpha).toBeLessThanOrEqual(0.55);
         expect(placement.scrollFactorX).toBeLessThanOrEqual(1);
         expect(placement.scrollFactorY).toBeLessThanOrEqual(1);
         expect(placement.height).toBe(RAID_BACKDROP_HEIGHT);
@@ -874,11 +874,12 @@ describe('planRaidBackdrop — profundidade de cenário (WP0.3)', () => {
         if (!room) {
           continue;
         }
-        expect(placement.x).toBe(room.bounds.x);
+        // Pivot base-centro: x no centro, y na base apoiada no topo do piso.
+        expect(placement.x).toBe(room.bounds.x + room.bounds.width / 2);
         expect(placement.width).toBe(room.bounds.width + 48);
-        expect(placement.y).toBe(
-          room.bounds.y + room.bounds.height - 48 - RAID_BACKDROP_HEIGHT,
-        );
+        expect(placement.y).toBe(room.bounds.y + room.bounds.height - 48);
+        expect(placement.originX).toBeCloseTo(0.5);
+        expect(placement.originY).toBe(1);
       }
     }
   });
@@ -898,7 +899,8 @@ describe('planRaidBackdrop — profundidade de cenário (WP0.3)', () => {
     for (const layer of RAID_BACKDROP_LAYERS) {
       expect(layer.scrollFactorX).toBeGreaterThan(0.9);
       expect(layer.scrollFactorX).toBeLessThanOrEqual(1);
-      expect(layer.alpha).toBeLessThan(0.3);
+      expect(layer.alpha).toBeGreaterThanOrEqual(0.35);
+      expect(layer.alpha).toBeLessThanOrEqual(0.55);
     }
   });
 
@@ -928,6 +930,7 @@ describe('planRaidBackdrop — profundidade de cenário (WP0.3)', () => {
     fake.sprites.forEach((sprite, index) => {
       expect(sprite.depth).toBe(plan[index]?.depth);
       expect(sprite.alpha).toBe(plan[index]?.alpha);
+      expect(sprite.origin).toEqual([plan[index]?.originX, plan[index]?.originY]);
       expect(sprite.scrollFactor).toEqual([
         plan[index]?.scrollFactorX,
         plan[index]?.scrollFactorY,

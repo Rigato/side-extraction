@@ -14,6 +14,7 @@
  * objetos de render — o mesmo padrão mutável das caixas atravessáveis v0.3.1.
  * Toda remoção é null-safe e por identidade/posição, nunca por índice cego.
  */
+import type { AssetCatalog } from '../../shared/assets';
 import type { FactionId, RectLike } from '../../shared/combat';
 import {
   destructibleSolidsInExplosion,
@@ -35,6 +36,7 @@ import {
   type GrenadeThrowOptions,
   type GrenadeVisual,
 } from '../entities/Grenade';
+import { withGrenadeSprite } from '../entities/fx/grenadeFx';
 import type { CombatSystem } from './CombatSystem';
 import type { NoiseSystem } from './NoiseSystem';
 
@@ -80,6 +82,12 @@ export interface ExplosionSystemOptions {
   readonly spec?: ExplosionSpec;
   /** Visual procedural opcional (fallback geométrico, zero PNG). */
   readonly createVisual?: (grenade: Grenade) => GrenadeVisual | null;
+  /**
+   * Catálogo opcional para promover o fallback ao sprite `fx_grenade`.
+   * Ausente = lido do registry da cena pelo visual injetado; em testes node
+   * (visual sem `.scene`) o fallback permanece como antes.
+   */
+  readonly catalog?: AssetCatalog;
   /** Teto de granadas em voo; acima disso a mais antiga é descartada. */
   readonly maxActiveGrenades?: number;
 }
@@ -288,7 +296,8 @@ export class ExplosionSystem {
     }
 
     const grenade = new Grenade(this.nextId++);
-    grenade.attachVisual(this.options.createVisual?.(grenade) ?? null);
+    const fallback = this.options.createVisual?.(grenade) ?? null;
+    grenade.attachVisual(withGrenadeSprite(fallback, this.options.catalog));
     grenade.throwGrenade(options);
     this.activeGrenades.push(grenade);
     return grenade;

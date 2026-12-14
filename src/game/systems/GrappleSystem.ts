@@ -3,6 +3,7 @@ import type { AssetCatalog, Point } from '../../shared/assets';
 import { gameBus } from '../../shared/gameBus';
 import { clamp } from '../../shared/math';
 import type { GrapplePhase } from '../../shared/state';
+import { catalogPivotOrigin, getCatalogDisplayScale } from '../assets/catalogDisplay';
 import { createFallbackTexture } from '../assets/fallbackFactory';
 import { PLAYER_PHYSICS, type Player } from '../entities/Player';
 import {
@@ -110,12 +111,14 @@ export class GrappleSystem {
       if (!scene.textures.exists(hookEntry.key)) {
         createFallbackTexture(scene, hookEntry);
       }
+      // PNG HD 3×: o frame físico (30×30) ocupa 10×10 lógicos. Sem escala,
+      // a ponta do gancho apareceria 3× maior que o cabo desenhado em Graphics.
+      const hookScale = getCatalogDisplayScale(scene, hookEntry);
+      const hookOrigin = catalogPivotOrigin(hookEntry);
       this.hookImage = scene.add
         .image(0, 0, hookEntry.key)
-        .setOrigin(
-          hookEntry.pivot.x / hookEntry.width,
-          hookEntry.pivot.y / hookEntry.height,
-        )
+        .setOrigin(hookOrigin.x, hookOrigin.y)
+        .setScale(hookScale.x, hookScale.y)
         .setDepth(9)
         .setVisible(false);
     } else {

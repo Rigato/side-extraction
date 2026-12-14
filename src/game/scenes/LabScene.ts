@@ -4,7 +4,7 @@ import { gameBus } from '../../shared/gameBus';
 import { clamp } from '../../shared/math';
 import { SceneKeys } from '../../shared/routes';
 import { getGameBootContext } from '../assets/bootstrap';
-import { getCatalogDisplayScale } from '../assets/catalogDisplay';
+import { catalogPivotOrigin, getCatalogDisplayScale } from '../assets/catalogDisplay';
 import { createFallbackTexture } from '../assets/fallbackFactory';
 import { createRigPreview } from '../entities/rig/rigPreviewFactory';
 import type { IRigPreview } from '../entities/rig/rigTypes';
@@ -321,9 +321,10 @@ export class LabScene extends Phaser.Scene {
 
     const container = this.add.container(LAB.previewX, LAB.previewY).setScale(LAB.previewScale);
     const display = getCatalogDisplayScale(this, entry);
+    const origin = catalogPivotOrigin(entry);
     const image = this.add
       .image(0, 0, entry.key)
-      .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
+      .setOrigin(origin.x, origin.y)
       .setScale(display.x, display.y);
     container.add(image);
 

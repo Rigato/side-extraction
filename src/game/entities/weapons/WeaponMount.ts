@@ -1,7 +1,7 @@
 import type Phaser from 'phaser';
 import type { EquipSlot } from '../../../shared/items';
 import type { AssetCatalog, AssetEntry, Point } from '../../../shared/assets';
-import { getCatalogDisplayScale } from '../../assets/catalogDisplay';
+import { catalogPivotOrigin, getCatalogDisplayScale } from '../../assets/catalogDisplay';
 import { createFallbackTexture } from '../../assets/fallbackFactory';
 import {
   MUZZLE_FLASH_DURATION_MS,
@@ -95,8 +95,9 @@ export class WeaponMount {
     this.smgEntry = entry;
 
     const smgScale = getCatalogDisplayScale(scene, entry);
-    const originX = entry.pivot.x / entry.width;
-    const originY = entry.pivot.y / entry.height;
+    const smgOrigin = catalogPivotOrigin(entry);
+    const originX = smgOrigin.x;
+    const originY = smgOrigin.y;
     const originPositionX = entry.pivot.x - grip.x;
     const originPositionY = entry.pivot.y - grip.y;
 
@@ -122,12 +123,10 @@ export class WeaponMount {
         createFallbackTexture(scene, flashEntry);
       }
       const flashScale = getCatalogDisplayScale(scene, flashEntry);
+      const flashOrigin = catalogPivotOrigin(flashEntry);
       this.flashImage = scene.add
         .image(0, 0, flashEntry.key)
-        .setOrigin(
-          flashEntry.pivot.x / flashEntry.width,
-          flashEntry.pivot.y / flashEntry.height,
-        )
+        .setOrigin(flashOrigin.x, flashOrigin.y)
         .setScale(flashScale.x, flashScale.y)
         .setVisible(false);
     } else {
@@ -166,9 +165,10 @@ export class WeaponMount {
       createFallbackTexture(scene, entry);
     }
     const scale = getCatalogDisplayScale(scene, entry);
+    const origin = catalogPivotOrigin(entry);
     return scene.add
       .image(0, 0, entry.key)
-      .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
+      .setOrigin(origin.x, origin.y)
       .setScale(scale.x, scale.y);
   }
 
@@ -211,6 +211,7 @@ export class WeaponMount {
       }
 
       const scale = getCatalogDisplayScale(this.scene, entry);
+      const origin = catalogPivotOrigin(entry);
       const useSmgImage = entry.key === SMG_CATALOG_KEY;
       const image = useSmgImage ? this.smgImage : this.weaponImage;
       const other = useSmgImage ? this.weaponImage : this.smgImage;
@@ -218,7 +219,7 @@ export class WeaponMount {
 
       image
         .setTexture(entry.key)
-        .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
+        .setOrigin(origin.x, origin.y)
         .setPosition(entry.pivot.x - grip.x, entry.pivot.y - grip.y)
         .setScale(scale.x, scale.y)
         .setVisible(true);
@@ -330,9 +331,10 @@ export class WeaponMount {
           createFallbackTexture(this.scene, entry);
         }
         const display = getCatalogDisplayScale(this.scene, entry);
+        const origin = catalogPivotOrigin(entry);
         image = this.scene.add
           .image(0, 0, entry.key)
-          .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
+          .setOrigin(origin.x, origin.y)
           .setScale(display.x, display.y)
           .setVisible(false);
         this.modLayer.add(image);
@@ -340,9 +342,8 @@ export class WeaponMount {
       } else {
         image.setTexture(entry.key);
         const display = getCatalogDisplayScale(this.scene, entry);
-        image
-          .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
-          .setScale(display.x, display.y);
+        const origin = catalogPivotOrigin(entry);
+        image.setOrigin(origin.x, origin.y).setScale(display.x, display.y);
       }
     }
 

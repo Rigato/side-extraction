@@ -7,6 +7,31 @@ export interface Scale2D {
 }
 
 /**
+ * Origem (anchor) normalizada de uma entrada, derivada do `pivot` LÓGICO do
+ * catálogo — nunca do frame físico 3×.
+ *
+ * `fx_muzzle_flash` (pivot 0,6 / 16×12) -> `{x: 0, y: 0.5}`;
+ * `fx_explosion_*` (pivot 24,24 / 48×48) -> `{x: 0.5, y: 0.5}`;
+ * `fx_grapple_hook` (pivot 10,5 / 10×10) -> `{x: 1, y: 0.5}`.
+ *
+ * O clamp mantém a origem dentro de [0,1] mesmo com dados de catálogo
+ * inconsistentes; entradas válidas devolvem exatamente `pivot / (width,height)`.
+ */
+export function catalogPivotOrigin(entry: AssetEntry): Scale2D {
+  const axis = (value: number, size: number): number => {
+    if (!Number.isFinite(value) || !Number.isFinite(size) || size <= 0) {
+      return 0.5;
+    }
+    return Math.min(1, Math.max(0, value / size));
+  };
+
+  return {
+    x: axis(entry.pivot.x, entry.width),
+    y: axis(entry.pivot.y, entry.height),
+  };
+}
+
+/**
  * Escala base para uma textura (fallback 1× ou PNG HD 2×/3×) ocupar
  * exatamente `entry.width × entry.height` em unidades lógicas do Phaser.
  *

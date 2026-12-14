@@ -4,6 +4,7 @@ import { gameBus } from '../../shared/gameBus';
 import { SceneKeys } from '../../shared/routes';
 import type { UiMode } from '../../shared/state';
 import { MEDKIT_HEAL_AMOUNT } from '../../shared/weapons';
+import type { SectorLayout } from '../../shared/sector';
 import { getGameBootContext } from '../assets/bootstrap';
 import { getCatalogDisplayScale } from '../assets/catalogDisplay';
 import { createFallbackTexture } from '../assets/fallbackFactory';
@@ -20,6 +21,7 @@ import { LocomotionSystem } from '../systems/LocomotionSystem';
 import { LootSystem } from '../systems/LootSystem';
 import { NoiseSystem } from '../systems/NoiseSystem';
 import { GAMEPLAY_CAMERA_ZOOM } from './cameraTuning';
+import { createRaidBackdrop } from './raidBackdrop';
 import { createPlatformEndcaps } from './raidLevelAssembly';
 import {
   ProjectileSystem,
@@ -70,6 +72,41 @@ const GRAPPLE_HINTS = [
   { x: 2760, y: 616, label: 'POÇO' },
   { x: 1680, y: 1480, label: 'PIT' },
 ] as const;
+
+/** Topo da laje de piso de `SOLIDS[0]` (superfície de caminhada). */
+const TEST_FLOOR_TOP = SOLIDS[0]?.y ?? WORLD.height - 144;
+
+/**
+ * Layout sintético da sala de teste para o MESMO plano de backdrop da raid.
+ * Um único salão cobre o mundo; `bounds.height` é escolhido para que o helper
+ * (`floorTop = bounds.y + bounds.height - 48`) assente a base do painel
+ * exatamente em `TEST_FLOOR_TOP`. Seed fixa ⇒ distribuição determinística.
+ * Nada aqui entra em `solids`/`aiSolids`: é puramente visual.
+ */
+const TEST_ROOM_LAYOUT: SectorLayout = {
+  seed: 0x54455354, // 'TEST'
+  world: WORLD,
+  spawn: SPAWN,
+  rooms: [
+    {
+      id: 'test-room',
+      kind: 'hall',
+      bounds: {
+        x: 0,
+        y: 0,
+        width: WORLD.width,
+        height: TEST_FLOOR_TOP + 48,
+      },
+      solids: [],
+      doorways: [],
+    },
+  ],
+  solids: [],
+  extractionPoints: [],
+  vaultRoomId: '',
+  enemySpawns: [],
+  containers: [],
+};
 
 // Contraste de teste (Etapa 1): clareia fundo/grade/plataformas o suficiente
 // para leitura em monitor comum. Não é o sistema de iluminação final.
@@ -158,6 +195,7 @@ export class TestRoomScene extends Phaser.Scene {
     this.input.mouse?.disableContextMenu();
 
     this.drawBackdrop();
+    this.createBackgroundLayers();
     this.createPlatforms();
     // Snapshot do terreno ANTES do caixote/containers: a sonda da IA não
     // deve enxergar caixas como parede ou borda (v0.3.1).
@@ -692,6 +730,16 @@ export class TestRoomScene extends Phaser.Scene {
         .setAlpha(0.68)
         .setDepth(1);
     }
+  }
+
+  /**
+   * Mesmo plano de painéis industriais da raid, ancorado no piso da sala de
+   * teste (pivot base-centro, alpha contido, parallax sutil). Sem colisão e
+   * atrás de props/inimigos/operador — a ordem de profundidade de gameplay
+   * permanece intacta. Camada indisponível é omitida pelo helper.
+   */
+  private createBackgroundLayers(): void {
+    createRaidBackdrop(this, TEST_ROOM_LAYOUT, this.catalog);
   }
 
   private createPlatforms(): void {

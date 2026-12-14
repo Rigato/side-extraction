@@ -177,7 +177,14 @@ export class Grenade {
         : GRENADE_DEF.fuseMs;
     this.resting = false;
 
-    this.attachVisual(options.visual ?? null);
+    // `options.visual` é o caminho legado (injeção direta). Quando o sistema
+    // já anexou um visual via `createVisual`/sprite, apenas sincronizamos a
+    // posição inicial — sobrescrever com `null` faria a granada voar sem arte.
+    if (options.visual) {
+      this.attachVisual(options.visual);
+    } else {
+      this.syncVisual();
+    }
   }
 
   /**

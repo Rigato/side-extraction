@@ -1,5 +1,6 @@
 /**
- * Ponto de extração: beacon ciano procedural e alvo interativo.
+ * Ponto de extração: beacon ciano (sprite `fx_extraction_beacon` com fallback
+ * procedural) e alvo interativo.
  *
  * A entidade é passiva. Ela existe para (a) dar visual ao ponto do layout e
  * (b) ser registrada no `InteractionSystem`, exibindo "EXTRAIR [SEGURE E]"
@@ -8,11 +9,17 @@
  *
  * Sem corpo físico (como `LootPickup`) e sem luz real (FoW não existe): o
  * brilho é só alpha de `Graphics` na família de ciano 0x22d3ee. A base fica em
- * `options.y` (piso) e o pilar sobe 96 px, sem alterar a âncora de distância.
+ * `options.y` (piso); com sprite o beacon tem 48 px lógicos, e o pilar
+ * procedural de 96 px segue como fallback — a âncora de distância não muda.
  */
 import type Phaser from 'phaser';
+import type { AssetCatalog } from '../../shared/assets';
 import type { Vec2 } from '../../shared/state';
+import { catalogPivotOrigin, getCatalogDisplayScale } from '../assets/catalogDisplay';
 import type { Interactable } from '../systems/InteractionSystem';
+
+/** Chave do beacon do catálogo (PNG HD 3×, 24×48 lógicos). */
+export const EXTRACTION_BEACON_SPRITE_KEY = 'fx_extraction_beacon';
 
 /** Altura visual do pilar acima da base, em px. */
 export const EXTRACTION_BEACON_HEIGHT = 96;
@@ -38,6 +45,8 @@ export interface ExtractionPointOptions {
   readonly x: number;
   readonly y: number;
   readonly depth?: number;
+  /** Catálogo para resolver o sprite `fx_extraction_beacon` (sem ele, fallback). */
+  readonly catalog?: AssetCatalog;
   /**
    * Hook opcional do `interact()` (borda do `E`). O `ExtractionSystem` não
    * depende dele: o canal usa `isHoldingInteract` injetado pela cena.
@@ -70,6 +79,13 @@ export class ExtractionPoint implements Interactable {
     this.y = options.y;
     this.onInteract = options.onInteract ?? null;
 
+    // Sprite do catálogo (HD 3×) com fallback para o pilar procedural abaixo.
+    // A âncora de interação continua sendo a base em `options.y`.
+    const beaconEntry = options.catalog?.assets[EXTRACTION_BEACON_SPRITE_KEY];
+    const beaconReady = Boolean(
+      beaconEntry && scene.textures.exists(EXTRACTION_BEACON_SPRITE_KEY),
+    );
+
     const visual = scene.add
       .container(options.x, options.y)
       .setDepth(options.depth ?? EXTRACTION_POINT_DEPTH);
@@ -86,7 +102,19 @@ export class ExtractionPoint implements Interactable {
     beam.strokeRect(-7, -EXTRACTION_BEACON_HEIGHT, 14, EXTRACTION_BEACON_HEIGHT);
     beam.fillStyle(EXTRACTION_BEACON_CORE_COLOR, 1);
     beam.fillCircle(0, -EXTRACTION_BEACON_HEIGHT, 3);
+    beam.setVisible(!beaconReady);
     visual.add(beam);
+
+    if (beaconReady && beaconEntry) {
+      const display = getCatalogDisplayScale(scene, beaconEntry);
+      const origin = catalogPivotOrigin(beaconEntry);
+      visual.add(
+        scene.add
+          .image(0, 0, beaconEntry.key)
+          .setOrigin(origin.x, origin.y)
+          .setScale(display.x, display.y),
+      );
+    }
 
     // Base no piso: disco escuro + anéis ciano.
     const base = scene.add.graphics();

@@ -10,13 +10,18 @@
  * caem num desenho geométrico animado, sem placeholder chamativo.
  */
 import Phaser from 'phaser';
-import type { AssetCatalog } from '../../../shared/assets';
+import type { AssetCatalog, AssetEntry } from '../../../shared/assets';
 import {
-  fireAnimationFrame,
+  fireFramePlan,
   fireLifecycleAlpha,
   fireLightPulse,
+  fitSpriteToBox,
+  fitSpriteToWidth,
   flameDensity,
+  originFromPivot,
+  shouldUseProceduralFlames,
 } from '../../../shared/fireMath';
+import { getCatalogDisplayScale } from '../../assets/catalogDisplay';
 import { createFallbackTexture } from '../../assets/fallbackFactory';
 import type {
   FireBarrelState,
@@ -33,6 +38,8 @@ const FLAME_DEPTH = 2.4;
 const FIRE_TEXTURE_KEYS = ['fx_fire_1', 'fx_fire_2', 'fx_fire_3'] as const;
 const BARREL_TEXTURE_KEY = 'prop_barrel_explosive';
 const OIL_TEXTURE_KEY = 'prop_oil_pool';
+/** Teto lógico da altura da chama (2 tiles): evita cobrir o operador. */
+const FIRE_MAX_HEIGHT_PX = 96;
 
 const FIRE_FALLBACK_KEYS = {
   outer: 0xff6a1a,
@@ -55,6 +62,13 @@ interface FireVisual {
   readonly glow: Phaser.GameObjects.Arc;
   readonly seed: number;
   lastFrame: number;
+}
+
+/** Frame de chama já resolvido com a origem lógica do catálogo. */
+interface FireFrameEntry {
+  readonly key: string;
+  readonly entry: AssetEntry;
+  readonly origin: { readonly x: number; readonly y: number };
 }
 
 /**
@@ -84,7 +98,9 @@ export class FireHazardView {
   private readonly barrels = new Map<string, BarrelVisual>();
   private readonly oils = new Map<string, OilVisual>();
   private readonly fires = new Map<string, FireVisual>();
-  private readonly fireTextures: string[] = [];
+  private readonly fireFrames: FireFrameEntry[] = [];
+  /** Sem PNG real, as chamas são desenhadas em geometria animada. */
+  private readonly proceduralFlames: boolean;
   private destroyed = false;
 
   constructor(scene: Phaser.Scene, catalog: AssetCatalog) {
@@ -92,10 +108,17 @@ export class FireHazardView {
     this.catalog = catalog;
 
     for (const key of FIRE_TEXTURE_KEYS) {
-      if (hasRealHdTexture(scene, catalog, key)) {
-        this.fireTextures.push(key);
+      const entry = catalog.assets[key];
+      if (!entry || !hasRealHdTexture(scene, catalog, key)) {
+        continue;
       }
+      this.fireFrames.push({
+        key,
+        entry,
+        origin: originFromPivot(entry),
+      });
     }
+    this.proceduralFlames = shouldUseProceduralFlames(this.fireFrames.length);
   }
 
   /** Cria/atualiza/remove os visuais conforme o estado atual do sistema. */
@@ -182,11 +205,14 @@ export class FireHazardView {
       createFallbackTexture(this.scene, entry);
     }
 
+    // Pivot base-centro: a base do barril cai exatamente no piso (`barrel.y`).
+    const origin = originFromPivot(entry);
+    const size = fitSpriteToBox(entry.width, entry.height, barrel.width, barrel.height);
     const image = this.scene.add
       .image(barrel.x, barrel.y, BARREL_TEXTURE_KEY)
-      .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
-      .setDisplaySize(barrel.width, barrel.height)
+      .setOrigin(origin.x, origin.y)
       .setDepth(BARREL_DEPTH);
+    this.applyLogicalSize(image, entry, size);
 
     return { image };
   }
@@ -237,11 +263,15 @@ export class FireHazardView {
       createFallbackTexture(this.scene, entry);
     }
 
+    // Pivot base-centro (32,12) e proporção 64×12 preservada: a poça encosta no
+    // piso em `oil.y` e, se `oil.width` mudar, cresce só na horizontal.
+    const origin = originFromPivot(entry);
+    const size = fitSpriteToWidth(entry.width, entry.height, oil.width);
     const image = this.scene.add
       .image(oil.x, oil.y, OIL_TEXTURE_KEY)
-      .setOrigin(0.5, 1)
-      .setDisplaySize(oil.width, oil.height)
+      .setOrigin(origin.x, origin.y)
       .setDepth(OIL_DEPTH);
+    this.applyLogicalSize(image, entry, size);
 
     return { image };
   }
@@ -274,13 +304,24 @@ export class FireHazardView {
   }
 
   private createFire(zone: FireZoneState): FireVisual {
-    const image = this.fireTextures.length
-      ? this.scene.add
-          .image(zone.x, zone.y + 4, this.fireTextures[0] ?? 'fx_fire_1')
-          .setOrigin(0.5, 1)
-          .setDepth(FLAME_DEPTH)
+    const primary = this.fireFrames[0];
+    const image = primary
+      ? this.scene.add.image(zone.x, zone.y, primary.key)
       : null;
-    const graphics = image ? null : this.scene.add.graphics().setDepth(FLAME_DEPTH);
+    if (image && primary) {
+      // Base da chama no piso da zona (pivot 16,36 = base-centro).
+      image
+        .setOrigin(primary.origin.x, primary.origin.y)
+        .setDepth(FLAME_DEPTH);
+      this.applyLogicalSize(
+        image,
+        primary.entry,
+        this.fireSpriteSize(primary.entry, zone.radiusPx),
+      );
+    }
+    const graphics = this.proceduralFlames
+      ? this.scene.add.graphics().setDepth(FLAME_DEPTH)
+      : null;
     const glow = this.scene.add
       .circle(zone.x, zone.y - 16, 1, 0xffb347, 0.18)
       .setBlendMode(Phaser.BlendModes.ADD)
@@ -303,18 +344,22 @@ export class FireHazardView {
   ): void {
     const life = fireLifecycleAlpha(zone.remainingMs, zone.totalMs);
     const pulse = fireLightPulse(zone.seed, elapsedMs);
-    const frame = fireAnimationFrame(zone.seed, elapsedMs, this.fireTextures.length || 3);
 
     if (visual.image) {
-      if (frame !== visual.lastFrame) {
-        const key = this.fireTextures[frame];
-        if (key) {
-          visual.image.setTexture(key);
-        }
-        visual.lastFrame = frame;
+      // Loop 1→2→3 a 110 ms/frame (~9,1 FPS), fase determinística por seed.
+      const plan = fireFramePlan(zone.seed, elapsedMs, this.fireFrames.length);
+      const frameEntry = this.fireFrames[plan.frame];
+      if (frameEntry && plan.frame !== visual.lastFrame) {
+        visual.image.setTexture(frameEntry.key);
+        visual.image.setOrigin(frameEntry.origin.x, frameEntry.origin.y);
+        this.applyLogicalSize(
+          visual.image,
+          frameEntry.entry,
+          this.fireSpriteSize(frameEntry.entry, zone.radiusPx),
+        );
+        visual.lastFrame = plan.frame;
       }
-      visual.image.setPosition(zone.x, zone.y + 4);
-      visual.image.setDisplaySize(zone.radiusPx * 1.2, zone.radiusPx * 0.95);
+      visual.image.setPosition(zone.x, zone.y);
       visual.image.setAlpha(0.92 * life);
     }
 
@@ -325,6 +370,40 @@ export class FireHazardView {
     visual.glow.setPosition(zone.x, zone.y - 16);
     visual.glow.setRadius(zone.radiusPx * 1.15);
     visual.glow.setAlpha(0.2 * life * pulse);
+  }
+
+  /**
+   * Escala de exibição a partir da arte real: `display` (1/3 no PNG HD 3×)
+   * converte a fração lógica (`size / entry`) em escala do frame físico, sem
+   * usar as dimensões 3× como tamanho de mundo.
+   */
+  private applyLogicalSize(
+    image: Phaser.GameObjects.Image,
+    entry: AssetEntry,
+    size: { readonly width: number; readonly height: number },
+  ): void {
+    const display = getCatalogDisplayScale(this.scene, entry);
+    const baseWidth = Math.max(1, entry.width);
+    const baseHeight = Math.max(1, entry.height);
+    image.setScale(
+      (display.x * size.width) / baseWidth,
+      (display.y * size.height) / baseHeight,
+    );
+  }
+
+  /** Caixa da chama: ocupa a largura da zona, sem passar de 96 px de altura. */
+  private fireSpriteSize(
+    entry: AssetEntry,
+    radiusPx: number,
+  ): { readonly width: number; readonly height: number } {
+    const radius =
+      Number.isFinite(radiusPx) && radiusPx > 0 ? radiusPx : entry.width;
+    return fitSpriteToBox(
+      entry.width,
+      entry.height,
+      radius * 1.2,
+      FIRE_MAX_HEIGHT_PX,
+    );
   }
 
   /** Chamas geométricas animadas (fallback de `fx_fire_1..3`). */

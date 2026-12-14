@@ -16,6 +16,8 @@
  * Nada aqui importa ou conhece a `RaidScene`.
  */
 import type Phaser from 'phaser';
+import type { AssetCatalog } from '../../shared/assets';
+import { getGameBootContext } from '../assets/bootstrap';
 import { gameBus } from '../../shared/gameBus';
 import {
   RAID_CONFIG,
@@ -30,6 +32,11 @@ import { isPlayerInRange, nearestExtraction } from './extractionMath';
 
 export interface ExtractionSystemOptions {
   readonly scene: Phaser.Scene;
+  /**
+   * Catálogo para o sprite do beacon. Ausente = lido do registry do Phaser
+   * (`getGameBootContext`); sem boot data, o ponto usa o fallback procedural.
+   */
+  readonly catalog?: AssetCatalog;
   /** Pontos do `SectorLayout`; o sistema cria e é dono das entidades. */
   readonly extractionPoints: readonly SectorExtractionPoint[];
   /** Centro do corpo do jogador (`() => this.player.center`). */
@@ -94,6 +101,16 @@ export class ExtractionSystem {
     this.onProximityChange = options.onProximityChange ?? null;
     this.registerTarget = options.register ?? null;
 
+    let catalog = options.catalog ?? null;
+    if (!catalog) {
+      try {
+        catalog = getGameBootContext(options.scene).data.catalog;
+      } catch {
+        // Sem boot data (cenário de teste): o beacon usa o pilar procedural.
+        catalog = null;
+      }
+    }
+
     for (const definition of options.extractionPoints) {
       if (this.pointsById.has(definition.id)) {
         throw new Error(
@@ -106,6 +123,7 @@ export class ExtractionSystem {
         roomId: definition.roomId,
         x: definition.x,
         y: definition.y,
+        catalog: catalog ?? undefined,
       });
 
       this.points.push(point);

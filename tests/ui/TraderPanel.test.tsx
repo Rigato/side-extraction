@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
+import type { AssetCatalog, AssetEntry } from '../../src/shared/assets';
 import type { GameEventMap } from '../../src/shared/events';
 import { gameBus } from '../../src/shared/gameBus';
 import { TraderPanel } from '../../src/ui/base/TraderPanel';
@@ -8,6 +9,33 @@ import { makeGrid, makeItem } from './helpers';
 
 const emptyStash = () => makeGrid(12, 8);
 const emptyBackpack = () => makeGrid(8, 6);
+
+/** Entrada real do catálogo: 96×112 lógicos, PNG físico 288×336 (3×). */
+function traderPortrait(overrides: Partial<AssetEntry> = {}): AssetEntry {
+  return {
+    key: 'ui_portrait_trader',
+    category: 'ui/icons',
+    path: 'assets/ui/icons/portrait_trader.png',
+    width: 96,
+    height: 112,
+    pixelDensity: 3,
+    pivot: { x: 48, y: 112 },
+    sockets: {},
+    fallback: { shape: 'capsule', color: '#8b6f47', label: 'TRADER' },
+    tags: ['ui', 'portrait', 'trader'],
+    available: true,
+    ...overrides,
+  };
+}
+
+function publishTraderCatalog(entry: AssetEntry | null): void {
+  const catalog: AssetCatalog = {
+    version: '0.2.0',
+    grid: { tileSize: 48, characterHeight: 52, unit: 'px' },
+    assets: entry ? { [entry.key]: entry } : {},
+  };
+  gameBus.publishCatalog({ catalog, fallbackKeys: [], failedKeys: [] });
+}
 
 describe('TraderPanel — comerciante (WP0.4)', () => {
   it('mostra retrato com fallback geométrico quando não há catálogo', () => {
@@ -112,5 +140,58 @@ describe('TraderPanel — comerciante (WP0.4)', () => {
     await user.click(screen.getByRole('button', { name: 'VENDER TODO LOOT' }));
     expect(commands).toEqual([{ from: 'both' }]);
     unsubscribe();
+  });
+});
+
+describe('TraderPanel — retrato do catálogo', () => {
+  it('usa o path do catálogo nas dimensões lógicas 96×112 (não 288×336)', () => {
+    publishTraderCatalog(traderPortrait());
+
+    render(
+      <TraderPanel credits={500} stash={emptyStash()} backpack={emptyBackpack()} />,
+    );
+
+    const img = screen.getByRole('img', {
+      name: 'Retrato do comerciante',
+    }) as HTMLImageElement;
+    expect(img.tagName.toLowerCase()).toBe('img');
+    expect(img.getAttribute('src')).toContain('assets/ui/icons/portrait_trader.png');
+    expect(img.getAttribute('width')).toBe('96');
+    expect(img.getAttribute('height')).toBe('112');
+    expect(img.style.width).toBe('96px');
+    expect(img.style.height).toBe('112px');
+    expect(img.className).toContain('object-contain');
+  });
+
+  it('usa o path da entrada mesmo quando ele é diferente do padrão', () => {
+    publishTraderCatalog(
+      traderPortrait({ path: 'assets/ui/icons/portrait_trader_alt.png' }),
+    );
+
+    render(
+      <TraderPanel credits={500} stash={emptyStash()} backpack={emptyBackpack()} />,
+    );
+
+    expect(
+      (screen.getByRole('img', { name: 'Retrato do comerciante' }) as HTMLImageElement)
+        .getAttribute('src'),
+    ).toContain('assets/ui/icons/portrait_trader_alt.png');
+  });
+
+  it('cai no fallback proporcional quando a entrada está indisponível', () => {
+    publishTraderCatalog(traderPortrait({ available: false }));
+
+    render(
+      <TraderPanel credits={500} stash={emptyStash()} backpack={emptyBackpack()} />,
+    );
+
+    expect(screen.queryByAltText('Retrato do comerciante')).toBeNull();
+    const svg = document.querySelector(
+      'svg[aria-label="Retrato do comerciante"]',
+    );
+    expect(svg).not.toBeNull();
+    expect(svg?.getAttribute('viewBox')).toBe('0 0 96 112');
+    expect(svg?.getAttribute('width')).toBe('96');
+    expect(svg?.getAttribute('height')).toBe('112');
   });
 });

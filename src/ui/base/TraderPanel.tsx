@@ -71,7 +71,13 @@ export function TraderPanel({
   className,
 }: TraderPanelProps) {
   const catalog = useCatalog().catalog;
-  const portraitPath = catalog?.assets?.['ui_portrait_trader']?.path ?? null;
+  // Chave canônica do catálogo; caminho, dimensões lógicas e disponibilidade
+  // vêm APENAS da entrada (nunca string solta). PNG HD 3× (288×336) é
+  // limitado ao tamanho lógico 96×112 declarado no catálogo.
+  const portraitEntry = catalog?.assets?.['ui_portrait_trader'] ?? null;
+  const portraitPath = portraitEntry?.available ? portraitEntry.path : null;
+  const portraitWidth = portraitEntry?.width ?? 96;
+  const portraitHeight = portraitEntry?.height ?? 112;
 
   const resolveDef = (defId: string): ItemDef | undefined =>
     getItemDef(defId, defs ?? undefined);
@@ -142,10 +148,16 @@ export function TraderPanel({
               src={uiAssetUrl(portraitPath)}
               alt="Retrato do comerciante"
               draggable={false}
-              className="pointer-events-none relative z-[1] h-[9rem] w-auto select-none object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.65)]"
+              width={portraitWidth}
+              height={portraitHeight}
+              style={{ width: portraitWidth, height: portraitHeight }}
+              className="pointer-events-none relative z-[1] max-w-full select-none object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.65)]"
             />
           ) : (
-            <TraderFallback />
+            <TraderFallback
+              width={portraitWidth}
+              height={portraitHeight}
+            />
           )}
           <p className="relative z-[2] mt-1 border border-amber/40 bg-void/80 px-2 py-0.5 text-[9px] tracking-[0.16em] text-amber">
             COMERCIANTE // SETOR 7
@@ -297,14 +309,21 @@ export function TraderPanel({
   );
 }
 
-/** Retrato geométrico de fallback (sem catálogo/PNG indisponível). */
-function TraderFallback() {
+/**
+ * Retrato geométrico de fallback (sem catálogo/PNG indisponível).
+ * Mesmo aspecto do retrato real: `viewBox` fixo 96×112 e dimensões derivadas
+ * do catálogo, para o SVG nunca estourar o painel.
+ */
+function TraderFallback({ width, height }: { width: number; height: number }) {
   return (
     <svg
       role="img"
       aria-label="Retrato do comerciante"
       viewBox="0 0 96 112"
-      className="relative z-[1] mb-1 h-[8.5rem] text-line-hi"
+      preserveAspectRatio="xMidYMid meet"
+      width={width}
+      height={height}
+      className="relative z-[1] mb-1 max-w-full text-line-hi"
       fill="none"
       stroke="currentColor"
       strokeWidth="2"

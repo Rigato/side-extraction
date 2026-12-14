@@ -278,6 +278,121 @@ export function fireAnimationFrame(
   return (Math.floor(elapsed / step) + phase) % frames;
 }
 
+/** Entrada mínima para derivar a origem de um sprite (catálogo/AssetEntry). */
+export interface PivotSpec {
+  readonly width: number;
+  readonly height: number;
+  readonly pivot: { readonly x: number; readonly y: number };
+}
+
+/**
+ * Origem normalizada (0–1) de um sprite a partir do pivot LÓGICO do catálogo.
+ *
+ * O pivot é declarado no mesmo espaço de `width × height` (ex.: barril 36×48
+ * com pivot 18,48 = base-centro). O Phaser quer frações, então 18/36 = 0.5 e
+ * 48/48 = 1: a base do sprite cai exatamente em `y` e o eixo horizontal no
+ * centro. Entradas inválidas caem no fallback (padrão: base-centro).
+ */
+export function originFromPivot(
+  entry: PivotSpec | null | undefined,
+  fallback: Vec2 = { x: 0.5, y: 1 },
+): Vec2 {
+  const fallbackX = Number.isFinite(fallback.x) ? clamp01(fallback.x) : 0.5;
+  const fallbackY = Number.isFinite(fallback.y) ? clamp01(fallback.y) : 1;
+  if (!entry || !Number.isFinite(entry.width) || !Number.isFinite(entry.height)) {
+    return { x: fallbackX, y: fallbackY };
+  }
+
+  const { width, height } = entry;
+  const pivot = entry.pivot;
+  const pivotX = pivot && Number.isFinite(pivot.x) ? pivot.x : null;
+  const pivotY = pivot && Number.isFinite(pivot.y) ? pivot.y : null;
+
+  return {
+    x: width > 0 && pivotX !== null ? clamp01(pivotX / width) : fallbackX,
+    y: height > 0 && pivotY !== null ? clamp01(pivotY / height) : fallbackY,
+  };
+}
+
+/** Plano de animação das chamas: frame atual, passo e FPS efetivo. */
+export interface FireFramePlan {
+  /** Índice do frame em `[0, frameCount)`. */
+  readonly frame: number;
+  /** Passo entre frames (ms). */
+  readonly frameMs: number;
+  /** Taxa efetiva do loop (`1000 / frameMs`). */
+  readonly fps: number;
+}
+
+/**
+ * Plano determinístico do loop `fx_fire_1..3`. A fase vem da seed (duas zonas
+ * não piscam juntas) e o passo é o `fireFrameMs` do tuning (110 ms ≈ 9,1 FPS).
+ */
+export function fireFramePlan(
+  seed: number,
+  elapsedMs: number,
+  frameCount = 3,
+  frameMs: number = FIRE_TUNING.fireFrameMs,
+): FireFramePlan {
+  const step =
+    Number.isFinite(frameMs) && frameMs > 0 ? frameMs : FIRE_TUNING.fireFrameMs;
+  return {
+    frame: fireAnimationFrame(seed, elapsedMs, frameCount, step),
+    frameMs: step,
+    fps: 1000 / step,
+  };
+}
+
+/**
+ * Sem PNG real (`fx_fire_1..3`), as chamas caem no desenho procedural em
+ * triângulos. Função pura para a view e os testes decidirem pelo mesmo limiar.
+ */
+export function shouldUseProceduralFlames(availableFrameCount: number): boolean {
+  return !Number.isFinite(availableFrameCount) || availableFrameCount < 1;
+}
+
+/** Tamanho exibido de um sprite (unidades lógicas do Phaser). */
+export interface Size2D {
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * Encaixa (contain) o sprite de tamanho base numa caixa, preservando a
+ * proporção da arte — nunca estica a textura HD 3× em um eixo só. Dimensões
+ * não finitas/não positivas são normalizadas para 1; caixa inválida em um eixo
+ * significa "sem limite" naquele eixo.
+ */
+export function fitSpriteToBox(
+  baseWidth: number,
+  baseHeight: number,
+  boxWidth: number,
+  boxHeight: number,
+): Size2D {
+  const width = Number.isFinite(baseWidth) && baseWidth > 0 ? baseWidth : 1;
+  const height = Number.isFinite(baseHeight) && baseHeight > 0 ? baseHeight : 1;
+  const maxWidth = Number.isFinite(boxWidth) && boxWidth > 0 ? boxWidth : null;
+  const maxHeight = Number.isFinite(boxHeight) && boxHeight > 0 ? boxHeight : null;
+  if (maxWidth === null && maxHeight === null) {
+    return { width, height };
+  }
+
+  const byWidth = maxWidth === null ? Number.POSITIVE_INFINITY : maxWidth / width;
+  const byHeight =
+    maxHeight === null ? Number.POSITIVE_INFINITY : maxHeight / height;
+  const scale = Math.min(byWidth, byHeight);
+  return { width: width * scale, height: height * scale };
+}
+
+/** Variante de `fitSpriteToBox` que só limita a largura (ex.: poça de óleo). */
+export function fitSpriteToWidth(
+  baseWidth: number,
+  baseHeight: number,
+  targetWidth: number,
+): Size2D {
+  return fitSpriteToBox(baseWidth, baseHeight, targetWidth, Number.POSITIVE_INFINITY);
+}
+
 /** Nº de chamas procedurais do fallback, proporcional ao raio (1–8). */
 export function flameDensity(radiusPx: number, maxFlames = 8): number {
   if (!Number.isFinite(radiusPx) || radiusPx <= 0) {
