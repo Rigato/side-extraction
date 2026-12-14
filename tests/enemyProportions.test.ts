@@ -10,6 +10,12 @@ import {
   sumHumanoidSegments,
   validateHumanoidScheme,
 } from '../src/game/entities/enemies/enemyProportions';
+import {
+  ENEMY_FALLBACK_PROFILES,
+  ENEMY_VISUAL_SPECS,
+  enemyVisualSpecFor,
+  mutantCatalogDisplayScale,
+} from '../src/game/entities/enemies/enemyRigSpec';
 
 const catalogJson: unknown = JSON.parse(
   readFileSync(
@@ -105,5 +111,88 @@ describe('esquema canônico Chibi 1.6H', () => {
   it('lê characterHeight 52 do catálogo', () => {
     expect(readCharacterHeight(catalogJson)).toBe(52);
     expect(readCharacterHeight(catalogJson)).toBe(HUMANOID_TOTAL_HEIGHT);
+  });
+});
+
+describe('WP2.2 — rigs, sprites mutantes e fallback dos novos inimigos', () => {
+  const assets =
+    (catalogJson as { readonly assets: Record<string, Record<string, unknown>> })
+      .assets;
+
+  it('define escalas heavy ~1.10× e boss ~1.45× com 4 peças + arma', () => {
+    const heavySpec = ENEMY_VISUAL_SPECS.heavy;
+    const researcherSpec = ENEMY_VISUAL_SPECS.researcher;
+    const bossSpec = ENEMY_VISUAL_SPECS.boss_warden;
+    expect(heavySpec.kind).toBe('rig');
+    expect(researcherSpec.kind).toBe('rig');
+    expect(bossSpec.kind).toBe('rig');
+    if (
+      heavySpec.kind !== 'rig' ||
+      researcherSpec.kind !== 'rig' ||
+      bossSpec.kind !== 'rig'
+    ) {
+      throw new Error('Esperado rig modular para heavy/researcher/boss.');
+    }
+    expect(heavySpec.scale).toBeCloseTo(1.1, 6);
+    expect(bossSpec.scale).toBeCloseTo(1.45, 6);
+    expect(researcherSpec.scale).toBe(1);
+    for (const spec of [heavySpec, researcherSpec, bossSpec]) {
+      for (const key of [spec.body, spec.backpack, spec.foot, spec.hand, spec.weapon]) {
+        expect(assets[key], `asset ausente: ${key}`).toBeDefined();
+        expect(assets[key]?.available, key).toBe(true);
+      }
+    }
+    expect(assets[heavySpec.body]).toMatchObject({ width: 36, height: 44 });
+    expect(assets[bossSpec.body]).toMatchObject({ width: 52, height: 64 });
+    expect(assets[bossSpec.backpack]).toMatchObject({ width: 28, height: 34 });
+    expect(assets[bossSpec.foot]).toMatchObject({ width: 20, height: 14 });
+    expect(assets[bossSpec.hand]).toMatchObject({ width: 14, height: 14 });
+  });
+
+  it('mutantes usam 2 frames idle/move, origem base-centro e escala de catálogo 1/3', () => {
+    for (const id of ['mutant_stalker', 'mutant_brute'] as const) {
+      const spec = enemyVisualSpecFor(id);
+      expect(spec.kind).toBe('mutant');
+      if (spec.kind !== 'mutant') {
+        continue;
+      }
+      expect(spec.originX).toBe(0.5);
+      expect(spec.originY).toBe(1);
+      expect(spec.pixelDensity).toBe(3);
+      for (const key of [spec.idle, spec.move]) {
+        const entry = assets[key];
+        expect(entry, `frame ausente: ${key}`).toBeDefined();
+        expect(entry?.available, key).toBe(true);
+        expect(entry?.pixelDensity, key).toBe(3);
+        const pivot = entry?.pivot as { x: number; y: number };
+        expect(pivot.x).toBe((entry?.width as number) / 2);
+        expect(pivot.y).toBe(entry?.height);
+        expect(pivot.x / (entry?.width as number)).toBeCloseTo(0.5, 6);
+        expect(pivot.y / (entry?.height as number)).toBeCloseTo(1, 6);
+      }
+    }
+    expect(assets.enemy_mutant_stalker_idle).toMatchObject({ width: 36, height: 28 });
+    expect(assets.enemy_mutant_brute_move).toMatchObject({ width: 44, height: 48 });
+    expect(mutantCatalogDisplayScale(3)).toBeCloseTo(1 / 3, 10);
+    expect(mutantCatalogDisplayScale(1)).toBe(1);
+  });
+
+  it('tem fallback geométrico proporcional para todos os arquétipos', () => {
+    for (const id of Object.keys(ENEMY_VISUAL_SPECS)) {
+      const profile =
+        ENEMY_FALLBACK_PROFILES[id as keyof typeof ENEMY_FALLBACK_PROFILES];
+      expect(profile, id).toBeDefined();
+      expect(profile.width, id).toBeGreaterThan(0);
+      expect(profile.height, id).toBeGreaterThan(0);
+      expect(profile.color, id).toMatch(/^#[0-9a-f]{6}$/i);
+    }
+    expect(ENEMY_FALLBACK_PROFILES.boss_warden).toMatchObject({
+      width: 52,
+      height: 64,
+    });
+    expect(ENEMY_FALLBACK_PROFILES.mutant_stalker).toMatchObject({
+      width: 36,
+      height: 28,
+    });
   });
 });

@@ -31,6 +31,7 @@ import {
 import {
   addCraftOutput,
   applyConsumptionSteps,
+  disassemblyOutputs,
   formatDisassemblyYield,
   planCraft,
   planDisassembly,
@@ -1996,14 +1997,10 @@ export class InventorySystem implements InventoryPort {
     }
 
     removeItem(sim, instanceId);
-    const outputs: readonly { defId: string; quantity: number }[] = [
-      { defId: 'loot_scrap', quantity: plan.yield.scrap },
-      { defId: 'loot_electronics', quantity: plan.yield.electronics },
-    ];
+    // Mesma ordem do `planDisassembly`: itens maiores (1×2) primeiro para o
+    // resultado caber na área liberada sem fragmentação.
+    const outputs = disassemblyOutputs(plan.yield);
     for (const output of outputs) {
-      if (output.quantity <= 0) {
-        continue;
-      }
       if (!addCraftOutput(sim, output, () => this.createInstanceId())) {
         this.toast('error', 'Falha ao entregar o resultado da desmontagem.');
         return false;
@@ -2500,9 +2497,16 @@ export class InventorySystem implements InventoryPort {
     this.commit(true, true);
   }
 
-  /** RESET SAVE: limpa as três chaves e recarrega defaults + kit inicial. */
+  /**
+   * RESET SAVE / HARD RESET: apaga todas as chaves de save do perfil no
+   * storage (via `SaveSink.reset`, incluindo auxiliares de save/run; áudio é
+   * preservado) e rearma o estado em memória do zero: 500 CR, stash/mochila
+   * padrão, safeGrid 2×2 vazio, loadout/equipamento default.
+   */
   resetSave(): void {
     this.saveSink?.reset();
+    this.usedIds.clear();
+    this.nextId = 0;
 
     const defaults = createDefaultSave({ now: this.now });
     this.stash = {
@@ -2592,7 +2596,10 @@ export class InventorySystem implements InventoryPort {
     this.credits = STARTING_CREDITS;
 
     this.commit(true, false);
-    this.toast('success', 'Save resetado. Stash, equipamento e loadout padrão restaurados.');
+    this.toast(
+      'success',
+      'HARD RESET concluído: perfil limpo — 500 CR, stash, mochila, cofre e loadout padrão restaurados.',
+    );
   }
 
   /* ---------------------------------------------------------------------- */

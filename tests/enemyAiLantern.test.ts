@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { VisionRect } from '../src/shared/visibilityMath';
 import {
   isLanternLit,
+  resolveLanternReaction,
   stepAiState,
   type AiStateInput,
   type LanternConeBuffer,
 } from '../src/game/systems/enemyAiMath';
+import { ENEMY_ARCHETYPES } from '../src/shared/combat';
 
 const wall: VisionRect = { x: 100, y: -100, width: 20, height: 200, tile: 'wall' };
 const platform: VisionRect = {
@@ -80,5 +82,21 @@ describe('reação da IA à lanterna (visão, não ruído)', () => {
     // Sem o novo sinal, o comportamento da v0.3 permanece idêntico.
     expect(stepAiState(stateInput()).state).toBe('patrol');
     expect(stepAiState(stateInput({ heardNoise: true })).state).toBe('alert');
+  });
+
+  it('mutantes (stalker/brute) reagem à lanterna com agressividade e bônus de velocidade', () => {
+    for (const archetype of [
+      ENEMY_ARCHETYPES.mutant_stalker,
+      ENEMY_ARCHETYPES.mutant_brute,
+    ]) {
+      const reaction = resolveLanternReaction(true, archetype.reactToLight);
+      expect(reaction.alert, archetype.id).toBe(true);
+      expect(reaction.aggressive, archetype.id).toBe(true);
+      expect(reaction.speedFactor, archetype.id).toBeGreaterThan(1);
+    }
+
+    // Iluminar leva o mutante ao alerta (FSM) e ele investiga a luz.
+    expect(stepAiState(stateInput({ sawLantern: true })).state).toBe('alert');
+    expect(resolveLanternReaction(false, true).speedFactor).toBe(1);
   });
 });

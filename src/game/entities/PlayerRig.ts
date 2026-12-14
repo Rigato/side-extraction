@@ -23,12 +23,13 @@ import {
   weaponOrbitOffset,
   worldAimToLocal,
 } from './rig/rigMath';
-import type { IRigPreview } from './rig/rigTypes';
+import type { IRigPreview, RigPreviewFaction } from './rig/rigTypes';
 import { WeaponMount } from './weapons/WeaponMount';
 
-export type RigFaction = 'operator' | 'scavenger' | 'corporate';
+export type RigFaction = RigPreviewFaction;
+type BaseRigFaction = 'operator' | 'scavenger' | 'corporate';
 
-const RIG_KEYS_BY_FACTION: Readonly<Record<RigFaction, {
+const RIG_KEYS_BY_FACTION: Readonly<Record<BaseRigFaction, {
   readonly body: string;
   readonly backpack: string;
   readonly foot: string;
@@ -184,7 +185,9 @@ export class PlayerRig implements IRigPreview {
     faction: RigFaction = 'operator',
   ) {
     this.scene = scene;
-    const keys = RIG_KEYS_BY_FACTION[faction];
+    const baseFaction: BaseRigFaction =
+      faction === 'scavenger' || faction === 'corporate' ? faction : 'operator';
+    const keys = RIG_KEYS_BY_FACTION[baseFaction];
 
     const body = entryFor(catalog, keys.body);
     const backpack = entryFor(catalog, keys.backpack);

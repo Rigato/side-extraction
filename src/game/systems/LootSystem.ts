@@ -152,6 +152,23 @@ export class LootSystem {
     return true;
   }
 
+  /**
+   * WP2.2: remove um pickup coletado por facção humana autônoma.
+   * Não publica toast nem som de coleta do jogador; devolve o roll removido.
+   */
+  takePickupForAi(interactionId: string): LootRoll | null {
+    if (this.destroyed) {
+      return null;
+    }
+    const tracked = this.pickups.get(interactionId);
+    if (!tracked) {
+      return null;
+    }
+    const roll = tracked.toRoll();
+    this.removePickup(tracked);
+    return roll;
+  }
+
   /** Remove todos os pickups do mundo; mantém a assinatura de `enemy:died`. */
   clear(): void {
     for (const pickup of [...this.pickups.values()]) {
@@ -178,8 +195,8 @@ export class LootSystem {
       return;
     }
 
-    const rolls = rollEnemyLoot(payload.archetypeId, payload.seed);
-    if (rolls.length === 0) {
+    const tableRolls = rollEnemyLoot(payload.archetypeId, payload.seed);
+    if (tableRolls.length === 0 && (!payload.extraLoot || payload.extraLoot.length === 0)) {
       this.onToast({
         tone: 'warning',
         message: `Loot desconhecido para "${payload.archetypeId}".`,
@@ -187,6 +204,10 @@ export class LootSystem {
       return;
     }
 
+    const extra = (payload.extraLoot ?? []).filter(
+      (roll) => roll.quantity > 0 && getItemDef(roll.defId) !== undefined,
+    );
+    const rolls: LootRoll[] = [...tableRolls, ...extra];
     const middle = (rolls.length - 1) / 2;
     rolls.forEach((roll, index) => {
       const offsetX = (index - middle) * LOOT_PICKUP_SPREAD_X;

@@ -118,6 +118,14 @@ export const inventoryCommands = {
     gameBus.emit('cmd:resetSave', undefined);
   },
 
+  /**
+   * HARD RESET: mesmo comando do reset de save; o backend apaga todas as
+   * chaves de save/run do perfil (preservando áudio) e restaura os defaults.
+   */
+  hardReset(): void {
+    gameBus.emit('cmd:resetSave', undefined);
+  },
+
   closeUi(): void {
     gameBus.emit('cmd:closeUi', undefined);
   },

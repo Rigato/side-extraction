@@ -4,7 +4,7 @@
  */
 import type { Vec2 } from './state';
 
-export type FactionId = 'player' | 'scavenger' | 'corporate';
+export type FactionId = 'player' | 'scavenger' | 'corporate' | 'mutant';
 
 export type Relation = 'friendly' | 'hostile' | 'neutral';
 
@@ -14,6 +14,33 @@ export interface RectLike {
   readonly width: number;
   readonly height: number;
 }
+
+/** Ataque corpo-a-corpo de mutantes (WP2.2). */
+export interface EnemyMeleeSpec {
+  readonly rangePx: number;
+  readonly damage: number;
+  readonly cooldownMs: number;
+  readonly knockbackPx: number;
+  /** Distância máxima em que a investida acelera (ex.: Brute). */
+  readonly chargeRangePx?: number;
+  /** Multiplicador de velocidade durante a investida. */
+  readonly chargeSpeedFactor?: number;
+}
+
+/** Ritmo do morteiro 40mm telegrafado do chefe (WP2.2). */
+export interface EnemyBossSpec {
+  readonly telegraphMs: number;
+  readonly enragedTelegraphMs: number;
+  readonly cooldownMs: number;
+  readonly enragedCooldownMs: number;
+  /** Fase 2 (fúria) quando HP/HPmax <= threshold. */
+  readonly enrageThreshold: number;
+  readonly explosionDamage: number;
+  readonly explosionRadiusPx: number;
+  readonly mortarRangePx: number;
+}
+
+export type EnemyBehavior = 'standard' | 'evasive' | 'melee' | 'boss';
 
 export interface EnemyArchetype {
   readonly id: string;
@@ -30,6 +57,20 @@ export interface EnemyArchetype {
   readonly spreadDeg: number;
   readonly projectileSpeed: number;
   readonly lootTableId: string;
+  /** Redução percentual de dano (armadura própria, 0..1). */
+  readonly damageReduction?: number;
+  /** Comportamento tático; omitido = 'standard' (ranged clássico). */
+  readonly behavior?: EnemyBehavior;
+  /** Configuração de ataque melee (mutantes). */
+  readonly melee?: EnemyMeleeSpec;
+  /** Reage agressivamente à lanterna do jogador (mutantes). */
+  readonly reactToLight?: boolean;
+  /** Configuração do chefe (morteiro 40mm telegrafado/fases). */
+  readonly boss?: EnemyBossSpec;
+  /** Capacidade do inventário interno de looting autônomo (itens). */
+  readonly lootCapacity?: number;
+  /** Arma visual/upgrade inicial via catálogo (`weapon_*`). */
+  readonly weaponKey?: string;
 }
 
 export interface PerceptionInput {
@@ -51,16 +92,25 @@ export const FACTION_RELATIONS = {
     player: 'friendly',
     scavenger: 'hostile',
     corporate: 'hostile',
+    mutant: 'hostile',
   },
   scavenger: {
     player: 'hostile',
     scavenger: 'friendly',
     corporate: 'hostile',
+    mutant: 'hostile',
   },
   corporate: {
     player: 'hostile',
     scavenger: 'hostile',
     corporate: 'friendly',
+    mutant: 'hostile',
+  },
+  mutant: {
+    player: 'hostile',
+    scavenger: 'hostile',
+    corporate: 'hostile',
+    mutant: 'friendly',
   },
 } as const satisfies Readonly<Record<FactionId, Readonly<Record<FactionId, Relation>>>>;
 
@@ -73,9 +123,30 @@ export function canDamage(source: FactionId, target: FactionId): boolean {
   return getRelation(source, target) === 'hostile';
 }
 
-export type EnemyArchetypeId = 'scavenger' | 'corporate';
+export type EnemyArchetypeId =
+  | 'scavenger'
+  | 'corporate'
+  | 'heavy'
+  | 'researcher'
+  | 'mutant_stalker'
+  | 'mutant_brute'
+  | 'boss_warden';
 
-/** Stats da seção 7.3 do plano da Etapa 2. */
+/**
+ * Stats da seção 7.3 do plano da Etapa 2 + arquétipos P2.2 (WP2.2).
+ *
+ * Balanceamento documentado (vida/base):
+ * - heavy: Juggernaut corporativo, 190 HP, 35% de armadura própria, lento,
+ *   rifle de assalto; protege cofres/áreas de alto tier.
+ * - researcher: técnico evasivo, 50 HP, pistola de autodefesa, foge quando
+ *   pressionado e carrega 4 itens (eletrônicos/med suprimentos/keycard).
+ * - mutant_stalker: mutante rápido (145 px/s), melee 11 de dano com 650 ms de
+ *   recarga; reage agressivamente à lanterna.
+ * - mutant_brute: mutante pesado (180 HP), investida melee de 18 de dano,
+ *   empurrão forte (340 px/s) e recarga de 1350 ms.
+ * - boss_warden: "Vigia de Caldeira", 520 HP, 45% de armadura, morteiro 40mm
+ *   telegrafado (950 ms; 650 ms na fúria) e explosão de raio 120 px.
+ */
 export const ENEMY_ARCHETYPES: Readonly<Record<EnemyArchetypeId, EnemyArchetype>> = {
   scavenger: {
     id: 'scavenger',
@@ -109,12 +180,131 @@ export const ENEMY_ARCHETYPES: Readonly<Record<EnemyArchetypeId, EnemyArchetype>
     projectileSpeed: 1100,
     lootTableId: 'corporate_loot',
   },
+  heavy: {
+    id: 'heavy',
+    name: 'Juggernaut Corporativo',
+    faction: 'corporate',
+    hp: 190,
+    speed: 55,
+    sightRange: 520,
+    sightConeDeg: 110,
+    fireRange: 430,
+    damage: 14,
+    rpm: 220,
+    burst: 2,
+    spreadDeg: 4,
+    projectileSpeed: 1000,
+    lootTableId: 'heavy_loot',
+    damageReduction: 0.35,
+    behavior: 'standard',
+    lootCapacity: 2,
+    weaponKey: 'weapon_rifle',
+  },
+  researcher: {
+    id: 'researcher',
+    name: 'Pesquisador Técnico',
+    faction: 'corporate',
+    hp: 50,
+    speed: 105,
+    sightRange: 470,
+    sightConeDeg: 130,
+    fireRange: 300,
+    damage: 5,
+    rpm: 90,
+    burst: 1,
+    spreadDeg: 6,
+    projectileSpeed: 850,
+    lootTableId: 'researcher_loot',
+    behavior: 'evasive',
+    lootCapacity: 4,
+    weaponKey: 'weapon_pistol',
+  },
+  mutant_stalker: {
+    id: 'mutant_stalker',
+    name: 'Stalker Mutante',
+    faction: 'mutant',
+    hp: 65,
+    speed: 145,
+    sightRange: 500,
+    sightConeDeg: 145,
+    fireRange: 0,
+    damage: 11,
+    rpm: 60,
+    burst: 1,
+    spreadDeg: 0,
+    projectileSpeed: 0,
+    lootTableId: 'mutant_stalker_loot',
+    behavior: 'melee',
+    reactToLight: true,
+    melee: {
+      rangePx: 36,
+      damage: 11,
+      cooldownMs: 650,
+      knockbackPx: 150,
+    },
+  },
+  mutant_brute: {
+    id: 'mutant_brute',
+    name: 'Bruto Mutante',
+    faction: 'mutant',
+    hp: 180,
+    speed: 74,
+    sightRange: 440,
+    sightConeDeg: 115,
+    fireRange: 0,
+    damage: 18,
+    rpm: 60,
+    burst: 1,
+    spreadDeg: 0,
+    projectileSpeed: 0,
+    lootTableId: 'mutant_brute_loot',
+    behavior: 'melee',
+    reactToLight: true,
+    melee: {
+      rangePx: 44,
+      damage: 18,
+      cooldownMs: 1350,
+      knockbackPx: 340,
+      chargeRangePx: 220,
+      chargeSpeedFactor: 2,
+    },
+  },
+  boss_warden: {
+    id: 'boss_warden',
+    name: 'Vigia de Caldeira',
+    faction: 'corporate',
+    hp: 520,
+    speed: 48,
+    sightRange: 640,
+    sightConeDeg: 140,
+    fireRange: 620,
+    damage: 24,
+    rpm: 35,
+    burst: 1,
+    spreadDeg: 0,
+    projectileSpeed: 720,
+    lootTableId: 'boss_warden_loot',
+    damageReduction: 0.45,
+    behavior: 'boss',
+    lootCapacity: 3,
+    weaponKey: 'weapon_grenade_launcher',
+    boss: {
+      telegraphMs: 950,
+      enragedTelegraphMs: 650,
+      cooldownMs: 1800,
+      enragedCooldownMs: 1150,
+      enrageThreshold: 0.5,
+      explosionDamage: 34,
+      explosionRadiusPx: 120,
+      mortarRangePx: 620,
+    },
+  },
 };
 
 /** Busca por id sem cast; devolve null para ids desconhecidos. */
 export function getEnemyArchetype(id: string): EnemyArchetype | null {
-  if (id === 'scavenger' || id === 'corporate') {
-    return ENEMY_ARCHETYPES[id];
+  if (Object.prototype.hasOwnProperty.call(ENEMY_ARCHETYPES, id)) {
+    return ENEMY_ARCHETYPES[id as EnemyArchetypeId];
   }
   return null;
 }

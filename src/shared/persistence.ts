@@ -633,18 +633,62 @@ function parseGrid(
   return { ok: true, value: { width, height, items: grid.items } };
 }
 
+function gridItemsFitIn(
+  items: readonly SerializedGridItem[],
+  width: number,
+  height: number,
+): boolean {
+  return items.every((entry) => {
+    const def = ITEM_DEFS[entry.instance.defId];
+    if (!def) {
+      return false;
+    }
+    return (
+      Number.isInteger(entry.x) &&
+      Number.isInteger(entry.y) &&
+      entry.x >= 0 &&
+      entry.y >= 0 &&
+      entry.x + def.grid.w <= width &&
+      entry.y + def.grid.h <= height
+    );
+  });
+}
+
 /**
- * Valida a grade do cinto (v0.3.2): 3×1, sem sobreposição e SÓ itens 1×1.
+ * Valida a grade do cinto (v0.3.2): `width`×1, sem sobreposição e SÓ itens 1×1.
  *
  * Reusa o `parseGrid` (defIds/quantidade/limites) e acrescenta a regra de
  * colocação do cinto (E3). Mensagem dedicada para o item grande.
+ *
+ * Migração de grids dinâmicos (P2.1): um save gravado com largura legada
+ * (3/4/5) para um cinto equipado de outro tier — por exemplo, o antigo
+ * `applyAbandonedRun`/`serializeSave` omitia `belt` e caía em 3×1 mesmo com
+ * cinto T2/T3 — é validado nas dimensões originais e promovido à largura do
+ * cinto equipado se os itens couberem. Dimensões desconhecidas continuam
+ * rejeitadas como corrupção.
  */
 function parseBeltGrid(
   raw: unknown,
   seenIds: Set<string>,
   width: number = BELT_GRID.w,
 ): Parsed<SerializedGrid> {
-  const gridResult = parseGrid(raw, width, BELT_GRID.h, 'save.belt', seenIds);
+  const rawWidth = isRecord(raw) ? raw['width'] : undefined;
+  const rawHeight = isRecord(raw) ? raw['height'] : undefined;
+  // Migração restrita à forma legada do writer que omitia `belt`: grade
+  // padrão 3×1 com cinto T2/T3 equipado. Qualquer outra largura divergente
+  // (ex.: 4×1 com cinto básico) continua corrupção.
+  const legacyDefaultWidth = BELT_GRID.w;
+  let validateWidth = width;
+  if (
+    rawHeight === BELT_GRID.h &&
+    typeof rawWidth === 'number' &&
+    Number.isInteger(rawWidth) &&
+    (rawWidth === width || rawWidth === legacyDefaultWidth)
+  ) {
+    validateWidth = rawWidth;
+  }
+
+  const gridResult = parseGrid(raw, validateWidth, BELT_GRID.h, 'save.belt', seenIds);
   if (!gridResult.ok) {
     return gridResult;
   }
@@ -662,7 +706,86 @@ function parseBeltGrid(
     }
   }
 
-  return gridResult;
+  if (validateWidth === width) {
+    return gridResult;
+  }
+
+  if (!gridItemsFitIn(gridResult.value.items, width, BELT_GRID.h)) {
+    return fail(
+      `save.belt: itens não cabem na grade ${width}×1 do cinto equipado`,
+    );
+  }
+
+  return {
+    ok: true,
+    value: {
+      width,
+      height: BELT_GRID.h,
+      items: gridResult.value.items,
+    },
+  };
+}
+
+/**
+ * Valida a mochila persistida conforme a grade da mochila equipada (6×5/8×6/10×7).
+ *
+ * Como no cinto, uma grade legada com dimensões conhecidas mas de outro tier
+ * (ex.: writer antigo que omitia `backpack` e caía no padrão 8×6 com mochila
+ * compacta/grande equipada) é validada no tamanho original e promovida se
+ * todos os itens couberem no tamanho alvo. Qualquer outra dimensão é rejeitada.
+ */
+function parseBackpackGrid(
+  raw: unknown,
+  seenIds: Set<string>,
+  target: GridSize,
+): Parsed<SerializedGrid> {
+  const rawWidth = isRecord(raw) ? raw['width'] : undefined;
+  const rawHeight = isRecord(raw) ? raw['height'] : undefined;
+  // Migração restrita à grade padrão 8×6 gravada por writer legado que
+  // omitia `backpack` com mochila compacta/grande equipada.
+  const matchesTarget = rawWidth === target.w && rawHeight === target.h;
+  const legacyDefault =
+    rawWidth === BACKPACK_GRID.w && rawHeight === BACKPACK_GRID.h;
+  let validateWidth = target.w;
+  let validateHeight = target.h;
+  if (
+    typeof rawWidth === 'number' &&
+    typeof rawHeight === 'number' &&
+    (matchesTarget || legacyDefault)
+  ) {
+    validateWidth = rawWidth;
+    validateHeight = rawHeight;
+  }
+
+  const gridResult = parseGrid(
+    raw,
+    validateWidth,
+    validateHeight,
+    'save.backpack',
+    seenIds,
+  );
+  if (!gridResult.ok) {
+    return gridResult;
+  }
+
+  if (validateWidth === target.w && validateHeight === target.h) {
+    return gridResult;
+  }
+
+  if (!gridItemsFitIn(gridResult.value.items, target.w, target.h)) {
+    return fail(
+      `save.backpack: itens não cabem na grade ${target.w}×${target.h} da mochila equipada`,
+    );
+  }
+
+  return {
+    ok: true,
+    value: {
+      width: target.w,
+      height: target.h,
+      items: gridResult.value.items,
+    },
+  };
 }
 
 /**
@@ -1062,13 +1185,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
     // Compatibilidade com um writer legado incompleto (pré-WP7/pré-WP1).
     backpack = createDefaultBackpack({ takenIds: seenIds, grid: backpackSize });
   } else {
-    const backpackResult = parseGrid(
-      rawBackpack,
-      backpackSize.w,
-      backpackSize.h,
-      'save.backpack',
-      seenIds,
-    );
+    const backpackResult = parseBackpackGrid(rawBackpack, seenIds, backpackSize);
     if (!backpackResult.ok) {
       return backpackResult;
     }
@@ -1218,11 +1335,57 @@ export function serializeSave(save: SaveData): string {
     }
   }
 
-  const backpack = save.backpack ?? createDefaultBackpack({ takenIds });
   const resolvedEquipment: NormalizedSerializedEquipment = equipment
     ? { ...equipment, helmet: equipment.helmet ?? null }
     : createDefaultEquipment({ takenIds });
-  const belt = save.belt ?? createEmptyBelt();
+
+  // P2.1: mochila/cinto têm grade dinâmica conforme o equipamento. Um writer
+  // legado que omitia `backpack`/`belt` (ex.: applyAbandonedRun sem o cinto)
+  // precisa gerar a grade na dimensão do item EQUIPADO — senão o próximo
+  // parse rejeita o save como corrompido por dimensões divergentes.
+  const equippedBackpackDef = resolvedEquipment.backpack
+    ? getItemDef(resolvedEquipment.backpack.defId)
+    : undefined;
+  const backpackSize: GridSize =
+    equippedBackpackDef?.equipment?.backpackGrid ?? BACKPACK_GRID;
+  const equippedBeltDef = resolvedEquipment.belt
+    ? getItemDef(resolvedEquipment.belt.defId)
+    : undefined;
+  const beltSlots = equippedBeltDef?.equipment?.beltSlots ?? BELT_GRID.w;
+
+  const normalizeBackpack = (grid: SerializedGrid): SerializedGrid => {
+    if (grid.width === backpackSize.w && grid.height === backpackSize.h) {
+      return grid;
+    }
+    const isLegacyDefault =
+      grid.width === BACKPACK_GRID.w && grid.height === BACKPACK_GRID.h;
+    if (
+      !isLegacyDefault ||
+      !gridItemsFitIn(grid.items, backpackSize.w, backpackSize.h)
+    ) {
+      return grid;
+    }
+    return { width: backpackSize.w, height: backpackSize.h, items: grid.items };
+  };
+
+  const normalizeBelt = (grid: SerializedGrid): SerializedGrid => {
+    if (grid.width === beltSlots && grid.height === BELT_GRID.h) {
+      return grid;
+    }
+    if (
+      grid.height !== BELT_GRID.h ||
+      grid.width !== BELT_GRID.w ||
+      !gridItemsFitIn(grid.items, beltSlots, BELT_GRID.h)
+    ) {
+      return grid;
+    }
+    return { width: beltSlots, height: BELT_GRID.h, items: grid.items };
+  };
+
+  const backpack = save.backpack
+    ? normalizeBackpack(save.backpack)
+    : createDefaultBackpack({ takenIds, grid: backpackSize });
+  const belt = save.belt ? normalizeBelt(save.belt) : createEmptyBelt(beltSlots);
   const safeGrid = normalizeSerializedSafeGrid(save.safeGrid);
   const raidWasActive = save.raidWasActive ?? false;
   const credits = save.credits ?? STARTING_CREDITS;

@@ -4,6 +4,7 @@ import {
   applyConsumptionSteps,
   availableIngredients,
   canCraft,
+  disassemblyOutputs,
   disassemblyYield,
   formatDisassemblyYield,
   getCraftRecipe,
@@ -344,6 +345,45 @@ describe('crafting — desmontagem em campo', () => {
     expect(planDisassembly(backpack.items[0]!.instance, backpack)).toMatchObject({
       ok: false,
       reason: 'not-disassemblable',
+    });
+  });
+
+  it('entrega 1×2 eletrônicos antes da sucata 1×1 (pacote 2×2 sem fragmentar)', () => {
+    expect(
+      disassemblyOutputs({ scrap: 2, electronics: 1 }).map((entry) => entry.defId),
+    ).toEqual(['loot_electronics', 'loot_scrap']);
+
+    // Mochila cheia (keycards 1×1) exceto a armadura leve 2×2 em (4,0) e uma
+    // célula livre em (2,0): a ordem antiga (sucata, sucata, eletrônicos)
+    // fragmentava a área liberada e falhava.
+    const items: GridItem[] = [];
+    const reserved = new Set([
+      '4,0',
+      '5,0',
+      '4,1',
+      '5,1',
+      '2,0',
+    ]);
+    let card = 0;
+    for (let y = 0; y < 6; y += 1) {
+      for (let x = 0; x < 8; x += 1) {
+        if (reserved.has(`${x},${y}`)) {
+          continue;
+        }
+        card += 1;
+        items.push({ instance: item(`card-${card}`, 'item_keycard'), x, y });
+      }
+    }
+    const armor = item('armor-light', 'equip_body_armor_light');
+    items.push({ instance: armor, x: 4, y: 0 });
+    const backpack = grid(8, 6, items);
+
+    const plan = planDisassembly(armor, backpack);
+    expect(plan).toMatchObject({
+      ok: true,
+      reason: null,
+      target: 'backpack',
+      yield: { scrap: 2, electronics: 1 },
     });
   });
 });

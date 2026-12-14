@@ -31,6 +31,12 @@ export const EMISSIVE_COLORS = {
   beam: 0xb8f5e0,
   /** Luminária fluorescente fria. */
   fixture: 0x9ff5dc,
+  /** WP2.2: azul frio da anomalia elétrica. */
+  anomalyElectric: 0x38bdf8,
+  /** WP2.2: laranja/vermelho da anomalia térmica. */
+  anomalyThermal: 0xff7a3c,
+  /** WP2.2: glow tóxico verde discreto do Bruto Mutante. */
+  toxic: 0x8fe36b,
 } as const;
 
 /** Chaves de arte usadas pela iluminação atmosférica v2 (fallback se faltar). */
@@ -220,6 +226,22 @@ export const LIGHTING_TUNING = {
   fireGlowRadiusPx: 54,
   fireGlowAlpha: 0.36,
   fireTint: EMISSIVE_COLORS.amber,
+
+  /** WP2.2: anomalias elétrica (azul) e térmica (laranja), com pulso/telegrafia. */
+  anomalyElectricLightRadiusPx: 132,
+  anomalyThermalLightRadiusPx: 148,
+  anomalyHoleAlpha: 0.52,
+  anomalyGlowRadiusPx: 60,
+  anomalyGlowAlpha: 0.4,
+  anomalyElectricTint: EMISSIVE_COLORS.anomalyElectric,
+  anomalyThermalTint: EMISSIVE_COLORS.anomalyThermal,
+
+  /** WP2.2: glow tóxico discreto do Bruto Mutante (não compete com o player). */
+  toxicLightRadiusPx: 74,
+  toxicHoleAlpha: 0.24,
+  toxicGlowRadiusPx: 30,
+  toxicGlowAlpha: 0.22,
+  toxicTint: EMISSIVE_COLORS.toxic,
 
   /** Vinheta e camadas atmosféricas. */
   vignetteAlpha: 0.4,

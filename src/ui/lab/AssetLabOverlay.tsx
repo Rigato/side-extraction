@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { AssetEntry, CatalogStatus, Point } from '../../shared/assets';
+import type { GameEventMap } from '../../shared/events';
 import { gameBus } from '../../shared/gameBus';
 import { useCatalog } from '../hooks/useCatalog';
 import { CatalogGrid } from './CatalogGrid';
@@ -9,6 +10,19 @@ import {
   LAB_MOD_PRESET_ORDER,
   type LabModPreset,
 } from './labModPresets';
+
+type LabFaction = GameEventMap['debug:setFaction']['faction'];
+
+const LAB_FACTIONS: readonly { readonly id: LabFaction; readonly label: string }[] = [
+  { id: 'operator', label: 'OPER' },
+  { id: 'scavenger', label: 'SCAV' },
+  { id: 'corporate', label: 'CORP' },
+  { id: 'heavy', label: 'HEAVY' },
+  { id: 'researcher', label: 'TECH' },
+  { id: 'mutant_stalker', label: 'STALK' },
+  { id: 'mutant_brute', label: 'BRUTE' },
+  { id: 'boss_warden', label: 'BOSS' },
+];
 
 const DEFAULT_AIM = 0;
 const DEFAULT_WEIGHT = 0.5;
@@ -109,7 +123,7 @@ export function AssetLabOverlay() {
   const [weightRatio, setWeightRatio] = useState(DEFAULT_WEIGHT);
   const [markersEnabled, setMarkersEnabled] = useState(true);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [faction, setFaction] = useState<'operator' | 'scavenger' | 'corporate'>('operator');
+  const [faction, setFaction] = useState<LabFaction>('operator');
   const [modPreset, setModPreset] = useState<LabModPreset>('off');
 
   const assets = catalog ? Object.values(catalog.assets) : [];
@@ -141,7 +155,7 @@ export function AssetLabOverlay() {
     gameBus.emit('debug:setMarkers', { enabled });
   };
 
-  const handleFaction = (next: 'operator' | 'scavenger' | 'corporate') => {
+  const handleFaction = (next: LabFaction) => {
     setFaction(next);
     gameBus.emit('debug:setFaction', { faction: next });
   };
@@ -270,21 +284,21 @@ export function AssetLabOverlay() {
               <span className="text-[10px] tracking-[0.2em] text-muted">FACÇÃO</span>
               <span className="text-[10px] uppercase tracking-[0.14em] text-cyan">{faction}</span>
             </div>
-            <div className="mt-2 grid grid-cols-3 gap-1">
-              {(['operator', 'scavenger', 'corporate'] as const).map((option) => (
+            <div className="mt-2 grid grid-cols-4 gap-1">
+              {LAB_FACTIONS.map((option) => (
                 <button
-                  key={option}
+                  key={option.id}
                   type="button"
-                  aria-pressed={faction === option}
-                  onClick={() => handleFaction(option)}
+                  aria-pressed={faction === option.id}
+                  onClick={() => handleFaction(option.id)}
                   className={[
-                    'border px-1 py-1 text-[9px] uppercase tracking-[0.08em] transition-colors',
-                    faction === option
+                    'border px-1 py-1 text-[9px] uppercase tracking-[0.06em] transition-colors',
+                    faction === option.id
                       ? 'border-cyan/60 bg-cyan/10 text-cyan'
                       : 'border-line text-muted hover:text-ink',
                   ].join(' ')}
                 >
-                  {option === 'operator' ? 'OPER' : option === 'scavenger' ? 'SCAV' : 'CORP'}
+                  {option.label}
                 </button>
               ))}
             </div>

@@ -58,6 +58,7 @@ import { getGameBootContext } from '../assets/bootstrap';
 import { getCatalogDisplayScale } from '../assets/catalogDisplay';
 import { createFallbackTexture } from '../assets/fallbackFactory';
 import { Container } from '../entities/Container';
+import { AnomalyView } from '../entities/fx/anomalyView';
 import { createBreachChargeVisual } from '../entities/fx/breachChargeView';
 import { FireHazardView } from '../entities/fx/fireHazardView';
 import { spawnDustPuff, spawnExplosionBurst } from '../entities/fx/fxSprites';
@@ -67,13 +68,19 @@ import type { EnemySpawnConfig } from '../entities/enemies/enemyArchetypes';
 import { Player } from '../entities/Player';
 import { PetFollower } from '../entities/PetFollower';
 import { AimSystem } from '../systems/AimSystem';
+import { generateAnomalyZones } from '../../shared/anomalyMath';
+import { AnomalySystem } from '../systems/AnomalySystem';
 import {
   BREACH_PLANT_FAILURE_MESSAGES,
   BreachChargeSystem,
   type BreachDetonation,
 } from '../systems/BreachChargeSystem';
 import { CombatSystem } from '../systems/CombatSystem';
-import { EnemyAiSystem } from '../systems/EnemyAiSystem';
+import {
+  EnemyAiSystem,
+  type BossTelegraphMarker,
+} from '../systems/EnemyAiSystem';
+import type { AiLootSource } from '../systems/enemyAiMath';
 import {
   ExplosionSystem,
   publishTacticalHud,
@@ -333,6 +340,16 @@ export class RaidScene extends Phaser.Scene {
     faction?: 'scavenger' | 'corporate';
     alpha?: number;
   }> = [];
+  private toxicPoints: Array<{
+    id: string;
+    x: number;
+    y: number;
+    color?: number;
+    alpha?: number;
+  }> = [];
+  private anomalies: AnomalySystem | null = null;
+  private anomalyView: AnomalyView | null = null;
+  private bossTelegraphMarker: Phaser.GameObjects.Container | null = null;
   private fogTargets: FogTarget[] = [];
   private fogFades: FogFade[] = [];
   /** Origem da lanterna (muzzle recuado); reaproveitada por frame. */
@@ -451,6 +468,10 @@ export class RaidScene extends Phaser.Scene {
     this.readerPoints = [];
     this.wispPoints = [];
     this.visorPoints = [];
+    this.toxicPoints = [];
+    this.anomalies = null;
+    this.anomalyView = null;
+    this.bossTelegraphMarker = null;
     this.fogTargets = [];
     this.fogFades = [];
     this.explosions = null;
@@ -678,6 +699,27 @@ export class RaidScene extends Phaser.Scene {
       lanternBlockers: this.visionBlockers,
       // WP1.2: o relógio dita o raio de detecção e a agressão.
       getDangerPhase: () => this.dangerPhase,
+      // WP2.2: looting autônomo de facções humanas em containers/pickups.
+      lootWorld: {
+        getSources: () => this.getEnemyLootSources(),
+        takeContainerLoot: (containerId, maxItems) => {
+          const container = this.containers.find(
+            (candidate) => candidate.id === containerId,
+          );
+          if (!container) {
+            return { taken: [], remaining: 0 };
+          }
+          return container.takeLootForFaction(maxItems);
+        },
+        takePickupLoot: (pickupId) =>
+          this.loot?.takePickupForAi(pickupId) ?? null,
+      },
+      applyKnockback: (targetId, vx, vy) => {
+        this.applyMeleeKnockback(targetId, vx, vy);
+      },
+      onBossTelegraph: (marker) => {
+        this.showBossTelegraph(marker);
+      },
     });
 
     this.weapon = new WeaponSystem(
@@ -721,6 +763,8 @@ export class RaidScene extends Phaser.Scene {
     this.createExplosions();
     this.createFireHazards();
     this.createBreachCharges();
+    // WP2.2: anomalias nascem ANTES da luz (provider getAnomalyPoints).
+    this.createAnomalies();
     this.createLightingAndFog();
 
     // PLUG WP7: ExtractionSystem (WP5) e RaidClockSystem (WP5).
@@ -770,6 +814,7 @@ export class RaidScene extends Phaser.Scene {
         extractionChannelMs: () => this.extractionChannelMs,
         extraction: () => this.toRunExtractionState(),
         dangerPhase: () => this.dangerPhase,
+        boss: () => this.enemyAi?.getBossStatus() ?? null,
       },
     );
 
@@ -899,6 +944,7 @@ export class RaidScene extends Phaser.Scene {
       this.aim.update();
       this.fog?.update(delta, this.player.eye, this.player.aimAngle);
       this.updateFogFades(delta);
+      this.updateAnomalies(delta);
       this.lighting?.update(delta);
       this.weapon.update(delta);
       // Interação antes do grapple para o guard do `E` enxergar o alvo do
@@ -1108,9 +1154,14 @@ export class RaidScene extends Phaser.Scene {
       this.runEndHandled = true;
       this.runStatus = 'dead';
       this.inventory.setRaidWasActive(false);
-      this.inventory.saveNow();
     }
 
+    // Flush síncrono sempre antes do restart — inclusive saindo do Abrigo
+    // (`runEndHandled === true`, onde antes só o cleanup do SHUTDOWN gravava):
+    // garante que loadout (ambos os slots), activeIndex, mods, durabilidade e
+    // equipamento equipados no Abrigo estejam no storage antes de o novo
+    // `create` reler o save.
+    this.inventory.saveNow();
     this.scene.restart({ seed });
   }
 
@@ -1971,6 +2022,157 @@ export class RaidScene extends Phaser.Scene {
     this.publishTactical();
   }
 
+  /* ------------------------------------------------------------------------ */
+  /* WP2.2 — anomalias, looting autônomo e chefe                              */
+  /* ------------------------------------------------------------------------ */
+
+  private createAnomalies(): void {
+    this.anomalies = new AnomalySystem({
+      getActors: () => this.getAliveActors(),
+      damage: {
+        applyAnomalyDamage: (target, amount) =>
+          this.combat.applyExplosionDamage(target, amount),
+      },
+      isGameplayActive: () => this.isGameplayActive(),
+      shake: (intensity, durationMs) => {
+        this.cameras.main.shake(durationMs, intensity);
+      },
+    });
+
+    for (const zone of generateAnomalyZones(this.layout)) {
+      this.anomalies.addZone(zone);
+    }
+    this.anomalyView = new AnomalyView(this, this.catalog);
+    this.anomalyView.sync(this.anomalies);
+  }
+
+  /** Avança anomalias, sincroniza a view e emite áudio telegrafia/descarga. */
+  private updateAnomalies(deltaMs: number): void {
+    const system = this.anomalies;
+    if (!system) {
+      return;
+    }
+    system.update(deltaMs);
+    this.anomalyView?.sync(system);
+
+    for (const event of system.drainEvents()) {
+      if (event.type === 'anomalyArmed') {
+        gameBus.emit('audio:anomaly', {
+          kind: event.kind,
+          phase: 'telegraph',
+          intensity: 0.55,
+          x: event.x,
+          y: event.y,
+        });
+      } else if (event.type === 'anomalyDischarged') {
+        gameBus.emit('audio:anomaly', {
+          kind: event.kind,
+          phase: 'active',
+          intensity: 1,
+          x: event.x,
+          y: event.y,
+        });
+      }
+    }
+
+    // Zumbido/crepitar contínuo durante a telegrafia (gate fica no AudioSystem).
+    for (const zone of system.getZones()) {
+      if (zone.phase === 'telegraph') {
+        gameBus.emit('audio:anomaly', {
+          kind: zone.kind,
+          phase: 'telegraph',
+          intensity: 0.25 + 0.5 * zone.progress,
+          x: zone.x,
+          y: zone.y,
+        });
+      }
+    }
+  }
+
+  /** Fontes de loot visíveis para a IA humana (containers + pickups). */
+  private getEnemyLootSources(): AiLootSource[] {
+    const sources: AiLootSource[] = [];
+    for (const container of this.containers) {
+      if (container.getRemainingLootCount() <= 0) {
+        continue;
+      }
+      const point = container.interactionPoint;
+      sources.push({
+        id: container.id,
+        kind: 'container',
+        x: point.x,
+        y: point.y,
+        available: true,
+      });
+    }
+    if (this.loot) {
+      for (const pickup of this.loot.getPickups()) {
+        sources.push({
+          id: pickup.interactionId,
+          kind: 'pickup',
+          x: pickup.interactionPoint.x,
+          y: pickup.interactionPoint.y,
+          available: true,
+        });
+      }
+    }
+    return sources;
+  }
+
+  private applyMeleeKnockback(
+    targetId: string,
+    vx: number,
+    vy: number,
+  ): void {
+    if (this.player.id === targetId && this.player.isAlive()) {
+      this.player.arcadeBody.setVelocity(vx, Math.min(0, vy));
+      return;
+    }
+    for (const enemy of this.enemyAi?.getEnemies() ?? []) {
+      if (enemy.id === targetId && enemy.isAlive()) {
+        enemy.applyKnockback(vx, vy);
+        return;
+      }
+    }
+  }
+
+  /** Marcador visual do morteiro 40mm telegrafado do chefe. */
+  private showBossTelegraph(marker: BossTelegraphMarker | null): void {
+    this.bossTelegraphMarker?.destroy(true);
+    this.bossTelegraphMarker = null;
+    if (!marker) {
+      return;
+    }
+
+    const container = this.add
+      .container(marker.targetX, marker.targetY)
+      .setDepth(6);
+    const ring = this.add
+      .circle(0, 0, marker.radiusPx, EMISSIVE_COLORS.red, 0.14)
+      .setStrokeStyle(2, EMISSIVE_COLORS.red, 0.9);
+    const core = this.add.circle(
+      0,
+      0,
+      Math.max(4, marker.radiusPx * 0.32),
+      EMISSIVE_COLORS.red,
+      0.22,
+    );
+    const cross = this.add.graphics();
+    cross.lineStyle(1, EMISSIVE_COLORS.red, 0.75);
+    cross.lineBetween(-marker.radiusPx, 0, marker.radiusPx, 0);
+    cross.lineBetween(0, -marker.radiusPx, 0, marker.radiusPx);
+    container.add([ring, core, cross]);
+    ring.setScale(0.25, 0.25);
+    this.tweens.add({
+      targets: ring,
+      scaleX: 1,
+      scaleY: 1,
+      duration: Math.max(1, marker.durationMs),
+      ease: 'Linear',
+    });
+    this.bossTelegraphMarker = container;
+  }
+
   private createLightingAndFog(): void {
     this.fog = new FogOfWarSystem();
     this.fog.setBlockers(this.visionBlockers);
@@ -2009,6 +2211,8 @@ export class RaidScene extends Phaser.Scene {
       getWispPoints: () => this.wispPoints,
       getAlarmPoints: () => this.getAlarmLightPoints(),
       getFirePoints: () => this.fireHazards?.getLightPoints() ?? [],
+      getAnomalyPoints: () => this.anomalies?.getLightPoints() ?? [],
+      getToxicPoints: () => this.updateToxicPoints(),
       getDangerPhase: () => this.dangerPhase,
     });
     this.lighting.init();
@@ -2146,6 +2350,9 @@ export class RaidScene extends Phaser.Scene {
         point = { id: '', x: 0, y: 0 };
         this.visorPoints.push(point);
       }
+      if (enemy.faction === 'mutant') {
+        continue;
+      }
       point.id = enemy.id;
       // Altura real do olho chibi e deslocamento de 4 px no facing.
       point.x = enemy.x + enemy.facing * 4;
@@ -2156,6 +2363,33 @@ export class RaidScene extends Phaser.Scene {
     }
     this.visorPoints.length = count;
     return this.visorPoints;
+  }
+
+  /** WP2.2: glow tóxico discreto dos Brutões vivos (pool mutável). */
+  private updateToxicPoints(): readonly LightingPoint[] {
+    let count = 0;
+    for (const enemy of this.enemyAi?.getEnemies() ?? []) {
+      if (!enemy.isAlive() || enemy.archetype.id !== 'mutant_brute') {
+        continue;
+      }
+      const alpha = this.fogAlphaFor(enemy.id);
+      if (alpha <= 0.15) {
+        continue;
+      }
+      let point = this.toxicPoints[count];
+      if (!point) {
+        point = { id: '', x: 0, y: 0 };
+        this.toxicPoints.push(point);
+      }
+      point.id = `toxic-${enemy.id}`;
+      point.x = enemy.x;
+      point.y = enemy.y - 30;
+      point.color = EMISSIVE_COLORS.toxic;
+      point.alpha = alpha * 0.85;
+      count += 1;
+    }
+    this.toxicPoints.length = count;
+    return this.toxicPoints;
   }
 
   private getExplosionTargets(): readonly Damageable[] {
@@ -2459,6 +2693,12 @@ export class RaidScene extends Phaser.Scene {
     this.lighting = null;
     this.fog?.shutdown();
     this.fog = null;
+    this.anomalyView?.destroy();
+    this.anomalyView = null;
+    this.anomalies?.destroy();
+    this.anomalies = null;
+    this.bossTelegraphMarker?.destroy(true);
+    this.bossTelegraphMarker = null;
     this.fireView?.destroy();
     this.fireView = null;
     this.fireHazards?.destroy();
@@ -2482,6 +2722,7 @@ export class RaidScene extends Phaser.Scene {
     this.readerPoints = [];
     this.wispPoints = [];
     this.visorPoints = [];
+    this.toxicPoints = [];
     this.fogTargets = [];
     this.fogFades = [];
     this.fragileEntries = [];

@@ -20,8 +20,18 @@ export interface IRigPreview {
   destroy(): void;
 }
 
+export type RigPreviewFaction =
+  | 'operator'
+  | 'scavenger'
+  | 'corporate'
+  | 'heavy'
+  | 'researcher'
+  | 'mutant_stalker'
+  | 'mutant_brute'
+  | 'boss_warden';
+
 export type RigPreviewFactory = (
   scene: Phaser.Scene,
   catalog: AssetCatalog,
-  faction?: 'operator' | 'scavenger' | 'corporate',
+  faction?: RigPreviewFaction,
 ) => IRigPreview;

@@ -13,6 +13,7 @@ import {
   type EnemyArchetype,
   type FactionId,
 } from '../../shared/combat';
+import type { LootRoll } from '../../shared/loot';
 import { normalizeAngle } from '../../shared/math';
 import type { Damageable } from '../../shared/ports';
 import type { Facing, Vec2 } from '../../shared/state';
@@ -65,6 +66,8 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite implements Damageable {
   facing: Facing;
   aiState: EnemyAiState = 'patrol';
   aimAngle = 0;
+  /** WP2.2: itens/arma saqueados que caem como loot extra ao morrer. */
+  carriedLoot: LootRoll[] = [];
 
   private dead = false;
 
@@ -167,6 +170,32 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite implements Damageable {
     this.visual.triggerRecoil(1);
   }
 
+  /** WP2.2: troca a arma exibida (upgrade autônomo de looting). */
+  setEquippedWeapon(defId: string | null): void {
+    this.visual.setWeapon(defId);
+  }
+
+  /** WP2.2: guarda o inventário interno que cai ao morrer. */
+  setCarriedLoot(rolls: readonly LootRoll[]): void {
+    this.carriedLoot = rolls.map((roll) => ({
+      defId: roll.defId,
+      quantity: roll.quantity,
+    }));
+  }
+
+  /** WP2.2: empurrão de ataque melee/investida. */
+  applyKnockback(vx: number, vy: number): void {
+    if (this.dead) {
+      return;
+    }
+    if (Number.isFinite(vx)) {
+      this.arcadeBody.setVelocityX(vx);
+    }
+    if (Number.isFinite(vy)) {
+      this.arcadeBody.setVelocityY(vy);
+    }
+  }
+
   /** Alpha suave do Fog of War (0 = oculto, 1 = plenamente visível). */
   setFogAlpha(alpha: number): void {
     this.visual.setFogAlpha(alpha);
@@ -215,6 +244,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite implements Damageable {
     this.aiState = 'patrol';
     this.aimAngle = 0;
     this.facing = this.spawn.facing;
+    this.carriedLoot = [];
 
     this.setActive(true);
     this.setVisible(false);

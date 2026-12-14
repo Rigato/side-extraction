@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   AUDIO_STORAGE_KEY,
   SFX_KEYS,
+  anomalySfxIntervalMs,
+  anomalySfxKey,
   dbToGain,
   parseAudioSettings,
 } from '../src/shared/audio';
@@ -746,6 +748,88 @@ describe('AudioSystem — extração sob pressão (WP1.1)', () => {
       harness.bus.emit('extraction:state', null);
     }).not.toThrow();
 
+    harness.audio.dispose();
+  });
+});
+
+describe('WP2.2 — áudio das anomalias', () => {
+  it('mapeia família/fase para a chave procedural certa', () => {
+    expect(anomalySfxKey('electric', 'telegraph')).toBe('anomaly_electric_hum');
+    expect(anomalySfxKey('electric', 'idle')).toBe('anomaly_electric_hum');
+    expect(anomalySfxKey('electric', 'active')).toBe('anomaly_electric_discharge');
+    expect(anomalySfxKey('thermal', 'telegraph')).toBe('anomaly_thermal_crackle');
+    expect(anomalySfxKey('thermal', 'active')).toBe('anomaly_thermal_burst');
+    expect(anomalySfxKey('thermal', 'desconhecida')).toBe('anomaly_thermal_crackle');
+    expect(anomalySfxIntervalMs('active')).toBeLessThan(
+      anomalySfxIntervalMs('idle'),
+    );
+  });
+
+  it('é no-op seguro sem AudioContext', () => {
+    const harness = setup({ context: null });
+    expect(() => {
+      harness.bus.emit('audio:anomaly', {
+        kind: 'electric',
+        phase: 'active',
+        intensity: 0.8,
+        x: 300,
+        y: 460,
+      });
+      harness.bus.emit('audio:anomaly', {
+        kind: 'thermal',
+        phase: 'telegraph',
+        intensity: 0,
+      });
+    }).not.toThrow();
+    expect(harness.audio.getMixState().contextState).toBe('none');
+    harness.audio.dispose();
+  });
+
+  it('toca descarga com posição e respeita a cadência por fase', async () => {
+    const harness = setup();
+    await harness.audio.unlock();
+    const before = harness.context.createdNodes.length;
+
+    const emit = (phase: 'idle' | 'telegraph' | 'active' | 'cooldown', intensity = 0.7) =>
+      harness.bus.emit('audio:anomaly', {
+        kind: 'electric',
+        phase,
+        intensity,
+        x: 300,
+        y: 460,
+      });
+
+    emit('active');
+    const first = harness.context.createdNodes.length;
+    expect(first).toBeGreaterThan(before);
+
+    // Mesma fase dentro da janela: gate bloqueia.
+    emit('active');
+    expect(harness.context.createdNodes.length).toBe(first);
+
+    harness.clock.advance(anomalySfxIntervalMs('active'));
+    emit('active');
+    expect(harness.context.createdNodes.length).toBeGreaterThan(first);
+
+    // Intensidade zero em repouso não gera zumbido.
+    const afterBursts = harness.context.createdNodes.length;
+    emit('idle', 0);
+    expect(harness.context.createdNodes.length).toBe(afterBursts);
+
+    harness.audio.dispose();
+  });
+
+  it('todas as chaves de anomalia têm receita renderizável', async () => {
+    const harness = setup();
+    await harness.audio.unlock();
+    for (const key of [
+      'anomaly_electric_hum',
+      'anomaly_electric_discharge',
+      'anomaly_thermal_crackle',
+      'anomaly_thermal_burst',
+    ] as const) {
+      expect(harness.audio.play(key), key).toBe(true);
+    }
     harness.audio.dispose();
   });
 });

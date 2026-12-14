@@ -241,3 +241,33 @@ describe('InventoryOverlay — cofre do Pet (WP1.4)', () => {
     ]);
   });
 });
+
+describe('InventoryOverlay — HARD RESET temporário (2 cliques)', () => {
+  it('fica visível em raid com stash travada e só emite cmd:resetSave no 2º clique', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:resetSave'][] = [];
+    const unsubscribe = gameBus.on('cmd:resetSave', (payload) => {
+      commands.push(payload);
+    });
+    render(<InventoryOverlay state={makeInventoryState({ stashAvailable: false })} />);
+
+    const button = screen.getByRole('button', { name: 'HARD RESET' });
+    expect(screen.queryByRole('button', { name: 'RESET SAVE' })).toBeNull();
+
+    await user.click(button);
+    expect(commands).toEqual([]);
+    const confirm = screen.getByRole('button', {
+      name: /Confirmar HARD RESET/i,
+    });
+    await user.click(confirm);
+
+    expect(commands).toEqual([undefined]);
+    expect(screen.getByRole('button', { name: 'HARD RESET' })).toBeTruthy();
+    unsubscribe();
+  });
+
+  it('fica visível no overlay com stash acessível', () => {
+    render(<InventoryOverlay state={makeInventoryState({ stashAvailable: true })} />);
+    expect(screen.getByRole('button', { name: 'HARD RESET' })).toBeTruthy();
+  });
+});

@@ -9,19 +9,39 @@ import {
   advanceBurst,
   aggressionFactorForPhase,
   aimAngleDeg,
+  bossPhaseState,
+  bossTimingFor,
   burstIntervalMs,
+  canMeleeAttack,
+  collectLoot,
   createBurstState,
+  createLootInventory,
   detectionRangeForPhase,
+  dropLootFromInventory,
+  enemyWeaponStats,
+  meleeApproachSpeedFactor,
+  meleeCooldownRemainingMs,
+  meleeCooldownUntil,
+  meleeKnockbackVelocity,
   pointInSolids,
   probePatrolTerrain,
+  remainingLootCapacity,
+  researcherFleeDirection,
+  researcherShouldFlee,
+  resolveLanternReaction,
   resolvePatrolDirection,
+  resolveWeaponUpgrade,
+  selectLootTarget,
   selectTarget,
   stepAiState,
+  stepLootDwell,
   tickAlertTimer,
+  weaponUpgradePriority,
   type AiObserver,
   type AiStateInput,
   type AiTargetCandidate,
 } from '../src/game/systems/enemyAiMath';
+import { ENEMY_ARCHETYPES } from '../src/shared/combat';
 
 function stateInput(overrides: Partial<AiStateInput> = {}): AiStateInput {
   return {
@@ -441,5 +461,175 @@ describe('WP1.2 — detecção e agressão por fase de perigo', () => {
 
     expect(selectTarget(narrow, [target])).toBeNull();
     expect(selectTarget(wide, [target])?.id).toBe('player');
+  });
+});
+
+describe('WP2.2 — melee, cooldown e knockback', () => {
+  it('respeita alcance e cooldown do ataque corpo-a-corpo', () => {
+    expect(canMeleeAttack(35, 0, 1000, 36)).toBe(true);
+    expect(canMeleeAttack(37, 0, 1000, 36)).toBe(false);
+    expect(canMeleeAttack(20, 1500, 1000, 36)).toBe(false);
+    expect(canMeleeAttack(20, 1500, 1500, 36)).toBe(true);
+    expect(canMeleeAttack(Number.NaN, 0, 0, 36)).toBe(false);
+
+    const until = meleeCooldownUntil(1000, 650);
+    expect(until).toBe(1650);
+    expect(meleeCooldownRemainingMs(until, 1200)).toBe(450);
+    expect(meleeCooldownRemainingMs(until, 2000)).toBe(0);
+  });
+
+  it('empurra o alvo para longe do atacante e o brute acelera na investida', () => {
+    const right = meleeKnockbackVelocity(100, 140, 340);
+    expect(right.vx).toBe(340);
+    expect(right.vy).toBeLessThan(0);
+    const left = meleeKnockbackVelocity(100, 60, 150);
+    expect(left.vx).toBe(-150);
+
+    const bruteMelee = ENEMY_ARCHETYPES.mutant_brute.melee;
+    expect(meleeApproachSpeedFactor(bruteMelee, 180)).toBe(2);
+    expect(meleeApproachSpeedFactor(bruteMelee, 20)).toBe(1);
+    expect(meleeApproachSpeedFactor(bruteMelee, 400)).toBe(1);
+    expect(meleeApproachSpeedFactor(ENEMY_ARCHETYPES.mutant_stalker.melee, 180)).toBe(1);
+  });
+
+  it('mutante seleciona todas as facções humanas como hostis', () => {
+    const mutantObserver: AiObserver = {
+      ...observer,
+      id: 'mut_1',
+      faction: 'mutant',
+      solids: [],
+    };
+    const targets = [
+      candidate('scav', 'scavenger', 100),
+      candidate('corp', 'corporate', 120),
+      candidate('mut_friend', 'mutant', 50),
+      candidate('player', 'player', 150),
+    ];
+    expect(selectTarget(mutantObserver, targets)?.id).toBe('scav');
+  });
+});
+
+describe('WP2.2 — looting autônomo, capacidade e troca de arma', () => {
+  const source = (id: string, x: number, y = 0, kind: 'container' | 'pickup' = 'container') => ({
+    id,
+    kind,
+    x,
+    y,
+    available: true,
+  });
+
+  it('escolhe a fonte disponível mais próxima com empate por id e faixa vertical', () => {
+    const origin = { x: 0, y: 0 };
+    const sources = [
+      source('b', 100),
+      source('a', -100),
+      source('far', 400),
+      source('above', 20, -200),
+      { ...source('empty', 10), available: false },
+    ];
+    expect(selectLootTarget(origin, sources)?.id).toBe('a');
+    expect(selectLootTarget(origin, sources, { excludeIds: new Set(['a']) })?.id).toBe('b');
+    expect(selectLootTarget(origin, [source('pick', 30, 20, 'pickup')])?.kind).toBe('pickup');
+    expect(selectLootTarget({ x: Number.NaN, y: 0 }, sources)).toBeNull();
+  });
+
+  it('acumula dwell e zera ao sair do alcance; completa no tempo', () => {
+    expect(stepLootDwell(0, 300, 650, true)).toEqual({
+      elapsedMs: 300,
+      completed: false,
+    });
+    expect(stepLootDwell(300, 200, 650, false)).toEqual({
+      elapsedMs: 0,
+      completed: false,
+    });
+    expect(stepLootDwell(500, 200, 650, true)).toEqual({
+      elapsedMs: 650,
+      completed: true,
+    });
+  });
+
+  it('respeita capacidade, troca por arma melhor e cospe o excedente', () => {
+    const inventory = createLootInventory(2, 'weapon_smg');
+    expect(remainingLootCapacity(inventory)).toBe(2);
+    expect(weaponUpgradePriority('weapon_rifle')).toBeGreaterThan(
+      weaponUpgradePriority('weapon_smg'),
+    );
+    expect(resolveWeaponUpgrade('weapon_smg', 'weapon_rifle')).toBe('weapon_rifle');
+    expect(resolveWeaponUpgrade('weapon_rifle', 'weapon_smg')).toBeNull();
+
+    const first = collectLoot(inventory, [
+      { defId: 'loot_electronics', quantity: 1 },
+      { defId: 'weapon_rifle', quantity: 1 },
+    ]);
+    expect(first.upgradedWeapon).toBe('weapon_rifle');
+    expect(first.inventory.weaponDefId).toBe('weapon_rifle');
+    expect(first.inventory.items.map((item) => item.defId)).toEqual([
+      'loot_electronics',
+    ]);
+    expect(first.accepted).toHaveLength(2);
+    expect(first.rejected).toEqual([]);
+
+    const second = collectLoot(first.inventory, [
+      { defId: 'loot_medsupplies', quantity: 1 },
+      { defId: 'loot_scrap', quantity: 2 },
+      { defId: 'ammo_9mm', quantity: 12 },
+    ]);
+    expect(second.inventory.items).toHaveLength(2);
+    expect(second.accepted.map((item) => item.defId)).toEqual(['loot_medsupplies']);
+    expect(second.rejected.map((item) => item.defId)).toEqual([
+      'loot_scrap',
+      'ammo_9mm',
+    ]);
+    expect(remainingLootCapacity(second.inventory)).toBe(0);
+
+    const drop = dropLootFromInventory(second.inventory, 'weapon_smg');
+    expect(drop).toEqual([
+      { defId: 'loot_electronics', quantity: 1 },
+      { defId: 'loot_medsupplies', quantity: 1 },
+      { defId: 'weapon_rifle', quantity: 1 },
+    ]);
+  });
+
+  it('pesquisador foge quando ferido ou com ameaça próxima', () => {
+    expect(researcherShouldFlee(1, 300)).toBe(false);
+    expect(researcherShouldFlee(0.4, 300)).toBe(true);
+    expect(researcherShouldFlee(1, 100)).toBe(true);
+    expect(researcherFleeDirection(100, 300)).toBe(1);
+    expect(researcherFleeDirection(400, 300)).toBe(-1);
+    expect(researcherFleeDirection(300, 300, -1)).toBe(-1);
+  });
+
+  it('arma melhorada usa stats próprios e fases do chefe são determinísticas', () => {
+    expect(enemyWeaponStats('weapon_rifle')).toMatchObject({
+      damage: 13,
+      burst: 3,
+    });
+    expect(enemyWeaponStats('desconhecida')).toBeNull();
+
+    const boss = ENEMY_ARCHETYPES.boss_warden.boss!;
+    const normal = bossPhaseState(520, 520, boss.enrageThreshold);
+    expect(normal.phase).toBe(1);
+    expect(normal.enraged).toBe(false);
+    const enraged = bossPhaseState(200, 520, boss.enrageThreshold);
+    expect(enraged.phase).toBe(2);
+    expect(enraged.enraged).toBe(true);
+    expect(bossTimingFor(boss, 1).telegraphMs).toBe(950);
+    expect(bossTimingFor(boss, 2).telegraphMs).toBe(650);
+  });
+});
+
+describe('WP2.2 — reação à luz dos mutantes (pure math)', () => {
+  it('mutantes reagem agressivamente à lanterna e humanos apenas alertam', () => {
+    expect(resolveLanternReaction(false, true)).toEqual({
+      alert: false,
+      aggressive: false,
+      speedFactor: 1,
+    });
+    const mutant = resolveLanternReaction(true, true);
+    expect(mutant.alert).toBe(true);
+    expect(mutant.aggressive).toBe(true);
+    expect(mutant.speedFactor).toBeGreaterThan(1);
+    const human = resolveLanternReaction(true, undefined);
+    expect(human).toEqual({ alert: true, aggressive: false, speedFactor: 1 });
   });
 });

@@ -1514,6 +1514,49 @@ describe('InventorySystem — Bancada e desmontagem (WP1.3)', () => {
     expect(findEntry(system.getBackpack(), 'equip_body_armor_basic')).toBeTruthy();
   });
 
+  it('desmonta 2 armaduras leves iguais sequencialmente na mesma run (grade cheia)', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const reserved = new Set([
+      // Armadura 1 (primeira a ser desmontada) em (4,0).
+      '4,0', '5,0', '4,1', '5,1',
+      // Armadura 2 (segunda) em (0,0).
+      '0,0', '1,0', '0,1', '1,1',
+      // Célula livre extra em (2,0), anterior à armadura 1 na varredura.
+      '2,0',
+    ]);
+    const items: GridItemLike[] = [];
+    let card = 0;
+    for (let y = 0; y < 6; y += 1) {
+      for (let x = 0; x < 8; x += 1) {
+        if (reserved.has(`${x},${y}`)) {
+          continue;
+        }
+        card += 1;
+        items.push(entry(`card-${card}`, 'item_keycard', x, y));
+      }
+    }
+    items.push(entry('armor-first', 'equip_body_armor_light', 4, 0));
+    items.push(entry('armor-second', 'equip_body_armor_light', 0, 0));
+
+    const { system } = makeSystem({
+      bus,
+      initialSave: craftingSave({
+        backpack: { width: 8, height: 6, items },
+      }),
+    });
+
+    expect(system.disassembleItem('armor-first')).toBe(true);
+    expect(toasts.at(-1)).toMatchObject({ tone: 'success' });
+    expect(findEntry(system.getBackpack(), 'equip_body_armor_light')).toBeDefined();
+
+    expect(system.disassembleItem('armor-second')).toBe(true);
+    expect(toasts.at(-1)).toMatchObject({ tone: 'success' });
+    expect(findEntry(system.getBackpack(), 'equip_body_armor_light')).toBeUndefined();
+    expect(countBackpack(system, 'loot_scrap')).toBe(4);
+    expect(countBackpack(system, 'loot_electronics')).toBe(2);
+  });
+
   it('desmontagem recusa munição/consumíveis (resultado vazio)', () => {
     const bus = new GameBus();
     const toasts = captureToasts(bus);

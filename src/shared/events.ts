@@ -1,4 +1,5 @@
 import type { CatalogReport, CatalogStatus } from './assets';
+import type { AnomalyKind, AnomalyPhase } from './anomalyMath';
 import type { AudioBusId, AudioChannelSettings, SfxKey } from './audio';
 import type { FactionId } from './combat';
 import type { CraftRecipeId } from './crafting';
@@ -8,6 +9,7 @@ import type {
   ExtractionVariant,
 } from './extractionAlarm';
 import type { ContainerId, EquipmentSlotId, EquipSlot } from './items';
+import type { LootRoll } from './loot';
 import type { RunEndCause, RunOutcome, RunStats } from './raid';
 import type {
   ContainerUiState,
@@ -36,7 +38,17 @@ export interface GameEventMap {
   'debug:setMarkers': { enabled: boolean };
   // Comandos da UI para o Phaser (Etapa 2).
   'debug:selectAsset': { key: string | null };
-  'debug:setFaction': { faction: 'operator' | 'scavenger' | 'corporate' };
+  'debug:setFaction': {
+    faction:
+      | 'operator'
+      | 'scavenger'
+      | 'corporate'
+      | 'heavy'
+      | 'researcher'
+      | 'mutant_stalker'
+      | 'mutant_brute'
+      | 'boss_warden';
+  };
   'debug:setWeaponMods': {
     mods: Partial<Record<EquipSlot, string>>;
   };
@@ -160,6 +172,20 @@ export interface GameEventMap {
    * gate/throttle e sorteia o timbre.
    */
   'audio:fire': { intensity: number };
+  /**
+   * WP2.2: intensidade/fase/posição de uma anomalia para o áudio procedural.
+   * A cena emite no `update` (telegrafia/descarga) e no evento de descarga;
+   * o `AudioSystem` faz o gate por cadência e a atenuação espacial.
+   */
+  'audio:anomaly': {
+    kind: AnomalyKind;
+    phase: AnomalyPhase;
+    /** 0..1 (telegrafia/pulso agregado). */
+    intensity: number;
+    /** Posição de mundo opcional para pan/atenuação. */
+    x?: number;
+    y?: number;
+  };
   /** WP0.4: configurações de áudio publicadas pelo mixer (retenção no bus). */
   'audio:state': AudioChannelSettings;
   /** WP0.4: comandos da UI de áudio para o mixer. */
@@ -194,7 +220,14 @@ export interface GameEventMap {
   'combat:explosion': { x: number; y: number; radiusPx: number };
   'combat:shot': { x: number; y: number; faction: FactionId };
   'combat:hit': { targetId: string; damage: number; x: number; y: number };
-  'enemy:died': { archetypeId: string; x: number; y: number; seed: number };
+  'enemy:died': {
+    archetypeId: string;
+    x: number;
+    y: number;
+    seed: number;
+    /** WP2.2: loot carregado pelo looting autônomo, além da tabela do arquétipo. */
+    extraLoot?: readonly LootRoll[];
+  };
   /**
    * WP2.1: desgaste de armadura/capacete equipado após dano absorvido.
    * O CombatSystem publica e o InventorySystem aplica à instância equipada

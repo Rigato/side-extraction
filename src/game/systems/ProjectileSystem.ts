@@ -96,6 +96,8 @@ const FACTION_COLORS: Readonly<Record<FactionId, number>> = {
   player: 0xffd27a,
   scavenger: 0xff8a5c,
   corporate: 0x6ec8ff,
+  // WP2.2: projétil/ataque mutante em verde tóxico (hostil a todas as facções).
+  mutant: 0x8fe36b,
 };
 
 /**

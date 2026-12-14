@@ -109,39 +109,45 @@ describe('derivePopulation — tradução de inimigos', () => {
     }
   });
 
-  it('mantém as contagens do layout (8–14 inimigos, 5–9 containers)', () => {
+  it('mantém os spawns do layout e acrescenta no máximo 3 extras P2.2', () => {
     for (const seed of SEEDS) {
       const layout = layoutOf(seed);
       const derived = derivePopulation(layout);
 
-      expect(derived.enemySpawns.length, `seed ${seed}`).toBe(
+      expect(derived.enemySpawns.length, `seed ${seed}`).toBeGreaterThanOrEqual(
         layout.enemySpawns.length,
+      );
+      expect(derived.enemySpawns.length, `seed ${seed}`).toBeLessThanOrEqual(
+        layout.enemySpawns.length + 3,
       );
       expect(derived.containers.length, `seed ${seed}`).toBe(
         layout.containers.length,
       );
-      expect(derived.enemySpawns.length, `seed ${seed}`).toBeGreaterThanOrEqual(8);
-      expect(derived.enemySpawns.length, `seed ${seed}`).toBeLessThanOrEqual(14);
+      expect(layout.enemySpawns.length, `seed ${seed}`).toBeGreaterThanOrEqual(8);
+      expect(layout.enemySpawns.length, `seed ${seed}`).toBeLessThanOrEqual(14);
       expect(derived.containers.length, `seed ${seed}`).toBeGreaterThanOrEqual(5);
       expect(derived.containers.length, `seed ${seed}`).toBeLessThanOrEqual(9);
     }
   });
 
-  it('mantém a ordem dos arrays do layout', () => {
+  it('mantém a ordem dos spawns do layout (prefixo) e dos containers', () => {
     for (const seed of SEEDS) {
       const layout = layoutOf(seed);
       const derived = derivePopulation(layout);
+      const originalCount = layout.enemySpawns.length;
 
-      expect(derived.enemySpawns.map((spawn) => spawn.deathSeed)).toEqual(
-        layout.enemySpawns.map((spawn) => spawn.deathSeed),
-      );
+      expect(
+        derived.enemySpawns
+          .slice(0, originalCount)
+          .map((spawn) => spawn.deathSeed),
+      ).toEqual(layout.enemySpawns.map((spawn) => spawn.deathSeed));
       expect(derived.containers.map((container) => container.id)).toEqual(
         layout.containers.map((container) => container.id),
       );
     }
   });
 
-  it('gera ids únicos no formato enemy-<roomId>-<índice do layout>', () => {
+  it('gera ids únicos: prefixo enemy-<roomId>-<índice> e extras enemy-dark/boss', () => {
     for (const seed of SEEDS) {
       const layout = layoutOf(seed);
       const derived = derivePopulation(layout);
@@ -150,24 +156,36 @@ describe('derivePopulation — tradução de inimigos', () => {
       expect(new Set(ids).size, `seed ${seed}`).toBe(ids.length);
       derived.enemySpawns.forEach((spawn, index) => {
         const source = layout.enemySpawns[index];
-        expect(source).toBeDefined();
-        expect(spawn.id).toBe(`enemy-${source?.roomId}-${index}`);
+        if (source) {
+          expect(spawn.id).toBe(`enemy-${source.roomId}-${index}`);
+        } else {
+          expect(spawn.id).toMatch(/^enemy-(dark|boss)-.+-0$/);
+        }
       });
     }
   });
 
-  it('repassa arquétipo, facing, posição e patrulha sem alteração', () => {
+  it('repassa posição, facing e patrulha dos spawns originais; arquétipo pode ser P2.2', () => {
+    const validArchetypes = new Set([
+      'scavenger',
+      'corporate',
+      'heavy',
+      'researcher',
+      'mutant_stalker',
+      'mutant_brute',
+      'boss_warden',
+    ]);
     for (const seed of SEEDS) {
+      const layout = layoutOf(seed);
       const derived = derivedOf(seed);
 
       derived.enemySpawns.forEach((spawn, index) => {
-        const source: SectorEnemySpawn | undefined = layoutOf(seed).enemySpawns[index];
-        expect(source).toBeDefined();
+        const source: SectorEnemySpawn | undefined = layout.enemySpawns[index];
+        expect(validArchetypes.has(spawn.archetypeId), spawn.id).toBe(true);
         if (!source) {
           return;
         }
 
-        expect(spawn.archetypeId).toBe(source.archetypeId);
         expect(spawn.facing).toBe(source.facing);
         expect(spawn.x).toBe(source.x);
         expect(spawn.y).toBe(source.y);
@@ -181,15 +199,20 @@ describe('derivePopulation — tradução de inimigos', () => {
     for (const seed of SEEDS) {
       const layout = layoutOf(seed);
       const derived = derivePopulation(layout);
+      const originalCount = layout.enemySpawns.length;
 
       derived.enemySpawns.forEach((spawn, index) => {
         const source = layout.enemySpawns[index];
-        expect(source).toBeDefined();
-        if (!source) {
-          return;
+        let roomId: string;
+        if (source) {
+          roomId = source.roomId;
+        } else if (spawn.id.startsWith('enemy-boss-')) {
+          roomId = layout.vaultRoomId;
+        } else {
+          roomId = spawn.id.slice('enemy-dark-'.length, -2);
         }
-
-        const room = roomOf(layout, source.roomId);
+        expect(roomId, `seed ${seed}: spawn ${spawn.id} sem sala`).toBeTruthy();
+        const room = roomOf(layout, roomId);
 
         expect(spawn.patrolMinX).toBeLessThan(spawn.patrolMaxX);
         expect(spawn.x).toBeGreaterThanOrEqual(spawn.patrolMinX);
@@ -210,18 +233,27 @@ describe('derivePopulation — tradução de inimigos', () => {
           `seed ${seed}: patrulha de ${spawn.id} sem sólido de apoio`,
         ).toBeDefined();
       });
+      expect(originalCount).toBe(layout.enemySpawns.length);
     }
   });
 
-  it('usa o deathSeed do layout, sem rederivá-lo', () => {
+  it('usa o deathSeed do layout nos originais e seedFromId nos extras', () => {
     for (const seed of SEEDS) {
       const layout = layoutOf(seed);
+      const derived = derivedOf(seed);
+      const originalCount = layout.enemySpawns.length;
 
-      derivedOf(seed).enemySpawns.forEach((spawn, index) => {
+      derived.enemySpawns.forEach((spawn, index) => {
         const source = layout.enemySpawns[index];
-        expect(source).toBeDefined();
-        expect(spawn.deathSeed).toBe(source?.deathSeed);
+        if (source) {
+          expect(spawn.deathSeed).toBe(source.deathSeed);
+        } else {
+          expect(spawn.deathSeed).toBe(seedFromId(spawn.id));
+        }
       });
+      expect(derived.enemySpawns.slice(0, originalCount)).toHaveLength(
+        originalCount,
+      );
     }
   });
 
@@ -266,7 +298,7 @@ describe('derivePopulation — tradução de containers', () => {
       const layout = layoutOf(seed);
       const derived = derivePopulation(layout);
 
-      derived.enemySpawns.forEach((spawn, index) => {
+      derived.enemySpawns.slice(0, layout.enemySpawns.length).forEach((spawn, index) => {
         const source = layout.enemySpawns[index];
         expect(spawn.x).toBe(source?.x);
         expect(spawn.y).toBe(source?.y);
@@ -416,7 +448,7 @@ describe('derivePopulation — densidade por tipo de sala (§5.6)', () => {
     }
   });
 
-  it('coloca 2 corporativos + 1 sucateiro no cofre', () => {
+  it('coloca heavy + researcher + sucateiro no cofre (heavy protege o alto tier)', () => {
     for (const seed of SEEDS) {
       const layout = layoutOf(seed);
       const derived = derivePopulation(layout);
@@ -426,8 +458,8 @@ describe('derivePopulation — densidade por tipo de sala (§5.6)', () => {
         .sort();
 
       expect(archetypes, `seed ${seed}`).toEqual([
-        'corporate',
-        'corporate',
+        'heavy',
+        'researcher',
         'scavenger',
       ]);
     }
@@ -483,6 +515,83 @@ describe('derivePopulation — densidade por tipo de sala (§5.6)', () => {
             expect(count, label).toBe(3);
             break;
         }
+      }
+    }
+  });
+});
+
+describe('derivePopulation — ecossistema P2.2 (heavy/researcher/mutantes/boss)', () => {
+  it('distribui heavy no cofre, researcher em sala de valor e mutantes no escuro', () => {
+    for (const seed of SEEDS) {
+      const layout = layoutOf(seed);
+      const derived = derivePopulation(layout);
+      const vaultArchetypes = derived.enemySpawns
+        .slice(0, layout.enemySpawns.length)
+        .filter((_spawn, index) => layout.enemySpawns[index]?.roomId === layout.vaultRoomId)
+        .map((spawn) => spawn.archetypeId);
+      expect(vaultArchetypes).toContain('heavy');
+      expect(vaultArchetypes).toContain('researcher');
+
+      const mutants = derived.enemySpawns.filter(
+        (spawn) =>
+          spawn.archetypeId === 'mutant_stalker' ||
+          spawn.archetypeId === 'mutant_brute',
+      );
+      expect(mutants.length, `seed ${seed}`).toBeGreaterThanOrEqual(1);
+      for (const mutant of mutants) {
+        const roomId = mutant.id.startsWith('enemy-dark-')
+          ? mutant.id.slice('enemy-dark-'.length, -2)
+          : layout.enemySpawns[
+              derived.enemySpawns.indexOf(mutant)
+            ]?.roomId;
+        const room = roomId ? roomOf(layout, roomId) : null;
+        if (room) {
+          expect(['corridor', 'shaft']).toContain(room.kind);
+        }
+      }
+    }
+  });
+
+  it('boss é opcional, único, determinístico e fica na sala do cofre', () => {
+    for (const seed of SEEDS) {
+      const layout = layoutOf(seed);
+      const first = derivePopulation(layout);
+      const second = derivePopulation(layout);
+      expect(second.enemySpawns).toEqual(first.enemySpawns);
+
+      const bosses = first.enemySpawns.filter(
+        (spawn) => spawn.archetypeId === 'boss_warden',
+      );
+      expect(bosses.length, `seed ${seed}`).toBeLessThanOrEqual(1);
+      if (bosses.length === 1) {
+        expect(bosses[0]?.id).toBe(`enemy-boss-${layout.vaultRoomId}-0`);
+        const vault = roomOf(layout, layout.vaultRoomId);
+        expect(bosses[0]?.x).toBeGreaterThanOrEqual(vault.bounds.x);
+        expect(bosses[0]?.x).toBeLessThanOrEqual(
+          vault.bounds.x + vault.bounds.width,
+        );
+      }
+    }
+
+    // A seed 42 tem o encontro opcional; a seed 1 não (probabilidade por seed).
+    expect(
+      derivedOf(42).enemySpawns.some((spawn) => spawn.archetypeId === 'boss_warden'),
+    ).toBe(true);
+    expect(
+      derivedOf(1).enemySpawns.some((spawn) => spawn.archetypeId === 'boss_warden'),
+    ).toBe(false);
+  });
+
+  it('mantém os encontros extras dentro dos limites de patrulha', () => {
+    for (const seed of SEEDS) {
+      const layout = layoutOf(seed);
+      const derived = derivePopulation(layout);
+      const extras = derived.enemySpawns.slice(layout.enemySpawns.length);
+      expect(extras.length).toBeGreaterThanOrEqual(1);
+      for (const extra of extras) {
+        expect(extra.x).toBeGreaterThanOrEqual(extra.patrolMinX);
+        expect(extra.x).toBeLessThanOrEqual(extra.patrolMaxX);
+        expect(extra.patrolMinX).toBeLessThan(extra.patrolMaxX);
       }
     }
   });

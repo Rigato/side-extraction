@@ -207,10 +207,10 @@ function minimalCatalog(assets: Record<string, AssetEntry>): AssetCatalog {
 }
 
 describe('catálogo P2-A — contagem e validade', () => {
-  it('o catálogo real é válido e tem 116 assets (107 HD 3× + 9 texturas 1×)', () => {
+  it('o catálogo real é válido e tem 136 assets (127 HD 3× + 9 texturas 1×)', () => {
     const entries = Object.values(catalog.assets);
-    expect(Object.keys(catalog.assets)).toHaveLength(116);
-    expect(entries.filter((entry) => entry.pixelDensity === 3)).toHaveLength(107);
+    expect(Object.keys(catalog.assets)).toHaveLength(136);
+    expect(entries.filter((entry) => entry.pixelDensity === 3)).toHaveLength(127);
     expect(entries.filter((entry) => entry.pixelDensity === undefined)).toHaveLength(9);
     for (const entry of entries) {
       expect(

@@ -17,7 +17,7 @@
  * - `enemySpawns[].x/y` = pés do inimigo no topo do sólido.
  * - `containers[].x/y` = canto superior esquerdo do corpo 48×48.
  */
-import type { EnemyArchetypeId } from '../../shared/combat';
+import { getEnemyArchetype, type EnemyArchetypeId } from '../../shared/combat';
 import {
   extraPatrolsForPhase,
   normalizeDangerPhase,
@@ -58,7 +58,7 @@ export interface DerivedPopulation {
 const LAYOUT_GUARANTEED_QUANTITY = 1;
 
 function isEnemyArchetypeId(value: string): value is EnemyArchetypeId {
-  return value === 'scavenger' || value === 'corporate';
+  return getEnemyArchetype(value) !== null;
 }
 
 function roomIdsOf(layout: SectorLayout): ReadonlySet<string> {
@@ -85,7 +85,7 @@ function toEnemySpawn(
 
   if (!isEnemyArchetypeId(spawn.archetypeId)) {
     throw new Error(
-      `derivePopulation: inimigo "${id}" tem archetypeId inválido ("${String(spawn.archetypeId)}"); esperado 'scavenger' ou 'corporate'.`,
+      `derivePopulation: inimigo "${id}" tem archetypeId inválido ("${String(spawn.archetypeId)}"); registre o arquétipo em ENEMY_ARCHETYPES.`,
     );
   }
 
@@ -164,13 +164,213 @@ export function derivePopulation(layout: SectorLayout): DerivedPopulation {
   const roomIds = roomIdsOf(layout);
 
   return {
-    enemySpawns: layout.enemySpawns.map((spawn, index) =>
-      toEnemySpawn(spawn, index, roomIds),
-    ),
+    enemySpawns: deriveEnemySpawns(layout, roomIds),
     containers: layout.containers.map((container) =>
       toContainerDefinition(container, roomIds),
     ),
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/* WP2.2 — distribuição determinística dos novos arquétipos e chefe opcional  */
+/* -------------------------------------------------------------------------- */
+
+const POPULATION_RNG_SALT = 0x7f4a7c15;
+const BOSS_RNG_SALT = 0x4c1c5a3d;
+/** Probabilidade determinística de encontro opcional do chefe por setor. */
+const BOSS_ENCOUNTER_CHANCE = 0.5;
+
+interface RoomSpawnSpot {
+  readonly x: number;
+  readonly y: number;
+  readonly patrolMinX: number;
+  readonly patrolMaxX: number;
+}
+
+/** Escolhe um apoio largo e determinístico na sala (sem RNG de plataforma). */
+function spawnSpotInRoom(room: SectorRoom): RoomSpawnSpot | null {
+  const solids = room.solids
+    .filter(
+      (solid) =>
+        solid.width >= WANDER_MIN_SOLID_WIDTH_PX && solid.height > 0,
+    )
+    .sort(
+      (a, b) =>
+        b.width - a.width ||
+        a.y - b.y ||
+        a.x - b.x,
+    );
+  const solid = solids[0];
+  if (!solid) {
+    return null;
+  }
+  const minX = solid.x + WANDER_EDGE_MARGIN_PX;
+  const maxX = solid.x + solid.width - WANDER_EDGE_MARGIN_PX;
+  if (maxX < minX) {
+    return null;
+  }
+  return {
+    x: Math.round((minX + maxX) / 2),
+    y: solid.y,
+    patrolMinX: minX,
+    patrolMaxX: maxX,
+  };
+}
+
+/**
+ * Converte os spawns do layout e distribui deterministicamente os arquétipos
+ * P2.2: heavy + researcher no cofre/salas de valor; mutantes em corredores e
+ * poços escuros; 1 boss opcional no cofre (chance derivada da seed).
+ */
+function deriveEnemySpawns(
+  layout: SectorLayout,
+  roomIds: ReadonlySet<string>,
+): EnemySpawnConfig[] {
+  const roomsById = new Map(layout.rooms.map((room) => [room.id, room] as const));
+  const originals = layout.enemySpawns.map((spawn, index) =>
+    toEnemySpawn(spawn, index, roomIds),
+  );
+  const rng = mulberry32((layout.seed ^ POPULATION_RNG_SALT) >>> 0);
+  const result: EnemySpawnConfig[] = [];
+  const vaultIndices: number[] = [];
+
+  for (let index = 0; index < originals.length; index += 1) {
+    const spawn = originals[index];
+    const source = layout.enemySpawns[index];
+    if (!spawn || !source) {
+      continue;
+    }
+    const room = roomsById.get(source.roomId);
+    let archetypeId: EnemyArchetypeId = spawn.archetypeId;
+
+    if (room && (room.kind === 'corridor' || room.kind === 'shaft')) {
+      archetypeId = rng() < 0.72 ? 'mutant_stalker' : 'mutant_brute';
+    }
+
+    result.push({ ...spawn, archetypeId });
+    if (room?.id === layout.vaultRoomId) {
+      vaultIndices.push(index);
+    }
+  }
+
+  // Cofre: heavy protege o cofre e researcher cobre a sala de alto valor.
+  const heavyIndex =
+    vaultIndices.find(
+      (index) => result[index]?.archetypeId === 'corporate',
+    ) ?? vaultIndices[0];
+  if (heavyIndex !== undefined) {
+    const heavySpawn = result[heavyIndex];
+    if (heavySpawn) {
+      result[heavyIndex] = { ...heavySpawn, archetypeId: 'heavy' };
+    }
+  }
+  const researcherIndex =
+    vaultIndices.find(
+      (index) =>
+        index !== heavyIndex &&
+        (result[index]?.archetypeId === 'corporate' ||
+          result[index]?.archetypeId === 'scavenger'),
+    ) ?? vaultIndices.find((index) => index !== heavyIndex);
+  if (researcherIndex !== undefined) {
+    const researcherSpawn = result[researcherIndex];
+    if (researcherSpawn) {
+      result[researcherIndex] = {
+        ...researcherSpawn,
+        archetypeId: 'researcher',
+      };
+    }
+  }
+
+  // Salas com caixa rara fora do cofre: um pesquisador técnico por sala.
+  const rareRoomIds = [...new Set(
+    layout.containers
+      .filter((container) => container.tableId === 'rare_crate')
+      .map((container) => container.roomId),
+  )].sort();
+  for (const roomId of rareRoomIds) {
+    if (roomId === layout.vaultRoomId) {
+      continue;
+    }
+    const index = layout.enemySpawns.findIndex(
+      (source, candidateIndex) =>
+        source.roomId === roomId &&
+        result[candidateIndex] !== undefined &&
+        result[candidateIndex]?.archetypeId !== 'mutant_stalker' &&
+        result[candidateIndex]?.archetypeId !== 'mutant_brute',
+    );
+    if (index >= 0) {
+      const spawn = result[index];
+      if (spawn) {
+        result[index] = { ...spawn, archetypeId: 'researcher' };
+      }
+    }
+  }
+
+  // Corredores/poços escuros: garante ao menos 2 mutantes no setor, sem
+  // inflar corredores de ligação (respeita 0–1 inimigo por sala).
+  const DARK_MUTANT_TARGET = 2;
+  let mutantCount = result.filter(
+    (spawn) =>
+      spawn.archetypeId === 'mutant_stalker' ||
+      spawn.archetypeId === 'mutant_brute',
+  ).length;
+  const darkRooms = layout.rooms
+    .filter((room) => room.kind === 'corridor' || room.kind === 'shaft')
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  for (const room of darkRooms) {
+    if (mutantCount >= DARK_MUTANT_TARGET) {
+      break;
+    }
+    const alreadyHas = layout.enemySpawns.some(
+      (source) => source.roomId === room.id,
+    );
+    if (alreadyHas) {
+      continue;
+    }
+    const spot = spawnSpotInRoom(room);
+    if (!spot) {
+      continue;
+    }
+    const id = `enemy-dark-${room.id}-0`;
+    const facing: Facing = rng() < 0.5 ? -1 : 1;
+    const archetypeId: EnemyArchetypeId =
+      rng() < 0.72 ? 'mutant_stalker' : 'mutant_brute';
+    result.push({
+      id,
+      archetypeId,
+      x: spot.x,
+      y: spot.y,
+      facing,
+      patrolMinX: spot.patrolMinX,
+      patrolMaxX: spot.patrolMaxX,
+      deathSeed: seedFromId(id),
+    });
+    mutantCount += 1;
+  }
+
+  // Boss opcional único no cofre/sala especial, determinístico pela seed.
+  const vaultRoom = roomsById.get(layout.vaultRoomId);
+  if (vaultRoom && vaultRoom.kind === 'vault') {
+    const bossRng = mulberry32((layout.seed ^ BOSS_RNG_SALT) >>> 0);
+    if (bossRng() < BOSS_ENCOUNTER_CHANCE) {
+      const spot = spawnSpotInRoom(vaultRoom);
+      if (spot) {
+        const id = `enemy-boss-${vaultRoom.id}-0`;
+        result.push({
+          id,
+          archetypeId: 'boss_warden',
+          x: spot.x,
+          y: spot.y,
+          facing: -1,
+          patrolMinX: spot.patrolMinX,
+          patrolMaxX: spot.patrolMaxX,
+          deathSeed: seedFromId(id),
+        });
+      }
+    }
+  }
+
+  return result;
 }
 
 /* -------------------------------------------------------------------------- */

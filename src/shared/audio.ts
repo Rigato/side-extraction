@@ -38,6 +38,11 @@ export const SFX_KEYS = [
   'grapple_reel',
   'explosion',
   'fire_crackle',
+  // WP2.2: anomalias ambientais (zumbido/crepitar + descarga/estouro).
+  'anomaly_electric_hum',
+  'anomaly_electric_discharge',
+  'anomaly_thermal_crackle',
+  'anomaly_thermal_burst',
   // Extração.
   'beacon_pulse',
   'beacon_hum',
@@ -142,6 +147,10 @@ export const SFX_VARIATION: Readonly<Record<SfxKey, SfxVariationConfig>> = {
   grapple_reel: { semitones: 2.4, volumeDb: 2.0, pan: 0.14 },
   explosion: { semitones: 1.4, volumeDb: 1.8, pan: 0.1 },
   fire_crackle: { semitones: 3.5, volumeDb: 4.0, pan: 0.32 },
+  anomaly_electric_hum: { semitones: 1.6, volumeDb: 2.0, pan: 0.16 },
+  anomaly_electric_discharge: { semitones: 2.2, volumeDb: 2.6, pan: 0.22 },
+  anomaly_thermal_crackle: { semitones: 3.2, volumeDb: 3.4, pan: 0.2 },
+  anomaly_thermal_burst: { semitones: 1.8, volumeDb: 2.2, pan: 0.18 },
   beacon_pulse: { semitones: 0, volumeDb: 1.0, pan: 0.08 },
   beacon_hum: { semitones: 0, volumeDb: 0.8, pan: 0.1 },
   siren_distant: { semitones: 0.6, volumeDb: 1.2, pan: 0.3 },
@@ -293,6 +302,36 @@ export function variationForKey(
     volume: volumeScaleFromDb(rollVolume * cfg.volumeDb),
     pan: Math.min(1, Math.max(-1, rollPan * cfg.pan)),
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/* WP2.2 — Áudio das anomalias                                                 */
+/* -------------------------------------------------------------------------- */
+
+/** Família de uma anomalia do ponto de vista do áudio. */
+export type AnomalyAudioKind = 'electric' | 'thermal';
+
+/**
+ * Chave procedural para uma fase: zumbido/crepitar na telegrafia e repouso,
+ * descarga/estouro no instante `active`. Fases fora da união caem no zumbido.
+ */
+export function anomalySfxKey(
+  kind: AnomalyAudioKind,
+  phase: string,
+): SfxKey {
+  const burst = phase === 'active';
+  if (kind === 'thermal') {
+    return burst ? 'anomaly_thermal_burst' : 'anomaly_thermal_crackle';
+  }
+  return burst ? 'anomaly_electric_discharge' : 'anomaly_electric_hum';
+}
+
+/**
+ * Cadência mínima (ms) por evento: a descarga é pontual e curta; o zumbido
+ * de fundo tem gate longo para não virar drone contínuo.
+ */
+export function anomalySfxIntervalMs(phase: string): number {
+  return phase === 'active' ? 220 : 800;
 }
 
 /* -------------------------------------------------------------------------- */

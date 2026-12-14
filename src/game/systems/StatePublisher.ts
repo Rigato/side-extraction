@@ -6,6 +6,7 @@ import {
 } from '../../shared/dangerPhase';
 import { BACKPACK_GRID, MAX_CARRY_WEIGHT_KG } from '../../shared/items';
 import type {
+  BossHudState,
   GameState,
   InventorySummary,
   PlayerState,
@@ -60,10 +61,17 @@ export interface StatePublisherOptions {
   readonly extraction?: () => RunExtractionState | null;
   /** WP1.2: fase de perigo da raid (default 1). */
   readonly dangerPhase?: () => DangerPhase | null;
+  /** WP2.2: estado do chefe de setor (HUD dedicado) ou `null`. */
+  readonly boss?: () => BossHudState | null;
 }
 
 const DEFAULT_HP = 100;
 const DEFAULT_STAMINA = 100;
+
+/** Cópia defensiva do estado do boss (snapshots não compartilham objetos). */
+function resolveBossHud(boss: BossHudState | null): BossHudState | null {
+  return boss ? { ...boss } : null;
+}
 
 /**
  * Publica `GameState` a 10 Hz no Event Bus.
@@ -145,6 +153,7 @@ export class StatePublisher {
       dangerPhase: normalizeDangerPhase(
         this.options.dangerPhase?.() ?? 1,
       ),
+      boss: resolveBossHud(this.options.boss?.() ?? null),
       status: this.options.status?.() ?? 'idle',
       inventory: {
         weightKg: summary.weightKg,

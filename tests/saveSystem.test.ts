@@ -97,6 +97,14 @@ class MemoryStorage implements StorageLike {
   removeItem(key: string): void {
     this.values.delete(key);
   }
+
+  get length(): number {
+    return this.values.size;
+  }
+
+  key(index: number): string | null {
+    return [...this.values.keys()][index] ?? null;
+  }
 }
 
 function requireOk(raw: string | null): SaveData {
@@ -1079,5 +1087,291 @@ describe('saveSystem — durabilidade (WP2.1)', () => {
     const legacy = saveSystem.load();
     expect(legacy.loadout.weapons[0]?.durability).toBeUndefined();
     expect(legacy.loadout.equipment?.armor?.durability).toBeUndefined();
+  });
+});
+
+describe('HARD RESET — todas as chaves de save/run, defaults e áudio preservado', () => {
+  it('reset/hardReset remove principal, backup, corrompido, auxiliares save/run/profile e mantém áudio', () => {
+    const storage = new MemoryStorage();
+    storage.setItem(SAVE_STORAGE_KEY, serializeSave(makeSave()));
+    storage.setItem(SAVE_BACKUP_KEY, serializeSave(makeSave()));
+    storage.setItem(SAVE_CORRUPT_KEY, '{ corrupt');
+    storage.setItem('side-extraction:save:v2', 'legacy');
+    storage.setItem('side-extraction:run:v1', 'run-state');
+    storage.setItem('side-extraction:profile:v1', 'profile-state');
+    storage.setItem('side-extraction:audio:v1', '{"muted":true}');
+
+    const system = new SaveSystem({ storage, bus: new GameBus(), now: FIXED_NOW });
+    system.hardReset();
+
+    expect(storage.getItem(SAVE_STORAGE_KEY)).toBeNull();
+    expect(storage.getItem(SAVE_BACKUP_KEY)).toBeNull();
+    expect(storage.getItem(SAVE_CORRUPT_KEY)).toBeNull();
+    expect(storage.getItem('side-extraction:save:v2')).toBeNull();
+    expect(storage.getItem('side-extraction:run:v1')).toBeNull();
+    expect(storage.getItem('side-extraction:profile:v1')).toBeNull();
+    expect(storage.getItem('side-extraction:audio:v1')).toBe('{"muted":true}');
+  });
+
+  it('InventorySystem.resetSave limpa todas as chaves e recria o perfil default no abrigo e na raid', () => {
+    for (const inRaid of [false, true]) {
+      const storage = new MemoryStorage();
+      const bus = new GameBus();
+      const toasts: ToastPayload[] = [];
+      bus.on('ui:toast', (toast) => toasts.push(toast));
+
+      const saves = new SaveSystem({ storage, bus, now: FIXED_NOW });
+      const initial = makeSave(
+        [],
+        [weapon('old-w0', 'weapon_smg'), weapon('old-w1', 'weapon_pistol')],
+        1,
+      );
+      storage.setItem(SAVE_STORAGE_KEY, serializeSave(initial));
+      storage.setItem(SAVE_BACKUP_KEY, serializeSave(initial));
+      storage.setItem(SAVE_CORRUPT_KEY, '{ corrupt');
+      storage.setItem('side-extraction:run:v1', 'run-state');
+      storage.setItem('side-extraction:audio:v1', '{"volume":0.5}');
+
+      const inventory = new InventorySystem({
+        bus,
+        initialSave: saves.load(),
+        saveSink: saves,
+        now: FIXED_NOW,
+      });
+      expect(inventory.buyItem('offer_item_medkit')).toBe(true);
+      expect(inventory.getCredits()).toBe(STARTING_CREDITS - 60);
+      if (inRaid) {
+        inventory.setStashAvailable(false);
+        inventory.setRaidWasActive(true);
+      }
+
+      inventory.resetSave();
+
+      expect(storage.getItem(SAVE_STORAGE_KEY)).toBeNull();
+      expect(storage.getItem(SAVE_BACKUP_KEY)).toBeNull();
+      expect(storage.getItem(SAVE_CORRUPT_KEY)).toBeNull();
+      expect(storage.getItem('side-extraction:run:v1')).toBeNull();
+      expect(storage.getItem('side-extraction:audio:v1')).toBe('{"volume":0.5}');
+
+      expect(inventory.getCredits()).toBe(STARTING_CREDITS);
+      expect(inventory.getStash().items).toHaveLength(20);
+      expect(inventory.getBackpack().items).toHaveLength(3);
+      expect(inventory.getSafeGrid()).toEqual({ width: 2, height: 2, items: [] });
+      expect(inventory.getWeaponSlots()[0]?.defId).toBe('weapon_smg');
+      expect(inventory.getWeaponSlots()[1]).toBeNull();
+      expect(inventory.getActiveWeaponSlot()).toBe(0);
+      expect(inventory.getEquipment().armor).toBeNull();
+      expect(inventory.getEquipment().helmet).toBeNull();
+      expect(inventory.getEquipment().belt).toBeNull();
+      expect(inventory.getEquipment().backpack?.defId).toBe('equip_backpack_basic');
+      expect(inventory.getRaidWasActive()).toBe(false);
+      expect(toasts.at(-1)).toMatchObject({ tone: 'success' });
+      expect(toasts.at(-1)?.message).toContain('HARD RESET');
+
+      // Reabrir sem save recria o perfil default do zero (sem aviso de corrupção).
+      const reloadBus = new GameBus();
+      const reloadToasts: ToastPayload[] = [];
+      reloadBus.on('ui:toast', (toast) => reloadToasts.push(toast));
+      const reloaded = new SaveSystem({
+        storage,
+        bus: reloadBus,
+        now: FIXED_NOW,
+      }).load();
+      expect(reloaded.credits).toBe(STARTING_CREDITS);
+      expect(reloaded.stash.items).toHaveLength(20);
+      expect(reloaded.backpack?.items).toHaveLength(3);
+      expect(reloaded.safeGrid).toEqual({ width: 2, height: 2, items: [] });
+      expect(reloaded.loadout.weapons[0]?.defId).toBe('weapon_smg');
+      expect(reloaded.loadout.weapons[1]).toBeNull();
+      expect(reloadToasts).toHaveLength(0);
+    }
+  });
+});
+
+describe('F1 — loadout equipado no Abrigo sobrevive ao flush + nova run', () => {
+  it('preserva os dois slots, activeIndex, mods e durabilidade no restart (sem cair em backup/default)', () => {
+    const storage = new MemoryStorage();
+    const busA = new GameBus();
+    const savesA = new SaveSystem({ storage, bus: busA, now: FIXED_NOW });
+    const sniper: ItemInstance = {
+      instanceId: 'base-new-sniper',
+      defId: 'weapon_sniper',
+      quantity: 1,
+      durability: 77,
+      mods: {
+        stock: { instanceId: 'base-mod-stock', defId: 'mod_stock_light', quantity: 1 },
+      },
+    };
+    const rifle: ItemInstance = {
+      instanceId: 'base-new-rifle',
+      defId: 'weapon_rifle',
+      quantity: 1,
+      durability: 33,
+      mods: {
+        optic: { instanceId: 'base-mod-optic', defId: 'mod_optic', quantity: 1 },
+      },
+    };
+    const baseSave = makeSave(
+      [
+        { instance: sniper, x: 0, y: 0 },
+        { instance: rifle, x: 6, y: 0 },
+      ],
+      [weapon('old-slot0', 'weapon_smg'), weapon('old-slot1', 'weapon_pistol')],
+      0,
+    );
+    storage.setItem(SAVE_STORAGE_KEY, serializeSave(baseSave));
+    const inventoryA = new InventorySystem({
+      bus: busA,
+      initialSave: savesA.load(),
+      saveSink: savesA,
+      now: FIXED_NOW,
+    });
+
+    expect(inventoryA.equipWeapon('base-new-sniper', 0)).toBe(true);
+    expect(inventoryA.equipWeapon('base-new-rifle', 1)).toBe(true);
+    expect(inventoryA.switchWeapon(0)).toBe(true);
+    // Simula `restartRun`: flush síncrono antes do scene.restart e descarte.
+    inventoryA.saveNow();
+    inventoryA.dispose();
+    savesA.dispose();
+
+    const busB = new GameBus();
+    const toastsB: ToastPayload[] = [];
+    busB.on('ui:toast', (toast) => toastsB.push(toast));
+    const savesB = new SaveSystem({ storage, bus: busB, now: FIXED_NOW });
+    const loaded = savesB.load();
+    const inventoryB = new InventorySystem({
+      bus: busB,
+      initialSave: loaded,
+      saveSink: savesB,
+      now: FIXED_NOW,
+    });
+
+    expect(toastsB).toHaveLength(0);
+    expect(inventoryB.getActiveWeaponSlot()).toBe(0);
+    const [slot0, slot1] = inventoryB.getWeaponSlots();
+    expect(slot0?.instanceId).toBe('base-new-sniper');
+    expect(slot0?.defId).toBe('weapon_sniper');
+    expect(slot0?.durability).toBe(77);
+    expect(slot0?.mods?.stock?.defId).toBe('mod_stock_light');
+    expect(slot1?.instanceId).toBe('base-new-rifle');
+    expect(slot1?.defId).toBe('weapon_rifle');
+    expect(slot1?.durability).toBe(33);
+    expect(slot1?.mods?.optic?.defId).toBe('mod_optic');
+    // As armas antigas voltaram para a stash, não para o loadout.
+    const stashIds = inventoryB.getStash().items.map((entry) => entry.instance.instanceId);
+    expect(stashIds).toEqual(expect.arrayContaining(['old-slot0', 'old-slot1']));
+    expect(stashIds).not.toContain('base-new-sniper');
+    expect(stashIds).not.toContain('base-new-rifle');
+  });
+
+  it('save v4 P1 legado abre sem toast de corrupção e preserva stash/loadout', () => {
+    const storage = new MemoryStorage();
+    const bus = new GameBus();
+    const toasts: ToastPayload[] = [];
+    bus.on('ui:toast', (toast) => toasts.push(toast));
+    const legacy = {
+      version: 4,
+      savedAt: '2026-12-08T10:00:00.000Z',
+      stash: {
+        width: 12,
+        height: 8,
+        items: [
+          {
+            instance: {
+              instanceId: 'p1-stash-pistol',
+              defId: 'weapon_pistol',
+              quantity: 1,
+              mods: {
+                muzzle: {
+                  instanceId: 'p1-mod-sup',
+                  defId: 'mod_suppressor',
+                  quantity: 1,
+                },
+              },
+            },
+            x: 0,
+            y: 0,
+          },
+        ],
+      },
+      backpack: {
+        width: 8,
+        height: 6,
+        items: [
+          {
+            instance: { instanceId: 'p1-bag-med', defId: 'item_medkit', quantity: 1 },
+            x: 0,
+            y: 0,
+          },
+        ],
+      },
+      belt: { width: 3, height: 1, items: [] },
+      safeGrid: {
+        width: 2,
+        height: 1,
+        items: [
+          {
+            instance: { instanceId: 'p1-safe-ammo', defId: 'ammo_9mm', quantity: 15 },
+            x: 1,
+            y: 0,
+          },
+        ],
+      },
+      loadout: {
+        weapons: [
+          {
+            instanceId: 'p1-weapon-smg',
+            defId: 'weapon_smg',
+            quantity: 1,
+            mods: {
+              optic: {
+                instanceId: 'p1-mod-optic',
+                defId: 'mod_optic',
+                quantity: 1,
+              },
+            },
+          },
+          { instanceId: 'p1-weapon-shotgun', defId: 'weapon_shotgun', quantity: 1 },
+        ],
+        activeIndex: 1,
+        equipment: {
+          armor: { instanceId: 'p1-eq-armor', defId: 'equip_body_armor_basic', quantity: 1 },
+          belt: { instanceId: 'p1-eq-belt', defId: 'equip_belt_basic', quantity: 1 },
+          backpack: {
+            instanceId: 'p1-eq-bag',
+            defId: 'equip_backpack_basic',
+            quantity: 1,
+          },
+        },
+      },
+      raidWasActive: false,
+      credits: 900,
+    };
+    storage.setItem(SAVE_STORAGE_KEY, JSON.stringify(legacy));
+
+    const system = new SaveSystem({ storage, bus, now: FIXED_NOW });
+    const loaded = system.load();
+
+    expect(toasts).toHaveLength(0);
+    expect(storage.getItem(SAVE_CORRUPT_KEY)).toBeNull();
+    expect(loaded.version).toBe(4);
+    expect(loaded.credits).toBe(900);
+    expect(loaded.loadout.weapons[0]?.instanceId).toBe('p1-weapon-smg');
+    expect(loaded.loadout.weapons[0]?.mods?.optic?.defId).toBe('mod_optic');
+    expect(loaded.loadout.weapons[1]?.instanceId).toBe('p1-weapon-shotgun');
+    expect(loaded.loadout.activeIndex).toBe(1);
+    expect(loaded.loadout.equipment?.helmet).toBeNull();
+    expect(loaded.safeGrid).toEqual({
+      width: 2,
+      height: 2,
+      items: [
+        {
+          instance: { instanceId: 'p1-safe-ammo', defId: 'ammo_9mm', quantity: 15 },
+          x: 1,
+          y: 0,
+        },
+      ],
+    });
   });
 });

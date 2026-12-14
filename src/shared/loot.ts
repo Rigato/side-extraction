@@ -29,6 +29,11 @@ export type LootTableId =
   | 'rare_crate'
   | 'scavenger_loot'
   | 'corporate_loot'
+  | 'heavy_loot'
+  | 'researcher_loot'
+  | 'mutant_stalker_loot'
+  | 'mutant_brute_loot'
+  | 'boss_warden_loot'
   | 'vault_crate'
   /** v0.4/D5: container determinístico do cartão do cofre (ramo distante). */
   | 'keycard_crate';
@@ -138,6 +143,104 @@ export const LOOT_TABLES: Readonly<Record<LootTableId, LootTable>> = {
     ],
   },
   /**
+   * Juggernaut (WP2.2): munição pesada, placa tática e arma rara (rifle 4% /
+   * shotgun 6%). 2 rolagens; pesos somam 100.
+   */
+  heavy_loot: {
+    id: 'heavy_loot',
+    rolls: 2,
+    entries: [
+      entry('loot_electronics', 1, 1, 20),
+      entry('ammo_556', 6, 12, 10),
+      entry('ammo_762', 6, 12, 12),
+      entry('ammo_12g', 4, 8, 8),
+      entry('item_medkit', 1, 1, 10),
+      entry('mod_optic', 1, 1, 6),
+      entry('mod_stock_heavy', 1, 1, 5),
+      entry('weapon_rifle', 1, 1, 4),
+      entry('weapon_shotgun', 1, 1, 6),
+      entry('equip_body_armor_tactical', 1, 1, 8),
+      entry('equip_helmet_tactical', 1, 1, 6),
+      entry('equip_belt_t2', 1, 1, 5),
+    ],
+  },
+  /**
+   * Pesquisador (WP2.2): eletrônicos/med suprimentos valiosos e chance de
+   * cartão-chave (peso 10). 2 rolagens; pesos somam 100.
+   */
+  researcher_loot: {
+    id: 'researcher_loot',
+    rolls: 2,
+    entries: [
+      entry('loot_electronics', 1, 1, 30),
+      entry('loot_medsupplies', 1, 1, 20),
+      entry('item_keycard', 1, 1, 10),
+      entry('item_medkit', 1, 1, 8),
+      entry('ammo_9mm', 8, 16, 12),
+      entry('mod_optic', 1, 1, 5),
+      entry('mod_compensator', 1, 1, 4),
+      entry('equip_belt_basic', 1, 1, 6),
+      entry('loot_scrap', 1, 1, 5),
+    ],
+  },
+  /** Stalker mutante (WP2.2): 1 rolagem; restos/sucata/munição. Pesos 100. */
+  mutant_stalker_loot: {
+    id: 'mutant_stalker_loot',
+    rolls: 1,
+    entries: [
+      entry('loot_scrap', 1, 2, 30),
+      entry('loot_medsupplies', 1, 1, 20),
+      entry('ammo_9mm', 8, 16, 20),
+      entry('ammo_556', 4, 8, 10),
+      entry('item_medkit', 1, 1, 10),
+      entry('weapon_pistol', 1, 1, 5),
+      entry('equip_body_armor_light', 1, 1, 5),
+    ],
+  },
+  /** Bruto mutante (WP2.2): 2 rolagens; prêmio médio/alto. Pesos 100. */
+  mutant_brute_loot: {
+    id: 'mutant_brute_loot',
+    rolls: 2,
+    entries: [
+      entry('loot_scrap', 1, 3, 30),
+      entry('loot_medsupplies', 1, 1, 20),
+      entry('loot_electronics', 1, 1, 15),
+      entry('item_medkit', 1, 1, 12),
+      entry('ammo_12g', 4, 8, 8),
+      entry('ammo_762', 4, 8, 5),
+      entry('weapon_shotgun', 1, 1, 4),
+      entry('equip_body_armor_basic', 1, 1, 4),
+      entry('equip_belt_t2', 1, 1, 2),
+    ],
+  },
+  /**
+   * Chefe Vigia de Caldeira (WP2.2): 3 rolagens de alto tier + garantidos
+   * (rifle raro + eletrônicos). Pesos das rolagens somam 100; entrada de
+   * sniper/lança-granadas 6%/5% e armadura pesada 3%.
+   */
+  boss_warden_loot: {
+    id: 'boss_warden_loot',
+    rolls: 3,
+    entries: [
+      entry('loot_electronics', 1, 1, 20),
+      entry('weapon_rifle', 1, 1, 12),
+      entry('weapon_sniper', 1, 1, 6),
+      entry('weapon_grenade_launcher', 1, 1, 5),
+      entry('ammo_40mm', 1, 2, 16),
+      entry('ammo_762', 6, 12, 12),
+      entry('item_medkit', 1, 1, 12),
+      entry('mod_optic', 1, 1, 5),
+      entry('mod_extended_mag', 1, 1, 4),
+      entry('equip_body_armor_heavy', 1, 1, 3),
+      entry('equip_body_armor_tactical', 1, 1, 3),
+      entry('equip_helmet_tactical', 1, 1, 2),
+    ],
+    guaranteed: [
+      entry('weapon_rifle', 1, 1, 0),
+      entry('loot_electronics', 1, 1, 0),
+    ],
+  },
+  /**
    * Cofre (P2.1): tier alto — sniper e lança-granadas (1–2%), munição 40mm,
    * armadura pesada, cinto T3, mochila grande e capacete/máscara (mais
    * presentes aqui que em qualquer outra tabela). Mantém 2 eletrônicos
@@ -188,15 +291,8 @@ export const LOOT_TABLES: Readonly<Record<LootTableId, LootTable>> = {
 };
 /** Busca por id sem cast; devolve null para tabelas desconhecidas. */
 export function getLootTable(id: string): LootTable | null {
-  if (
-    id === 'common_crate' ||
-    id === 'rare_crate' ||
-    id === 'scavenger_loot' ||
-    id === 'corporate_loot' ||
-    id === 'vault_crate' ||
-    id === 'keycard_crate'
-  ) {
-    return LOOT_TABLES[id];
+  if (Object.prototype.hasOwnProperty.call(LOOT_TABLES, id)) {
+    return LOOT_TABLES[id as LootTableId];
   }
 
   return null;

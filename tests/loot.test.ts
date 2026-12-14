@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ContainerLoot } from '../src/game/entities/Container';
 import { ENEMY_ARCHETYPES } from '../src/shared/combat';
 import {
   getLootTable,
@@ -25,6 +26,14 @@ const TABLE_IDS: readonly LootTableId[] = [
   'rare_crate',
   'scavenger_loot',
   'corporate_loot',
+];
+
+const P2B_ENEMY_TABLE_IDS: readonly LootTableId[] = [
+  'heavy_loot',
+  'researcher_loot',
+  'mutant_stalker_loot',
+  'mutant_brute_loot',
+  'boss_warden_loot',
 ];
 
 describe('LOOT_TABLES', () => {
@@ -179,7 +188,11 @@ describe('LOOT_TABLES', () => {
   });
 
   it('os pesos somam 100 em todas as tabelas', () => {
-    const allTables: readonly LootTableId[] = [...TABLE_IDS, 'vault_crate'];
+    const allTables: readonly LootTableId[] = [
+      ...TABLE_IDS,
+      ...P2B_ENEMY_TABLE_IDS,
+      'vault_crate',
+    ];
     for (const id of allTables) {
       const total = LOOT_TABLES[id].entries.reduce((sum, item) => sum + item.weight, 0);
       expect(total, id).toBe(100);
@@ -203,6 +216,75 @@ describe('LOOT_TABLES', () => {
   it('ids de loot dos arquétipos existem', () => {
     expect(getLootTable(ENEMY_ARCHETYPES.scavenger.lootTableId)).toBe(LOOT_TABLES.scavenger_loot);
     expect(getLootTable(ENEMY_ARCHETYPES.corporate.lootTableId)).toBe(LOOT_TABLES.corporate_loot);
+    expect(getLootTable(ENEMY_ARCHETYPES.heavy.lootTableId)).toBe(LOOT_TABLES.heavy_loot);
+    expect(getLootTable(ENEMY_ARCHETYPES.researcher.lootTableId)).toBe(LOOT_TABLES.researcher_loot);
+    expect(getLootTable(ENEMY_ARCHETYPES.mutant_stalker.lootTableId)).toBe(
+      LOOT_TABLES.mutant_stalker_loot,
+    );
+    expect(getLootTable(ENEMY_ARCHETYPES.mutant_brute.lootTableId)).toBe(
+      LOOT_TABLES.mutant_brute_loot,
+    );
+    expect(getLootTable(ENEMY_ARCHETYPES.boss_warden.lootTableId)).toBe(
+      LOOT_TABLES.boss_warden_loot,
+    );
+  });
+
+  it('P2.2: researcher carrega eletrônicos/med suprimentos e chance de keycard', () => {
+    const table = LOOT_TABLES.researcher_loot;
+    expect(table.rolls).toBe(2);
+    const byDef = new Map(table.entries.map((item) => [item.defId, item]));
+    expect(byDef.get('loot_electronics')?.weight).toBeGreaterThan(0);
+    expect(byDef.get('loot_medsupplies')?.weight).toBeGreaterThan(0);
+    expect(byDef.get('item_keycard')?.weight).toBeGreaterThan(0);
+
+    // Em muitas seeds o keycard aparece como drop autônomo do pesquisador.
+    let keycards = 0;
+    for (let seed = 0; seed < 400; seed += 1) {
+      const rolls = rollLootTable(table, mulberry32(seed));
+      if (rolls.some((roll) => roll.defId === 'item_keycard')) {
+        keycards += 1;
+      }
+    }
+    expect(keycards).toBeGreaterThan(0);
+    expect(keycards).toBeLessThan(400);
+  });
+
+  it('P2.2: boss entrega alto tier/arma rara garantida e munição 40mm', () => {
+    const table = LOOT_TABLES.boss_warden_loot;
+    expect(table.rolls).toBe(3);
+    const defs = table.entries.map((item) => item.defId);
+    expect(defs).toEqual(
+      expect.arrayContaining([
+        'weapon_rifle',
+        'weapon_sniper',
+        'weapon_grenade_launcher',
+        'equip_body_armor_heavy',
+        'ammo_40mm',
+      ]),
+    );
+    expect(table.guaranteed).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ defId: 'weapon_rifle', min: 1, max: 1 }),
+      ]),
+    );
+
+    const rolls = rollLootTable(table, mulberry32(20261214));
+    expect(rolls.length).toBe(3 + 2);
+    expect(rolls.some((roll) => roll.defId === 'weapon_rifle')).toBe(true);
+    expect(rolls.some((roll) => roll.defId === 'loot_electronics')).toBe(true);
+  });
+
+  it('P2.2: tabelas de mutantes e heavy são determinísticas e válidas', () => {
+    for (const id of P2B_ENEMY_TABLE_IDS) {
+      expect(getLootTable(id), id).toBe(LOOT_TABLES[id]);
+      expect(() => validateLootTable(LOOT_TABLES[id]), id).not.toThrow();
+    }
+    expect(LOOT_TABLES.heavy_loot.entries.some((e) => e.defId === 'weapon_rifle')).toBe(true);
+    expect(LOOT_TABLES.heavy_loot.entries.some((e) => e.defId === 'weapon_shotgun')).toBe(true);
+    expect(LOOT_TABLES.mutant_brute_loot.rolls).toBe(2);
+    expect(LOOT_TABLES.mutant_stalker_loot.rolls).toBe(1);
+    const first = rollLootTable(LOOT_TABLES.heavy_loot, mulberry32(99));
+    expect(rollLootTable(LOOT_TABLES.heavy_loot, mulberry32(99))).toEqual(first);
   });
 });
 
@@ -391,12 +473,42 @@ describe('tabelas inválidas', () => {
   it('validateLootTable aceita as tabelas canônicas', () => {
     const allTables: readonly LootTableId[] = [
       ...TABLE_IDS,
+      ...P2B_ENEMY_TABLE_IDS,
       'vault_crate',
       'keycard_crate',
     ];
     for (const id of allTables) {
       expect(() => validateLootTable(LOOT_TABLES[id])).not.toThrow();
     }
+  });
+});
+
+describe('ContainerLoot — saque autônomo de facção (WP2.2)', () => {
+  it('takeItemsForFaction retira no máximo N itens, marca saqueado e não duplica', () => {
+    const loot = new ContainerLoot({
+      id: 'container-test',
+      title: 'Caixa Teste',
+      x: 0,
+      y: 0,
+      seed: 23003,
+      tableId: 'rare_crate',
+    });
+    const initial = loot.content.length;
+    expect(initial).toBeGreaterThan(1);
+    expect(loot.isLootedByFaction).toBe(false);
+
+    const first = loot.takeItemsForFaction(1);
+    expect(first).toHaveLength(1);
+    expect(loot.content).toHaveLength(initial - 1);
+    expect(loot.isLootedByFaction).toBe(true);
+
+    const rest = loot.takeItemsForFaction(10);
+    expect(rest).toHaveLength(initial - 1);
+    expect(loot.content).toHaveLength(0);
+    expect(loot.peekRolls()).toEqual([]);
+
+    // Segunda chamada no container vazio nunca duplica loot.
+    expect(loot.takeItemsForFaction(10)).toEqual([]);
   });
 });
 

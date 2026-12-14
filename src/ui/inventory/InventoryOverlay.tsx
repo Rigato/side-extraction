@@ -5,6 +5,7 @@ import { TerminalBadge, TerminalFrame } from '../components/TerminalFrame';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { inventoryCommands, useInventory } from '../hooks/useInventory';
 import { InventoryWorkspace } from './InventoryWorkspace';
+import { HardResetAction } from './HardResetAction';
 import { ThinWeightBar } from './ThinWeightBar';
 import { useResponsiveCellSize } from './useResponsiveCellSize';
 import {
@@ -160,6 +161,9 @@ export function InventoryOverlay({
 
             <div className="flex flex-wrap items-center gap-2">
               <ThinWeightBar weight={state.weight} />
+
+              {/* HARD RESET fica sempre visível, inclusive em raid com stash travada. */}
+              <HardResetAction />
 
               {/* O reset apaga a stash: só faz sentido com ela acessível. */}
               {stashAvailable &&

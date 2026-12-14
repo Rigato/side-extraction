@@ -24,7 +24,8 @@ import {
   type ArmorWear,
 } from '../../shared/durability';
 import { gameBus } from '../../shared/gameBus';
-import { getItemDef } from '../../shared/items';
+import { getItemDef, type ItemId } from '../../shared/items';
+import type { LootRoll } from '../../shared/loot';
 import type { Damageable } from '../../shared/ports';
 import type { InventoryUiState } from '../../shared/state';
 
@@ -186,6 +187,50 @@ function readDeathInfo(target: Damageable): CombatDeathInfo | null {
   }
 
   return { archetypeId, seed };
+}
+
+/** Lê o loot carregado pelo inimigo de forma estrutural (WP2.2). */
+function readCarriedLoot(target: Damageable): readonly LootRoll[] {
+  if (!('carriedLoot' in target)) {
+    return [];
+  }
+  const raw: unknown = target.carriedLoot;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const rolls: LootRoll[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) {
+      continue;
+    }
+    const defId = entry.defId;
+    const quantity = entry.quantity;
+    if (typeof defId !== 'string' || defId === '') {
+      continue;
+    }
+    if (typeof quantity !== 'number' || !Number.isFinite(quantity) || quantity <= 0) {
+      continue;
+    }
+    const def = getItemDef(defId as ItemId);
+    if (!def) {
+      continue;
+    }
+    rolls.push({ defId: def.id, quantity: Math.floor(quantity) });
+  }
+  return rolls;
+}
+
+/** Redução de armadura própria do arquétipo inimigo (WP2.2). */
+function readEnemyDamageReduction(target: Damageable): number {
+  if (!('archetype' in target)) {
+    return 0;
+  }
+  const raw: unknown = (target as { readonly archetype?: unknown }).archetype;
+  if (!isRecord(raw)) {
+    return 0;
+  }
+  const reduction = raw.damageReduction;
+  return typeof reduction === 'number' ? clampReduction(reduction) : 0;
 }
 
 /**
@@ -357,7 +402,15 @@ export class CombatSystem {
     penetration = 0,
   ): { readonly damage: number; readonly wear: readonly ArmorWear[] } {
     if (target.faction !== 'player') {
-      return { damage: amount, wear: [] };
+      const enemyReduction = readEnemyDamageReduction(target);
+      if (enemyReduction <= 0) {
+        return { damage: amount, wear: [] };
+      }
+      const pen = clampReduction(penetration);
+      return {
+        damage: applyArmorReduction(amount, enemyReduction * (1 - pen)),
+        wear: [],
+      };
     }
 
     const inventory = this.getInventory();
@@ -417,11 +470,13 @@ export class CombatSystem {
 
     this.deathEmitted.add(target.id);
     const center = target.center;
+    const extraLoot = readCarriedLoot(target);
     gameBus.emit('enemy:died', {
       archetypeId: info.archetypeId,
       x: center.x,
       y: center.y,
       seed: info.seed,
+      ...(extraLoot.length > 0 ? { extraLoot } : {}),
     });
   }
 }

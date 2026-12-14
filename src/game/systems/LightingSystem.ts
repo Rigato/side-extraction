@@ -34,6 +34,7 @@
  *   getTerminalPoints: () => this.terminalPoints,
  *   getReaderPoints: () => this.readerPoints,
  *   getWispPoints: () => this.wispPoints,
+ *   getAnomalyPoints: () => this.anomalies?.getLightPoints() ?? [],
  * });
  * this.lighting.init();
  * // update(delta) no loop de gameplay; shutdown() no SHUTDOWN/DESTROY.
@@ -112,6 +113,15 @@ export interface LightingSystemOptions {
    * pulso oscilante/fade de vida calculado por `fireMath`.
    */
   readonly getFirePoints?: () => readonly LightingPoint[];
+  /**
+   * WP2.2: pontos das anomalias elétrica/térmica. Cada ponto traz `color`
+   * (azul/laranja) e `alpha` já com telegrafia/pulso; sem provider nada muda.
+   */
+  readonly getAnomalyPoints?: () => readonly LightingPoint[];
+  /**
+   * WP2.2: brilho tóxico discreto dos Brutões Mutantes. Sem provider nada muda.
+   */
+  readonly getToxicPoints?: () => readonly LightingPoint[];
   /** Viewport em unidades do jogo; default = câmera principal. */
   readonly viewport?: { readonly width: number; readonly height: number };
   readonly depth?: number;
@@ -267,6 +277,8 @@ export class LightingSystem {
   private alarms: readonly LightingPoint[] = EMPTY_POINTS;
   private wisps: readonly LightingPoint[] = EMPTY_POINTS;
   private fires: readonly LightingPoint[] = EMPTY_POINTS;
+  private anomalies: readonly LightingPoint[] = EMPTY_POINTS;
+  private toxics: readonly LightingPoint[] = EMPTY_POINTS;
   private initialized = false;
   private destroyed = false;
 
@@ -460,6 +472,8 @@ export class LightingSystem {
     this.alarms = this.options.getAlarmPoints?.() ?? EMPTY_POINTS;
     this.wisps = this.options.getWispPoints?.() ?? EMPTY_POINTS;
     this.fires = this.options.getFirePoints?.() ?? EMPTY_POINTS;
+    this.anomalies = this.options.getAnomalyPoints?.() ?? EMPTY_POINTS;
+    this.toxics = this.options.getToxicPoints?.() ?? EMPTY_POINTS;
 
     const hasOrigin = origin !== null && Number.isFinite(aimDeg);
     if (hasOrigin) {
@@ -625,6 +639,8 @@ export class LightingSystem {
     this.alarms = EMPTY_POINTS;
     this.wisps = EMPTY_POINTS;
     this.fires = EMPTY_POINTS;
+    this.anomalies = EMPTY_POINTS;
+    this.toxics = EMPTY_POINTS;
   }
 
   /* ---------------------------------------------------------------------- */
@@ -1072,6 +1088,35 @@ export class LightingSystem {
       );
     }
 
+    // WP2.2: anomalias abrem a escuridão com pulso azul/laranja vindo do
+    // `AnomalySystem` (alpha já carrega telegrafia + oscilação).
+    for (const anomaly of this.anomalies) {
+      const alpha = clamp01(anomaly.alpha ?? 1);
+      if (alpha <= 0) {
+        continue;
+      }
+      const electric = anomaly.color === EMISSIVE_COLORS.anomalyElectric;
+      const radius = electric
+        ? LIGHTING_TUNING.anomalyElectricLightRadiusPx
+        : LIGHTING_TUNING.anomalyThermalLightRadiusPx;
+      stamp(anomaly.x, anomaly.y, radius, LIGHTING_TUNING.anomalyHoleAlpha * alpha, 220);
+    }
+
+    // WP2.2: glow tóxico discreto do Bruto abre uma poça verde curta.
+    for (const toxic of this.toxics) {
+      const alpha = clamp01(toxic.alpha ?? 1);
+      if (alpha <= 0) {
+        continue;
+      }
+      stamp(
+        toxic.x,
+        toxic.y,
+        LIGHTING_TUNING.toxicLightRadiusPx,
+        LIGHTING_TUNING.toxicHoleAlpha * alpha,
+        240,
+      );
+    }
+
     for (const visor of this.visors) {
       stamp(
         visor.x,
@@ -1308,6 +1353,45 @@ export class LightingSystem {
       }
       graphics.fillStyle(LIGHTING_TUNING.fireTint, 0.5 * alpha);
       graphics.fillCircle(fire.x, fire.y - 8, 3);
+    }
+
+    // WP2.2: bloom das anomalias acima da escuridão (ADD), cor por família.
+    for (const anomaly of this.anomalies) {
+      const alpha = clamp01(anomaly.alpha ?? 1);
+      if (alpha <= 0) {
+        continue;
+      }
+      const electric = anomaly.color === EMISSIVE_COLORS.anomalyElectric;
+      const tint =
+        anomaly.color ??
+        (electric ? EMISSIVE_COLORS.anomalyElectric : EMISSIVE_COLORS.anomalyThermal);
+      const radius = electric
+        ? LIGHTING_TUNING.anomalyGlowRadiusPx
+        : LIGHTING_TUNING.anomalyGlowRadiusPx * 1.2;
+      glow(anomaly.x, anomaly.y, radius, tint, LIGHTING_TUNING.anomalyGlowAlpha * alpha);
+      if (!hasGlow) {
+        graphics.fillStyle(tint, 0.18 * alpha);
+        graphics.fillCircle(anomaly.x, anomaly.y, radius);
+      }
+    }
+
+    // WP2.2: bloom tóxico discreto (ADD) do Bruto Mutante.
+    for (const toxic of this.toxics) {
+      const alpha = clamp01(toxic.alpha ?? 1);
+      if (alpha <= 0) {
+        continue;
+      }
+      glow(
+        toxic.x,
+        toxic.y,
+        LIGHTING_TUNING.toxicGlowRadiusPx,
+        LIGHTING_TUNING.toxicTint,
+        LIGHTING_TUNING.toxicGlowAlpha * alpha,
+      );
+      if (!hasGlow) {
+        graphics.fillStyle(LIGHTING_TUNING.toxicTint, 0.14 * alpha);
+        graphics.fillCircle(toxic.x, toxic.y, LIGHTING_TUNING.toxicGlowRadiusPx);
+      }
     }
 
     for (const visor of this.visors) {

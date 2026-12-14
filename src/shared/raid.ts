@@ -363,6 +363,28 @@ function collectTakenIds(save: SaveV3): Set<string> {
     }
   }
 
+  // WP1.4/P2.1: o cofre seguro sobrevive ao abandono — os ids das instâncias
+  // preservadas precisam entrar em `taken` para o kit novo (`kit-0001..`) não
+  // duplicar um id já gravado no cofre. O conteúdo do cinto é descartado no
+  // abandono, mas reservar seus ids também evita colisões futuras.
+  const belt = (
+    save as SaveV3 & {
+      readonly belt?: {
+        readonly items?: readonly { readonly instance: ItemInstance }[];
+      };
+    }
+  ).belt;
+  if (belt?.items) {
+    for (const entry of belt.items) {
+      collectInstanceIds(entry.instance, taken);
+    }
+  }
+  if (save.safeGrid) {
+    for (const entry of save.safeGrid.items) {
+      collectInstanceIds(entry.instance, taken);
+    }
+  }
+
   return taken;
 }
 

@@ -1083,3 +1083,376 @@ describe('durabilidade no save v4 (aditiva e retrocompatível)', () => {
     }
   });
 });
+
+describe('compatibilidade de saves reais legados (v1–v4 P1/P2-A)', () => {
+  it('abre save v4 antigo completo sem helmet/durability/stock/safeGrid 2×2 e preserva stash/loadout', () => {
+    const legacy = {
+      version: 4,
+      savedAt: '2026-12-08T10:00:00.000Z',
+      stash: {
+        width: 12,
+        height: 8,
+        items: [
+          {
+            instance: {
+              instanceId: 'legacy-stash-pistol',
+              defId: 'weapon_pistol',
+              quantity: 1,
+              mods: {
+                muzzle: {
+                  instanceId: 'legacy-mod-sup',
+                  defId: 'mod_suppressor',
+                  quantity: 1,
+                },
+                magazine: {
+                  instanceId: 'legacy-mod-mag',
+                  defId: 'mod_extended_mag',
+                  quantity: 1,
+                },
+              },
+            },
+            x: 0,
+            y: 0,
+          },
+          {
+            instance: {
+              instanceId: 'legacy-stash-armor',
+              defId: 'equip_body_armor_basic',
+              quantity: 1,
+            },
+            x: 2,
+            y: 0,
+          },
+          {
+            instance: {
+              instanceId: 'legacy-stash-belt',
+              defId: 'equip_belt_basic',
+              quantity: 1,
+            },
+            x: 4,
+            y: 0,
+          },
+          {
+            instance: {
+              instanceId: 'legacy-stash-scrap',
+              defId: 'loot_scrap',
+              quantity: 1,
+            },
+            x: 6,
+            y: 0,
+          },
+        ],
+      },
+      backpack: {
+        width: 8,
+        height: 6,
+        items: [
+          {
+            instance: { instanceId: 'legacy-bag-med', defId: 'item_medkit', quantity: 1 },
+            x: 0,
+            y: 0,
+          },
+        ],
+      },
+      belt: {
+        width: 3,
+        height: 1,
+        items: [
+          {
+            instance: { instanceId: 'legacy-belt-ammo', defId: 'ammo_9mm', quantity: 12 },
+            x: 1,
+            y: 0,
+          },
+        ],
+      },
+      safeGrid: {
+        width: 2,
+        height: 1,
+        items: [
+          {
+            instance: { instanceId: 'legacy-safe-key', defId: 'item_keycard', quantity: 1 },
+            x: 1,
+            y: 0,
+          },
+        ],
+      },
+      loadout: {
+        weapons: [
+          {
+            instanceId: 'legacy-weapon-smg',
+            defId: 'weapon_smg',
+            quantity: 1,
+            mods: {
+              optic: { instanceId: 'legacy-mod-optic', defId: 'mod_optic', quantity: 1 },
+            },
+          },
+          {
+            instanceId: 'legacy-weapon-shotgun',
+            defId: 'weapon_shotgun',
+            quantity: 1,
+          },
+        ],
+        activeIndex: 1,
+        equipment: {
+          armor: {
+            instanceId: 'legacy-eq-armor',
+            defId: 'equip_body_armor_basic',
+            quantity: 1,
+          },
+          belt: {
+            instanceId: 'legacy-eq-belt',
+            defId: 'equip_belt_basic',
+            quantity: 1,
+          },
+          backpack: {
+            instanceId: 'legacy-eq-bag',
+            defId: 'equip_backpack_basic',
+            quantity: 1,
+          },
+        },
+      },
+      raidWasActive: false,
+      credits: 777,
+    };
+
+    const parsed = requireOk(legacy);
+
+    expect(parsed.version).toBe(4);
+    expect(parsed.loadout.equipment.helmet).toBeNull();
+    expect(parsed.loadout.weapons[0]?.instanceId).toBe('legacy-weapon-smg');
+    expect(parsed.loadout.weapons[0]?.mods?.optic?.defId).toBe('mod_optic');
+    expect(parsed.loadout.weapons[1]?.instanceId).toBe('legacy-weapon-shotgun');
+    expect(parsed.loadout.weapons[0]?.durability).toBeUndefined();
+    expect(parsed.loadout.activeIndex).toBe(1);
+    expect(parsed.loadout.equipment.armor?.instanceId).toBe('legacy-eq-armor');
+    expect(parsed.loadout.equipment.belt?.instanceId).toBe('legacy-eq-belt');
+    expect(parsed.loadout.equipment.backpack?.instanceId).toBe('legacy-eq-bag');
+    expect(parsed.stash.items).toHaveLength(4);
+    expect(parsed.stash.items[0]?.instance.mods?.muzzle?.defId).toBe('mod_suppressor');
+    expect(parsed.backpack.items[0]?.instance.instanceId).toBe('legacy-bag-med');
+    expect(parsed.belt.items[0]?.instance.instanceId).toBe('legacy-belt-ammo');
+    expect(parsed.safeGrid).toEqual({
+      width: 2,
+      height: 2,
+      items: [
+        {
+          instance: { instanceId: 'legacy-safe-key', defId: 'item_keycard', quantity: 1 },
+          x: 1,
+          y: 0,
+        },
+      ],
+    });
+    expect(parsed.credits).toBe(777);
+
+    // Reabrir o JSON migrado não gera corrupção.
+    expect(requireOk(serializeSave(parsed))).toEqual(parsed);
+  });
+
+  it('abre saves completos v1/v2/v3 sem os campos novos e aplica defaults aditivos', () => {
+    const v1 = {
+      version: 1,
+      savedAt: '2026-12-06T10:00:00.000Z',
+      stash: {
+        width: 12,
+        height: 8,
+        items: [
+          {
+            instance: { instanceId: 'v1-scrap', defId: 'loot_scrap', quantity: 1 },
+            x: 0,
+            y: 0,
+          },
+        ],
+      },
+      loadout: {
+        weapon: { instanceId: 'v1-pistol', defId: 'weapon_pistol', quantity: 1 },
+      },
+    };
+    const v2 = {
+      version: 2,
+      savedAt: '2026-12-07T10:00:00.000Z',
+      stash: v1.stash,
+      loadout: {
+        weapons: [
+          { instanceId: 'v2-smg', defId: 'weapon_smg', quantity: 1 },
+          { instanceId: 'v2-shotgun', defId: 'weapon_shotgun', quantity: 1 },
+        ],
+        activeIndex: 1,
+      },
+    };
+    const v3 = {
+      version: 3,
+      savedAt: '2026-12-08T10:00:00.000Z',
+      stash: v1.stash,
+      backpack: {
+        width: 8,
+        height: 6,
+        items: [
+          {
+            instance: { instanceId: 'v3-bag-ammo', defId: 'ammo_9mm', quantity: 30 },
+            x: 0,
+            y: 0,
+          },
+        ],
+      },
+      loadout: {
+        weapons: [
+          { instanceId: 'v3-smg', defId: 'weapon_smg', quantity: 1 },
+          null,
+        ],
+        activeIndex: 0,
+      },
+      raidWasActive: false,
+    };
+
+    const p1 = requireOk(v1);
+    expect(p1.version).toBe(4);
+    expect(p1.loadout.weapons[0]?.instanceId).toBe('v1-pistol');
+    expect(p1.loadout.equipment.backpack?.defId).toBe('equip_backpack_basic');
+    expect(p1.loadout.equipment.helmet).toBeNull();
+    expect(p1.backpack.width).toBe(8);
+    expect(p1.belt).toEqual({ width: 3, height: 1, items: [] });
+    expect(p1.safeGrid).toEqual({ width: 2, height: 2, items: [] });
+    expect(p1.credits).toBe(STARTING_CREDITS);
+
+    const p2 = requireOk(v2);
+    expect(p2.loadout.weapons[0]?.instanceId).toBe('v2-smg');
+    expect(p2.loadout.weapons[1]?.instanceId).toBe('v2-shotgun');
+    expect(p2.loadout.activeIndex).toBe(1);
+    expect(p2.stash.items.map((entry) => entry.instance.instanceId)).toContain('v1-scrap');
+    expect(p2.backpack.items).toHaveLength(3);
+    expect(p2.safeGrid).toEqual({ width: 2, height: 2, items: [] });
+
+    const p3 = requireOk(v3);
+    expect(p3.loadout.weapons[0]?.instanceId).toBe('v3-smg');
+    expect(p3.backpack.items[0]?.instance.instanceId).toBe('v3-bag-ammo');
+    expect(p3.loadout.equipment.helmet).toBeNull();
+    expect(p3.safeGrid).toEqual({ width: 2, height: 2, items: [] });
+    expect(p3.credits).toBe(STARTING_CREDITS);
+  });
+
+  it('migra grid de cinto/mochila de tier gravado com o default legado 3×1/8×6', () => {
+    const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
+      backpack: { width: number; height: number; items: unknown[] };
+      belt: { width: number; height: number; items: unknown[] };
+      loadout: { equipment: Record<string, unknown> };
+    };
+    raw.loadout.equipment['belt'] = {
+      instanceId: 'tier-belt-legacy',
+      defId: 'equip_belt_t3',
+      quantity: 1,
+    };
+    raw.loadout.equipment['backpack'] = {
+      instanceId: 'tier-bag-legacy',
+      defId: 'equip_backpack_large',
+      quantity: 1,
+    };
+    // O bug antigo gravava belt 3×1 (default) e backpack 8×6 (default).
+    raw.belt = {
+      width: 3,
+      height: 1,
+      items: [
+        {
+          instance: { instanceId: 'tier-belt-scrap', defId: 'loot_scrap', quantity: 1 },
+          x: 2,
+          y: 0,
+        },
+      ],
+    };
+
+    const parsed = requireOk(raw);
+    expect(parsed.belt.width).toBe(5);
+    expect(parsed.belt.height).toBe(1);
+    expect(parsed.belt.items[0]?.instance.instanceId).toBe('tier-belt-scrap');
+    expect(parsed.backpack.width).toBe(10);
+    expect(parsed.backpack.height).toBe(7);
+    expect(parsed.backpack.items).toHaveLength(2);
+
+    // Mochila compacta com grid default 8×6: promove se cabe; rejeita se um
+    // item está fora da grade 6×5.
+    const small = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
+      backpack: { width: number; height: number; items: unknown[] };
+      loadout: { equipment: Record<string, unknown> };
+    };
+    small.loadout.equipment['backpack'] = {
+      instanceId: 'tier-bag-small',
+      defId: 'equip_backpack_small',
+      quantity: 1,
+    };
+    expect(requireOk(small).backpack).toMatchObject({ width: 6, height: 5 });
+
+    const overflow = JSON.parse(JSON.stringify(small)) as {
+      backpack: {
+        width: number;
+        height: number;
+        items: Array<{ instance: Record<string, unknown>; x: number; y: number }>;
+      };
+    };
+    overflow.backpack.items.push({
+      instance: { instanceId: 'small-overflow', defId: 'loot_scrap', quantity: 1 },
+      x: 6,
+      y: 0,
+    });
+    const overflowParsed = parseSave(overflow);
+    expect(overflowParsed.ok).toBe(false);
+    if (!overflowParsed.ok) {
+      expect(overflowParsed.reason).toContain('não cabem');
+    }
+
+    // Larguras divergentes que NÃO são o default legado continuam corrupção.
+    const wrongWidth = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
+      belt: { width: number };
+      loadout: { equipment: Record<string, unknown> };
+    };
+    wrongWidth.loadout.equipment['belt'] = {
+      instanceId: 'tier-belt-t3',
+      defId: 'equip_belt_t3',
+      quantity: 1,
+    };
+    wrongWidth.belt.width = 4;
+    expect(parseSave(wrongWidth).ok).toBe(false);
+
+    const unknownBackpack = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
+      backpack: { width: number; height: number };
+    };
+    unknownBackpack.backpack = { width: 12, height: 6 };
+    expect(parseSave(unknownBackpack).ok).toBe(false);
+  });
+
+  it('serializeSave preenche belt/backpack ausentes com a grade do equipamento de tier', () => {
+    const partial: SaveData = {
+      version: 4,
+      savedAt: '2026-12-09T12:00:00.000Z',
+      stash: SAVE_V4_FIXTURE.stash,
+      loadout: {
+        weapons: SAVE_V4_FIXTURE.loadout.weapons,
+        activeIndex: SAVE_V4_FIXTURE.loadout.activeIndex,
+        equipment: {
+          armor: null,
+          helmet: null,
+          belt: {
+            instanceId: 'partial-belt-t3',
+            defId: 'equip_belt_t3',
+            quantity: 1,
+          },
+          backpack: {
+            instanceId: 'partial-bag-large',
+            defId: 'equip_backpack_large',
+            quantity: 1,
+          },
+        },
+      },
+      raidWasActive: false,
+      credits: STARTING_CREDITS,
+    };
+
+    const parsed = requireOk(serializeSave(partial));
+    expect(parsed.belt).toEqual({ width: 5, height: 1, items: [] });
+    expect(parsed.backpack).toMatchObject({ width: 10, height: 7 });
+    expect(parsed.backpack.items).toHaveLength(3);
+    // Round-trip do que foi gravado continua válido.
+    expect(requireOk(serializeSave(parsed)).backpack).toMatchObject({
+      width: 10,
+      height: 7,
+    });
+  });
+});

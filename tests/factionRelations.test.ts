@@ -73,8 +73,8 @@ beforeEach(() => {
 describe('FactionSystem', () => {
   const factions = new FactionSystem();
 
-  it('expõe a matriz: mesma facção amigável, demais hostis', () => {
-    const ids: readonly FactionId[] = ['player', 'scavenger', 'corporate'];
+  it('expõe a matriz 4×4: mesma facção amigável, demais hostis (inclui mutantes)', () => {
+    const ids: readonly FactionId[] = ['player', 'scavenger', 'corporate', 'mutant'];
 
     for (const source of ids) {
       for (const target of ids) {
@@ -85,6 +85,22 @@ describe('FactionSystem', () => {
         expect(factions.canDamage(source, target)).toBe(source !== target);
       }
     }
+  });
+
+  it('mutantes atacam e são atacados por todas as facções humanas', () => {
+    const player = new FakeTarget('player', 'player', 10, 0);
+    const scav = new FakeTarget('scav', 'scavenger', 20, 0);
+    const corp = new FakeTarget('corp', 'corporate', 30, 0);
+    const mutantA = new FakeTarget('mut_a', 'mutant', 40, 0);
+    const mutantB = new FakeTarget('mut_b', 'mutant', 50, 0);
+
+    expect(
+      factions.filterHostiles('mutant', [player, scav, corp, mutantA, mutantB]),
+    ).toEqual([player, scav, corp]);
+    expect(
+      factions.filterHostiles('player', [player, scav, corp, mutantA]),
+    ).toEqual([scav, corp, mutantA]);
+    expect(factions.isHostile('mutant', 'mutant')).toBe(false);
   });
 
   it('filtra somente alvos hostis e vivos', () => {
@@ -165,6 +181,62 @@ describe('CombatSystem', () => {
     expect(combat.applyDamage(player, 7, 'corporate')).toBe(true);
     expect(player.hp).toBe(93);
     expect(hits).toHaveLength(3);
+
+    const mutant = new FakeTarget('mut_1', 'mutant', 90, 90, 60);
+    combat.register(mutant);
+    expect(combat.applyDamage(mutant, 10, 'player')).toBe(true);
+    expect(combat.applyDamage(mutant, 10, 'scavenger')).toBe(true);
+    expect(combat.applyDamage(mutant, 10, 'corporate')).toBe(true);
+    expect(combat.applyDamage(mutant, 10, 'mutant')).toBe(false);
+    expect(mutant.hp).toBe(30);
+    expect(combat.applyDamage(player, 10, 'mutant')).toBe(true);
+    expect(player.hp).toBe(83);
+  });
+
+  it('aplica armadura própria do arquétipo (heavy/boss) e penetração', () => {
+    const combat = new CombatSystem();
+    const heavy = new FakeTarget('heavy_1', 'corporate', 10, 10, 200) as FakeTarget & {
+      archetype: { damageReduction: number };
+    };
+    heavy.archetype = { damageReduction: 0.35 };
+    combat.register(heavy);
+
+    expect(combat.applyDamage(heavy, 20, 'player')).toBe(true);
+    expect(heavy.damageTaken).toBeCloseTo(13, 6);
+    expect(heavy.hp).toBeCloseTo(187, 6);
+
+    const heavy2 = new FakeTarget('heavy_2', 'corporate', 10, 10, 200) as FakeTarget & {
+      archetype: { damageReduction: number };
+    };
+    heavy2.archetype = { damageReduction: 0.35 };
+    combat.register(heavy2);
+    expect(combat.applyDamage(heavy2, 20, 'player', 0.5)).toBe(true);
+    expect(heavy2.damageTaken).toBeCloseTo(16.5, 6);
+  });
+
+  it('emite extraLoot de morte quando o inimigo carrega loot saqueado', () => {
+    const combat = new CombatSystem();
+    const scav = new FakeTarget(
+      'scav_loot',
+      'scavenger',
+      20,
+      30,
+      5,
+      { archetypeId: 'scavenger', seed: 77 },
+    ) as FakeTarget & { carriedLoot: { defId: string; quantity: number }[] };
+    scav.carriedLoot = [{ defId: 'loot_electronics', quantity: 1 }];
+    combat.register(scav);
+
+    expect(combat.applyDamage(scav, 5, 'player')).toBe(true);
+    expect(deaths).toEqual([
+      {
+        archetypeId: 'scavenger',
+        x: 20,
+        y: 30,
+        seed: 77,
+        extraLoot: [{ defId: 'loot_electronics', quantity: 1 }],
+      },
+    ]);
   });
 
   it('respeita o registro: applyDamageById falha para id desconhecido', () => {

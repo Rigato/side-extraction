@@ -8,6 +8,7 @@ import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useGameState } from '../hooks/useGameState';
 import { useInventory } from '../hooks/useInventory';
 import { InventoryWorkspace } from '../inventory/InventoryWorkspace';
+import { HardResetAction } from '../inventory/HardResetAction';
 import type { ItemDefLookup } from '../inventory/inventoryViewMath';
 import { emitUiClick } from '../audio/uiSfx';
 import { AudioControls } from '../hud/AudioControls';
@@ -156,6 +157,8 @@ export function BaseOverlay({
               {state && <ThinWeightBar weight={state.weight} />}
 
               <AudioControls className="border-0 bg-transparent px-0" />
+
+              <HardResetAction />
 
               <button
                 type="button"

@@ -316,6 +316,7 @@ export class ContainerLoot {
   private readonly definition: ContainerDefinition;
   private grid: InventoryGrid;
   private opened = false;
+  private factionLooted = false;
 
   constructor(definition: ContainerDefinition) {
     this.definition = definition;
@@ -336,6 +337,37 @@ export class ContainerLoot {
 
   get content(): readonly GridItem[] {
     return this.grid.items;
+  }
+
+  /** WP2.2: marcado quando a facção humana saqueia este container. */
+  get isLootedByFaction(): boolean {
+    return this.factionLooted;
+  }
+
+  /** Conteúdo restante como rolagens (leitura para a IA). */
+  peekRolls(): LootRoll[] {
+    return this.grid.items.map((entry) => ({
+      defId: entry.instance.defId,
+      quantity: entry.instance.quantity,
+    }));
+  }
+
+  /**
+   * WP2.2: retira até `maxItems` entradas do container para uma facção.
+   * Determinístico (ordem da grade); nunca duplica loot já retirado.
+   */
+  takeItemsForFaction(maxItems: number): LootRoll[] {
+    const limit = Number.isFinite(maxItems) ? Math.max(0, Math.floor(maxItems)) : 0;
+    if (limit <= 0 || this.grid.items.length === 0) {
+      return [];
+    }
+    const takenEntries = this.grid.items.slice(0, limit);
+    this.grid.items = this.grid.items.slice(limit);
+    this.factionLooted = true;
+    return takenEntries.map((entry) => ({
+      defId: entry.instance.defId,
+      quantity: entry.instance.quantity,
+    }));
   }
 
   toUiState(): ContainerUiState {
@@ -371,6 +403,7 @@ export class ContainerLoot {
   /** Restaura o conteúdo determinístico e fecha (reset da sala). */
   reset(): void {
     this.opened = false;
+    this.factionLooted = false;
     this.grid = createContainerContent(this.definition);
   }
 
@@ -435,12 +468,14 @@ export class Container implements Interactable {
     readonly height: number;
   };
 
+  private readonly scene: Phaser.Scene | null;
   private readonly onToast: (payload: ToastPayload) => void;
   private readonly backpackPort: BackpackGridPort | null;
   private readonly passable: boolean;
   private readonly unsubscribers: Array<() => void> = [];
   private visual: ContainerVisual | null = null;
   private decoration: Phaser.GameObjects.Graphics | null = null;
+  private factionLootMarker: Phaser.GameObjects.Graphics | null = null;
   private destroyed = false;
 
   constructor(definition: ContainerDefinition, options: ContainerOptions) {
@@ -458,6 +493,7 @@ export class Container implements Interactable {
         gameBus.emit('ui:toast', payload);
       });
 
+    this.scene = options.scene ?? null;
     this.loot = new ContainerLoot(definition);
     this.backpackPort =
       options.backpack ?? detectBackpackGridPort(options.inventory);
@@ -647,10 +683,60 @@ export class Container implements Interactable {
     return { ok: true };
   }
 
+  /** WP2.2: rolagens restantes no container (para a IA de looting). */
+  getLootRolls(): LootRoll[] {
+    return this.loot.peekRolls();
+  }
+
+  getRemainingLootCount(): number {
+    return this.loot.content.length;
+  }
+
+  isLootedByFaction(): boolean {
+    return this.loot.isLootedByFaction;
+  }
+
+  /**
+   * WP2.2: saque autônomo por facção humana. Marca o container como aberto
+   * visualmente (sem publicar `container:state`, que abriria o overlay do
+   * jogador) e não duplica itens em chamadas seguintes.
+   */
+  takeLootForFaction(
+    maxItems: number,
+  ): { readonly taken: LootRoll[]; readonly remaining: number } {
+    if (this.destroyed) {
+      return { taken: [], remaining: 0 };
+    }
+    const taken = this.loot.takeItemsForFaction(maxItems);
+    if (taken.length > 0 || this.loot.isLootedByFaction) {
+      this.markFactionLootedView();
+    }
+    return { taken, remaining: this.loot.content.length };
+  }
+
+  private markFactionLootedView(): void {
+    if (!this.scene || this.factionLootMarker) {
+      return;
+    }
+    const centerX = this.bounds.x + CONTAINER_SIZE / 2;
+    const centerY = this.bounds.y + CONTAINER_SIZE / 2;
+    const marker = this.scene.add.graphics().setDepth(2.65).setAlpha(0.8);
+    marker.lineStyle(2, 0x0b100e, 0.75);
+    marker.strokeRect(this.bounds.x + 5, this.bounds.y + 5, CONTAINER_SIZE - 10, CONTAINER_SIZE - 10);
+    marker.lineStyle(2, 0xe06c5a, 0.65);
+    marker.lineBetween(this.bounds.x + 14, this.bounds.y + 14, centerX + 10, centerY + 10);
+    marker.lineBetween(this.bounds.x + CONTAINER_SIZE - 14, this.bounds.y + 14, centerX - 10, centerY + 10);
+    marker.fillStyle(0xe06c5a, 0.5);
+    marker.fillCircle(centerX, centerY, 3);
+    this.factionLootMarker = marker;
+  }
+
   /** Restaura conteúdo/estado fechado; usado pelo reset da sala. */
   reset(): void {
     const wasOpen = this.isOpen;
     this.loot.reset();
+    this.factionLootMarker?.destroy();
+    this.factionLootMarker = null;
     if (wasOpen) {
       gameBus.publishContainer(null);
     }
@@ -689,6 +775,8 @@ export class Container implements Interactable {
     this.visual = null;
     this.decoration?.destroy();
     this.decoration = null;
+    this.factionLootMarker?.destroy();
+    this.factionLootMarker = null;
   }
 
   private publish(): void {

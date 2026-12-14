@@ -133,6 +133,41 @@ export const ENEMY_AI_TUNING: Readonly<Record<EnemyArchetypeId, EnemyAiTuning>> 
     alertSpeedFactor: 0.9,
     stopDistancePx: 40,
   },
+  heavy: {
+    alertDurationMs: 5000,
+    burstRecoveryMs: 1200,
+    approachSpeedFactor: 0.8,
+    alertSpeedFactor: 0.75,
+    stopDistancePx: 40,
+  },
+  researcher: {
+    alertDurationMs: 3200,
+    burstRecoveryMs: 1100,
+    approachSpeedFactor: 0.9,
+    alertSpeedFactor: 0.85,
+    stopDistancePx: 44,
+  },
+  mutant_stalker: {
+    alertDurationMs: 4200,
+    burstRecoveryMs: 800,
+    approachSpeedFactor: 1,
+    alertSpeedFactor: 1,
+    stopDistancePx: 36,
+  },
+  mutant_brute: {
+    alertDurationMs: 4800,
+    burstRecoveryMs: 900,
+    approachSpeedFactor: 1,
+    alertSpeedFactor: 0.9,
+    stopDistancePx: 44,
+  },
+  boss_warden: {
+    alertDurationMs: 9000,
+    burstRecoveryMs: 1200,
+    approachSpeedFactor: 0.85,
+    alertSpeedFactor: 0.8,
+    stopDistancePx: 48,
+  },
 };
 
 export function getEnemySpawn(id: string): EnemySpawnConfig | null {

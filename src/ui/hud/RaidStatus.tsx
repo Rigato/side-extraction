@@ -9,6 +9,7 @@ import { RAID_CONFIG } from '../../shared/raid';
 import type { RunState, TacticalHudState } from '../../shared/state';
 import { SegmentedBar } from '../components/SegmentedBar';
 import { useGameState } from '../hooks/useGameState';
+import { BossHealthBar } from './BossHealthBar';
 import {
   clockTone,
   formatElapsedMs,
@@ -173,6 +174,7 @@ export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
       : 'border-amber/60';
 
   return (
+    <>
     <aside
       aria-label="Telemetria da raid"
       className={`tac-hud tac-topline pointer-events-auto absolute left-1/2 top-4 w-[17.5rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 border ${frameBorder} px-3 py-2 sm:w-[19.5rem] ${className ?? ''}`}
@@ -354,5 +356,7 @@ export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
         </div>
       )}
     </aside>
+    <BossHealthBar boss={run.boss ?? null} />
+    </>
   );
 }

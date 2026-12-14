@@ -19,16 +19,17 @@ import {
   type Relation,
 } from '../src/shared/combat';
 
-const FACTIONS: readonly FactionId[] = ['player', 'scavenger', 'corporate'];
+const FACTIONS: readonly FactionId[] = ['player', 'scavenger', 'corporate', 'mutant'];
 
 const EXPECTED_RELATIONS: Readonly<Record<FactionId, Readonly<Record<FactionId, Relation>>>> = {
-  player: { player: 'friendly', scavenger: 'hostile', corporate: 'hostile' },
-  scavenger: { player: 'hostile', scavenger: 'friendly', corporate: 'hostile' },
-  corporate: { player: 'hostile', scavenger: 'hostile', corporate: 'friendly' },
+  player: { player: 'friendly', scavenger: 'hostile', corporate: 'hostile', mutant: 'hostile' },
+  scavenger: { player: 'hostile', scavenger: 'friendly', corporate: 'hostile', mutant: 'hostile' },
+  corporate: { player: 'hostile', scavenger: 'hostile', corporate: 'friendly', mutant: 'hostile' },
+  mutant: { player: 'hostile', scavenger: 'hostile', corporate: 'hostile', mutant: 'friendly' },
 };
 
 describe('relações de facção', () => {
-  it('cobre a matriz 3×3 completa', () => {
+  it('cobre a matriz 4×4 completa', () => {
     for (const source of FACTIONS) {
       for (const target of FACTIONS) {
         const label = `${source} -> ${target}`;
@@ -48,6 +49,11 @@ describe('relações de facção', () => {
     expect(getRelation('player', 'corporate')).toBe('hostile');
     expect(getRelation('scavenger', 'corporate')).toBe('hostile');
     expect(getRelation('corporate', 'scavenger')).toBe('hostile');
+    for (const faction of ['player', 'scavenger', 'corporate'] as const) {
+      expect(getRelation(faction, 'mutant')).toBe('hostile');
+      expect(getRelation('mutant', faction)).toBe('hostile');
+    }
+    expect(getRelation('mutant', 'mutant')).toBe('friendly');
   });
 
   it('canDamage só permite dano entre facções hostis', () => {
@@ -102,8 +108,48 @@ describe('ENEMY_ARCHETYPES', () => {
   it('getEnemyArchetype resolve ids conhecidos e rejeita desconhecidos', () => {
     expect(getEnemyArchetype('scavenger')).toBe(ENEMY_ARCHETYPES.scavenger);
     expect(getEnemyArchetype('corporate')).toBe(ENEMY_ARCHETYPES.corporate);
+    for (const id of [
+      'heavy',
+      'researcher',
+      'mutant_stalker',
+      'mutant_brute',
+      'boss_warden',
+    ] as const) {
+      expect(getEnemyArchetype(id), id).toBe(ENEMY_ARCHETYPES[id]);
+    }
     expect(getEnemyArchetype('player')).toBeNull();
     expect(getEnemyArchetype('')).toBeNull();
+  });
+
+  it('documenta os stats P2.2 e as regras de facção/armadura/melee', () => {
+    expect(ENEMY_ARCHETYPES.heavy).toMatchObject({
+      faction: 'corporate',
+      hp: 190,
+      damageReduction: 0.35,
+      lootTableId: 'heavy_loot',
+    });
+    expect(ENEMY_ARCHETYPES.researcher).toMatchObject({
+      faction: 'corporate',
+      behavior: 'evasive',
+      lootTableId: 'researcher_loot',
+    });
+    expect(ENEMY_ARCHETYPES.mutant_stalker).toMatchObject({
+      faction: 'mutant',
+      behavior: 'melee',
+      reactToLight: true,
+      lootTableId: 'mutant_stalker_loot',
+    });
+    expect(ENEMY_ARCHETYPES.mutant_brute.melee).toMatchObject({
+      damage: 18,
+      knockbackPx: 340,
+      chargeSpeedFactor: 2,
+    });
+    expect(ENEMY_ARCHETYPES.boss_warden.boss).toMatchObject({
+      telegraphMs: 950,
+      enragedTelegraphMs: 650,
+      enrageThreshold: 0.5,
+      explosionRadiusPx: 120,
+    });
   });
 });
 

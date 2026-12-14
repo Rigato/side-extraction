@@ -714,6 +714,37 @@ export function formatDisassemblyYield(value: DisassemblyYield | null): string {
 }
 
 /**
+ * Materiais entregues por uma desmontagem, na ordem de alocação.
+ *
+ * Itens maiores vêm primeiro (1×2 eletrônicos antes dos 1×1 de sucata) porque
+ * `autoPlace` varre a grade em ordem linha a linha: entregar os 1×1 primeiro
+ * podia fragmentar uma área 2×2 liberada e fazer os eletrônicos 1×2 falharem
+ * mesmo com espaço total suficiente (ex.: segunda armadura leve na mesma run).
+ * Compartilhado por `planDisassembly` e pelo backend (`InventorySystem`) para
+ * planejamento e aplicação usarem exatamente a mesma ordem.
+ */
+export function disassemblyOutputs(
+  yieldResult: DisassemblyYield,
+  defs: Readonly<Record<ItemId, ItemDef>> = ITEM_DEFS,
+): readonly CraftIngredient[] {
+  const outputs: CraftIngredient[] = [
+    { defId: 'loot_scrap', quantity: yieldResult.scrap },
+    { defId: 'loot_electronics', quantity: yieldResult.electronics },
+  ].filter((entry) => entry.quantity > 0);
+
+  return [...outputs].sort((a, b) => {
+    const aDef = getItemDef(a.defId, defs);
+    const bDef = getItemDef(b.defId, defs);
+    const aArea = (aDef?.grid.w ?? 1) * (aDef?.grid.h ?? 1);
+    const bArea = (bDef?.grid.w ?? 1) * (bDef?.grid.h ?? 1);
+    if (aArea !== bArea) {
+      return bArea - aArea;
+    }
+    return b.defId.localeCompare(a.defId);
+  });
+}
+
+/**
  * Simula a desmontagem na Mochila: remove a instância e tenta entregar os
  * materiais no espaço liberado, validando também o peso carregado.
  */
@@ -730,10 +761,7 @@ export function planDisassembly(
   const simulated = cloneForPlan(backpack);
   removeItem(simulated, instance.instanceId);
 
-  const outputs: readonly CraftIngredient[] = [
-    { defId: 'loot_scrap', quantity: yieldResult.scrap },
-    { defId: 'loot_electronics', quantity: yieldResult.electronics },
-  ].filter((entry) => entry.quantity > 0);
+  const outputs = disassemblyOutputs(yieldResult);
 
   let outputIndex = 0;
   for (const output of outputs) {

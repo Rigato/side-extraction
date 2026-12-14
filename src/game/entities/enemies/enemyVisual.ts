@@ -1,17 +1,16 @@
 /**
- * Visual dos inimigos com o rig Chibi 1.6H (4 peças + arma).
+ * Visual dos inimigos (WP2.2).
  *
- * Mesma arquitetura do operador: `body` unificado (36×44), mochila atrás,
- * duas botas em órbita elíptica e uma arma do catálogo girando 360° no
- * `weapon_anchor`, com a luva da facção. Sem cotovelo/joelho e sem retângulos
- * procedurais de arma.
- *
- * O corpo físico continua sendo um Arcade Sprite invisível de 24×50 px com os
- * pés em y=0; este módulo só monta a silhueta de 52 px.
+ * Humanos/elites usam o rig Chibi 1.6H (4 peças + arma) do catálogo:
+ * Scavenger, Corporate, Heavy (~1.10×), Researcher e Boss Warden (~1.45×).
+ * Mutantes usam sprites de 2 frames (idle/move), flipX por direção, origem
+ * base-centro e escala de exibição do catálogo (1/3 no PNG HD 3×).
+ * Quando uma chave/textura falta no catálogo, cai num fallback geométrico
+ * proporcional em vez de lançar.
  */
 import Phaser from 'phaser';
 import type { AssetCatalog, AssetEntry, Point } from '../../../shared/assets';
-import type { EnemyArchetype } from '../../../shared/combat';
+import type { EnemyArchetype, FactionId } from '../../../shared/combat';
 import { degToRad } from '../../../shared/math';
 import type { Facing, Vec2 } from '../../../shared/state';
 import { getCatalogDisplayScale } from '../../assets/catalogDisplay';
@@ -30,7 +29,14 @@ import {
   worldAimToLocal,
 } from '../rig/rigMath';
 import { WeaponMount } from '../weapons/WeaponMount';
-import { ENEMY_RIG } from './enemyProportions';
+import {
+  ENEMY_FALLBACK_PROFILES,
+  enemyVisualSpecFor,
+  mutantCatalogDisplayScale,
+  type EnemyFallbackProfile,
+  type EnemyMutantSpriteSpec,
+  type EnemyRigSpec,
+} from './enemyRigSpec';
 
 export interface EnemyVisualPalette {
   readonly primary: number;
@@ -40,7 +46,7 @@ export interface EnemyVisualPalette {
   readonly visor: number;
 }
 
-const PALETTES: Readonly<Record<'scavenger' | 'corporate', EnemyVisualPalette>> = {
+const PALETTES: Readonly<Record<'scavenger' | 'corporate' | 'mutant', EnemyVisualPalette>> = {
   scavenger: {
     primary: 0x9c5a34,
     secondary: 0x5e3924,
@@ -55,10 +61,25 @@ const PALETTES: Readonly<Record<'scavenger' | 'corporate', EnemyVisualPalette>> 
     dark: 0x111914,
     visor: 0x8ff4ea,
   },
+  mutant: {
+    primary: 0x6c746e,
+    secondary: 0x3c433e,
+    accent: 0x8fe36b,
+    dark: 0x101612,
+    visor: 0xa6ef7c,
+  },
 };
 
-export function getEnemyPalette(faction: 'scavenger' | 'corporate'): EnemyVisualPalette {
-  return faction === 'scavenger' ? PALETTES.scavenger : PALETTES.corporate;
+export function getEnemyPalette(
+  faction: FactionId | 'scavenger' | 'corporate' | 'mutant',
+): EnemyVisualPalette {
+  if (faction === 'scavenger') {
+    return PALETTES.scavenger;
+  }
+  if (faction === 'mutant') {
+    return PALETTES.mutant;
+  }
+  return PALETTES.corporate;
 }
 
 interface FactionRigKeys {
@@ -69,7 +90,7 @@ interface FactionRigKeys {
   readonly weapon: string;
 }
 
-/** Chaves do catálogo por facção (Chibi v0.2). */
+/** Chaves do catálogo por facção (mantido para consumidores/testes legados). */
 export const ENEMY_RIG_KEYS: Readonly<
   Record<'scavenger' | 'corporate', FactionRigKeys>
 > = {
@@ -94,18 +115,155 @@ const STATE_COLORS = {
   combat: '#e06c5a',
 } as const;
 
-function entryFor(catalog: AssetCatalog, key: string): AssetEntry {
-  const entry = catalog.assets[key];
-  if (!entry) {
-    throw new Error(`Asset "${key}" ausente no catálogo do inimigo.`);
+function fallbackProfileFor(archetype: EnemyArchetype): EnemyFallbackProfile {
+  const key = archetype.id as keyof typeof ENEMY_FALLBACK_PROFILES;
+  return ENEMY_FALLBACK_PROFILES[key] ?? {
+    shape: 'capsule',
+    color: archetype.faction === 'scavenger' ? '#9c5a34' : '#6f7f4c',
+    label: archetype.name.slice(0, 6).toUpperCase(),
+    width: 36,
+    height: 44,
+  };
+}
+
+function syntheticEntry(
+  key: string,
+  width: number,
+  height: number,
+  fallback: EnemyFallbackProfile,
+  sockets: Record<string, Point> = {},
+  pivot: Point = { x: width / 2, y: height },
+): AssetEntry {
+  return {
+    key,
+    category: 'characters',
+    path: `fallback/${key}.png`,
+    width,
+    height,
+    pixelDensity: 1,
+    pivot,
+    sockets,
+    fallback: {
+      shape: fallback.shape,
+      color: fallback.color,
+      label: fallback.label,
+    },
+    tags: ['fallback', 'enemy'],
+    available: false,
+  };
+}
+
+function entryOrFallback(
+  catalog: AssetCatalog,
+  key: string,
+  width: number,
+  height: number,
+  fallback: EnemyFallbackProfile,
+  sockets: Record<string, Point> = {},
+  pivot?: Point,
+): AssetEntry {
+  return (
+    catalog.assets[key] ??
+    syntheticEntry(key, width, height, fallback, sockets, pivot)
+  );
+}
+
+function syntheticBodySockets(width: number, height: number): Record<string, Point> {
+  const pivot = { x: width / 2, y: height };
+  return {
+    back: { x: pivot.x * 0.42, y: height * 0.7 },
+    weapon_anchor: { x: pivot.x + width * 0.18, y: height * 0.76 },
+    eye: { x: pivot.x + width * 0.16, y: height * 0.32 },
+    feet_origin: { x: pivot.x, y: height },
+  };
+}
+
+function rigEntries(
+  catalog: AssetCatalog,
+  spec: EnemyRigSpec,
+  profile: EnemyFallbackProfile,
+): Record<string, AssetEntry> {
+  const boss = spec.body.includes('boss_warden');
+  const bodyWidth = boss ? 52 : 36;
+  const bodyHeight = boss ? 64 : profile.height;
+  const footWidth = boss ? 20 : 14;
+  const footHeight = boss ? 14 : 10;
+  const packWidth = boss ? 28 : 20;
+  const packHeight = boss ? 34 : 24;
+  const handSize = boss ? 14 : 10;
+
+  const body = catalog.assets[spec.body] ?? syntheticEntry(
+    spec.body,
+    bodyWidth,
+    bodyHeight,
+    { ...profile, width: bodyWidth, height: bodyHeight },
+    syntheticBodySockets(bodyWidth, bodyHeight),
+  );
+  const backpack = catalog.assets[spec.backpack] ?? syntheticEntry(
+    spec.backpack,
+    packWidth,
+    packHeight,
+    { ...profile, shape: 'rect', width: packWidth, height: packHeight },
+    { back: { x: packWidth * 0.8, y: packHeight / 2 } },
+    { x: packWidth * 0.8, y: packHeight / 2 },
+  );
+  const foot = entryOrFallback(
+    catalog,
+    spec.foot,
+    footWidth,
+    footHeight,
+    { ...profile, width: footWidth, height: footHeight },
+  );
+  const hand = entryOrFallback(
+    catalog,
+    spec.hand,
+    handSize,
+    handSize,
+    { ...profile, shape: 'circle', width: handSize, height: handSize },
+    { grip: { x: handSize / 2, y: handSize / 2 } },
+    { x: handSize / 2, y: handSize / 2 },
+  );
+
+  return {
+    [spec.body]: body,
+    [spec.backpack]: backpack,
+    [spec.foot]: foot,
+    [spec.hand]: hand,
+  };
+}
+
+/** Catálogo seguro para o WeaponMount (exige `weapon_smg` como base). */
+function weaponCatalogFor(
+  catalog: AssetCatalog,
+  entries: Record<string, AssetEntry>,
+): AssetCatalog {
+  const assets: Record<string, AssetEntry> = { ...catalog.assets, ...entries };
+
+  if (!assets.weapon_smg) {
+    const smg = syntheticEntry(
+      'weapon_smg',
+      36,
+      14,
+      { shape: 'capsule', color: '#6f7f4c', label: 'SMG', width: 36, height: 14 },
+      {
+        grip: { x: 10, y: 8 },
+        muzzle: { x: 34, y: 8 },
+        stock: { x: 2, y: 8 },
+        foregrip: { x: 20, y: 8 },
+      },
+      { x: 12, y: 9 },
+    );
+    smg.fallback.shape = 'weapon';
+    assets.weapon_smg = smg;
   }
-  return entry;
+
+  return { ...catalog, assets };
 }
 
 function socketRelative(entry: AssetEntry, socketName: string): Point {
   const socket = entry.sockets[socketName];
   if (!socket) {
-    throw new Error(`Socket "${socketName}" ausente em "${entry.key}".`);
+    return { x: 0, y: 0 };
   }
   return { x: socket.x - entry.pivot.x, y: socket.y - entry.pivot.y };
 }
@@ -113,7 +271,7 @@ function socketRelative(entry: AssetEntry, socketName: string): Point {
 function socketOffset(entry: AssetEntry, socketName: string, parentPoint: Point): Point {
   const socket = entry.sockets[socketName];
   if (!socket) {
-    throw new Error(`Socket "${socketName}" ausente em "${entry.key}".`);
+    return { x: parentPoint.x, y: parentPoint.y };
   }
   return {
     x: parentPoint.x - socket.x + entry.pivot.x,
@@ -129,16 +287,24 @@ export class EnemyVisual {
   readonly root: Phaser.GameObjects.Container;
 
   private readonly scene: Phaser.Scene;
+  private readonly archetype: EnemyArchetype;
   private readonly rigBody: Phaser.GameObjects.Container;
   private readonly torsoGroup: Phaser.GameObjects.Container;
   private readonly backpackPivot: Phaser.GameObjects.Container;
   private readonly footBackPivot: Phaser.GameObjects.Container;
   private readonly footFrontPivot: Phaser.GameObjects.Container;
-  private readonly weaponOrbitPivot: Phaser.GameObjects.Container;
-  private readonly weaponMount: WeaponMount;
+  private readonly weaponOrbitPivot: Phaser.GameObjects.Container | null;
+  private readonly weaponMount: WeaponMount | null;
   private readonly weaponAnchorLocal: Point;
   private readonly backpackOffset: Point;
   private readonly stateMark: Phaser.GameObjects.Text;
+  private readonly rigScale: number;
+  private readonly initialWeaponDefId: string | null;
+  private readonly partImages: Array<{ readonly key: string; readonly image: Phaser.GameObjects.Image }> = [];
+
+  private mutantIdle: Phaser.GameObjects.Image | null = null;
+  private mutantMove: Phaser.GameObjects.Image | null = null;
+  private mutantHeight = 44;
 
   private facing: Facing = 1;
   private aimAngleDegrees = 0;
@@ -152,18 +318,56 @@ export class EnemyVisual {
     catalog: AssetCatalog,
   ) {
     this.scene = scene;
-    const factionId = archetype.faction;
-    if (factionId !== 'scavenger' && factionId !== 'corporate') {
-      throw new Error(`Facção "${factionId}" não tem peças de inimigo no catálogo.`);
-    }
-    const palette = getEnemyPalette(factionId);
-    const keys = ENEMY_RIG_KEYS[factionId];
-
-    const body = entryFor(catalog, keys.body);
-    const backpack = entryFor(catalog, keys.backpack);
-    const foot = entryFor(catalog, keys.foot);
+    this.archetype = archetype;
+    const spec = enemyVisualSpecFor(archetype.id);
+    const profile = fallbackProfileFor(archetype);
+    const palette = getEnemyPalette(archetype.faction);
 
     this.rigBody = scene.add.container(0, 0);
+    this.rigScale = spec.kind === 'rig' ? spec.scale : 1;
+    this.initialWeaponDefId = spec.kind === 'rig' ? spec.weapon : null;
+
+    if (spec.kind === 'mutant') {
+      this.buildMutant(scene, catalog, spec, profile);
+      this.torsoGroup = scene.add.container(0, 0);
+      this.backpackPivot = scene.add.container(0, 0);
+      this.footBackPivot = scene.add.container(0, 0);
+      this.footFrontPivot = scene.add.container(0, 0);
+      this.weaponOrbitPivot = null;
+      this.weaponMount = null;
+      this.weaponAnchorLocal = { x: 0, y: 0 };
+      this.backpackOffset = { x: 0, y: 0 };
+
+      this.stateMark = scene.add
+        .text(0, -this.mutantHeight - 6, '!', {
+          fontFamily: 'monospace',
+          fontSize: '12px',
+          fontStyle: 'bold',
+          color: STATE_COLORS.alert,
+        })
+        .setOrigin(0.5, 0.5)
+        .setStroke('#080a09', 3)
+        .setVisible(false);
+
+      this.root = scene.add
+        .container(0, 0, [this.rigBody, this.stateMark])
+        .setDepth(8);
+
+      this.setFacing(1);
+      this.setAim(0);
+      this.setState('patrol');
+      void palette;
+      return;
+    }
+
+    const entries = rigEntries(catalog, spec, profile);
+    const body = entries[spec.body];
+    const backpack = entries[spec.backpack];
+    const foot = entries[spec.foot];
+    const hand = entries[spec.hand];
+    if (!body || !backpack || !foot || !hand) {
+      throw new Error(`Peças do rig "${archetype.id}" indisponíveis.`);
+    }
 
     this.footBackPivot = scene.add.container(-CHIBI_PROPORTIONS.footStanceX, 0);
     this.footFrontPivot = scene.add.container(CHIBI_PROPORTIONS.footStanceX, 0);
@@ -172,8 +376,13 @@ export class EnemyVisual {
     footBack.setTint(0xc4ccc4);
     this.footBackPivot.add(footBack);
     this.footFrontPivot.add(footFront);
+    this.trackPart(foot, footBack);
+    this.trackPart(foot, footFront);
 
-    this.torsoGroup = scene.add.container(0, CHIBI_PROPORTIONS.bodyBaseY);
+    this.torsoGroup = scene.add.container(
+      0,
+      CHIBI_PROPORTIONS.bodyBaseY,
+    );
 
     const backPoint = socketRelative(body, 'back');
     this.backpackOffset = socketOffset(backpack, 'back', backPoint);
@@ -181,13 +390,18 @@ export class EnemyVisual {
       this.backpackOffset.x,
       this.backpackOffset.y,
     );
-    this.backpackPivot.add(this.createPart(scene, backpack));
+    const backpackImage = this.createPart(scene, backpack);
+    this.backpackPivot.add(backpackImage);
+    this.trackPart(backpack, backpackImage);
 
-    this.torsoGroup.add([this.backpackPivot, this.createPart(scene, body)]);
+    const bodyImage = this.createPart(scene, body);
+    this.torsoGroup.add([this.backpackPivot, bodyImage]);
+    this.trackPart(body, bodyImage);
 
     this.weaponAnchorLocal = socketRelative(body, 'weapon_anchor');
-    this.weaponMount = new WeaponMount(scene, catalog, keys.weapon, {
-      handKey: keys.hand,
+    const weaponCatalog = weaponCatalogFor(catalog, entries);
+    this.weaponMount = new WeaponMount(scene, weaponCatalog, spec.weapon, {
+      handKey: spec.hand,
     });
     this.weaponOrbitPivot = scene.add.container(
       this.weaponAnchorLocal.x,
@@ -202,9 +416,10 @@ export class EnemyVisual {
       this.weaponOrbitPivot,
     ]);
 
-    // Indicador de alerta/combate compacto, dentro do topo dos 52 px.
+    const visualTop =
+      (CHIBI_PROPORTIONS.bodyBaseY - body.height) * this.rigScale;
     this.stateMark = scene.add
-      .text(0, ENEMY_RIG.topY + 8, '!', {
+      .text(0, visualTop + 8, '!', {
         fontFamily: 'monospace',
         fontSize: '12px',
         fontStyle: 'bold',
@@ -221,15 +436,65 @@ export class EnemyVisual {
     this.setFacing(1);
     this.setAim(0);
     this.setState('patrol');
-
-    // O `palette` fica disponível para efeitos futuros (dano/tinta); a arte
-    // real já carrega as cores de facção.
     void palette;
   }
 
-  /** Posição world da boca do cano, derivada do mount da arma. */
-  getMuzzleWorldPoint(): Vec2 {
-    return this.weaponMount.getMuzzleWorldPoint();
+  private buildMutant(
+    scene: Phaser.Scene,
+    catalog: AssetCatalog,
+    spec: EnemyMutantSpriteSpec,
+    profile: EnemyFallbackProfile,
+  ): void {
+    const idleEntry = catalog.assets[spec.idle] ?? syntheticEntry(
+      spec.idle,
+      profile.width,
+      profile.height,
+      profile,
+      {
+        [spec.eyeSocket]: { x: profile.width * 0.78, y: profile.height * 0.4 },
+        [spec.feetSocket]: { x: profile.width / 2, y: profile.height },
+      },
+      { x: profile.width / 2, y: profile.height },
+    );
+    const moveEntry = catalog.assets[spec.move] ?? syntheticEntry(
+      spec.move,
+      profile.width,
+      profile.height,
+      { ...profile, label: `${profile.label} M` },
+      {
+        [spec.eyeSocket]: { x: profile.width * 0.8, y: profile.height * 0.38 },
+        [spec.feetSocket]: { x: profile.width / 2, y: profile.height },
+      },
+      { x: profile.width / 2, y: profile.height },
+    );
+
+    this.mutantHeight = Math.max(idleEntry.height, moveEntry.height);
+
+    const idle = this.createMutantImage(scene, idleEntry, spec);
+    const move = this.createMutantImage(scene, moveEntry, spec).setVisible(false);
+    this.trackPart(idleEntry, idle);
+    this.trackPart(moveEntry, move);
+    this.mutantIdle = idle;
+    this.mutantMove = move;
+    this.rigBody.add([idle, move]);
+  }
+
+  private createMutantImage(
+    scene: Phaser.Scene,
+    entry: AssetEntry,
+    spec: EnemyMutantSpriteSpec,
+  ): Phaser.GameObjects.Image {
+    if (!scene.textures.exists(entry.key)) {
+      createFallbackTexture(scene, entry);
+    }
+    const display = getCatalogDisplayScale(scene, entry);
+    const fallbackScale = mutantCatalogDisplayScale(spec.pixelDensity);
+    const scaleX = Number.isFinite(display.x) && display.x > 0 ? display.x : fallbackScale;
+    const scaleY = Number.isFinite(display.y) && display.y > 0 ? display.y : fallbackScale;
+    return scene.add
+      .image(0, 0, entry.key)
+      .setOrigin(spec.originX, spec.originY)
+      .setScale(scaleX, scaleY);
   }
 
   private createPart(scene: Phaser.Scene, entry: AssetEntry): Phaser.GameObjects.Image {
@@ -244,15 +509,52 @@ export class EnemyVisual {
       .setScale(display.x, display.y);
   }
 
+  private trackPart(entry: AssetEntry, image: Phaser.GameObjects.Image): void {
+    this.partImages.push({ key: entry.key, image });
+  }
+
+  /** Posição world da boca do cano, derivada do mount da arma. */
+  getMuzzleWorldPoint(): Vec2 {
+    if (this.weaponMount) {
+      return this.weaponMount.getMuzzleWorldPoint();
+    }
+    return {
+      x: this.root.x + this.facing * 16,
+      y: this.root.y - this.mutantHeight * 0.5,
+    };
+  }
+
+  /** Troca a arma exibida (upgrade de looting em inimigos humanos). */
+  setWeapon(defId: string | null): void {
+    this.weaponMount?.setWeapon(defId);
+  }
+
+  setSelectedAsset(key: string | null): void {
+    for (const part of this.partImages) {
+      if (key !== null && part.key === key) {
+        part.image.setTint(0xfff0a0);
+      } else {
+        part.image.clearTint();
+      }
+    }
+  }
+
   setFacing(facing: Facing): void {
     this.facing = facing;
-    this.rigBody.setScale(facing, 1);
+    if (this.weaponMount === null) {
+      this.mutantIdle?.setFlipX(facing === -1);
+      this.mutantMove?.setFlipX(facing === -1);
+      return;
+    }
+    this.rigBody.setScale(facing * this.rigScale, this.rigScale);
     this.applyWeaponPose();
   }
 
   setAim(angleDeg: number): void {
     this.aimAngleDegrees = angleDeg;
-    this.applyWeaponPose();
+    if (this.weaponMount) {
+      this.applyWeaponPose();
+    }
   }
 
   /**
@@ -285,6 +587,14 @@ export class EnemyVisual {
     }
 
     const ratio = Math.max(0, Math.min(1, speedRatio));
+
+    if (this.weaponMount === null) {
+      const moving = ratio > 0.05;
+      this.mutantMove?.setVisible(moving);
+      this.mutantIdle?.setVisible(!moving);
+      return;
+    }
+
     this.walkPhase = advanceRunPhase(
       this.walkPhase,
       ratio * 360,
@@ -331,6 +641,9 @@ export class EnemyVisual {
   }
 
   private applyWeaponPose(): void {
+    if (!this.weaponMount) {
+      return;
+    }
     const localAim = worldAimToLocal(this.aimAngleDegrees, this.facing);
     const pose = resolveArmPose(localAim);
     const torso = this.torsoGroup;
@@ -350,14 +663,14 @@ export class EnemyVisual {
         : CHIBI_POSE.pistolOrbitRadius;
     const orbit = weaponOrbitOffset(localAim, radius);
 
-    this.weaponOrbitPivot.setPosition(ax + orbit.x, ay + orbit.y);
+    this.weaponOrbitPivot?.setPosition(ax + orbit.x, ay + orbit.y);
     this.weaponMount.setRotation(degToRad(pose.rotationDegrees));
     this.weaponMount.setFlipped(pose.flipped);
   }
 
   /** Recuo visual no disparo (chamado pela IA). */
   triggerRecoil(strength = 1): void {
-    this.weaponMount.triggerRecoil(strength);
+    this.weaponMount?.triggerRecoil(strength);
   }
 
   flashHit(): void {
@@ -385,7 +698,6 @@ export class EnemyVisual {
     this.state = 'dead';
     this.scene.tweens.killTweensOf(this.root);
     this.root.setAlpha(0.55);
-    // Rotação em torno dos pés: a silhueta cai sem ultrapassar os 52 px.
     this.root.setRotation(this.facing * 1.35);
     this.stateMark.setVisible(false);
   }
@@ -401,8 +713,11 @@ export class EnemyVisual {
     this.footFrontPivot.setRotation(0);
     this.torsoGroup.setScale(1, 1);
     this.backpackPivot.setRotation(0);
-    this.weaponMount.setRotation(0);
-    this.weaponMount.setFlipped(false);
+    this.weaponMount?.setRotation(0);
+    this.weaponMount?.setFlipped(false);
+    this.weaponMount?.setWeapon(this.initialWeaponDefId);
+    this.mutantIdle?.setVisible(true);
+    this.mutantMove?.setVisible(false);
     this.stateMark.setVisible(false);
   }
 
@@ -416,3 +731,5 @@ export class EnemyVisual {
     return this.state;
   }
 }
+
+void ENEMY_RIG_KEYS;

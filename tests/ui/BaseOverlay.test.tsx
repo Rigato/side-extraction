@@ -1,11 +1,30 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
+import { InventorySystem } from '../../src/game/systems/InventorySystem';
+import { SaveSystem, type StorageLike } from '../../src/game/systems/SaveSystem';
 import type { GameEventMap } from '../../src/shared/events';
 import { gameBus } from '../../src/shared/gameBus';
+import type { ItemInstance } from '../../src/shared/items';
 import { BaseOverlay } from '../../src/ui/base/BaseOverlay';
-import { makeGrid, makeInventoryState, makeItem } from './helpers';
+import { fixedNow, makeGrid, makeInventoryState, makeItem, makeSave } from './helpers';
+
+class MemoryStorage implements StorageLike {
+  readonly values = new Map<string, string>();
+
+  getItem(key: string): string | null {
+    return this.values.get(key) ?? null;
+  }
+
+  setItem(key: string, value: string): void {
+    this.values.set(key, value);
+  }
+
+  removeItem(key: string): void {
+    this.values.delete(key);
+  }
+}
 
 function ShelterHarness() {
   const [open, setOpen] = useState(false);
@@ -394,5 +413,120 @@ describe('BaseOverlay — P2.1 tiers, capacete e novas receitas', () => {
 
     expect(screen.getByText('33 OFERTAS')).toBeTruthy();
     expect(screen.getByText('Máscara de Gás')).toBeTruthy();
+  });
+});
+
+describe('BaseOverlay — HARD RESET temporário (2 cliques)', () => {
+  it('fica visível no rodapé do Abrigo e só emite cmd:resetSave no 2º clique', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:resetSave'][] = [];
+    const unsubscribe = gameBus.on('cmd:resetSave', (payload) => {
+      commands.push(payload);
+    });
+    render(<BaseOverlay state={makeInventoryState()} seed={42} />);
+
+    const button = screen.getByRole('button', { name: 'HARD RESET' });
+    await user.click(button);
+    expect(commands).toEqual([]);
+    await user.click(
+      screen.getByRole('button', { name: /Confirmar HARD RESET/i }),
+    );
+
+    expect(commands).toEqual([undefined]);
+    unsubscribe();
+  });
+});
+
+describe('BaseOverlay — F1 equipar armas novas nos dois slots e iniciar a run', () => {
+  it('persiste slots 1 e 2 com mods/durabilidade antes do restart da raid', async () => {
+    const user = userEvent.setup();
+    const storage = new MemoryStorage();
+    const saves = new SaveSystem({ storage, bus: gameBus, now: fixedNow });
+    const sniper: ItemInstance = {
+      instanceId: 'ui-base-sniper',
+      defId: 'weapon_sniper',
+      quantity: 1,
+      durability: 64,
+      mods: {
+        stock: {
+          instanceId: 'ui-base-mod-stock',
+          defId: 'mod_stock_light',
+          quantity: 1,
+        },
+      },
+    };
+    const rifle: ItemInstance = {
+      instanceId: 'ui-base-rifle',
+      defId: 'weapon_rifle',
+      quantity: 1,
+      durability: 41,
+    };
+    const initial = makeSave({
+      stash: makeGrid(12, 8, [
+        { instance: sniper, x: 0, y: 0 },
+        { instance: rifle, x: 6, y: 0 },
+      ]),
+      loadout: {
+        weapons: [
+          makeItem('ui-base-old-smg', 'weapon_smg'),
+          makeItem('ui-base-old-pistol', 'weapon_pistol'),
+        ],
+        activeIndex: 0,
+        equipment: {
+          armor: null,
+          helmet: null,
+          belt: null,
+          backpack: makeItem('ui-base-bag', 'equip_backpack_basic'),
+        },
+      },
+    });
+    const inventory = new InventorySystem({
+      bus: gameBus,
+      initialSave: initial,
+      saveSink: saves,
+      now: fixedNow,
+    });
+    render(<BaseOverlay seed={1} />);
+    const stash = () => screen.getByRole('group', { name: /^STASH/ });
+
+    await user.click(
+      within(stash()).getByRole('button', { name: /^Rifle Sniper 7.62, ARMA/ }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Equipar no slot 1 do loadout' }));
+    await user.click(
+      within(stash()).getByRole('button', { name: /^Rifle de Assalto 7.62, ARMA/ }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Equipar no slot 2 do loadout' }));
+
+    expect(inventory.getWeaponSlots().map((weapon) => weapon?.instanceId)).toEqual([
+      'ui-base-sniper',
+      'ui-base-rifle',
+    ]);
+
+    // Equivalente ao `restartRun`: flush síncrono antes de recriar a cena/raid.
+    inventory.saveNow();
+    inventory.dispose();
+    saves.dispose();
+
+    const loaded = new SaveSystem({ storage, bus: gameBus, now: fixedNow }).load();
+    const reloaded = new InventorySystem({
+      bus: gameBus,
+      initialSave: loaded,
+      saveSink: null,
+      now: fixedNow,
+    });
+    const [slot0, slot1] = reloaded.getWeaponSlots();
+    expect(slot0).toMatchObject({
+      instanceId: 'ui-base-sniper',
+      defId: 'weapon_sniper',
+      durability: 64,
+    });
+    expect(slot0?.mods?.stock?.defId).toBe('mod_stock_light');
+    expect(slot1).toMatchObject({
+      instanceId: 'ui-base-rifle',
+      defId: 'weapon_rifle',
+      durability: 41,
+    });
+    expect(reloaded.getActiveWeaponSlot()).toBe(1);
   });
 });

@@ -296,3 +296,75 @@ describe('WP1.1 — pulso ciano/âmbar do sinalizador de extração', () => {
     expect(max - min).toBeGreaterThan(0.4);
   });
 });
+
+describe('WP2.2 — provider de anomalias na iluminação', () => {
+  it('tem tuning positivo e cores frias/quentes distintas do fogo', () => {
+    expect(LIGHTING_TUNING.anomalyElectricLightRadiusPx).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.anomalyThermalLightRadiusPx).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.anomalyHoleAlpha).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.anomalyHoleAlpha).toBeLessThanOrEqual(1);
+    expect(LIGHTING_TUNING.anomalyGlowRadiusPx).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.anomalyGlowAlpha).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.anomalyElectricTint).toBe(EMISSIVE_COLORS.anomalyElectric);
+    expect(LIGHTING_TUNING.anomalyThermalTint).toBe(EMISSIVE_COLORS.anomalyThermal);
+    expect(EMISSIVE_COLORS.anomalyElectric).not.toBe(LIGHTING_TUNING.fireTint);
+    expect(EMISSIVE_COLORS.anomalyThermal).not.toBe(EMISSIVE_COLORS.cyan);
+  });
+
+  it('LightingPoint aceita cor/alpha do AnomalySystem sem provider', () => {
+    // Ausência do provider é substituída por EMPTY_POINTS no `update` da cena.
+    const electric: LightingPoint = {
+      id: 'anomaly-z1',
+      x: 300,
+      y: 460,
+      color: EMISSIVE_COLORS.anomalyElectric,
+      alpha: 0.7,
+    };
+    const thermal: LightingPoint = {
+      id: 'anomaly-z2',
+      x: 800,
+      y: 460,
+      color: EMISSIVE_COLORS.anomalyThermal,
+      alpha: 1,
+    };
+
+    expect(electric.color).toBe(LIGHTING_TUNING.anomalyElectricTint);
+    expect(thermal.color).toBe(LIGHTING_TUNING.anomalyThermalTint);
+    expect(electric.alpha).toBeGreaterThan(0);
+    expect(thermal.alpha).toBeLessThanOrEqual(1);
+  });
+
+  it('os PNGs das duas famílias estão no catálogo', () => {
+    const keys = [
+      'fx_anomaly_electric_1',
+      'fx_anomaly_electric_2',
+      'fx_anomaly_thermal_1',
+      'fx_anomaly_thermal_2',
+    ];
+    for (const key of keys) {
+      const entry = catalog.assets[key];
+      expect(entry, `asset ausente: ${key}`).toBeDefined();
+      expect(entry?.available, `asset indisponível: ${key}`).toBe(true);
+      expect(entry?.pixelDensity).toBe(3);
+      expect(entry?.pivot).toEqual({ x: 24, y: 24 });
+    }
+  });
+
+  it('glow tóxico do Bruto tem tuning discreto e cor própria (provider opcional)', () => {
+    expect(EMISSIVE_COLORS.toxic).toBe(LIGHTING_TUNING.toxicTint);
+    expect(LIGHTING_TUNING.toxicLightRadiusPx).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.toxicHoleAlpha).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.toxicHoleAlpha).toBeLessThan(LIGHTING_TUNING.anomalyHoleAlpha);
+    expect(LIGHTING_TUNING.toxicGlowAlpha).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.toxicGlowAlpha).toBeLessThan(LIGHTING_TUNING.anomalyGlowAlpha);
+    expect(EMISSIVE_COLORS.toxic).not.toBe(EMISSIVE_COLORS.cyan);
+    const toxicPoint: LightingPoint = {
+      id: 'toxic-brute-1',
+      x: 100,
+      y: 200,
+      color: EMISSIVE_COLORS.toxic,
+      alpha: 0.8,
+    };
+    expect(toxicPoint.color).toBe(LIGHTING_TUNING.toxicTint);
+  });
+});

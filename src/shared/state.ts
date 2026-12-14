@@ -201,6 +201,23 @@ export interface RunExtractionState {
   readonly reinforcementWave: number;
 }
 
+/**
+ * WP2.2: estado do chefe de setor para o HUD dedicado.
+ * Publicado apenas quando há um boss ativo/engajado; opcional no snapshot
+ * para manter compatibilidade com fixtures e saves antigos.
+ */
+export interface BossHudState {
+  readonly id: string;
+  readonly name: string;
+  readonly hp: number;
+  readonly maxHp: number;
+  /** 1 = fase normal; 2 = fúria (<= 50% HP). */
+  readonly phase: 1 | 2;
+  readonly enraged: boolean;
+  readonly engaged: boolean;
+  readonly telegraphing: boolean;
+}
+
 export interface RunState {
   hp: number;
   maxHp: number;
@@ -242,6 +259,11 @@ export interface RunState {
    * raid publica sempre o valor real.
    */
   dangerPhase?: DangerPhase;
+  /**
+   * WP2.2: barra de vida do chefe de setor (Vigia de Caldeira) ou `null`.
+   * Opcional para retrocompatibilidade com snapshots/fixtures antigos.
+   */
+  boss?: BossHudState | null;
   status: RunStatus;
   inventory: InventorySummary;
   weapon: WeaponHudState | null;

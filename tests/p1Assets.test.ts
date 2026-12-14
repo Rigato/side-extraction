@@ -130,10 +130,10 @@ function pngSize(path: string): { width: number; height: number } {
 }
 
 describe('catálogo P1 — auditoria das 7 chaves', () => {
-  it('o catálogo real é válido e tem 116 assets (107 HD 3× + 9 texturas 1×)', () => {
-    expect(Object.keys(catalog.assets)).toHaveLength(116);
+  it('o catálogo real é válido e tem 136 assets (127 HD 3× + 9 texturas 1×)', () => {
+    expect(Object.keys(catalog.assets)).toHaveLength(136);
     const entries = Object.values(catalog.assets);
-    expect(entries.filter((entry) => entry.pixelDensity === 3)).toHaveLength(107);
+    expect(entries.filter((entry) => entry.pixelDensity === 3)).toHaveLength(127);
     expect(entries.filter((entry) => entry.pixelDensity === undefined)).toHaveLength(9);
     for (const entry of entries) {
       expect(

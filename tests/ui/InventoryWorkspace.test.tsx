@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { InventorySystem } from '../../src/game/systems/InventorySystem';
 import type { GameEventMap, ToastPayload } from '../../src/shared/events';
+import type { GridItem } from '../../src/shared/items';
 import { gameBus } from '../../src/shared/gameBus';
 import { InventoryOverlay } from '../../src/ui/inventory/InventoryOverlay';
 import { fixedNow, makeGrid, makeItem, makeSave } from './helpers';
@@ -302,6 +303,79 @@ describe('InventoryWorkspace — desmontagem em campo (WP1.3)', () => {
     expect(system.getBackpack().items).toHaveLength(2);
     expect(
       system.getBackpack().items.every((entry) => entry.instance.defId === 'loot_scrap'),
+    ).toBe(true);
+  });
+
+  it('desmonta 2 armaduras leves iguais via 2 cliques cada na mesma run', async () => {
+    const user = userEvent.setup();
+    const reserved = new Set([
+      '4,0', '5,0', '4,1', '5,1',
+      '0,0', '1,0', '0,1', '1,1',
+      '2,0',
+    ]);
+    const items: GridItem[] = [];
+    let card = 0;
+    for (let y = 0; y < 6; y += 1) {
+      for (let x = 0; x < 8; x += 1) {
+        if (reserved.has(`${x},${y}`)) {
+          continue;
+        }
+        card += 1;
+        items.push({
+          instance: makeItem(`card-${card}`, 'item_keycard'),
+          x,
+          y,
+        });
+      }
+    }
+    items.push({
+      instance: makeItem('ui-armor-first', 'equip_body_armor_light'),
+      x: 4,
+      y: 0,
+    });
+    items.push({
+      instance: makeItem('ui-armor-second', 'equip_body_armor_light'),
+      x: 0,
+      y: 0,
+    });
+    const { system } = setup({
+      backpack: makeGrid(8, 6, items),
+    });
+    render(<InventoryOverlay />);
+    const bag = () => screen.getByRole('group', { name: /^MOCHILA/ });
+    const armorCards = () =>
+      within(bag()).getAllByRole('button', { name: /^Armadura Leve, EQUIP/ });
+
+    await user.click(armorCards()[0]!);
+    await user.click(
+      screen.getByRole('button', { name: 'Desmontar Armadura Leve da mochila' }),
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Confirmar desmontagem de Armadura Leve' }),
+    );
+    expect(
+      system.getBackpack().items.some(
+        (entry) => entry.instance.instanceId === 'ui-armor-first',
+      ),
+    ).toBe(false);
+
+    // A segunda instância idêntica precisa rearmar e confirmar do zero.
+    await user.click(armorCards()[0]!);
+    await user.click(
+      screen.getByRole('button', { name: 'Desmontar Armadura Leve da mochila' }),
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Confirmar desmontagem de Armadura Leve' }),
+    );
+    expect(
+      system.getBackpack().items.some(
+        (entry) => entry.instance.instanceId === 'ui-armor-second',
+      ),
+    ).toBe(false);
+    expect(
+      system.getBackpack().items.every(
+        (entry) => entry.instance.defId !== 'equip_body_armor_light',
+      ),
     ).toBe(true);
   });
 

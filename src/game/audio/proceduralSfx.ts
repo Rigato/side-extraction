@@ -301,6 +301,56 @@ export const SFX_RECIPES = {
     ],
   },
 
+  /* ---------------------- WP2.2: anomalias ambientais ------------------- */
+  /** Zumbido elétrico: 60/120 Hz + chiado em banda, severo mas contínuo. */
+  anomaly_electric_hum: {
+    tones: [
+      tone('sine', 120, 116, 0.7, 0.07, 0, 0.18, 0.24),
+      tone('triangle', 240, 232, 0.7, 0.035, 0, 0.2, 0.25),
+      tone('sine', 60, 58, 0.7, 0.05, 0, 0.2, 0.25),
+    ],
+    noises: [
+      noise(0.7, 0.02, 1900, 1500, {
+        filter: 'bandpass',
+        q: 1.6,
+        attack: 0.2,
+        release: 0.25,
+      }),
+    ],
+  },
+  /** Descarga elétrica: estalo agudo + cauda de arco voltaico. */
+  anomaly_electric_discharge: {
+    tones: [
+      tone('square', 1800, 420, 0.12, 0.16, 0, 0.003, 0.07),
+      tone('sawtooth', 620, 180, 0.2, 0.12, 0.01, 0.004, 0.12),
+    ],
+    noises: [
+      noise(0.09, 0.3, 5200, 2600, { filter: 'highpass', q: 1.1 }),
+      noise(0.24, 0.18, 2400, 700, { filter: 'bandpass', q: 1.4, delay: 0.02 }),
+    ],
+  },
+  /** Crepitar térmico: estalos secos e quentes, sem tom musical. */
+  anomaly_thermal_crackle: {
+    tones: [],
+    noises: [
+      noise(0.04, 0.14, 1400, 700, { filter: 'bandpass', q: 1.6 }),
+      noise(0.03, 0.12, 2400, 1300, {
+        filter: 'highpass',
+        q: 1.1,
+        delay: 0.13,
+      }),
+      noise(0.05, 0.1, 800, 420, { filter: 'bandpass', q: 1.4, delay: 0.27 }),
+    ],
+  },
+  /** Estouro térmico: whoosh grave + corpo de ruído quente. */
+  anomaly_thermal_burst: {
+    tones: [tone('sine', 110, 42, 0.5, 0.28, 0, 0.008, 0.24)],
+    noises: [
+      noise(0.55, 0.34, 1000, 180, { q: 0.8, attack: 0.01, release: 0.3 }),
+      noise(0.2, 0.12, 2600, 900, { filter: 'bandpass', q: 1.2, delay: 0.02 }),
+    ],
+  },
+
   /* ------------------------------- Extração ------------------------------ */
   beacon_pulse: {
     tones: [

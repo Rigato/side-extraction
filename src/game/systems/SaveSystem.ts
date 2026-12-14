@@ -46,6 +46,74 @@ export interface SaveSystemOptions {
 
 const DEFAULT_DEBOUNCE_MS = 250;
 
+/**
+ * Prefixos de chaves de save/estado do perfil apagadas pelo HARD RESET.
+ *
+ * O jogo atual grava `SAVE_STORAGE_KEY`, `SAVE_BACKUP_KEY` e `SAVE_CORRUPT_KEY`
+ * (`side-extraction:save:*`). Os prefixos `run:`/`profile:` cobrem eventuais
+ * chaves auxiliares de estado de run/perfil que existam no localStorage de
+ * builds anteriores/futuros. Preferências de áudio (`side-extraction:audio:*`)
+ * e chaves de boot (`side-extraction:boot-data`/`:mode`, no registry) ficam
+ * intactas.
+ */
+export const HARD_RESET_KEY_PREFIXES: readonly string[] = [
+  'side-extraction:save:',
+  'side-extraction:run:',
+  'side-extraction:profile:',
+];
+
+/**
+ * Chaves auxiliares conhecidas/reservadas de save e estado de run. Removidas
+ * mesmo em storages sem enumeração (`StorageLike` mínimo de testes/dublês).
+ * O jogo atual não grava nenhuma delas além das três canônicas; a lista
+ * documenta o contrato do HARD RESET para builds legados/futuros.
+ */
+export const HARD_RESET_AUXILIARY_KEYS: readonly string[] = [
+  'side-extraction:run:v1',
+  'side-extraction:run:v1:state',
+  'side-extraction:run:v1:backup',
+  'side-extraction:run:v1:corrupt',
+  'side-extraction:profile:v1',
+  'side-extraction:save:v1:run',
+  'side-extraction:save:v1:state',
+];
+
+export interface EnumerableStorageLike extends StorageLike {
+  readonly length?: number;
+  key?(index: number): string | null;
+}
+
+function collectHardResetKeys(storage: StorageLike): Set<string> {
+  const keys = new Set<string>([
+    SAVE_STORAGE_KEY,
+    SAVE_BACKUP_KEY,
+    SAVE_CORRUPT_KEY,
+    ...HARD_RESET_AUXILIARY_KEYS,
+  ]);
+  const enumerable = storage as EnumerableStorageLike;
+  try {
+    const length = enumerable.length;
+    if (
+      typeof length === 'number' &&
+      Number.isInteger(length) &&
+      typeof enumerable.key === 'function'
+    ) {
+      for (let index = 0; index < length; index += 1) {
+        const key = enumerable.key(index);
+        if (
+          typeof key === 'string' &&
+          HARD_RESET_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))
+        ) {
+          keys.add(key);
+        }
+      }
+    }
+  } catch {
+    // Storage sem enumeração: cai nas três chaves canônicas já adicionadas.
+  }
+  return keys;
+}
+
 function resolveDefaultStorage(): StorageLike | null {
   try {
     if (typeof localStorage === 'undefined') {
@@ -175,7 +243,12 @@ export class SaveSystem implements SaveSink {
     this.writePending();
   }
 
-  /** RESET SAVE: limpa principal, backup e corrompido. */
+  /**
+   * HARD RESET (e RESET SAVE/RESET GERAL): limpa TODAS as chaves de save do
+   * perfil — principal, backup, corrompido e chaves auxiliares sob os prefixos
+   * de `HARD_RESET_KEY_PREFIXES` (quando o storage permite enumeração). O
+   * áudio (`side-extraction:audio:*`) é preservado.
+   */
   reset(): void {
     if (this.timer !== null) {
       clearTimeout(this.timer);
@@ -187,13 +260,23 @@ export class SaveSystem implements SaveSink {
       return;
     }
 
-    try {
-      this.storage.removeItem(SAVE_STORAGE_KEY);
-      this.storage.removeItem(SAVE_BACKUP_KEY);
-      this.storage.removeItem(SAVE_CORRUPT_KEY);
-    } catch {
+    let failed = false;
+    for (const key of collectHardResetKeys(this.storage)) {
+      try {
+        this.storage.removeItem(key);
+      } catch {
+        failed = true;
+      }
+    }
+
+    if (failed) {
       this.toast('error', 'Falha ao limpar o save.');
     }
+  }
+
+  /** Alias explícito do HARD RESET (mesmo contrato de `reset`). */
+  hardReset(): void {
+    this.reset();
   }
 
   /** Cancela timers pendentes sem gravar. */

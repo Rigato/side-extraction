@@ -32,6 +32,8 @@ import {
   parseAudioSettings,
   serializeAudioSettings,
   sliderToGain,
+  anomalySfxIntervalMs,
+  anomalySfxKey,
   variationForKey,
   type AudioBusId,
   type AudioChannelSettings,
@@ -225,6 +227,8 @@ export class AudioSystem {
   private lastExtractionBucket = -1;
   /** WP1.1: última fase de extração publicada (transições de áudio). */
   private lastExtractionPhase: ExtractionPhase | null = null;
+  /** WP2.2: gate por família/fase para zumbido e descarga de anomalias. */
+  private readonly lastAnomalyAt = new Map<string, number>();
   /** WP1.2: fase de perigo corrente e instante da última sirene distante. */
   private dangerPhase: DangerPhase = 1;
   private lastSirenAt = -Infinity;
@@ -786,6 +790,9 @@ export class AudioSystem {
       this.bus.on('audio:fire', (payload) => {
         this.handleFireIntensity(payload.intensity);
       }),
+      this.bus.on('audio:anomaly', (payload) => {
+        this.handleAnomaly(payload);
+      }),
       this.bus.on('cmd:audio:setMute', (payload) => {
         this.setMuted(payload.muted);
       }),
@@ -862,6 +869,39 @@ export class AudioSystem {
     this.play('fire_crackle', {
       volume: 0.35 + value * 0.5,
       pitch: 0.85 + this.random() * 0.45,
+    });
+  }
+
+  /**
+   * WP2.2: zumbido/crepitar na telegrafia e repouso, descarga/estouro no
+   * instante `active`. O gate por família evita que várias zonas sobrepostas
+   * virem uma parede de som; `x`/`y` passam pela atenuação espacial de `play`.
+   */
+  private handleAnomaly(payload: GameEventMap['audio:anomaly']): void {
+    if (this.disposed) {
+      return;
+    }
+    const intensity = clamp01(payload.intensity);
+    const burst = payload.phase === 'active';
+    if (!burst && intensity <= 0) {
+      return;
+    }
+
+    const gateKey = `${payload.kind}:${burst ? 'active' : 'ambient'}`;
+    const now = this.now();
+    const last = this.lastAnomalyAt.get(gateKey) ?? Number.NEGATIVE_INFINITY;
+    if (now - last < anomalySfxIntervalMs(payload.phase)) {
+      return;
+    }
+    this.lastAnomalyAt.set(gateKey, now);
+
+    const key = anomalySfxKey(payload.kind, payload.phase);
+    const variation = 0.04 * (this.random() * 2 - 1);
+    this.play(key, {
+      volume: burst ? 0.55 + intensity * 0.4 : 0.3 + intensity * 0.5,
+      pitch: 1 + variation,
+      x: payload.x,
+      y: payload.y,
     });
   }
 

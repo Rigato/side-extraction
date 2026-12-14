@@ -9,16 +9,19 @@ import {
   canDamage,
   coneContains,
   hasLineOfSight,
+  type EnemyBossSpec,
+  type EnemyMeleeSpec,
   type FactionId,
   type RectLike,
 } from '../../shared/combat';
+import type { LootRoll } from '../../shared/loot';
 import { normalizeAngle, radToDeg } from '../../shared/math';
 import {
   aggressionMultiplier,
   detectionRangeMultiplier,
   normalizeDangerPhase,
 } from '../../shared/dangerPhase';
-import type { Vec2 } from '../../shared/state';
+import type { Facing, Vec2 } from '../../shared/state';
 import {
   isPointVisible,
   LANTERN_CONE_HALF_ANGLE_DEG,
@@ -490,4 +493,484 @@ export function advanceBurst(
     fired: true,
     reloading: false,
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/* WP2.2 — Melee, looting autônomo, evasão, luz e chefe                      */
+/* -------------------------------------------------------------------------- */
+
+/** Stats de tiro de uma arma usada por inimigo (upgrade via looting). */
+export interface EnemyWeaponStats {
+  readonly damage: number;
+  readonly rpm: number;
+  readonly burst: number;
+  readonly spreadDeg: number;
+  readonly projectileSpeed: number;
+}
+
+/** Prioridade de arma: maior vence no swap autônomo do inimigo. */
+export const ENEMY_WEAPON_PRIORITY: Readonly<Record<string, number>> = {
+  weapon_pistol: 1,
+  weapon_smg: 1,
+  weapon_shotgun: 2,
+  weapon_carbine: 2,
+  weapon_rifle: 3,
+  weapon_sniper: 4,
+  weapon_grenade_launcher: 4,
+};
+
+/** Stats usadas quando o inimigo troca para uma arma melhor do loot. */
+export const ENEMY_WEAPON_STATS: Readonly<Record<string, EnemyWeaponStats>> = {
+  weapon_pistol: {
+    damage: 6,
+    rpm: 110,
+    burst: 1,
+    spreadDeg: 5,
+    projectileSpeed: 900,
+  },
+  weapon_smg: {
+    damage: 8,
+    rpm: 420,
+    burst: 2,
+    spreadDeg: 4,
+    projectileSpeed: 1000,
+  },
+  weapon_shotgun: {
+    damage: 15,
+    rpm: 70,
+    burst: 1,
+    spreadDeg: 7,
+    projectileSpeed: 850,
+  },
+  weapon_carbine: {
+    damage: 10,
+    rpm: 240,
+    burst: 2,
+    spreadDeg: 3,
+    projectileSpeed: 1050,
+  },
+  weapon_rifle: {
+    damage: 13,
+    rpm: 320,
+    burst: 3,
+    spreadDeg: 3,
+    projectileSpeed: 1100,
+  },
+  weapon_sniper: {
+    damage: 28,
+    rpm: 45,
+    burst: 1,
+    spreadDeg: 0.5,
+    projectileSpeed: 1400,
+  },
+  weapon_grenade_launcher: {
+    damage: 30,
+    rpm: 35,
+    burst: 1,
+    spreadDeg: 2,
+    projectileSpeed: 720,
+  },
+};
+
+export function enemyWeaponStats(defId: string | null | undefined): EnemyWeaponStats | null {
+  if (!defId || typeof defId !== 'string') {
+    return null;
+  }
+  return ENEMY_WEAPON_STATS[defId] ?? null;
+}
+
+export function weaponUpgradePriority(defId: string | null | undefined): number {
+  if (!defId) {
+    return 0;
+  }
+  return ENEMY_WEAPON_PRIORITY[defId] ?? 0;
+}
+
+/**
+ * Resolve troca por arma melhor: devolve a arma oferecida quando a prioridade
+ * é estritamente maior; caso contrário `null`.
+ */
+export function resolveWeaponUpgrade(
+  currentDefId: string | null | undefined,
+  offeredDefId: string,
+): string | null {
+  const offeredPriority = weaponUpgradePriority(offeredDefId);
+  if (offeredPriority <= 0) {
+    return null;
+  }
+  return offeredPriority > weaponUpgradePriority(currentDefId) ? offeredDefId : null;
+}
+
+/** Inventário interno limitado de um inimigo que saqueia. */
+export interface EnemyLootInventory {
+  readonly capacity: number;
+  readonly items: readonly LootRoll[];
+  readonly weaponDefId: string | null;
+}
+
+export function createLootInventory(
+  capacity: number,
+  weaponDefId: string | null = null,
+): EnemyLootInventory {
+  return {
+    capacity: Number.isFinite(capacity) ? Math.max(0, Math.floor(capacity)) : 0,
+    items: [],
+    weaponDefId,
+  };
+}
+
+export function remainingLootCapacity(inventory: EnemyLootInventory): number {
+  return Math.max(0, inventory.capacity - inventory.items.length);
+}
+
+export interface CollectLootResult {
+  readonly inventory: EnemyLootInventory;
+  readonly accepted: readonly LootRoll[];
+  readonly rejected: readonly LootRoll[];
+  readonly upgradedWeapon: string | null;
+}
+
+/**
+ * Coleta determinística: arma melhor troca a equipada sem consumir espaço;
+ * o resto entra no inventário até a capacidade e o excedente é rejeitado.
+ */
+export function collectLoot(
+  inventory: EnemyLootInventory,
+  rolls: readonly LootRoll[],
+): CollectLootResult {
+  const capacity = Math.max(0, Math.floor(inventory.capacity));
+  const items: LootRoll[] = inventory.items.map((item) => ({ ...item }));
+  const accepted: LootRoll[] = [];
+  const rejected: LootRoll[] = [];
+  let weaponDefId = inventory.weaponDefId;
+  let upgradedWeapon: string | null = null;
+
+  for (const roll of rolls) {
+    if (!roll || typeof roll.defId !== 'string' || !Number.isFinite(roll.quantity) || roll.quantity <= 0) {
+      continue;
+    }
+
+    const upgrade = resolveWeaponUpgrade(weaponDefId, roll.defId);
+    if (upgrade !== null) {
+      weaponDefId = upgrade;
+      upgradedWeapon = upgrade;
+      accepted.push({ ...roll });
+      continue;
+    }
+
+    if (items.length < capacity) {
+      items.push({ ...roll });
+      accepted.push({ ...roll });
+    } else {
+      rejected.push({ ...roll });
+    }
+  }
+
+  return {
+    inventory: {
+      capacity: inventory.capacity,
+      items,
+      weaponDefId,
+    },
+    accepted,
+    rejected,
+    upgradedWeapon,
+  };
+}
+
+/**
+ * Loot que cai quando o inimigo morre: itens carregados + arma melhorada
+ * (se diferente da arma-base do arquétipo).
+ */
+export function dropLootFromInventory(
+  inventory: EnemyLootInventory,
+  baseWeaponDefId: string | null = null,
+): LootRoll[] {
+  const drop: LootRoll[] = inventory.items.map((item) => ({ ...item }));
+  if (
+    inventory.weaponDefId &&
+    inventory.weaponDefId !== baseWeaponDefId
+  ) {
+    drop.push({ defId: inventory.weaponDefId as LootRoll['defId'], quantity: 1 });
+  }
+  return drop;
+}
+
+/** Fonte de loot investigável pela IA (container ou pickup no chão). */
+export type AiLootSourceKind = 'container' | 'pickup';
+
+export interface AiLootSource {
+  readonly id: string;
+  readonly kind: AiLootSourceKind;
+  readonly x: number;
+  readonly y: number;
+  readonly available?: boolean;
+}
+
+export interface LootSelectionOptions {
+  readonly rangePx?: number;
+  readonly maxVerticalDeltaPx?: number;
+  readonly excludeIds?: ReadonlySet<string>;
+  readonly canReach?: (source: AiLootSource) => boolean;
+}
+
+export const ENEMY_LOOT_TUNING = {
+  searchRangePx: 280,
+  maxVerticalDeltaPx: 120,
+  reachPx: 34,
+  dwellMs: 650,
+  retryCooldownMs: 900,
+} as const;
+
+/**
+ * Escolhe a fonte de loot disponível mais próxima dentro do alcance e da
+ * mesma faixa vertical; empate resolvido por `id` (determinístico).
+ */
+export function selectLootTarget(
+  origin: Vec2,
+  sources: readonly AiLootSource[],
+  options: LootSelectionOptions = {},
+): AiLootSource | null {
+  if (!isFiniteVec2(origin)) {
+    return null;
+  }
+  const range = Number.isFinite(options.rangePx)
+    ? Math.max(0, options.rangePx as number)
+    : ENEMY_LOOT_TUNING.searchRangePx;
+  const maxVertical = Number.isFinite(options.maxVerticalDeltaPx)
+    ? Math.max(0, options.maxVerticalDeltaPx as number)
+    : ENEMY_LOOT_TUNING.maxVerticalDeltaPx;
+
+  let best: AiLootSource | null = null;
+  let bestDistanceSq = Number.POSITIVE_INFINITY;
+
+  for (const source of sources) {
+    if (!source || source.available === false) {
+      continue;
+    }
+    if (options.excludeIds?.has(source.id)) {
+      continue;
+    }
+    if (!isFiniteVec2(source)) {
+      continue;
+    }
+    if (Math.abs(source.x - origin.x) > range) {
+      continue;
+    }
+    if (Math.abs(source.y - origin.y) > maxVertical) {
+      continue;
+    }
+    if (options.canReach && !options.canReach(source)) {
+      continue;
+    }
+
+    const distanceSq = distanceSqBetween(origin, source);
+    if (
+      best === null ||
+      distanceSq < bestDistanceSq ||
+      (distanceSq === bestDistanceSq && source.id < best.id)
+    ) {
+      best = source;
+      bestDistanceSq = distanceSq;
+    }
+  }
+
+  return best;
+}
+
+function distanceSqBetween(a: Vec2, b: Vec2): number {
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  return dx * dx + dy * dy;
+}
+
+/** Avança o dwell de saque; sair do alcance zera o progresso. */
+export function stepLootDwell(
+  elapsedMs: number,
+  deltaMs: number,
+  dwellMs: number,
+  inRange: boolean,
+): { readonly elapsedMs: number; readonly completed: boolean } {
+  const dwell = Number.isFinite(dwellMs) ? Math.max(0, dwellMs) : 0;
+  if (!inRange || dwell <= 0) {
+    if (inRange && dwell <= 0) {
+      return { elapsedMs: 0, completed: true };
+    }
+    return { elapsedMs: 0, completed: false };
+  }
+  const elapsed = Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0;
+  const delta = Number.isFinite(deltaMs) ? Math.max(0, deltaMs) : 0;
+  const next = Math.min(dwell, elapsed + delta);
+  return { elapsedMs: next, completed: next >= dwell };
+}
+
+/** `true` quando o ataque melee pode ocorrer (alcance + cooldown). */
+export function canMeleeAttack(
+  distancePx: number,
+  cooldownUntilMs: number,
+  nowMs: number,
+  rangePx: number,
+): boolean {
+  if (
+    !Number.isFinite(distancePx) ||
+    !Number.isFinite(cooldownUntilMs) ||
+    !Number.isFinite(nowMs) ||
+    !Number.isFinite(rangePx) ||
+    rangePx < 0
+  ) {
+    return false;
+  }
+  return distancePx <= rangePx && nowMs >= cooldownUntilMs;
+}
+
+export function meleeCooldownUntil(nowMs: number, cooldownMs: number): number {
+  const now = Number.isFinite(nowMs) ? nowMs : 0;
+  const cooldown = Number.isFinite(cooldownMs) ? Math.max(0, cooldownMs) : 0;
+  return now + cooldown;
+}
+
+export function meleeCooldownRemainingMs(
+  cooldownUntilMs: number,
+  nowMs: number,
+): number {
+  if (!Number.isFinite(cooldownUntilMs) || !Number.isFinite(nowMs)) {
+    return 0;
+  }
+  return Math.max(0, cooldownUntilMs - nowMs);
+}
+
+/** Velocidade de empurrão aplicada ao alvo atingido (direção para longe). */
+export function meleeKnockbackVelocity(
+  attackerX: number,
+  targetX: number,
+  knockbackPx: number,
+): { readonly vx: number; readonly vy: number } {
+  const strength = Number.isFinite(knockbackPx) ? Math.max(0, knockbackPx) : 0;
+  const dx = targetX - attackerX;
+  const direction = dx === 0 ? 1 : dx < 0 ? -1 : 1;
+  return {
+    vx: direction * strength,
+    vy: -Math.min(180, strength * 0.45),
+  };
+}
+
+/** Fator de investida: Brute acelera dentro da faixa de carga. */
+export function meleeApproachSpeedFactor(
+  melee: EnemyMeleeSpec | undefined,
+  distancePx: number,
+): number {
+  if (!melee) {
+    return 1;
+  }
+  const chargeRange = melee.chargeRangePx;
+  const chargeFactor = melee.chargeSpeedFactor;
+  if (
+    typeof chargeRange !== 'number' ||
+    !Number.isFinite(chargeRange) ||
+    chargeRange <= 0 ||
+    typeof chargeFactor !== 'number' ||
+    !Number.isFinite(chargeFactor) ||
+    chargeFactor <= 1
+  ) {
+    return 1;
+  }
+  if (!Number.isFinite(distancePx) || distancePx > chargeRange) {
+    return 1;
+  }
+  if (distancePx <= melee.rangePx) {
+    return 1;
+  }
+  return chargeFactor;
+}
+
+/** Pesquisador foge quando ferido ou com hostil próximo demais. */
+export function researcherShouldFlee(
+  hpRatio: number,
+  distancePx: number,
+  hpThreshold = 0.7,
+  fearRadiusPx = 150,
+): boolean {
+  const ratio = Number.isFinite(hpRatio) ? Math.min(1, Math.max(0, hpRatio)) : 0;
+  const distance = Number.isFinite(distancePx) ? Math.max(0, distancePx) : Number.POSITIVE_INFINITY;
+  return ratio <= hpThreshold || distance <= fearRadiusPx;
+}
+
+export function researcherFleeDirection(
+  threatX: number,
+  selfX: number,
+  fallbackFacing: Facing = 1,
+): Facing {
+  if (Number.isFinite(threatX) && Number.isFinite(selfX)) {
+    if (threatX < selfX) {
+      return 1;
+    }
+    if (threatX > selfX) {
+      return -1;
+    }
+  }
+  return fallbackFacing;
+}
+
+/** Reação à lanterna: mutantes ficam agressivos e mais rápidos. */
+export interface LanternReaction {
+  readonly alert: boolean;
+  readonly aggressive: boolean;
+  readonly speedFactor: number;
+}
+
+export const MUTANT_LIGHT_REACTION = {
+  aggressiveSpeedFactor: 1.25,
+} as const;
+
+export function resolveLanternReaction(
+  sawLantern: boolean,
+  reactsToLight: boolean | undefined,
+): LanternReaction {
+  if (!sawLantern) {
+    return { alert: false, aggressive: false, speedFactor: 1 };
+  }
+  if (reactsToLight === true) {
+    return {
+      alert: true,
+      aggressive: true,
+      speedFactor: MUTANT_LIGHT_REACTION.aggressiveSpeedFactor,
+    };
+  }
+  return { alert: true, aggressive: false, speedFactor: 1 };
+}
+
+/** Fase simples do chefe: fase 2 (fúria) em HP <= threshold. */
+export interface BossPhaseState {
+  readonly phase: 1 | 2;
+  readonly enraged: boolean;
+  readonly hpRatio: number;
+}
+
+export function bossPhaseState(
+  hp: number,
+  maxHp: number,
+  enrageThreshold = 0.5,
+): BossPhaseState {
+  const safeMax = Number.isFinite(maxHp) && maxHp > 0 ? maxHp : 1;
+  const safeHp = Number.isFinite(hp) ? Math.max(0, hp) : 0;
+  const threshold = Number.isFinite(enrageThreshold)
+    ? Math.min(1, Math.max(0, enrageThreshold))
+    : 0.5;
+  const hpRatio = Math.min(1, safeHp / safeMax);
+  const enraged = hpRatio <= threshold && safeHp > 0;
+  return { phase: enraged ? 2 : 1, enraged, hpRatio };
+}
+
+export interface BossTiming {
+  readonly telegraphMs: number;
+  readonly cooldownMs: number;
+}
+
+export function bossTimingFor(
+  spec: EnemyBossSpec,
+  phase: 1 | 2,
+): BossTiming {
+  return phase === 2
+    ? { telegraphMs: spec.enragedTelegraphMs, cooldownMs: spec.enragedCooldownMs }
+    : { telegraphMs: spec.telegraphMs, cooldownMs: spec.cooldownMs };
 }

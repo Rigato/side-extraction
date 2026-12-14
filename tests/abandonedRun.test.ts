@@ -486,3 +486,106 @@ describe('applyAbandonedRun — mochila de tier P2.1', () => {
     expect(stored.save.loadout.equipment.helmet).toBeNull();
   });
 });
+
+describe('applyAbandonedRun — P2.1 grids dinâmicos e colisão de ids no cofre', () => {
+  it('preserva loadout com mods/durabilidade e grava cinto vazio na largura do cinto T3 equipado', () => {
+    const source = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as SaveV4;
+    const withTier: SaveV4 = {
+      ...source,
+      raidWasActive: true,
+      belt: { width: 5, height: 1, items: [] },
+      safeGrid: { width: 2, height: 2, items: [] },
+      loadout: {
+        weapons: [
+          {
+            instanceId: 'abandon-weapon-0',
+            defId: 'weapon_sniper',
+            quantity: 1,
+            durability: 44,
+            mods: {
+              stock: {
+                instanceId: 'abandon-mod-stock',
+                defId: 'mod_stock_heavy',
+                quantity: 1,
+              },
+            },
+          },
+          {
+            instanceId: 'abandon-weapon-1',
+            defId: 'weapon_rifle',
+            quantity: 1,
+            durability: 91,
+          },
+        ],
+        activeIndex: 1,
+        equipment: {
+          armor: null,
+          helmet: null,
+          belt: {
+            instanceId: 'abandon-belt-t3',
+            defId: 'equip_belt_t3',
+            quantity: 1,
+          },
+          backpack: {
+            instanceId: 'abandon-bag-basic',
+            defId: 'equip_backpack_basic',
+            quantity: 1,
+          },
+        },
+      },
+    };
+
+    const recovered = applyAbandonedRun(withTier as unknown as SaveV3, NOW);
+    // O cinto da run é descartado (vazio) e o writer precisa usar 5×1 — não o
+    // default legado 3×1, que corrompia o save no próximo reload.
+    expect(recovered).not.toHaveProperty('belt');
+    const serialized = serializeSave(recovered);
+    const stored = parseSave(serialized);
+
+    expect(stored.ok).toBe(true);
+    if (!stored.ok) {
+      return;
+    }
+    expect(stored.save.raidWasActive).toBe(false);
+    expect(stored.save.belt).toEqual({ width: 5, height: 1, items: [] });
+    expect(stored.save.loadout.weapons[0]?.instanceId).toBe('abandon-weapon-0');
+    expect(stored.save.loadout.weapons[0]?.durability).toBe(44);
+    expect(stored.save.loadout.weapons[0]?.mods?.stock?.defId).toBe('mod_stock_heavy');
+    expect(stored.save.loadout.weapons[1]?.instanceId).toBe('abandon-weapon-1');
+    expect(stored.save.loadout.activeIndex).toBe(1);
+  });
+
+  it('não duplica instanceId do kit novo com item kit-0001 preservado no safeGrid', () => {
+    const source = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as SaveV4;
+    const withSafe: SaveV4 = {
+      ...source,
+      raidWasActive: true,
+      safeGrid: {
+        width: 2,
+        height: 2,
+        items: [
+          {
+            instance: { instanceId: 'kit-0001', defId: 'item_keycard', quantity: 1 },
+            x: 0,
+            y: 0,
+          },
+        ],
+      },
+    };
+
+    const recovered = applyAbandonedRun(withSafe as unknown as SaveV3, NOW);
+    const stored = parseSave(serializeSave(recovered));
+
+    expect(stored.ok).toBe(true);
+    if (!stored.ok) {
+      return;
+    }
+    const safeIds = stored.save.safeGrid.items.map((entry) => entry.instance.instanceId);
+    const backpackIds = stored.save.backpack.items.map((entry) => entry.instance.instanceId);
+    expect(safeIds).toEqual(['kit-0001']);
+    expect(backpackIds).not.toContain('kit-0001');
+    expect(new Set(backpackIds).size).toBe(backpackIds.length);
+    // O cofre sobrevive intacto ao abandono.
+    expect(stored.save.safeGrid.items[0]?.instance.defId).toBe('item_keycard');
+  });
+});

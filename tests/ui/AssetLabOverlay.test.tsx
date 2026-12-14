@@ -30,6 +30,30 @@ const P1_KEYS = [
   'icon_disassemble',
 ] as const;
 
+/** As 20 chaves P2-B auditadas em `tests/p2bAssets.test.ts`. */
+const P2B_KEYS = [
+  'char_heavy_body',
+  'char_heavy_backpack',
+  'char_heavy_foot',
+  'char_heavy_hand',
+  'char_researcher_body',
+  'char_researcher_backpack',
+  'char_researcher_foot',
+  'char_researcher_hand',
+  'enemy_mutant_stalker_idle',
+  'enemy_mutant_stalker_move',
+  'enemy_mutant_brute_idle',
+  'enemy_mutant_brute_move',
+  'fx_anomaly_electric_1',
+  'fx_anomaly_electric_2',
+  'fx_anomaly_thermal_1',
+  'fx_anomaly_thermal_2',
+  'boss_warden_body',
+  'boss_warden_backpack',
+  'boss_warden_foot',
+  'boss_warden_hand',
+] as const;
+
 /** As 19 chaves P2-A auditadas em `tests/p2Assets.test.ts`. */
 const P2_KEYS = [
   'weapon_carbine',
@@ -83,6 +107,45 @@ describe('Asset Lab — cards das 7 chaves P1', () => {
         screen.getByTitle(`${key} — ${entry.width}×${entry.height}`),
         `card do Lab para ${key}`,
       ).toBeDefined();
+    }
+  });
+
+  it('mostra cards das 20 chaves P2-B (heavy, researcher, mutantes, anomalias e boss)', () => {
+    expect(P2B_KEYS).toHaveLength(20);
+    publishRealCatalog();
+    render(<AssetLabOverlay />);
+
+    for (const key of P2B_KEYS) {
+      const entry = catalog.assets[key]!;
+      expect(entry, `entrada ausente: ${key}`).toBeDefined();
+      expect(
+        screen.getByTitle(`${key} — ${entry.width}×${entry.height}`),
+        `card do Lab para ${key}`,
+      ).toBeDefined();
+    }
+  });
+
+  it('expõe os novos previews de facção/rig P2-B no controle FACÇÃO', () => {
+    publishRealCatalog();
+    const calls: GameEventMap['debug:setFaction'][] = [];
+    const unsubscribe = gameBus.on('debug:setFaction', (payload) => {
+      calls.push(payload);
+    });
+
+    try {
+      render(<AssetLabOverlay />);
+      for (const [label, faction] of [
+        ['HEAVY', 'heavy'],
+        ['TECH', 'researcher'],
+        ['STALK', 'mutant_stalker'],
+        ['BRUTE', 'mutant_brute'],
+        ['BOSS', 'boss_warden'],
+      ] as const) {
+        fireEvent.click(screen.getByRole('button', { name: label }));
+        expect(calls.at(-1)).toEqual({ faction });
+      }
+    } finally {
+      unsubscribe();
     }
   });
 
