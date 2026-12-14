@@ -5,6 +5,7 @@
  * `persistence.ts`) e as grades usadas por `containerMath` (WP2). Nenhuma
  * fixture depende de `src/game/**` ou de React.
  */
+import { createDefaultBiomeProgress } from '../../src/shared/biomes';
 import { STARTING_CREDITS } from '../../src/shared/economy';
 import type {
   EquipmentSlotId,
@@ -191,6 +192,7 @@ export const SAVE_V4_FIXTURE: SaveV4 = {
   },
   raidWasActive: false,
   credits: STARTING_CREDITS,
+  biomeProgress: createDefaultBiomeProgress(),
 };
 
 /** Nomes de slot na ordem canônica (útil em asserts). */

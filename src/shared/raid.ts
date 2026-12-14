@@ -4,6 +4,7 @@
  * WP0 congelou os tipos, constantes e assinaturas; o WP2 implementou as
  * funções. Este módulo não importa Phaser nem React e não guarda estado.
  */
+import type { BiomeProgress } from './biomes';
 import { getItemDef, ITEM_DEFS } from './items';
 import type { AmmoType, GridItem, ItemInstance } from './items';
 import { itemWeight } from './inventoryMath';
@@ -403,11 +404,18 @@ function collectTakenIds(save: SaveV3): Set<string> {
  * WP1.4: `safeGrid` (cofre do Pet) é preservado junto de `credits` — abandonar
  * a run é uma morte, e o cofre é imune a ela. O `belt` continua fora do shell
  * v3, então o cinto esvazia na regravação, como antes.
+ *
+ * WP2.3: `biomeProgress` também é preservado: abandono não é extração (não
+ * incrementa), mas não desfaz os desbloqueios já conquistados.
  */
 export function applyAbandonedRun(
   save: SaveV3,
   now: Date = new Date(),
-): SaveV3 & { readonly credits?: number; readonly safeGrid?: SerializedGrid } {
+): SaveV3 & {
+  readonly credits?: number;
+  readonly safeGrid?: SerializedGrid;
+  readonly biomeProgress?: BiomeProgress;
+} {
   if (!save.raidWasActive) {
     return save;
   }
@@ -418,6 +426,12 @@ export function applyAbandonedRun(
   // WP1.4: o cofre do Pet SOBREVIVE ao abandono (assim como à morte). `belt`
   // não é preservado: o conteúdo do cinto da run se perde, como antes.
   const safeGrid = save.safeGrid;
+  // WP2.3: o progresso de biomas também SOBREVIVE ao abandono (assim como
+  // credits/safeGrid). Abandonar não conta como extração, mas não pode zerar
+  // os desbloqueios já conquistados.
+  const biomeProgress = (
+    save as SaveV3 & { readonly biomeProgress?: BiomeProgress }
+  ).biomeProgress;
   // P2.1: a mochila recriada acompanha a grade da mochila equipada (6×5/8×6/10×7).
   const equipment = (
     save.loadout as unknown as {
@@ -441,5 +455,6 @@ export function applyAbandonedRun(
     raidWasActive: false,
     ...(credits === undefined ? {} : { credits }),
     ...(safeGrid === undefined ? {} : { safeGrid }),
+    ...(biomeProgress === undefined ? {} : { biomeProgress }),
   };
 }

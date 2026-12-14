@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { resolveMode, SceneKeys } from '../src/shared/routes';
+import {
+  isBiomeUnlockBypass,
+  parseBiome,
+  resolveMode,
+  resolveRaidBiome,
+  SceneKeys,
+} from '../src/shared/routes';
 
 describe('resolveMode', () => {
   it('abre a raid sem query string (default da v0.3)', () => {
@@ -41,6 +47,55 @@ describe('resolveMode', () => {
   it('abre a raid para query strings sem lab/test', () => {
     expect(resolveMode('?foo=bar')).toBe('raid');
     expect(resolveMode('?seed=42')).toBe('raid');
+  });
+});
+
+describe('parseBiome / resolveRaidBiome (WP2.3/C1b)', () => {
+  it('lê ?biome=mall|metro|labs|industrial', () => {
+    expect(parseBiome('?biome=industrial')).toBe('industrial');
+    expect(parseBiome('?biome=mall')).toBe('mall');
+    expect(parseBiome('?biome=metro')).toBe('metro');
+    expect(parseBiome('?biome=labs')).toBe('labs');
+    expect(parseBiome('?seed=42&biome=labs&debug=true')).toBe('labs');
+  });
+
+  it('cai em industrial para ausente ou valor inválido', () => {
+    expect(parseBiome('')).toBe('industrial');
+    expect(parseBiome('?seed=42')).toBe('industrial');
+    expect(parseBiome('?biome=')).toBe('industrial');
+    expect(parseBiome('?biome=unknown')).toBe('industrial');
+    expect(parseBiome('?biome=MALL')).toBe('industrial');
+  });
+
+  it('resolve na ordem cmd:startRun.biome → ?biome= → industrial', () => {
+    expect(resolveRaidBiome('labs', '?biome=mall')).toBe('labs');
+    expect(resolveRaidBiome('industrial', '?biome=mall')).toBe('industrial');
+    expect(resolveRaidBiome(undefined, '?biome=mall')).toBe('mall');
+    expect(resolveRaidBiome('invalid', '?biome=metro')).toBe('metro');
+    expect(resolveRaidBiome(undefined, '')).toBe('industrial');
+    expect(resolveRaidBiome(undefined, '?biome=nope')).toBe('industrial');
+    expect(resolveRaidBiome(null, '?biome=nope')).toBe('industrial');
+  });
+
+  it('?test=1 continua resolvendo o modo de teste', () => {
+    expect(resolveMode('?test=1')).toBe('test');
+    expect(resolveMode('?test=1&biome=mall')).toBe('test');
+  });
+});
+
+describe('isBiomeUnlockBypass (WP2.3)', () => {
+  it('libera tudo no modo teste e com ?biome=', () => {
+    expect(isBiomeUnlockBypass('?test=1')).toBe(true);
+    expect(isBiomeUnlockBypass('?test=1&biome=mall')).toBe(true);
+    expect(isBiomeUnlockBypass('?biome=mall')).toBe(true);
+    expect(isBiomeUnlockBypass('?seed=42&biome=labs')).toBe(true);
+  });
+
+  it('fluxo normal permanece com as regras de desbloqueio', () => {
+    expect(isBiomeUnlockBypass('')).toBe(false);
+    expect(isBiomeUnlockBypass('?raid=1')).toBe(false);
+    expect(isBiomeUnlockBypass('?seed=42')).toBe(false);
+    expect(isBiomeUnlockBypass('?lab=1')).toBe(false);
   });
 });
 

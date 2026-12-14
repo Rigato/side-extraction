@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { DEFAULT_BIOME, getBiomeDefinition } from '../../shared/biomes';
 import { gameBus } from '../../shared/gameBus';
 import {
   dangerPhaseTuning,
@@ -138,6 +139,7 @@ export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
   const style = CLOCK_TONE_STYLE[tone];
   const clockLabel = remaining === null ? '—' : formatElapsedMs(remaining);
 
+  const biome = getBiomeDefinition(run.biome ?? DEFAULT_BIOME);
   const phase = normalizeDangerPhase(run.dangerPhase);
   const phaseTuning = dangerPhaseTuning(phase);
   const frameBorder = phase === 3 ? 'border-rust/70' : style.border;
@@ -262,6 +264,13 @@ export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
                 COFRE ABERTO
               </span>
             )}
+            <span
+              className="border border-cyan/35 px-1.5 py-0.5 text-[8px] uppercase tracking-[0.12em] text-cyan/85"
+              title={`Bioma da incursão: ${biome.name} — ${biome.subtitle}`}
+              aria-label={`Bioma da incursão: ${biome.name}`}
+            >
+              {biome.name}
+            </span>
             <span
               className="border border-line/80 px-1.5 py-0.5 text-[8px] tracking-[0.12em] text-muted"
               title={`Semente ${formatSeed(seed)}`}

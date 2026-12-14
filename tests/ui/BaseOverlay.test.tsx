@@ -1,9 +1,10 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { InventorySystem } from '../../src/game/systems/InventorySystem';
 import { SaveSystem, type StorageLike } from '../../src/game/systems/SaveSystem';
+import { createDefaultBiomeProgress } from '../../src/shared/biomes';
 import type { GameEventMap } from '../../src/shared/events';
 import { gameBus } from '../../src/shared/gameBus';
 import type { ItemInstance } from '../../src/shared/items';
@@ -90,7 +91,7 @@ describe('BaseOverlay — abrigo (T1/T3)', () => {
       screen.getByRole('button', { name: 'ENTRAR NA INCURSÃO' }),
     );
 
-    expect(commands).toEqual([{}]);
+    expect(commands).toEqual([{ biome: 'industrial' }]);
   });
 
   it('EQUIPAMENTO BÁSICO publica cmd:requestBasicKit quando há grant', async () => {
@@ -528,5 +529,167 @@ describe('BaseOverlay — F1 equipar armas novas nos dois slots e iniciar a run'
       durability: 41,
     });
     expect(reloaded.getActiveWeaponSlot()).toBe(1);
+  });
+});
+
+describe('BaseOverlay — seletor de destino (WP2.3)', () => {
+  afterEach(() => {
+    window.history.replaceState({}, '', '/');
+  });
+
+  function renderWith(progress = createDefaultBiomeProgress(), credits = 500) {
+    const state = makeInventoryState({
+      credits,
+      biomeProgress: progress,
+    });
+    render(<BaseOverlay state={state} seed={null} />);
+    return screen.getByRole('radiogroup', { name: 'Destino da incursão' });
+  }
+
+  it('mostra um card por bioma com perigo, hazards, loot e condição', () => {
+    renderWith();
+
+    for (const name of [
+      'Complexo Industrial',
+      'Shopping Soterrado',
+      'Metrô / Túneis Alagados',
+      'Laboratórios de Contenção',
+    ]) {
+      expect(screen.getByRole('radio', { name: `Selecionar ${name}` })).toBeTruthy();
+    }
+
+    expect(document.body.textContent).toContain('NÍVEL 1 · Baixo');
+    expect(document.body.textContent).toContain('NÍVEL 4 · Extremo');
+    expect(document.body.textContent).toContain('ÁGUA ELETRIFICADA');
+    expect(document.body.textContent).toContain('GÁS TÓXICO');
+    expect(document.body.textContent).toContain('LOOT:');
+    expect(document.body.textContent).toContain('DESTINO DA INCURSÃO // SELETOR DE SETOR');
+    expect(document.body.textContent).toContain('SETORES 1/4 · EXTRAÇÕES 0');
+  });
+
+  it('bloqueia mall/metro/labs com as condições 1×/2×/3× e custo visível', () => {
+    renderWith();
+
+    const industrial = screen.getByRole('radio', {
+      name: 'Selecionar Complexo Industrial',
+    }) as HTMLButtonElement;
+    const mall = screen.getByRole('radio', {
+      name: 'Selecionar Shopping Soterrado',
+    }) as HTMLButtonElement;
+    const metro = screen.getByRole('radio', {
+      name: 'Selecionar Metrô / Túneis Alagados',
+    }) as HTMLButtonElement;
+    const labs = screen.getByRole('radio', {
+      name: 'Selecionar Laboratórios de Contenção',
+    }) as HTMLButtonElement;
+
+    expect(industrial.disabled).toBe(false);
+    expect(mall.disabled).toBe(true);
+    expect(metro.disabled).toBe(true);
+    expect(labs.disabled).toBe(true);
+
+    expect(document.body.textContent).toContain('LIVRE DESDE O INÍCIO');
+    expect(document.body.textContent).toContain('Extraia 1×');
+    expect(document.body.textContent).toContain('Extraia 2×');
+    expect(document.body.textContent).toContain('Extraia 3×');
+    expect(document.body.textContent).toContain('500 CR');
+    expect(document.body.textContent).toContain('1200 CR');
+    expect(document.body.textContent).toContain('2500 CR');
+  });
+
+  it('seleciona um destino desbloqueado e emite cmd:startRun { biome }', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:startRun'][] = [];
+    gameBus.on('cmd:startRun', (payload) => commands.push(payload));
+
+    renderWith({ extractions: 1, unlocked: ['industrial', 'mall'] });
+    const mall = screen.getByRole('radio', { name: 'Selecionar Shopping Soterrado' });
+    expect((mall as HTMLButtonElement).disabled).toBe(false);
+
+    await user.click(mall);
+    expect(mall.getAttribute('aria-checked')).toBe('true');
+
+    await user.click(screen.getByRole('button', { name: 'ENTRAR NA INCURSÃO' }));
+    expect(commands).toEqual([{ biome: 'mall' }]);
+  });
+
+  it('card bloqueado não pode ser selecionado', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:startRun'][] = [];
+    gameBus.on('cmd:startRun', (payload) => commands.push(payload));
+
+    renderWith();
+    const labs = screen.getByRole('radio', {
+      name: 'Selecionar Laboratórios de Contenção',
+    });
+    await user.click(labs);
+    expect(labs.getAttribute('aria-checked')).toBe('false');
+
+    await user.click(screen.getByRole('button', { name: 'ENTRAR NA INCURSÃO' }));
+    expect(commands).toEqual([{ biome: 'industrial' }]);
+  });
+
+  it('DESBLOQUEAR (CR) emite cmd:unlockBiome e desabilita sem saldo', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:unlockBiome'][] = [];
+    gameBus.on('cmd:unlockBiome', (payload) => commands.push(payload));
+
+    renderWith(createDefaultBiomeProgress(), 1000);
+
+    const mall = screen.getByRole('button', {
+      name: 'Desbloquear Shopping Soterrado por 500 CR',
+    }) as HTMLButtonElement;
+    const metro = screen.getByRole('button', {
+      name: 'Desbloquear Metrô / Túneis Alagados por 1200 CR',
+    }) as HTMLButtonElement;
+    expect(mall.disabled).toBe(false);
+    expect(metro.disabled).toBe(true);
+
+    await user.click(mall);
+    expect(commands).toEqual([{ biome: 'mall' }]);
+  });
+
+  it('estado publicado após desbloqueio libera o card sem recarregar a página', () => {
+    renderWith({ extractions: 0, unlocked: ['industrial', 'mall'] }, 500);
+
+    const mall = screen.getByRole('radio', {
+      name: 'Selecionar Shopping Soterrado',
+    }) as HTMLButtonElement;
+    expect(mall.disabled).toBe(false);
+    expect(screen.queryByRole('button', {
+      name: 'Desbloquear Shopping Soterrado por 500 CR',
+    })).toBeNull();
+    expect(document.body.textContent).toContain('SETORES 2/4 · EXTRAÇÕES 0');
+  });
+
+  it('?test=1 libera todos os cards e permite entrar em labs sem desbloqueio', async () => {
+    window.history.replaceState({}, '', '/?test=1');
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:startRun'][] = [];
+    gameBus.on('cmd:startRun', (payload) => commands.push(payload));
+
+    renderWith();
+
+    const labs = screen.getByRole('radio', {
+      name: 'Selecionar Laboratórios de Contenção',
+    }) as HTMLButtonElement;
+    expect(labs.disabled).toBe(false);
+    expect(document.body.textContent).toContain('MODO TESTE · LIVRE');
+
+    await user.click(labs);
+    await user.click(screen.getByRole('button', { name: 'ENTRAR NA INCURSÃO' }));
+    expect(commands).toEqual([{ biome: 'labs' }]);
+  });
+
+  it('?biome=metro pré-seleciona e libera os cards', async () => {
+    window.history.replaceState({}, '', '/?biome=metro');
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:startRun'][] = [];
+    gameBus.on('cmd:startRun', (payload) => commands.push(payload));
+
+    renderWith();
+    expect(document.body.textContent).toContain('MODO TESTE · LIVRE');
+    await user.click(screen.getByRole('button', { name: 'ENTRAR NA INCURSÃO' }));
+    expect(commands).toEqual([{ biome: 'metro' }]);
   });
 });

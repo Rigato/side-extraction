@@ -82,6 +82,16 @@ describe('RaidStatus — fase de perigo do relógio (WP1.2)', () => {
 
     expect(screen.queryByLabelText(/Fase de perigo/)).toBeNull();
   });
+
+  it('mostra o nome do bioma da incursão e cai em industrial quando ausente', () => {
+    const { unmount } = render(<RaidStatus run={makeRun({ biome: 'mall' })} />);
+    expect(screen.getByLabelText('Bioma da incursão: Shopping Soterrado')).toBeTruthy();
+    expect(screen.getByText('Shopping Soterrado')).toBeTruthy();
+    unmount();
+
+    render(<RaidStatus run={makeRun()} />);
+    expect(screen.getByLabelText('Bioma da incursão: Complexo Industrial')).toBeTruthy();
+  });
 });
 
 describe('RaidStatus — extração sob pressão (WP1.1)', () => {

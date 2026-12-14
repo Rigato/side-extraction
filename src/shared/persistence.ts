@@ -22,7 +22,19 @@
  * Save antigo/v1..v4 sem o campo recebe uma grade 2×2 vazia; um save com a
  * forma legada 2×1 é promovido a 2×2 mantendo os itens nas mesmas posições.
  * O conteúdo é preservado na morte e no abandono (regra de exceção do cofre).
+ *
+ * WP2.3: `biomeProgress` é ADITIVO dentro da v4 (sem bump). Save antigo/v1..v4
+ * sem o campo recebe `{ extractions: 0, unlocked: ['industrial'] }`; o campo é
+ * validado e canonizado no parse e sempre gravado na serialização. Nada de
+ * stash/loadout/credits/safeGrid é alterado pela migração.
  */
+import {
+  createDefaultBiomeProgress,
+  isBiomeId,
+  normalizeBiomeProgress,
+  type BiomeId,
+  type BiomeProgress,
+} from './biomes';
 import {
   BACKPACK_GRID,
   BELT_GRID,
@@ -156,6 +168,8 @@ export interface SaveV4 {
   readonly raidWasActive: boolean;
   /** Saldo de créditos do comerciante (WP0.4). */
   readonly credits: number;
+  /** WP2.3: progresso de extrações/desbloqueio dos biomas (aditivo na v4). */
+  readonly biomeProgress: BiomeProgress;
 }
 
 /**
@@ -172,7 +186,14 @@ export interface SaveV4 {
  */
 export type SaveData = Omit<
   SaveV4,
-  'version' | 'backpack' | 'belt' | 'safeGrid' | 'raidWasActive' | 'loadout' | 'credits'
+  | 'version'
+  | 'backpack'
+  | 'belt'
+  | 'safeGrid'
+  | 'raidWasActive'
+  | 'loadout'
+  | 'credits'
+  | 'biomeProgress'
 > & {
   readonly version: number;
   readonly backpack?: SerializedGrid;
@@ -182,6 +203,8 @@ export type SaveData = Omit<
   readonly raidWasActive?: boolean;
   /** Ausente em saves/writers antigos ⇒ `STARTING_CREDITS` no parse. */
   readonly credits?: number;
+  /** WP2.3: ausente em saves/writers antigos ⇒ progresso padrão no parse. */
+  readonly biomeProgress?: BiomeProgress;
   readonly loadout: SerializedLoadoutV2 &
     Partial<Pick<SerializedLoadoutV4, 'equipment'>>;
 };
@@ -1042,6 +1065,50 @@ function parseCredits(raw: unknown): Parsed<number> {
 }
 
 /**
+ * WP2.3: progresso de biomas é aditivo em TODAS as versões. Ausente ⇒ default
+ * (`industrial` livre, zero extrações). Um valor presente mas malformado é
+ * corrupção — o mesmo rigor de `credits`/`raidWasActive`. A normalização
+ * garante `industrial` presente, sem duplicatas e com os limiares refletidos.
+ */
+function parseBiomeProgress(raw: unknown): Parsed<BiomeProgress> {
+  if (raw === undefined) {
+    return { ok: true, value: createDefaultBiomeProgress() };
+  }
+
+  if (!isRecord(raw)) {
+    return fail('save.biomeProgress: estrutura inválida');
+  }
+
+  const extractions = raw['extractions'];
+  if (
+    typeof extractions !== 'number' ||
+    !Number.isInteger(extractions) ||
+    extractions < 0
+  ) {
+    return fail(`save.biomeProgress.extractions: inteiro ≥ 0 esperado (${String(extractions)})`);
+  }
+
+  const rawUnlocked = raw['unlocked'];
+  if (!Array.isArray(rawUnlocked)) {
+    return fail('save.biomeProgress.unlocked: lista esperada');
+  }
+
+  const unlocked: BiomeId[] = [];
+  for (const candidate of rawUnlocked) {
+    if (!isBiomeId(candidate)) {
+      return fail(`save.biomeProgress.unlocked: bioma inválido (${String(candidate)})`);
+    }
+    if (!unlocked.includes(candidate)) {
+      unlocked.push(candidate);
+    }
+  }
+
+  // `normalizeBiomeProgress` impõe a ordem canônica, inclui `industrial` e
+  // reflete os limiares já atingidos por `extractions`.
+  return { ok: true, value: normalizeBiomeProgress({ extractions, unlocked }) };
+}
+
+/**
  * Migração v1/v2/v3→v4 (E5): stash aditiva + equipamento padrão.
  *
  * A mochila básica entra EQUIPADA (preserva a experiência 8×6), armadura/
@@ -1057,6 +1124,7 @@ function buildMigratedSave(
   loadout: SerializedLoadoutV2,
   raidWasActive: boolean,
   credits: number,
+  biomeProgress: BiomeProgress,
   seenIds: Set<string>,
 ): SaveV4 {
   const migratedStash = ensureStashEquipment(stash, seenIds);
@@ -1072,6 +1140,7 @@ function buildMigratedSave(
     loadout: { weapons: loadout.weapons, activeIndex: loadout.activeIndex, equipment },
     raidWasActive,
     credits,
+    biomeProgress,
   };
 }
 
@@ -1098,6 +1167,12 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
   const creditsResult = parseCredits(raw['credits']);
   if (!creditsResult.ok) {
     return creditsResult;
+  }
+
+  // WP2.3: progresso de biomas é aditivo em TODAS as versões; ausente ⇒ default.
+  const biomeProgressResult = parseBiomeProgress(raw['biomeProgress']);
+  if (!biomeProgressResult.ok) {
+    return biomeProgressResult;
   }
 
   const seenIds = new Set<string>();
@@ -1135,6 +1210,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         { weapons: [legacyLoadout.value.weapon, null], activeIndex: 0 },
         false,
         creditsResult.value,
+        biomeProgressResult.value,
         seenIds,
       ),
     };
@@ -1156,6 +1232,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         legacyLoadout.value,
         false,
         creditsResult.value,
+        biomeProgressResult.value,
         seenIds,
       ),
     };
@@ -1224,6 +1301,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         loadoutResult.value,
         raidWasActiveResult.value,
         creditsResult.value,
+        biomeProgressResult.value,
         seenIds,
       ),
     };
@@ -1251,6 +1329,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
       },
       raidWasActive: raidWasActiveResult.value,
       credits: creditsResult.value,
+      biomeProgress: biomeProgressResult.value,
     },
   };
 }
@@ -1389,6 +1468,9 @@ export function serializeSave(save: SaveData): string {
   const safeGrid = normalizeSerializedSafeGrid(save.safeGrid);
   const raidWasActive = save.raidWasActive ?? false;
   const credits = save.credits ?? STARTING_CREDITS;
+  const biomeProgress = normalizeBiomeProgress(
+    save.biomeProgress ?? createDefaultBiomeProgress(),
+  );
 
   return JSON.stringify({
     ...save,
@@ -1399,6 +1481,7 @@ export function serializeSave(save: SaveData): string {
     loadout: { ...save.loadout, equipment: resolvedEquipment },
     raidWasActive,
     credits,
+    biomeProgress,
   });
 }
 
@@ -1499,5 +1582,6 @@ export function createDefaultSave(options: DefaultSaveOptions = {}): SaveV4 {
     loadout: { weapons: [weapon, null], activeIndex: 0, equipment },
     raidWasActive: false,
     credits: STARTING_CREDITS,
+    biomeProgress: createDefaultBiomeProgress(),
   };
 }

@@ -13,7 +13,14 @@
  * - a sala de spawn não recebe props de piso nem hazards (leitura limpa);
  * - barris vêm antes das poças, que ficam perto de um barril quando possível.
  */
-import { mulberry32, randomInt, type Rng } from '../../shared/rng';
+import {
+  biomeOf,
+  ceilingPropsForBiome,
+  floorPropsForBiome,
+  wallPropsForBiome,
+  type BiomeId,
+} from '../../shared/biomes';
+import { mulberry32, randomInt, shuffle, type Rng } from '../../shared/rng';
 import { seedForRoom } from '../../shared/procgen/seedMath';
 import type { SectorLayout, SectorRoom } from '../../shared/sector';
 
@@ -26,6 +33,76 @@ export const FLOOR_PROPS = [
   { key: 'prop_valve', width: 16 },
   { key: 'prop_pipes', width: 48 },
 ] as const;
+
+/**
+ * Tamanhos lógicos espelhados do catálogo para todos os props decorativos
+ * (inclui os lotes P2-C dos novos biomas). Usado no espaçamento/clearance;
+ * o teste de `roomProps` compara com `asset_catalog.json`.
+ */
+export const ROOM_PROP_SIZES = {
+  prop_locker: { width: 48, height: 64 },
+  prop_terminal: { width: 36, height: 40 },
+  prop_barrel: { width: 36, height: 48 },
+  prop_rubble: { width: 48, height: 24 },
+  prop_valve: { width: 16, height: 24 },
+  prop_pipes: { width: 48, height: 24 },
+  prop_cables: { width: 48, height: 24 },
+  prop_vent_duct: { width: 48, height: 24 },
+  prop_light_fixture: { width: 48, height: 12 },
+  prop_sign_industrial: { width: 24, height: 16 },
+  prop_crate: { width: 48, height: 48 },
+  prop_mall_kiosk: { width: 52, height: 44 },
+  prop_mall_neon_sign: { width: 48, height: 22 },
+  prop_mall_mannequin: { width: 22, height: 46 },
+  prop_metro_turnstile: { width: 32, height: 36 },
+  prop_metro_car_wreck: { width: 96, height: 54 },
+  prop_labs_cryo_pod: { width: 36, height: 60 },
+  prop_labs_console: { width: 44, height: 42 },
+  fx_smoke: { width: 24, height: 32 },
+} as const;
+
+type FloorPropSpec = { readonly key: string; readonly width: number };
+
+function floorSpecs(keys: readonly string[]): readonly FloorPropSpec[] {
+  return keys.map((key) => ({
+    key,
+    width: ROOM_PROP_SIZES[key as keyof typeof ROOM_PROP_SIZES]?.width ?? 24,
+  }));
+}
+
+const BIOME_FLOOR_PROPS: Readonly<Record<BiomeId, readonly FloorPropSpec[]>> = {
+  industrial: FLOOR_PROPS,
+  mall: floorSpecs(floorPropsForBiome('mall')),
+  metro: floorSpecs(floorPropsForBiome('metro')),
+  labs: floorSpecs(floorPropsForBiome('labs')),
+};
+
+const BIOME_CEILING_PROPS: Readonly<Record<BiomeId, readonly string[]>> = {
+  industrial: ['prop_cables', 'prop_vent_duct', 'prop_light_fixture'],
+  mall: ceilingPropsForBiome('mall'),
+  metro: ceilingPropsForBiome('metro'),
+  labs: ceilingPropsForBiome('labs'),
+};
+
+const BIOME_WALL_PROPS: Readonly<Record<BiomeId, readonly string[]>> = {
+  industrial: ['prop_sign_industrial'],
+  mall: wallPropsForBiome('mall'),
+  metro: wallPropsForBiome('metro'),
+  labs: wallPropsForBiome('labs'),
+};
+
+/** Pistas visuais opcionais (tint/emissivo) dos props P2-C. */
+const PROP_VISUALS: Readonly<
+  Record<string, { readonly tint?: number; readonly light?: 'fixture' | 'terminal' }>
+> = {
+  prop_mall_neon_sign: { tint: 0x9fe9dc, light: 'fixture' },
+  prop_labs_cryo_pod: { tint: 0x9fdfe8, light: 'terminal' },
+  prop_labs_console: { tint: 0x8ad8e6, light: 'terminal' },
+};
+
+function visualFor(key: string): { readonly tint?: number; readonly light?: 'fixture' | 'terminal' } {
+  return PROP_VISUALS[key] ?? {};
+}
 
 /** Props de teto/parede e fumaça ambiente. */
 export const CEILING_PROP_KEYS = [
@@ -91,6 +168,10 @@ export interface PlannedRoomProp {
   readonly depth: number;
   readonly roomId: string;
   readonly layer: RoomPropLayer;
+  /** WP2.3: leve tint/emissivo dos props novos (ex.: neon, consoles). */
+  readonly tint?: number;
+  /** WP2.3: ponto de luz auxiliar derivado do prop (luminária/terminal). */
+  readonly light?: 'fixture' | 'terminal';
 }
 
 interface FloorPlacement {
@@ -186,11 +267,18 @@ function fitsFloor(
   );
 }
 
+interface FloorDeckState {
+  readonly deck: readonly FloorPropSpec[];
+  next: number;
+}
+
 function planFloorProps(
   layout: SectorLayout,
   room: SectorRoom,
   rng: Rng,
   out: PlannedRoomProp[],
+  biome: BiomeId,
+  deckState: FloorDeckState | null,
 ): FloorPlacement[] {
   const count = floorRate(room);
   const floorTop = room.bounds.y + room.bounds.height - 48;
@@ -198,9 +286,14 @@ function planFloorProps(
   if (count === 0) {
     return placed;
   }
+  const floorProps = BIOME_FLOOR_PROPS[biome];
 
   for (let index = 0; index < count; index += 1) {
-    const prop = FLOOR_PROPS[randomInt(0, FLOOR_PROPS.length - 1, rng)];
+    // Novos biomas usam um baralho embaralhado pela seed (garante que cada
+    // prop da lista apareça no setor); o industrial mantém o sorteio legado.
+    const prop = deckState
+      ? deckState.deck[deckState.next++ % deckState.deck.length]
+      : floorProps[randomInt(0, floorProps.length - 1, rng)];
     if (!prop) {
       continue;
     }
@@ -233,6 +326,7 @@ function planFloorProps(
       depth: 1,
       roomId: room.id,
       layer: 'floor',
+      ...visualFor(prop.key),
     });
   }
 
@@ -243,8 +337,14 @@ function planCeilingProp(
   room: SectorRoom,
   rng: Rng,
   out: PlannedRoomProp[],
+  biome: BiomeId,
 ): void {
   if (room.kind === 'corridor' || room.kind === 'extraction') {
+    return;
+  }
+
+  const ceilingProps = BIOME_CEILING_PROPS[biome];
+  if (ceilingProps.length === 0) {
     return;
   }
 
@@ -256,7 +356,7 @@ function planCeilingProp(
   }
 
   const x = quantize(minX + rng() * (maxX - minX), minX, maxX);
-  const key = CEILING_PROP_KEYS[randomInt(0, CEILING_PROP_KEYS.length - 1, rng)] ?? CEILING_PROP_KEY;
+  const key = ceilingProps[randomInt(0, ceilingProps.length - 1, rng)] ?? CEILING_PROP_KEY;
   out.push({
     key,
     x,
@@ -264,6 +364,7 @@ function planCeilingProp(
     depth: 0.8,
     roomId: room.id,
     layer: 'ceiling',
+    ...visualFor(key),
   });
 }
 
@@ -272,8 +373,14 @@ function planWallProp(
   rng: Rng,
   floorPlacements: readonly FloorPlacement[],
   out: PlannedRoomProp[],
+  biome: BiomeId,
 ): void {
   if (room.kind === 'corridor' || room.kind === 'shaft') {
+    return;
+  }
+
+  const wallProps = BIOME_WALL_PROPS[biome];
+  if (wallProps.length === 0) {
     return;
   }
 
@@ -289,13 +396,18 @@ function planWallProp(
     return;
   }
 
+  const key =
+    wallProps.length === 1
+      ? (wallProps[0] ?? WALL_PROP_KEY)
+      : (wallProps[randomInt(0, wallProps.length - 1, rng)] ?? WALL_PROP_KEY);
   out.push({
-    key: WALL_PROP_KEY,
+    key,
     x,
     y,
     depth: 1.1,
     roomId: room.id,
     layer: 'wall',
+    ...visualFor(key),
   });
 }
 
@@ -346,13 +458,28 @@ function planSmoke(
  */
 export function planRoomProps(layout: SectorLayout): PlannedRoomProp[] {
   const out: PlannedRoomProp[] = [];
+  const biome = biomeOf(layout);
+  const deckState: FloorDeckState | null =
+    biome === 'industrial'
+      ? null
+      : {
+          deck: shuffle(
+            BIOME_FLOOR_PROPS[biome],
+            mulberry32(seedForRoom(layout.seed, `${biome}:floor-deck`)),
+          ),
+          next: 0,
+        };
 
   for (const room of layout.rooms) {
     const rng = mulberry32(seedForRoom(layout.seed, `${room.id}:props`));
-    const floorPlacements = planFloorProps(layout, room, rng, out);
-    planCeilingProp(room, rng, out);
-    planWallProp(room, rng, floorPlacements, out);
-    planSmoke(layout, room, rng, floorPlacements, out);
+    const floorPlacements = planFloorProps(layout, room, rng, out, biome, deckState);
+    planCeilingProp(room, rng, out, biome);
+    planWallProp(room, rng, floorPlacements, out, biome);
+    // A fumaça ambiente é do lote industrial legado; os novos biomas usam
+    // apenas as listas próprias de `biomes.ts` (hazards reativos ficam para C2).
+    if (biome === 'industrial') {
+      planSmoke(layout, room, rng, floorPlacements, out);
+    }
   }
 
   return out;
@@ -464,6 +591,12 @@ function pickHazardX(
  */
 export function planHazardProps(layout: SectorLayout): PlannedHazardProp[] {
   const out: PlannedHazardProp[] = [];
+  // WP2.3/C1b: barris/oil continuam exclusivos do Complexo Industrial.
+  // Hazards reativos dos novos biomas (água/gás/cacos) entram na C2 via
+  // `hazardPropsForBiome` (src/shared/biomes.ts).
+  if (biomeOf(layout) !== 'industrial') {
+    return out;
+  }
 
   const decorByRoom = new Map<string, PlannedRoomProp[]>();
   for (const prop of planRoomProps(layout)) {

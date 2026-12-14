@@ -54,6 +54,37 @@ const P2B_KEYS = [
   'boss_warden_hand',
 ] as const;
 
+/** As 24 chaves P2-C auditadas em `tests/p2cAssets.test.ts` (8 por bioma). */
+const P2C_KEYS = [
+  // Mall
+  'tile_mall_floor',
+  'tile_mall_wall',
+  'tile_mall_platform',
+  'bg_mall_storefront',
+  'prop_mall_kiosk',
+  'prop_mall_neon_sign',
+  'prop_mall_mannequin',
+  'fx_mall_glass_shatter',
+  // Metro
+  'tile_metro_floor',
+  'tile_metro_wall',
+  'tile_metro_platform',
+  'bg_metro_tunnel',
+  'prop_metro_turnstile',
+  'prop_metro_car_wreck',
+  'prop_water_electrified_1',
+  'prop_water_electrified_2',
+  // Labs
+  'tile_labs_floor',
+  'tile_labs_wall',
+  'tile_labs_platform',
+  'bg_labs_containment',
+  'prop_labs_cryo_pod',
+  'prop_labs_console',
+  'fx_gas_cloud_1',
+  'fx_gas_cloud_2',
+] as const;
+
 /** As 19 chaves P2-A auditadas em `tests/p2Assets.test.ts`. */
 const P2_KEYS = [
   'weapon_carbine',
@@ -116,6 +147,21 @@ describe('Asset Lab — cards das 7 chaves P1', () => {
     render(<AssetLabOverlay />);
 
     for (const key of P2B_KEYS) {
+      const entry = catalog.assets[key]!;
+      expect(entry, `entrada ausente: ${key}`).toBeDefined();
+      expect(
+        screen.getByTitle(`${key} — ${entry.width}×${entry.height}`),
+        `card do Lab para ${key}`,
+      ).toBeDefined();
+    }
+  });
+
+  it('mostra cards das 24 chaves P2-C (mall, metro e labs) com dimensão lógica', () => {
+    expect(P2C_KEYS).toHaveLength(24);
+    publishRealCatalog();
+    render(<AssetLabOverlay />);
+
+    for (const key of P2C_KEYS) {
       const entry = catalog.assets[key]!;
       expect(entry, `entrada ausente: ${key}`).toBeDefined();
       expect(

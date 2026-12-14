@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import type { CatalogReport } from '../../shared/assets';
 import { gameBus } from '../../shared/gameBus';
-import { resolveMode, SceneKeys } from '../../shared/routes';
+import { parseBiome, resolveMode, SceneKeys } from '../../shared/routes';
 import { getGameBootContext } from '../assets/bootstrap';
 import { assetUrl } from '../assets/catalogLoader';
 import { createFallbackTexture } from '../assets/fallbackFactory';
@@ -118,7 +118,8 @@ export class BootScene extends Phaser.Scene {
 
     if (mode === 'raid') {
       const seed = parseBootSeed(search) ?? randomRaidSeed();
-      this.scene.start(SceneKeys.Raid, { seed });
+      const biome = parseBiome(search);
+      this.scene.start(SceneKeys.Raid, { seed, biome });
       return;
     }
 

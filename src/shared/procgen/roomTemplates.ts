@@ -42,6 +42,7 @@
  * as salas verticais (com escada metal interna); o poço de costura é quem faz o
  * papel de "portas topo + base" do plano.
  */
+import type { BiomeId } from '../biomes';
 import type { RoomKind, SectorSolid, SectorTile } from '../sector';
 import { randomInt, type Rng } from '../rng';
 
@@ -111,7 +112,8 @@ export type RoomTemplateId =
   | 'shaft_deep'
   | 'walkway_split'
   | 'extraction_chamber'
-  | 'vault_room';
+  | 'vault_room'
+  | 'shop_room';
 
 export interface DimensionRange {
   readonly min: number;
@@ -254,10 +256,90 @@ export const ROOM_TEMPLATES: Readonly<Record<RoomTemplateId, RoomTemplate>> = {
     enemyCount: THREE,
     commonCrates: { min: 0, max: 0 },
   },
+  /**
+   * Template de loja do Shopping Soterrado (WP2.3). Não é usado pelo bioma
+   * industrial; `kind: 'hall'` o mantém compatível com as regras de população,
+   * loot e contenção de patrulha já validadas para salões.
+   */
+  shop_room: {
+    id: 'shop_room',
+    kind: 'hall',
+    widthTiles: { min: 12, max: 18 },
+    heightTiles: { min: 10, max: 12 },
+    floorDoorSides: BOTH_SIDES,
+    upperDoorSides: BOTH_SIDES,
+    upperDoorLevels: { min: 3, max: 6 },
+    enemyCount: ONE_OR_TWO,
+    commonCrates: { min: 1, max: 2 },
+  },
 };
 
-export function getRoomTemplate(id: RoomTemplateId): RoomTemplate {
-  return ROOM_TEMPLATES[id];
+type TemplateOverride = Partial<Omit<RoomTemplate, 'id'>>;
+
+/**
+ * Ajustes estruturais por bioma sobre a tabela base (industrial). O bioma
+ * industrial não tem overrides e continua usando `ROOM_TEMPLATES` sem
+ * alteração alguma.
+ */
+export const BIOME_ROOM_TEMPLATE_OVERRIDES: Readonly<
+  Record<Exclude<BiomeId, 'industrial'>, Partial<Record<RoomTemplateId, TemplateOverride>>>
+> = {
+  mall: {
+    // Salões amplos/altos com mezaninos; lojas e corredores de vitrine.
+    spawn_room: { widthTiles: { min: 14, max: 14 } },
+    corridor_h: { widthTiles: { min: 12, max: 18 } },
+    hall_tall: {
+      widthTiles: { min: 20, max: 30 },
+      heightTiles: { min: 14, max: 18 },
+      upperDoorLevels: { min: 3, max: 12 },
+    },
+    walkway_split: { widthTiles: { min: 16, max: 24 } },
+    shop_room: {
+      widthTiles: { min: 12, max: 18 },
+      heightTiles: { min: 10, max: 12 },
+      upperDoorLevels: { min: 3, max: 6 },
+    },
+    extraction_chamber: { widthTiles: { min: 12, max: 12 } },
+    vault_room: { widthTiles: { min: 14, max: 14 }, heightTiles: { min: 12, max: 12 } },
+  },
+  metro: {
+    // Corredores longos, salas lineares e pouca verticalidade.
+    spawn_room: { widthTiles: { min: 14, max: 14 }, heightTiles: { min: 6, max: 6 } },
+    corridor_h: { widthTiles: { min: 18, max: 28 } },
+    hall_tall: {
+      widthTiles: { min: 18, max: 28 },
+      heightTiles: { min: 10, max: 12 },
+      upperDoorLevels: { min: 3, max: 9 },
+    },
+    walkway_split: { widthTiles: { min: 16, max: 24 } },
+    extraction_chamber: { widthTiles: { min: 12, max: 12 } },
+    vault_room: { widthTiles: { min: 14, max: 14 } },
+  },
+  labs: {
+    // Módulos técnicos compactos e cofre maior; o grafo força mais salas/portas.
+    corridor_h: { widthTiles: { min: 8, max: 14 } },
+    hall_tall: { widthTiles: { min: 12, max: 18 }, heightTiles: { min: 10, max: 12 } },
+    walkway_split: { widthTiles: { min: 12, max: 16 } },
+    vault_room: { widthTiles: { min: 14, max: 14 }, heightTiles: { min: 12, max: 12 } },
+  },
+};
+
+export function getRoomTemplate(
+  id: RoomTemplateId,
+  biome: BiomeId = 'industrial',
+): RoomTemplate {
+  const base = ROOM_TEMPLATES[id];
+
+  if (biome === 'industrial') {
+    return base;
+  }
+
+  const override = BIOME_ROOM_TEMPLATE_OVERRIDES[biome]?.[id];
+  if (!override) {
+    return base;
+  }
+
+  return { ...base, ...override, id: base.id };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -455,7 +537,44 @@ function addLadder(solids: TileSolidSpec[], options: LadderOptions): void {
   }
 }
 
-function contentTopLevel(templateId: RoomTemplateId, heightTiles: number): number {
+interface MallMezzanineOptions {
+  readonly heightTiles: number;
+  readonly widthTiles: number;
+  readonly topLevel: number;
+  readonly side: Side;
+  readonly doorLevels: ReadonlySet<number>;
+}
+
+/**
+ * Mezaninos do Shopping Soterrado: lajes largas (>= 60% do vão interno) a
+ * cada 3 tiles, alternando de lado, com sobreposição horizontal suficiente
+ * para a escada de pulo (144 px) entre andares consecutivos. Nos níveis de
+ * porta elevada a laje fica no lado da porta, virando o patamar exigido pela
+ * validação de navegabilidade.
+ */
+function addMallMezzanines(solids: TileSolidSpec[], options: MallMezzanineOptions): void {
+  const { heightTiles, widthTiles, topLevel, side, doorLevels } = options;
+  const innerWidth = Math.max(1, widthTiles - 2);
+  const slabWidth = Math.min(innerWidth, Math.max(4, Math.floor(innerWidth * 0.6)));
+  const opposite: Side = side === 'left' ? 'right' : 'left';
+
+  for (let level = LADDER_STEP_TILES; level <= topLevel; level += LADDER_STEP_TILES) {
+    const row = heightTiles - 1 - level;
+    if (row < 1) {
+      continue;
+    }
+
+    const slabSide = doorLevels.has(level)
+      ? side
+      : Math.floor(level / LADDER_STEP_TILES) % 2 === 1
+        ? side
+        : opposite;
+    const x = slabSide === 'left' ? 1 : widthTiles - 1 - slabWidth;
+    pushSolid(solids, x, row, slabWidth, 1, 'metal');
+  }
+}
+
+function contentTopLevel(templateId: RoomTemplateId, heightTiles: number, biome: BiomeId): number {
   const max = maxLadderLevel(heightTiles);
 
   switch (templateId) {
@@ -467,8 +586,9 @@ function contentTopLevel(templateId: RoomTemplateId, heightTiles: number): numbe
     case 'shaft_deep':
       return max;
     case 'hall_tall':
-      return Math.min(9, max);
+      return Math.min(biome === 'mall' ? 12 : 9, max);
     case 'walkway_split':
+    case 'shop_room':
       return Math.min(6, max);
     case 'vault_room':
       return Math.min(6, max);
@@ -489,6 +609,8 @@ function landingMaxWidthFor(templateId: RoomTemplateId): number {
       return 4;
     case 'corridor_v':
       return 2;
+    case 'shop_room':
+      return 8;
     default:
       return 6;
   }
@@ -560,8 +682,9 @@ export function instantiateRoom(
   heightTiles: number,
   doors: readonly RoomDoorSpec[],
   rng: Rng,
+  biome: BiomeId = 'industrial',
 ): InstantiatedRoom {
-  const template = getRoomTemplate(templateId);
+  const template = getRoomTemplate(templateId, biome);
   validateDimensions(template, widthTiles, heightTiles);
   validateDoors(template, doors);
 
@@ -596,9 +719,23 @@ export function instantiateRoom(
 
   const doorLevels = doors.map((door) => door.levelTiles).filter((level) => level > 0);
   const upperDoor = doors.find((door) => door.levelTiles > 0);
-  const topLevel = Math.max(contentTopLevel(templateId, heightTiles), ...doorLevels, 0);
+  const topLevel = Math.max(contentTopLevel(templateId, heightTiles, biome), ...doorLevels, 0);
+  const mallMezzanines =
+    biome === 'mall' &&
+    (templateId === 'hall_tall' || templateId === 'walkway_split' || templateId === 'shop_room');
 
-  if (topLevel >= LADDER_STEP_TILES) {
+  if (mallMezzanines) {
+    if (topLevel >= LADDER_STEP_TILES) {
+      const mezzanineSide: Side = upperDoor?.side ?? (rng() < 0.5 ? 'left' : 'right');
+      addMallMezzanines(solids, {
+        heightTiles,
+        widthTiles,
+        topLevel,
+        side: mezzanineSide,
+        doorLevels: new Set<number>(doorLevels),
+      });
+    }
+  } else if (topLevel >= LADDER_STEP_TILES) {
     const ladderSide: Side = upperDoor?.side ?? (rng() < 0.5 ? 'left' : 'right');
     const landingLevels = new Set<number>(doorLevels);
     landingLevels.add(topLevel);

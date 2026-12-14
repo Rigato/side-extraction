@@ -833,3 +833,40 @@ describe('WP2.2 — áudio das anomalias', () => {
     harness.audio.dispose();
   });
 });
+
+describe('WP2.3/C2 — áudio dos hazards de bioma via audio:sfx', () => {
+  const NEW_KEYS = ['water_shock', 'gas_hiss', 'glass_break'] as const;
+
+  it('é no-op seguro sem AudioContext', () => {
+    const harness = setup({ context: null });
+    expect(() => {
+      for (const key of NEW_KEYS) {
+        harness.bus.emit('audio:sfx', { key, volume: 0.7, x: 100, y: 200 });
+      }
+    }).not.toThrow();
+    expect(harness.audio.getMixState().contextState).toBe('none');
+    harness.audio.dispose();
+  });
+
+  it('toca as 3 chaves procedurais pelo evento existente audio:sfx', async () => {
+    const harness = setup();
+    await harness.audio.unlock();
+    const before = harness.context.createdNodes.length;
+
+    for (const key of NEW_KEYS) {
+      harness.bus.emit('audio:sfx', { key, volume: 0.8, x: 320, y: 460 });
+    }
+
+    expect(harness.context.createdNodes.length).toBeGreaterThan(before + 3);
+    harness.audio.dispose();
+  });
+
+  it('play() direto devolve true para as novas chaves', async () => {
+    const harness = setup();
+    await harness.audio.unlock();
+    for (const key of NEW_KEYS) {
+      expect(harness.audio.play(key), key).toBe(true);
+    }
+    harness.audio.dispose();
+  });
+});

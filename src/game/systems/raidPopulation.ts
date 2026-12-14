@@ -17,18 +17,26 @@
  * - `enemySpawns[].x/y` = pés do inimigo no topo do sólido.
  * - `containers[].x/y` = canto superior esquerdo do corpo 48×48.
  */
+import {
+  biomeOf,
+  lootProfileForBiome,
+  populationProfileForBiome,
+  type BiomeId,
+  type BiomeLootProfile,
+  type BiomePopulationProfile,
+} from '../../shared/biomes';
 import { getEnemyArchetype, type EnemyArchetypeId } from '../../shared/combat';
 import {
   extraPatrolsForPhase,
   normalizeDangerPhase,
   type DangerPhase,
 } from '../../shared/dangerPhase';
-import { getLootTable } from '../../shared/loot';
+import { getLootTable, type LootTableId } from '../../shared/loot';
 import {
   EXTRACTION_ALARM_CONFIG,
   type ExtractionAlarmConfig,
 } from '../../shared/extractionAlarm';
-import { mulberry32, randomInt } from '../../shared/rng';
+import { mulberry32, pickWeighted, randomInt } from '../../shared/rng';
 import type {
   SectorContainer,
   SectorEnemySpawn,
@@ -111,9 +119,33 @@ function toEnemySpawn(
  * `[{ defId, min: 1, max: 1 }]`; a tabela base continua somando as garantias
  * dela própria (ver `LAYOUT_GUARANTEED_QUANTITY`).
  */
+/**
+ * WP2.3/C1b: aplica o viés de tabelas do bioma (`lootProfileForBiome`) aos
+ * containers do layout. Os IDs canônicos atuais coincidem com os do layout,
+ * mas a camada já lê o perfil do bioma para C3/C2 evoluírem tabelas por setor.
+ */
+function tableIdForBiome(
+  tableId: SectorContainer['tableId'],
+  loot: BiomeLootProfile,
+): LootTableId {
+  switch (tableId) {
+    case 'common_crate':
+      return loot.commonTableId;
+    case 'rare_crate':
+      return loot.rareTableId;
+    case 'vault_crate':
+      return loot.vaultTableId;
+    case 'keycard_crate':
+      return loot.keycardTableId;
+    default:
+      return tableId;
+  }
+}
+
 function toContainerDefinition(
   container: SectorContainer,
   roomIds: ReadonlySet<string>,
+  loot: BiomeLootProfile,
 ): ContainerDefinition {
   if (!roomIds.has(container.roomId)) {
     throw new Error(
@@ -121,7 +153,9 @@ function toContainerDefinition(
     );
   }
 
-  if (getLootTable(container.tableId) === null) {
+  const tableId = tableIdForBiome(container.tableId, loot);
+
+  if (getLootTable(tableId) === null) {
     throw new Error(
       `derivePopulation: container "${container.id}" usa a tabela de loot desconhecida "${container.tableId}".`,
     );
@@ -133,18 +167,26 @@ function toContainerDefinition(
     x: container.x,
     y: container.y,
     seed: container.seed,
-    tableId: container.tableId,
+    tableId,
   };
 
-  if (container.guaranteed === undefined) {
+  const sourceGuaranteed = container.guaranteed;
+  if (sourceGuaranteed === undefined) {
     return definition;
   }
+
+  // Cofre: o item garantido segue o perfil de loot do bioma (hoje
+  // `loot_electronics` em todos); demais containers mantêm o do layout.
+  const guaranteedDef =
+    container.tableId === 'vault_crate'
+      ? loot.guaranteedVaultItem
+      : sourceGuaranteed;
 
   return {
     ...definition,
     guaranteed: [
       {
-        defId: container.guaranteed,
+        defId: guaranteedDef,
         min: LAYOUT_GUARANTEED_QUANTITY,
         max: LAYOUT_GUARANTEED_QUANTITY,
       },
@@ -162,11 +204,13 @@ function toContainerDefinition(
  */
 export function derivePopulation(layout: SectorLayout): DerivedPopulation {
   const roomIds = roomIdsOf(layout);
+  const biome = biomeOf(layout);
+  const loot = lootProfileForBiome(biome);
 
   return {
     enemySpawns: deriveEnemySpawns(layout, roomIds),
     containers: layout.containers.map((container) =>
-      toContainerDefinition(container, roomIds),
+      toContainerDefinition(container, roomIds, loot),
     ),
   };
 }
@@ -217,12 +261,23 @@ function spawnSpotInRoom(room: SectorRoom): RoomSpawnSpot | null {
   };
 }
 
-/**
- * Converte os spawns do layout e distribui deterministicamente os arquétipos
- * P2.2: heavy + researcher no cofre/salas de valor; mutantes em corredores e
- * poços escuros; 1 boss opcional no cofre (chance derivada da seed).
- */
 function deriveEnemySpawns(
+  layout: SectorLayout,
+  roomIds: ReadonlySet<string>,
+): EnemySpawnConfig[] {
+  const biome = biomeOf(layout);
+  if (biome === 'industrial') {
+    return deriveIndustrialEnemySpawns(layout, roomIds);
+  }
+  return deriveBiomeEnemySpawns(layout, roomIds, biome);
+}
+
+/**
+ * Caminho legado do Complexo Industrial (v0.4/P2.2): preserva byte a byte a
+ * distribuição histórica (heavy + researcher no cofre, mutantes no escuro,
+ * boss opcional pela seed) para manter os testes e saves do setor default.
+ */
+function deriveIndustrialEnemySpawns(
   layout: SectorLayout,
   roomIds: ReadonlySet<string>,
 ): EnemySpawnConfig[] {
@@ -374,8 +429,304 @@ function deriveEnemySpawns(
 }
 
 /* -------------------------------------------------------------------------- */
+/* WP2.3/C1b — população dirigida pelo perfil do bioma                        */
+/* -------------------------------------------------------------------------- */
+
+function pickProfileArchetype(
+  profile: BiomePopulationProfile,
+  kind: SectorRoom['kind'],
+  rng: () => number,
+): EnemyArchetypeId {
+  const entries = profile.weights[kind] ?? [];
+  if (entries.length === 0) {
+    return profile.archetypes[0] ?? 'corporate';
+  }
+  if (entries.length === 1) {
+    return entries[0]?.archetypeId ?? profile.archetypes[0] ?? 'corporate';
+  }
+  const picked = pickWeighted(
+    entries.map((entry) => ({
+      weight: entry.weight,
+      value: entry.archetypeId,
+    })),
+    rng,
+  );
+  return picked ?? entries[0]?.archetypeId ?? profile.archetypes[0] ?? 'corporate';
+}
+
+function isMutantArchetype(archetypeId: EnemyArchetypeId): boolean {
+  return archetypeId === 'mutant_stalker' || archetypeId === 'mutant_brute';
+}
+
+function pickMutantArchetype(
+  profile: BiomePopulationProfile,
+  rng: () => number,
+): EnemyArchetypeId | null {
+  const stalker = profile.archetypes.includes('mutant_stalker');
+  const brute = profile.archetypes.includes('mutant_brute');
+  if (stalker && brute) {
+    return rng() < 0.72 ? 'mutant_stalker' : 'mutant_brute';
+  }
+  if (stalker) {
+    return 'mutant_stalker';
+  }
+  if (brute) {
+    return 'mutant_brute';
+  }
+  return null;
+}
+
+/**
+ * Garante a presença mínima de mutantes no metro/labs respeitando os limites
+ * por sala: primeiro converte um inimigo existente de corredor/poço (ou
+ * salão/passarela), depois usa o mesmo spawn extra de corredor escuro do
+ * P2.2 (no máximo 2 extras; o boss é o terceiro extra possível).
+ */
+function ensureBiomeMutants(
+  layout: SectorLayout,
+  roomsById: ReadonlyMap<string, SectorRoom>,
+  result: EnemySpawnConfig[],
+  rng: () => number,
+  profile: BiomePopulationProfile,
+  biome: BiomeId,
+): void {
+  const target = biome === 'metro' ? 2 : biome === 'labs' ? 1 : 0;
+  if (target <= 0) {
+    return;
+  }
+  const originalCount = layout.enemySpawns.length;
+  const darkExtrasUsed = new Set<string>();
+  let darkExtras = 0;
+  let guard = 0;
+
+  while (
+    result.filter((spawn) => isMutantArchetype(spawn.archetypeId)).length <
+      target &&
+    guard < 6
+  ) {
+    guard += 1;
+    let converted = false;
+
+    for (const kind of ['corridor', 'shaft', 'hall', 'walkway'] as const) {
+      for (let index = 0; index < originalCount; index += 1) {
+        const source = layout.enemySpawns[index];
+        if (!source) {
+          continue;
+        }
+        const room = roomsById.get(source.roomId);
+        if (!room || room.kind !== kind) {
+          continue;
+        }
+        const current = result[index];
+        if (
+          !current ||
+          isMutantArchetype(current.archetypeId) ||
+          current.archetypeId === 'researcher'
+        ) {
+          continue;
+        }
+        const mutant = pickMutantArchetype(profile, rng);
+        if (!mutant) {
+          return;
+        }
+        result[index] = { ...current, archetypeId: mutant };
+        converted = true;
+        break;
+      }
+      if (converted) {
+        break;
+      }
+    }
+    if (converted) {
+      continue;
+    }
+
+    if (darkExtras >= 2) {
+      return;
+    }
+    const darkRooms = layout.rooms
+      .filter((room) => room.kind === 'corridor' || room.kind === 'shaft')
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    let added = false;
+    for (const room of darkRooms) {
+      if (darkExtrasUsed.has(room.id)) {
+        continue;
+      }
+      if (layout.enemySpawns.some((source) => source.roomId === room.id)) {
+        continue;
+      }
+      const spot = spawnSpotInRoom(room);
+      if (!spot) {
+        continue;
+      }
+      const mutant = pickMutantArchetype(profile, rng);
+      if (!mutant) {
+        return;
+      }
+      const id = `enemy-dark-${room.id}-0`;
+      const facing: Facing = rng() < 0.5 ? -1 : 1;
+      result.push({
+        id,
+        archetypeId: mutant,
+        x: spot.x,
+        y: spot.y,
+        facing,
+        patrolMinX: spot.patrolMinX,
+        patrolMaxX: spot.patrolMaxX,
+        deathSeed: seedFromId(id),
+      });
+      darkExtrasUsed.add(room.id);
+      darkExtras += 1;
+      added = true;
+      break;
+    }
+    if (!added) {
+      return;
+    }
+  }
+}
+
+/**
+ * Novos biomas: os arquétipos/quantidades saem do perfil do bioma
+ * (`populationProfileForBiome`), com cofre e guarda de extração fixos do
+ * perfil, pesquisador em sala de caixa rara quando permitido, mutantes
+ * garantidos em metro/labs e Boss Warden opcional/determinístico no cofre.
+ */
+function deriveBiomeEnemySpawns(
+  layout: SectorLayout,
+  roomIds: ReadonlySet<string>,
+  biome: BiomeId,
+): EnemySpawnConfig[] {
+  const profile = populationProfileForBiome(biome);
+  const roomsById = new Map(layout.rooms.map((room) => [room.id, room] as const));
+  const originals = layout.enemySpawns.map((spawn, index) =>
+    toEnemySpawn(spawn, index, roomIds),
+  );
+  const rng = mulberry32((layout.seed ^ POPULATION_RNG_SALT) >>> 0);
+  const result: EnemySpawnConfig[] = [];
+  let vaultIndex = 0;
+  let extractionIndex = 0;
+
+  for (let index = 0; index < originals.length; index += 1) {
+    const spawn = originals[index];
+    const source = layout.enemySpawns[index];
+    if (!spawn || !source) {
+      continue;
+    }
+    const room = roomsById.get(source.roomId);
+    let archetypeId: EnemyArchetypeId = spawn.archetypeId;
+
+    if (room?.kind === 'vault') {
+      const pool =
+        profile.vaultArchetypes.length > 0
+          ? profile.vaultArchetypes
+          : (['corporate'] as const);
+      archetypeId = pool[vaultIndex % pool.length] ?? 'corporate';
+      vaultIndex += 1;
+    } else if (room?.kind === 'extraction') {
+      const pool =
+        profile.extractionArchetypes.length > 0
+          ? profile.extractionArchetypes
+          : (['corporate'] as const);
+      archetypeId = pool[extractionIndex % pool.length] ?? 'corporate';
+      extractionIndex += 1;
+    } else if (room && room.kind !== 'spawn') {
+      archetypeId = pickProfileArchetype(profile, room.kind, rng);
+    } else if (!profile.archetypes.includes(archetypeId)) {
+      archetypeId = profile.archetypes[0] ?? 'corporate';
+    }
+
+    result.push({ ...spawn, archetypeId });
+  }
+
+  // Salas com caixa rara fora do cofre: pesquisador técnico quando o perfil
+  // permite (labs); metro/mall não têm researcher no perfil.
+  if (profile.archetypes.includes('researcher')) {
+    const rareRoomIds = [
+      ...new Set(
+        layout.containers
+          .filter((container) => container.tableId === 'rare_crate')
+          .map((container) => container.roomId),
+      ),
+    ].sort();
+    for (const roomId of rareRoomIds) {
+      if (roomId === layout.vaultRoomId) {
+        continue;
+      }
+      const index = layout.enemySpawns.findIndex(
+        (source, candidateIndex) =>
+          source.roomId === roomId &&
+          result[candidateIndex] !== undefined &&
+          result[candidateIndex]?.archetypeId !== 'researcher' &&
+          !isMutantArchetype(result[candidateIndex]?.archetypeId ?? 'corporate'),
+      );
+      if (index >= 0) {
+        const spawn = result[index];
+        if (spawn) {
+          result[index] = { ...spawn, archetypeId: 'researcher' };
+        }
+      }
+    }
+  }
+
+  ensureBiomeMutants(layout, roomsById, result, rng, profile, biome);
+
+  // Boss opcional único no cofre, determinístico pela seed do layout (que já
+  // é derivada por bioma). Mantém o contrato de id e posição do P2.2.
+  const vaultRoom = roomsById.get(layout.vaultRoomId);
+  const bossEligible =
+    profile.archetypes.includes('corporate') ||
+    profile.archetypes.includes('heavy');
+  if (vaultRoom && vaultRoom.kind === 'vault' && bossEligible) {
+    const bossRng = mulberry32((layout.seed ^ BOSS_RNG_SALT) >>> 0);
+    if (bossRng() < BOSS_ENCOUNTER_CHANCE) {
+      const spot = spawnSpotInRoom(vaultRoom);
+      if (spot) {
+        const id = `enemy-boss-${vaultRoom.id}-0`;
+        result.push({
+          id,
+          archetypeId: 'boss_warden',
+          x: spot.x,
+          y: spot.y,
+          facing: -1,
+          patrolMinX: spot.patrolMinX,
+          patrolMaxX: spot.patrolMaxX,
+          deathSeed: seedFromId(id),
+        });
+      }
+    }
+  }
+
+  return result;
+}
+
+/* -------------------------------------------------------------------------- */
 /* WP1.2 — patrulhas errantes extras por fase de perigo                       */
 /* -------------------------------------------------------------------------- */
+
+/**
+ * Arquétipo de patrulha/reforço conforme o bioma. Industrial e mall mantêm
+ * exatamente o sorteio legado (scavenger/corporate); metro/labs usam as
+ * mesmas proporções do perfil (mutantes fortes no metro; labs sem scavenger).
+ */
+function pickPatrolArchetype(
+  rng: () => number,
+  biome: BiomeId,
+): EnemyArchetypeId {
+  if (biome === 'industrial' || biome === 'mall') {
+    return rng() < 0.6 ? 'scavenger' : 'corporate';
+  }
+  const profile = populationProfileForBiome(biome);
+  const entries =
+    profile.weights.hall.length > 0
+      ? profile.weights.hall
+      : profile.archetypes.map((archetypeId) => ({ archetypeId, weight: 1 }));
+  const picked = pickWeighted(
+    entries.map((entry) => ({ weight: entry.weight, value: entry.archetypeId })),
+    rng,
+  );
+  return picked ?? profile.archetypes[0] ?? 'corporate';
+}
 
 /** Margem lateral (px) para o corpo do inimigo caber no sólido de apoio. */
 const WANDER_EDGE_MARGIN_PX = 36;
@@ -471,8 +822,10 @@ export function deriveWanderingPatrols(
     const id = `enemy-wander-${normalized}-${index}`;
     const x = randomInt(spot.minX, spot.maxX, rng);
     const facing: Facing = rng() < 0.5 ? -1 : 1;
-    const archetypeId: EnemyArchetypeId =
-      rng() < 0.6 ? 'scavenger' : 'corporate';
+    const archetypeId: EnemyArchetypeId = pickPatrolArchetype(
+      rng,
+      biomeOf(layout),
+    );
 
     spawns.push({
       id,
@@ -646,8 +999,10 @@ export function deriveExtractionReinforcements(
         ? randomInt(patrolMinX, patrolMaxX, rng)
         : solid.x + solid.width / 2;
     const facing: Facing = rng() < 0.5 ? -1 : 1;
-    const archetypeId: EnemyArchetypeId =
-      rng() < 0.6 ? 'scavenger' : 'corporate';
+    const archetypeId: EnemyArchetypeId = pickPatrolArchetype(
+      rng,
+      biomeOf(layout),
+    );
     const id = `enemy-extract-${seedFromId(point.id).toString(36)}-${waveIndex}-${index}`;
 
     spawns.push({

@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { AssetEntry } from '../src/shared/assets';
-import type { LightingPoint } from '../src/game/systems/LightingSystem';
+import type {
+  LightingPoint,
+  LightingSystemOptions,
+} from '../src/game/systems/LightingSystem';
+import {
+  BIOME_HAZARD_LIGHT_TINTS,
+  hazardLightPointFor,
+} from '../src/shared/biomeHazardMath';
 import {
   EMISSIVE_COLORS,
   LIGHT_ATMOSPHERE_ASSET_KEYS,
@@ -366,5 +373,103 @@ describe('WP2.2 — provider de anomalias na iluminação', () => {
       alpha: 0.8,
     };
     expect(toxicPoint.color).toBe(LIGHTING_TUNING.toxicTint);
+  });
+});
+
+describe('WP2.3/C2 — provider de hazards de bioma na iluminação', () => {
+  it('tem tuning positivo e cores distintas para água, gás e cacos', () => {
+    expect(LIGHTING_TUNING.biomeHazardWaterLightRadiusPx).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.biomeHazardGasLightRadiusPx).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.biomeHazardGlassLightRadiusPx).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.biomeHazardWaterLightRadiusPx).toBeGreaterThan(
+      LIGHTING_TUNING.biomeHazardGasLightRadiusPx,
+    );
+    expect(LIGHTING_TUNING.biomeHazardGasLightRadiusPx).toBeGreaterThan(
+      LIGHTING_TUNING.biomeHazardGlassLightRadiusPx,
+    );
+    expect(LIGHTING_TUNING.biomeHazardHoleAlpha).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.biomeHazardHoleAlpha).toBeLessThanOrEqual(1);
+    expect(LIGHTING_TUNING.biomeHazardGlowRadiusPx).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.biomeHazardGlowAlpha).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.biomeHazardGasGlowAlpha).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.biomeHazardGlassGlowAlpha).toBeGreaterThan(0);
+
+    expect(LIGHTING_TUNING.biomeHazardWaterTint).toBe(
+      BIOME_HAZARD_LIGHT_TINTS.electrified_water,
+    );
+    expect(LIGHTING_TUNING.biomeHazardGasTint).toBe(
+      BIOME_HAZARD_LIGHT_TINTS.toxic_gas,
+    );
+    expect(LIGHTING_TUNING.biomeHazardGlassTint).toBe(
+      BIOME_HAZARD_LIGHT_TINTS.broken_glass,
+    );
+    expect(LIGHTING_TUNING.biomeHazardWaterTint).toBe(EMISSIVE_COLORS.biomeWater);
+    expect(LIGHTING_TUNING.biomeHazardGasTint).toBe(EMISSIVE_COLORS.biomeGas);
+    expect(LIGHTING_TUNING.biomeHazardGlassTint).toBe(EMISSIVE_COLORS.biomeGlass);
+    expect(new Set([
+      LIGHTING_TUNING.biomeHazardWaterTint,
+      LIGHTING_TUNING.biomeHazardGasTint,
+      LIGHTING_TUNING.biomeHazardGlassTint,
+    ]).size).toBe(3);
+  });
+
+  it('o provider getBiomeHazardPoints é opcional e preserva os providers antigos', () => {
+    const points: LightingPoint[] = [
+      hazardLightPointFor(
+        {
+          id: 'w1',
+          kind: 'electrified_water',
+          x: 300,
+          y: 480,
+          seed: 7,
+          phase: 'shock',
+          progress: 0.5,
+        },
+        1200,
+      ),
+      hazardLightPointFor(
+        { id: 'g1', kind: 'toxic_gas', x: 600, y: 480, seed: 11 },
+        1200,
+      ),
+      hazardLightPointFor(
+        { id: 'v1', kind: 'broken_glass', x: 900, y: 480, seed: 13, shattered: true },
+        1200,
+      ),
+    ];
+
+    const options: LightingSystemOptions = {
+      getOrigin: () => ({ x: 0, y: 0 }),
+      getAimAngleDeg: () => 0,
+      getBlockers: () => [],
+      getBeaconPoints: () => [],
+      getVisorPoints: () => [],
+      getFixturePoints: () => [],
+      getTerminalPoints: () => [],
+      getReaderPoints: () => [],
+      getAlarmPoints: () => [],
+      getWispPoints: () => [],
+      getFirePoints: () => [],
+      getAnomalyPoints: () => [],
+      getToxicPoints: () => [],
+      getBiomeHazardPoints: () => points,
+      getDangerPhase: () => 1,
+    };
+
+    expect(options.getBiomeHazardPoints?.()).toHaveLength(3);
+    expect(points[0]?.color).toBe(LIGHTING_TUNING.biomeHazardWaterTint);
+    expect(points[1]?.color).toBe(LIGHTING_TUNING.biomeHazardGasTint);
+    expect(points[2]?.color).toBe(LIGHTING_TUNING.biomeHazardGlassTint);
+    for (const point of points) {
+      expect(point.alpha).toBeGreaterThanOrEqual(0);
+      expect(point.alpha).toBeLessThanOrEqual(1);
+    }
+
+    // Sem o provider (cenários antigos), nada muda.
+    const legacy: LightingSystemOptions = {
+      getOrigin: () => ({ x: 0, y: 0 }),
+      getAimAngleDeg: () => 0,
+      getBlockers: () => [],
+    };
+    expect(legacy.getBiomeHazardPoints).toBeUndefined();
   });
 });

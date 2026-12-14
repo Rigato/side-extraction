@@ -15,9 +15,24 @@
  *   grade (3×1, só itens 1×1) e save v4 real (equipment/backpack/belt).
  * - v0.3.1: `setStashAvailable(false)` trava a stash durante a incursão;
  *   todo comando que moveria itens de/para ela é recusado sem mutação.
+ * - WP2.3: `biomeProgress` é aditivo no save v4. Extrações bem-sucedidas
+ *   (`run:ended` com `outcome: 'extracted'`) incrementam e desbloqueiam os
+ *   destinos nos limiares 1/2/3; `cmd:unlockBiome` é a alternativa paga em CR.
  *
  * Não importa Phaser: o `GameBus` é a única ponte de I/O.
  */
+import {
+  BIOMES,
+  createDefaultBiomeProgress,
+  isBiomeId,
+  isBiomeUnlocked,
+  normalizeBiomeProgress,
+  unlockForBiome,
+  withBiomeUnlocked,
+  withExtractionRecorded,
+  type BiomeId,
+  type BiomeProgress,
+} from '../../shared/biomes';
 import {
   STARTING_CREDITS,
   formatCredits,
@@ -310,6 +325,11 @@ export class InventorySystem implements InventoryPort {
   private activeIndex: WeaponSlotIndex;
   /** WP0.4: saldo de CR; persistido junto do inventário e publicado na UI. */
   private credits = STARTING_CREDITS;
+  /**
+   * WP2.3: extrações bem-sucedidas e destinos já liberados. Nasce do save v4
+   * (campo aditivo); writer legado sem o campo cai no progresso padrão.
+   */
+  private biomeProgress: BiomeProgress = createDefaultBiomeProgress();
   private revision = 0;
   private nextId = 0;
   /** `true` enquanto a run está ativa; persiste no save v3 (D14). */
@@ -406,6 +426,10 @@ export class InventorySystem implements InventoryPort {
     // WP0.4: save antigo/sem campo começa com 500 CR (o parse já migra; aqui
     // também cobre chamadores diretos que passam um SaveData legado).
     this.credits = initialSave.credits ?? STARTING_CREDITS;
+    // WP2.3: save antigo/sem campo ⇒ industrial livre e 0 extrações.
+    this.biomeProgress = normalizeBiomeProgress(
+      initialSave.biomeProgress ?? createDefaultBiomeProgress(),
+    );
 
     for (const entry of this.backpack.items) {
       this.collectInstanceIds(entry.instance);
@@ -478,6 +502,17 @@ export class InventorySystem implements InventoryPort {
       }),
       this.bus.on('cmd:resetSave', () => {
         this.resetSave();
+      }),
+      this.bus.on('cmd:unlockBiome', (payload) => {
+        this.unlockBiome(payload.biome);
+      }),
+      // WP2.3: só `outcome: 'extracted'` conta. Morte (`dead`) e abandono
+      // (reload com `raidWasActive`) não emitem uma extração, portanto não
+      // incrementam o progresso.
+      this.bus.on('run:ended', (payload) => {
+        if (payload.outcome === 'extracted') {
+          this.recordExtraction();
+        }
       }),
     );
 
@@ -1895,6 +1930,80 @@ export class InventorySystem implements InventoryPort {
   }
 
   /* ---------------------------------------------------------------------- */
+  /* Progresso de biomas (WP2.3)                                             */
+  /* ---------------------------------------------------------------------- */
+
+  /** Cópia do progresso persistido (a UI nunca muta o estado do sistema). */
+  getBiomeProgress(): BiomeProgress {
+    return {
+      extractions: this.biomeProgress.extractions,
+      unlocked: [...this.biomeProgress.unlocked],
+    };
+  }
+
+  /**
+   * `cmd:unlockBiome`: alternativa paga em CR para liberar um destino.
+   *
+   * Ordem atômica: valida bioma → já desbloqueado → custo/saldo → só então
+   * debita e acrescenta ao conjunto. Qualquer falha termina sem débito, sem
+   * mutação e com toast explicando o motivo.
+   */
+  unlockBiome(biome: BiomeId): boolean {
+    if (!isBiomeId(biome)) {
+      this.toast('error', `Bioma inválido: ${String(biome)}.`);
+      return false;
+    }
+
+    if (isBiomeUnlocked(this.biomeProgress, biome)) {
+      this.toast('info', `${BIOMES[biome].name} já está desbloqueado.`);
+      return false;
+    }
+
+    const requirement = unlockForBiome(biome);
+    if (requirement.mode === 'free' || requirement.costCr <= 0) {
+      this.toast('error', `${BIOMES[biome].name} não possui desbloqueio pago.`);
+      return false;
+    }
+
+    if (this.credits < requirement.costCr) {
+      this.toast(
+        'warning',
+        `Créditos insuficientes: ${BIOMES[biome].name} custa ${formatCredits(requirement.costCr)} (saldo ${formatCredits(this.credits)}).`,
+      );
+      return false;
+    }
+
+    this.credits -= requirement.costCr;
+    this.biomeProgress = withBiomeUnlocked(this.biomeProgress, biome);
+    this.commit(false, true);
+    this.toast(
+      'success',
+      `Acesso liberado: ${BIOMES[biome].name} · -${formatCredits(requirement.costCr)}.`,
+    );
+    return true;
+  }
+
+  /**
+   * Chamado uma vez por `run:ended` com `outcome === 'extracted'`. A cena já
+   * publica o evento antes de `saveNow()`, então o commit abaixo agenda a
+   * gravação e o flush imediato da cena a persiste no mesmo tick.
+   */
+  private recordExtraction(): void {
+    const before = this.biomeProgress;
+    this.biomeProgress = withExtractionRecorded(before);
+    const unlockedNow = this.biomeProgress.unlocked.filter(
+      (biome) => !before.unlocked.includes(biome),
+    );
+    this.commit(false, true);
+    if (unlockedNow.length > 0) {
+      this.toast(
+        'success',
+        `DESTINO DESBLOQUEADO: ${unlockedNow.map((biome) => BIOMES[biome].name).join(', ')}.`,
+      );
+    }
+  }
+
+  /* ---------------------------------------------------------------------- */
   /* Bancada e desmontagem (WP1.3)                                           */
   /* ---------------------------------------------------------------------- */
 
@@ -2594,11 +2703,13 @@ export class InventorySystem implements InventoryPort {
     // de depender do restart da cena para zerá-la. Saldo volta ao inicial.
     this.raidWasActive = false;
     this.credits = STARTING_CREDITS;
+    // WP2.3: o reset também zera extrações e desbloqueios pagos/progresso.
+    this.biomeProgress = createDefaultBiomeProgress();
 
     this.commit(true, false);
     this.toast(
       'success',
-      'HARD RESET concluído: perfil limpo — 500 CR, stash, mochila, cofre e loadout padrão restaurados.',
+      'HARD RESET concluído: perfil limpo — 500 CR, stash, mochila, cofre, loadout e biomas padrão restaurados.',
     );
   }
 
@@ -2746,6 +2857,7 @@ export class InventorySystem implements InventoryPort {
       belt,
       safeGrid: cloneGrid(this.safeGrid),
       credits: this.credits,
+      biomeProgress: this.getBiomeProgress(),
       weight: {
         kg: weightKg,
         maxKg: MAX_CARRY_WEIGHT_KG,
@@ -2898,6 +3010,7 @@ export class InventorySystem implements InventoryPort {
       },
       raidWasActive: this.raidWasActive,
       credits: this.credits,
+      biomeProgress: this.getBiomeProgress(),
       loadout: {
         weapons: [
           this.weapons[0] ? cloneInstance(this.weapons[0]) : null,

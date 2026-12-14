@@ -36,6 +36,12 @@ import {
   getOneWayPlatforms,
   solidCollisionFlags,
 } from '../src/game/entities/playerPhysics';
+import {
+  BIOME_IDS,
+  parallaxKeysForBiome,
+  tileKeysForBiome,
+  type BiomeId,
+} from '../src/shared/biomes';
 import { buildSector } from '../src/shared/procgen/sectorBuilder';
 import type { SectorLayout, SectorSolid, SectorTile } from '../src/shared/sector';
 
@@ -155,6 +161,18 @@ function fakeCatalog(): CatalogLike {
   }
   for (const key of Object.values(TILE_VARIANT_KEYS)) {
     assets[key] = { key };
+  }
+  for (const biome of BIOME_IDS) {
+    const keys = tileKeysForBiome(biome);
+    for (const key of [
+      keys.floor,
+      keys.wall,
+      keys.platform,
+      ...(keys.floorVariant ? [keys.floorVariant] : []),
+      ...(keys.wallVariant ? [keys.wallVariant] : []),
+    ]) {
+      assets[key] = { key };
+    }
   }
   assets[FRAGILE_TEXTURE_KEY] = { key: FRAGILE_TEXTURE_KEY };
   assets[PLATFORM_ENDCAP_KEYS.left] = {
@@ -840,6 +858,186 @@ describe('planLevelAssembly — variações de tile v4 (F5)', () => {
         keys.has(TILE_VARIANT_KEYS.grate);
       expect(hasVariant, `seed ${seed} sem variação`).toBe(true);
     }
+  });
+});
+
+describe('WP2.3/C1b — tiles e parallax por bioma', () => {
+  const BIOME_SEEDS = [42, 7, 20261209] as const;
+
+  it('resolve as chaves de tile do bioma respeitando solid.textureKey', () => {
+    for (const biome of BIOME_IDS) {
+      const keys = tileKeysForBiome(biome);
+      for (const seed of BIOME_SEEDS) {
+        const layout = buildSector(seed, biome);
+        const plan = planLevelAssembly(layout);
+        expect(plan.biome, `${biome}/${seed}`).toBe(biome);
+
+        const allowed = new Set<string>([
+          keys.floor,
+          keys.wall,
+          keys.platform,
+          FRAGILE_TEXTURE_KEY,
+          ...Object.values(TILE_VARIANT_KEYS),
+          ...(keys.floorVariant ? [keys.floorVariant] : []),
+          ...(keys.wallVariant ? [keys.wallVariant] : []),
+        ]);
+
+        layout.solids.forEach((solid, index) => {
+          const tile = plan.tiles[index];
+          expect(tile).toBeDefined();
+          if (!tile) {
+            return;
+          }
+          expect(allowed.has(tile.textureKey), `${biome}/${seed}: ${tile.textureKey}`).toBe(true);
+          if (biome !== 'industrial') {
+            expect(tile.textureKey).toBe(solid.textureKey);
+          }
+          if (solid.tile === 'metal') {
+            expect(tile.oneWay).toBe(true);
+            expect(tile.textureKey).toBe(keys.platform);
+          }
+        });
+
+        const hasBiomeKey = plan.tiles.some(
+          (tile) =>
+            tile.textureKey === keys.floor ||
+            tile.textureKey === keys.wall ||
+            tile.textureKey === keys.platform,
+        );
+        expect(hasBiomeKey, `${biome}/${seed}`).toBe(true);
+      }
+    }
+  });
+
+  it('respeita textureKey explícito de um sólido mesmo em fixture manual', () => {
+    const layout: SectorLayout = {
+      seed: 55,
+      biome: 'labs',
+      world: { width: 480, height: 240 },
+      spawn: { x: 96, y: 192 },
+      rooms: [],
+      solids: [
+        { x: 0, y: 192, width: 480, height: 48, tile: 'floor', textureKey: 'tile_labs_floor' },
+        { x: 0, y: 0, width: 48, height: 240, tile: 'wall', textureKey: 'tile_labs_wall' },
+        { x: 240, y: 96, width: 96, height: 48, tile: 'metal', textureKey: 'tile_labs_platform' },
+      ],
+      extractionPoints: [],
+      vaultRoomId: '',
+      enemySpawns: [],
+      containers: [],
+    };
+    const plan = planLevelAssembly(layout);
+    expect(plan.tiles.map((tile) => tile.textureKey)).toEqual([
+      'tile_labs_floor',
+      'tile_labs_wall',
+      'tile_labs_platform',
+    ]);
+  });
+
+  it('assembleLevel monta os tiles do novo bioma sem quebrar colisão/plataformas', () => {
+    for (const biome of ['mall', 'metro', 'labs'] as const satisfies readonly BiomeId[]) {
+      const layout = buildSector(42, biome);
+      const fake = createFakeScene();
+      const result = assembleLevel(fake.scene, layout, fakeCatalog());
+      const plan = planLevelAssembly(layout);
+
+      expect(fake.sprites).toHaveLength(layout.solids.length);
+      layout.solids.forEach((solid, index) => {
+        const sprite = fake.sprites[index];
+        expect(sprite?.textureKey, `${biome}/${index}`).toBe(plan.tiles[index]?.textureKey);
+        if (solid.tile === 'metal') {
+          expect(sprite?.body.checkCollision).toEqual({
+            up: true,
+            down: false,
+            left: false,
+            right: false,
+          });
+        } else {
+          expect(sprite?.body.checkCollision).toEqual({
+            up: true,
+            down: true,
+            left: true,
+            right: true,
+          });
+        }
+      });
+      expect(result.platformEndcaps.length).toBe(planPlatformEndcaps(layout.solids).length);
+    }
+  });
+
+  it('planRaidBackdrop seleciona a chave de parallax do bioma com pivot base-centro', () => {
+    for (const biome of BIOME_IDS) {
+      const parallax = parallaxKeysForBiome(biome);
+      for (const seed of BIOME_SEEDS) {
+        const layout = buildSector(seed, biome);
+        const first = planRaidBackdrop(layout);
+        const second = planRaidBackdrop(layout);
+        expect(first, `${biome}/${seed}`).toEqual(second);
+        expect(first.length, `${biome}/${seed}`).toBeGreaterThan(0);
+
+        const spawnIds = new Set(
+          layout.rooms.filter((room) => room.kind === 'spawn').map((room) => room.id),
+        );
+        const expectedKeys =
+          biome === 'industrial'
+            ? new Set(Object.values(RAID_BACKDROP_KEYS))
+            : new Set([parallax[0]]);
+
+        for (const placement of first) {
+          expect(spawnIds.has(placement.roomId)).toBe(false);
+          expect(expectedKeys.has(placement.key), `${biome}/${placement.key}`).toBe(true);
+          expect(placement.depth).toBeGreaterThan(-30);
+          expect(placement.depth).toBeLessThan(0);
+          expect(placement.alpha).toBeGreaterThanOrEqual(0.35);
+          expect(placement.alpha).toBeLessThanOrEqual(0.55);
+          expect(placement.originX).toBeCloseTo(0.5);
+          expect(placement.originY).toBe(1);
+          expect(placement.height).toBe(RAID_BACKDROP_HEIGHT);
+
+          const room = layout.rooms.find((candidate) => candidate.id === placement.roomId);
+          expect(room).toBeDefined();
+          if (!room) {
+            continue;
+          }
+          expect(placement.x).toBe(room.bounds.x + room.bounds.width / 2);
+          expect(placement.width).toBe(room.bounds.width + 48);
+          expect(placement.y).toBe(room.bounds.y + room.bounds.height - 48);
+        }
+      }
+    }
+  });
+
+  it('createRaidBackdrop omite camada ausente/indisponível nos novos biomas', () => {
+    const layout = buildSector(42, 'metro');
+    const plan = planRaidBackdrop(layout);
+    expect(plan.length).toBeGreaterThan(0);
+    const key = parallaxKeysForBiome('metro')[0] ?? 'bg_metro_tunnel';
+    const entry = {
+      key,
+      width: 216,
+      height: 96,
+      pixelDensity: 3,
+      pivot: { x: 108, y: 96 },
+      available: true,
+    };
+    const catalog = { assets: { [key]: entry } } as unknown as CatalogLike;
+    const fake = createFakeScene();
+    const sprites = createRaidBackdrop(fake.scene, layout, catalog);
+    expect(sprites).toHaveLength(plan.length);
+    expect(fake.sprites).toHaveLength(plan.length);
+    expect(fake.sprites.every((sprite) => sprite.textureKey === key)).toBe(true);
+
+    const unavailable = {
+      assets: { [key]: { ...entry, available: false } },
+    } as unknown as CatalogLike;
+    const skipped = createFakeScene();
+    expect(createRaidBackdrop(skipped.scene, layout, unavailable)).toEqual([]);
+    expect(skipped.sprites).toEqual([]);
+
+    const missing = createFakeScene();
+    expect(
+      createRaidBackdrop(missing.scene, layout, { assets: {} } as unknown as CatalogLike),
+    ).toEqual([]);
   });
 });
 

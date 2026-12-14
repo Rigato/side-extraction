@@ -4,6 +4,10 @@
  * Apenas tipos e helpers puros: nenhuma dependência de Phaser ou React.
  * Posições em px, múltiplos de 48 (tile); eixo Y crescendo para baixo.
  */
+import type { BiomeId } from './biomes';
+
+export type { BiomeId } from './biomes';
+import type { EnemyArchetypeId } from './combat';
 import type { ItemId } from './items';
 import type { LootTableId } from './loot';
 
@@ -48,6 +52,13 @@ export interface SectorSolid {
   height: number;
   /** Tipo base do render (v0.3). Veja `kind` para as regras da v0.4. */
   tile: SectorTile;
+  /**
+   * WP2.3: chave de textura do catálogo resolvida para o bioma do layout
+   * (floor/wall/platform). Opcional para manter os layouts industriais legados
+   * idênticos; a cena resolve via `tileKeysForBiome(biomeOf(layout))` quando
+   * ausente. Em layouts de novos biomas é sempre preenchida.
+   */
+  textureKey?: string;
   /**
    * v0.4: tipo estendido; quando presente, **substitui** `tile` para fins de
    * colisão, visão e explosão. `tile` continua preenchendo o mapa de texturas
@@ -112,7 +123,7 @@ export interface SectorExtractionPoint {
 
 export interface SectorEnemySpawn {
   roomId: string;
-  archetypeId: 'scavenger' | 'corporate';
+  archetypeId: EnemyArchetypeId;
   x: number;
   y: number;
   facing: 1 | -1;
@@ -139,6 +150,12 @@ export interface SectorContainer {
 
 export interface SectorLayout {
   seed: number;
+  /**
+   * WP2.3: bioma que parametrizou o layout. Opcional para compatibilidade
+   * binária com o setor `industrial` legado: ausente significa `industrial`
+   * (use `biomeOf(layout)` em vez de ler o campo diretamente).
+   */
+  biome?: BiomeId;
   world: { width: number; height: number };
   spawn: { x: number; y: number };
   rooms: SectorRoom[];

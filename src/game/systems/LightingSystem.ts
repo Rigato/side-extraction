@@ -122,6 +122,11 @@ export interface LightingSystemOptions {
    * WP2.2: brilho tóxico discreto dos Brutões Mutantes. Sem provider nada muda.
    */
   readonly getToxicPoints?: () => readonly LightingPoint[];
+  /**
+   * WP2.3/C2: pontos dos hazards exclusivos de bioma (água eletrificada ciano,
+   * gás tóxico esverdeado, cacos neutro) com `color`/`alpha` já resolvidos.
+   */
+  readonly getBiomeHazardPoints?: () => readonly LightingPoint[];
   /** Viewport em unidades do jogo; default = câmera principal. */
   readonly viewport?: { readonly width: number; readonly height: number };
   readonly depth?: number;
@@ -279,6 +284,7 @@ export class LightingSystem {
   private fires: readonly LightingPoint[] = EMPTY_POINTS;
   private anomalies: readonly LightingPoint[] = EMPTY_POINTS;
   private toxics: readonly LightingPoint[] = EMPTY_POINTS;
+  private biomeHazards: readonly LightingPoint[] = EMPTY_POINTS;
   private initialized = false;
   private destroyed = false;
 
@@ -474,6 +480,7 @@ export class LightingSystem {
     this.fires = this.options.getFirePoints?.() ?? EMPTY_POINTS;
     this.anomalies = this.options.getAnomalyPoints?.() ?? EMPTY_POINTS;
     this.toxics = this.options.getToxicPoints?.() ?? EMPTY_POINTS;
+    this.biomeHazards = this.options.getBiomeHazardPoints?.() ?? EMPTY_POINTS;
 
     const hasOrigin = origin !== null && Number.isFinite(aimDeg);
     if (hasOrigin) {
@@ -641,9 +648,20 @@ export class LightingSystem {
     this.fires = EMPTY_POINTS;
     this.anomalies = EMPTY_POINTS;
     this.toxics = EMPTY_POINTS;
+    this.biomeHazards = EMPTY_POINTS;
   }
 
   /* ---------------------------------------------------------------------- */
+
+  private biomeHazardLightRadius(color: number | undefined): number {
+    if (color === LIGHTING_TUNING.biomeHazardGasTint) {
+      return LIGHTING_TUNING.biomeHazardGasLightRadiusPx;
+    }
+    if (color === LIGHTING_TUNING.biomeHazardGlassTint) {
+      return LIGHTING_TUNING.biomeHazardGlassLightRadiusPx;
+    }
+    return LIGHTING_TUNING.biomeHazardWaterLightRadiusPx;
+  }
 
   private createRT(depth: number): Phaser.GameObjects.RenderTexture {
     return this.scene.add
@@ -1117,6 +1135,20 @@ export class LightingSystem {
       );
     }
 
+    // WP2.3/C2: hazards de bioma (água ciano, gás esverdeado, cacos neutro).
+    for (const hazard of this.biomeHazards) {
+      const alpha = clamp01(hazard.alpha ?? 1);
+      if (alpha <= 0) {
+        continue;
+      }
+      const isGas = hazard.color === LIGHTING_TUNING.biomeHazardGasTint;
+      const radius = this.biomeHazardLightRadius(hazard.color);
+      const holeAlpha = isGas
+        ? LIGHTING_TUNING.biomeHazardHoleAlpha * 0.7
+        : LIGHTING_TUNING.biomeHazardHoleAlpha;
+      stamp(hazard.x, hazard.y, radius, holeAlpha * alpha, radius + 120);
+    }
+
     for (const visor of this.visors) {
       stamp(
         visor.x,
@@ -1391,6 +1423,37 @@ export class LightingSystem {
       if (!hasGlow) {
         graphics.fillStyle(LIGHTING_TUNING.toxicTint, 0.14 * alpha);
         graphics.fillCircle(toxic.x, toxic.y, LIGHTING_TUNING.toxicGlowRadiusPx);
+      }
+    }
+
+    // WP2.3/C2: bloom dos hazards de bioma acima da escuridão (ADD).
+    for (const hazard of this.biomeHazards) {
+      const alpha = clamp01(hazard.alpha ?? 1);
+      if (alpha <= 0) {
+        continue;
+      }
+      const tint = hazard.color ?? LIGHTING_TUNING.biomeHazardGlassTint;
+      const isGlass = tint === LIGHTING_TUNING.biomeHazardGlassTint;
+      const isGas = tint === LIGHTING_TUNING.biomeHazardGasTint;
+      const glowAlpha = isGlass
+        ? LIGHTING_TUNING.biomeHazardGlassGlowAlpha
+        : isGas
+          ? LIGHTING_TUNING.biomeHazardGasGlowAlpha
+          : LIGHTING_TUNING.biomeHazardGlowAlpha;
+      glow(
+        hazard.x,
+        hazard.y,
+        LIGHTING_TUNING.biomeHazardGlowRadiusPx,
+        tint,
+        glowAlpha * alpha,
+      );
+      if (!hasGlow) {
+        graphics.fillStyle(tint, 0.14 * alpha);
+        graphics.fillCircle(
+          hazard.x,
+          hazard.y,
+          LIGHTING_TUNING.biomeHazardGlowRadiusPx,
+        );
       }
     }
 

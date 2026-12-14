@@ -28,6 +28,12 @@
 import type Phaser from 'phaser';
 import type { AssetCatalog } from '../../shared/assets';
 import {
+  biomeOf,
+  tileKeysForBiome,
+  type BiomeId,
+  type BiomeTileKeys,
+} from '../../shared/biomes';
+import {
   PLATFORM_TILE,
   isPlatformTile,
 } from '../../shared/platformMath';
@@ -124,6 +130,8 @@ export interface PlannedTile {
  */
 export interface PlannedLevel {
   readonly seed: number;
+  /** WP2.3: bioma efetivo do layout (industrial em layouts legados). */
+  readonly biome: BiomeId;
   readonly world: { readonly width: number; readonly height: number };
   readonly spawn: { readonly x: number; readonly y: number };
   readonly cameraBounds: {
@@ -143,14 +151,20 @@ export interface PlannedLevel {
  */
 export function variantTextureMap(layout: SectorLayout): Map<SectorSolid, string> {
   const variants = new Map<SectorSolid, string>();
+  const biome = biomeOf(layout);
+  const biomeTiles = tileKeysForBiome(biome);
 
   for (const room of layout.rooms) {
     const rng = mulberry32(seedForRoom(layout.seed, `${room.id}:tiles`));
     const floorRoll = rng();
     const wallRoll = rng();
-    const useGrate = room.kind === 'shaft';
-    const useFloorB = floorRoll < TILE_VARIANT_CHANCE;
-    const useWallB = wallRoll < TILE_VARIANT_CHANCE;
+    // O lote industrial legado mantém exatamente as chaves/variações v4;
+    // novos biomas só usam variações quando o metadata do bioma as declara.
+    const useGrate = biome === 'industrial' && room.kind === 'shaft';
+    const floorVariant = biome === 'industrial' ? TILE_VARIANT_KEYS.floorB : biomeTiles.floorVariant;
+    const wallVariant = biome === 'industrial' ? TILE_VARIANT_KEYS.wallB : biomeTiles.wallVariant;
+    const useFloorB = floorVariant !== undefined && floorRoll < TILE_VARIANT_CHANCE;
+    const useWallB = wallVariant !== undefined && wallRoll < TILE_VARIANT_CHANCE;
 
     for (const solid of room.solids) {
       if (solid.kind === 'fragile' || solid.tile === 'metal') {
@@ -159,15 +173,38 @@ export function variantTextureMap(layout: SectorLayout): Map<SectorSolid, string
 
       if (solid.tile === 'floor' && useGrate) {
         variants.set(solid, TILE_VARIANT_KEYS.grate);
-      } else if (solid.tile === 'floor' && useFloorB) {
-        variants.set(solid, TILE_VARIANT_KEYS.floorB);
-      } else if (solid.tile === 'wall' && useWallB) {
-        variants.set(solid, TILE_VARIANT_KEYS.wallB);
+      } else if (solid.tile === 'floor' && useFloorB && floorVariant !== undefined) {
+        variants.set(solid, floorVariant);
+      } else if (solid.tile === 'wall' && useWallB && wallVariant !== undefined) {
+        variants.set(solid, wallVariant);
       }
     }
   }
 
   return variants;
+}
+
+function tileKeyForKind(keys: BiomeTileKeys, tile: SectorTile): string {
+  switch (tile) {
+    case 'floor':
+      return keys.floor;
+    case 'wall':
+      return keys.wall;
+    case 'metal':
+      return keys.platform;
+  }
+}
+
+/** Mapa sólido → textura base do bioma (industrial = `TILE_TEXTURE_KEYS`). */
+export function tileTextureKeysForBiome(
+  biome: BiomeId = 'industrial',
+): Readonly<Record<SectorTile, string>> {
+  const keys = tileKeysForBiome(biome);
+  return {
+    floor: keys.floor,
+    wall: keys.wall,
+    metal: keys.platform,
+  };
 }
 
 /**
@@ -180,8 +217,18 @@ export function variantTextureMap(layout: SectorLayout): Map<SectorSolid, string
  */
 export function planLevelAssembly(layout: SectorLayout): PlannedLevel {
   const variants = variantTextureMap(layout);
+  const biome = biomeOf(layout);
+  const biomeTiles = tileKeysForBiome(biome);
   const tiles: PlannedTile[] = layout.solids.map((solid) => {
     const kind = solidTileKind(solid);
+    // Frágil no industrial mantém a arte própria da barricada; nos novos
+    // biomas o `textureKey` do layout (parede do bioma) prevalece.
+    const textureKey =
+      kind === 'fragile'
+        ? solid.textureKey ?? FRAGILE_TEXTURE_KEY
+        : variants.get(solid) ??
+          solid.textureKey ??
+          tileKeyForKind(biomeTiles, solid.tile);
     return {
       x: solid.x,
       y: solid.y,
@@ -190,15 +237,13 @@ export function planLevelAssembly(layout: SectorLayout): PlannedLevel {
       tile: solid.tile,
       kind,
       oneWay: isPlatformTile(kind),
-      textureKey:
-        kind === 'fragile'
-          ? FRAGILE_TEXTURE_KEY
-          : variants.get(solid) ?? TILE_TEXTURE_KEYS[solid.tile],
+      textureKey,
     };
   });
 
   return {
     seed: layout.seed,
+    biome,
     world: {
       width: layout.world.width,
       height: layout.world.height,

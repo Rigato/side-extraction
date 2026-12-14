@@ -27,6 +27,8 @@
  * - `extractionPoints[].x/y` = base do beacon no piso da câmara.
  * - Toda posição e todo sólido são múltiplos de 48 px.
  */
+import type { BiomeId } from '../biomes';
+import { tileKeysForBiome } from '../biomes';
 import { KEYCARD_LOOT_TABLE_ID, type LootTableId } from '../loot';
 import type {
   RoomKind,
@@ -36,6 +38,7 @@ import type {
   SectorLayout,
   SectorRoom,
   SectorSolid,
+  SectorTile,
 } from '../sector';
 import {
   buildSectorGraph,
@@ -65,6 +68,7 @@ import {
   mulberry32,
   randomInt,
   seedForAttempt,
+  seedForBiome,
   seedForContainer,
   seedForEnemy,
   seedForRoom,
@@ -80,6 +84,16 @@ import {
   mainDistances,
   validateLayout,
 } from './validation';
+
+export type { BiomeId } from '../biomes';
+export {
+  biomeOf,
+  lootProfileForBiome,
+  parallaxKeysForBiome,
+  populationProfileForBiome,
+  propsForBiome,
+  tileKeysForBiome,
+} from '../biomes';
 
 /* -------------------------------------------------------------------------- */
 /* Constantes                                                                 */
@@ -107,7 +121,7 @@ export const STACK_GAP_TILES = 1;
 export const PLACEMENT_OFFSETS_TILES = [-12, -9, -6, -3, 0, 3, 6, 9, 12] as const;
 
 /** Níveis aceitos para porta elevada (varanda do salão/passarela). */
-export const HOST_UPPER_LEVELS = [6, 9] as const;
+export const HOST_UPPER_LEVELS = [6, 9, 12] as const;
 
 /** Fração superior da faixa de dimensões usada no empacotamento. */
 export const ROOM_SIZE_BIAS = 0.5;
@@ -253,8 +267,12 @@ function floorTopOf(room: { y: number; heightTiles: number }): number {
 /* Dimensões e níveis                                                         */
 /* -------------------------------------------------------------------------- */
 
-function chooseDimensions(node: SectorGraphNode, rng: Rng): { widthTiles: number; heightTiles: number } {
-  const template = getRoomTemplate(node.templateId);
+function chooseDimensions(
+  node: SectorGraphNode,
+  rng: Rng,
+  biome: BiomeId,
+): { widthTiles: number; heightTiles: number } {
+  const template = getRoomTemplate(node.templateId, biome);
   const widthHigh = Math.min(
     template.widthTiles.max,
     template.widthTiles.min +
@@ -276,8 +294,12 @@ function chooseDimensions(node: SectorGraphNode, rng: Rng): { widthTiles: number
   return { widthTiles, heightTiles };
 }
 
-function chooseUpperLevel(node: SectorGraphNode, heightTiles: number): number {
-  const template = getRoomTemplate(node.templateId);
+function chooseUpperLevel(
+  node: SectorGraphNode,
+  heightTiles: number,
+  biome: BiomeId,
+): number {
+  const template = getRoomTemplate(node.templateId, biome);
   const maxAllowed = Math.min(template.upperDoorLevels.max, heightTiles - 4);
   const allowed = HOST_UPPER_LEVELS.filter((level) => level <= maxAllowed);
   return allowed[allowed.length - 1] ?? 0;
@@ -607,17 +629,17 @@ interface SketchState {
   trials: number;
 }
 
-function sketchSector(graph: SectorGraph, seed: number): Sketch {
+function sketchSector(graph: SectorGraph, seed: number, biome: BiomeId): Sketch {
   const dims = new Map<string, { widthTiles: number; heightTiles: number }>();
   const upperLevels = new Map<string, number>();
 
   for (const node of graph.nodes) {
     const rng = mulberry32(seedForRoom(seed, node.id));
-    const size = chooseDimensions(node, rng);
+    const size = chooseDimensions(node, rng, biome);
     dims.set(node.id, size);
 
     if (node.hostOf) {
-      upperLevels.set(node.id, chooseUpperLevel(node, size.heightTiles));
+      upperLevels.set(node.id, chooseUpperLevel(node, size.heightTiles, biome));
     }
   }
 
@@ -795,11 +817,24 @@ function sortDoors(doors: readonly RoomDoorSpec[]): RoomDoorSpec[] {
   return [...doors].sort((a, b) => order[a.side] - order[b.side] || a.levelTiles - b.levelTiles);
 }
 
+function textureKeyForTile(tile: SectorTile, biome: BiomeId): string {
+  const keys = tileKeysForBiome(biome);
+  switch (tile) {
+    case 'floor':
+      return keys.floor;
+    case 'wall':
+      return keys.wall;
+    case 'metal':
+      return keys.platform;
+  }
+}
+
 function instantiateRoomPx(
   placement: RoomPlacement,
   seed: number,
   offsetX: number,
   offsetY: number,
+  biome: BiomeId,
 ): SectorRoom {
   const rng = mulberry32(seedForRoom(seed, `${placement.nodeId}:content`));
   const instantiated: InstantiatedRoom = instantiateRoom(
@@ -808,6 +843,7 @@ function instantiateRoomPx(
     placement.heightTiles,
     sortDoors(placement.doors),
     rng,
+    biome,
   );
 
   const originX = placement.x + offsetX;
@@ -821,6 +857,9 @@ function instantiateRoomPx(
       width: px.width,
       height: px.height,
       tile: solid.tile,
+      // Bioma industrial mantém o objeto legado idêntico (sem textureKey);
+      // a cena resolve pelas chaves do bioma. Novos biomas já carregam a chave.
+      ...(biome === 'industrial' ? {} : { textureKey: textureKeyForTile(solid.tile, biome) }),
     };
   });
 
@@ -847,6 +886,7 @@ function instantiateStitchPx(
   stitch: StitchPlacement,
   offsetX: number,
   offsetY: number,
+  biome: BiomeId,
 ): SectorRoom {
   const instantiated = instantiateStitch(stitch.widthTiles, stitch.heightTiles, stitch.doors);
   const originX = stitch.x + offsetX;
@@ -854,7 +894,14 @@ function instantiateStitchPx(
 
   const solids: SectorSolid[] = instantiated.solids.map((solid) => {
     const px = tileRectToPx(solid, originX, originY);
-    return { x: px.x, y: px.y, width: px.width, height: px.height, tile: solid.tile };
+    return {
+      x: px.x,
+      y: px.y,
+      width: px.width,
+      height: px.height,
+      tile: solid.tile,
+      ...(biome === 'industrial' ? {} : { textureKey: textureKeyForTile(solid.tile, biome) }),
+    };
   });
 
   const doorways = instantiated.doorways.map((doorway) => {
@@ -1082,6 +1129,7 @@ function addFragileWalls(
   layout: SectorLayout,
   seed: number,
   keycardRoomId: string,
+  biome: BiomeId,
 ): void {
   const graph = buildRoomGraph(layout);
   const rng = mulberry32(seedForRoom(seed, 'v04:fragile'));
@@ -1142,6 +1190,9 @@ function addFragileWalls(
       height: doorway.height,
       tile: 'wall',
       kind: 'fragile',
+      ...(biome === 'industrial'
+        ? {}
+        : { textureKey: tileKeysForBiome(biome).wall }),
     });
   }
 }
@@ -1177,7 +1228,7 @@ function setVaultDoor(layout: SectorLayout): void {
  * só em ramos opcionais e a porta do cofre vem de uma entrada existente. Tudo
  * derivado da seed, com ordens estáveis — `?seed=42` ×2 permanece idêntico.
  */
-function placeV04Content(layout: SectorLayout, seed: number): void {
+function placeV04Content(layout: SectorLayout, seed: number, biome: BiomeId): void {
   const keycard = chooseKeycardContainer(layout, seed);
   if (!keycard) {
     throw new PlacementFailure('placeV04Content: nenhum container elegível para o keycard.');
@@ -1187,7 +1238,7 @@ function placeV04Content(layout: SectorLayout, seed: number): void {
   keycard.title = 'Caixa de Acesso';
   delete keycard.guaranteed; // A tabela keycard_crate já garante 1 item_keycard.
 
-  addFragileWalls(layout, seed, keycard.roomId);
+  addFragileWalls(layout, seed, keycard.roomId, biome);
   layout.solids = layout.rooms.flatMap((room) => room.solids);
   setVaultDoor(layout);
 }
@@ -1207,7 +1258,12 @@ function compareIdsBinary(a: string, b: string): number {
   return 0;
 }
 
-function buildLayoutFromSketch(sketch: Sketch, seed: number): SectorLayout {
+function buildLayoutFromSketch(
+  sketch: Sketch,
+  seed: number,
+  biome: BiomeId,
+  layoutSeed: number = seed,
+): SectorLayout {
   const allRects: Rect[] = [
     ...sketch.rooms.map(roomRect),
     ...sketch.stitches.map(stitchRect),
@@ -1219,12 +1275,12 @@ function buildLayoutFromSketch(sketch: Sketch, seed: number): SectorLayout {
   const roomsById = new Map<string, SectorRoom>();
 
   for (const placement of sketch.rooms) {
-    roomsById.set(placement.nodeId, instantiateRoomPx(placement, seed, offsetX, offsetY));
+    roomsById.set(placement.nodeId, instantiateRoomPx(placement, seed, offsetX, offsetY, biome));
   }
 
   const stitches = [...sketch.stitches].sort((a, b) => compareIdsBinary(a.id, b.id));
   for (const stitch of stitches) {
-    roomsById.set(stitch.id, instantiateStitchPx(stitch, offsetX, offsetY));
+    roomsById.set(stitch.id, instantiateStitchPx(stitch, offsetX, offsetY, biome));
   }
 
   const roomOrder = [...sketch.graph.nodes.map((node) => node.id), ...stitches.map((stitch) => stitch.id)];
@@ -1259,7 +1315,8 @@ function buildLayoutFromSketch(sketch: Sketch, seed: number): SectorLayout {
   const population = buildPopulation(sketch.graph, roomsById, seed);
 
   const layout: SectorLayout = {
-    seed,
+    seed: layoutSeed,
+    ...(biome === 'industrial' ? {} : { biome }),
     world: { width: worldWidth, height: worldHeight },
     spawn,
     rooms,
@@ -1269,7 +1326,7 @@ function buildLayoutFromSketch(sketch: Sketch, seed: number): SectorLayout {
     enemySpawns: population.enemies,
     containers: population.containers,
   };
-  placeV04Content(layout, seed);
+  placeV04Content(layout, seed, biome);
   return layout;
 }
 
@@ -1281,16 +1338,17 @@ function buildLayoutFromSketch(sketch: Sketch, seed: number): SectorLayout {
  * Monta um setor para uma seed. Total: tenta seeds derivadas até
  * `MAX_SECTOR_ATTEMPTS` e valida cada tentativa; só lança depois do limite.
  */
-export function buildSector(seed: number): SectorLayout {
+export function buildSector(seed: number, biome: BiomeId = 'industrial'): SectorLayout {
   const input = seed >>> 0;
   let lastViolations: string[] = [];
 
   for (let attempt = 0; attempt < MAX_SECTOR_ATTEMPTS; attempt += 1) {
     const attemptSeed = seedForAttempt(input, attempt);
+    const contentSeed = seedForBiome(attemptSeed, biome);
 
     try {
-      const sketch = sketchSector(buildSectorGraph(attemptSeed), attemptSeed);
-      const layout = buildLayoutFromSketch(sketch, attemptSeed);
+      const sketch = sketchSector(buildSectorGraph(attemptSeed, biome), contentSeed, biome);
+      const layout = buildLayoutFromSketch(sketch, contentSeed, biome, attemptSeed);
       const result = validateLayout(layout);
 
       if (result.valid) {
@@ -1304,14 +1362,15 @@ export function buildSector(seed: number): SectorLayout {
   }
 
   throw new Error(
-    `buildSector: nenhum setor válido para a seed ${input} em ${MAX_SECTOR_ATTEMPTS} tentativas. Últimas violações: ${lastViolations.slice(0, 3).join(' | ')}`,
+    `buildSector(${biome}): nenhum setor válido para a seed ${input} em ${MAX_SECTOR_ATTEMPTS} tentativas. Últimas violações: ${lastViolations.slice(0, 3).join(' | ')}`,
   );
 }
 
 /** Exposto para testes: monta sem retentativa (pode lançar em seed ruim). */
-export function buildSectorAttempt(seed: number): SectorLayout {
+export function buildSectorAttempt(seed: number, biome: BiomeId = 'industrial'): SectorLayout {
   const attemptSeed = seed >>> 0;
-  const sketch = sketchSector(buildSectorGraph(attemptSeed), attemptSeed);
-  return buildLayoutFromSketch(sketch, attemptSeed);
+  const contentSeed = seedForBiome(attemptSeed, biome);
+  const sketch = sketchSector(buildSectorGraph(attemptSeed, biome), contentSeed, biome);
+  return buildLayoutFromSketch(sketch, contentSeed, biome, attemptSeed);
 }
 

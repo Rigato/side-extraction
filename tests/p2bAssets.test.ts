@@ -1,5 +1,5 @@
 /**
- * Auditoria final dos 20 assets P2-B (catálogo real, 136 entradas).
+ * Auditoria final dos 20 assets P2-B (catálogo real, 160 entradas).
  *
  * Cobre as 4 peças modulares de heavy/researcher/boss, os 4 frames de mutantes
  * (2 por arquétipo) e os 4 frames de anomalia (2 por família). Nenhuma arte é
@@ -214,10 +214,10 @@ function emptyScene(): Pick<Phaser.Scene, 'textures'> {
 }
 
 describe('catálogo P2-B — contagem e validade', () => {
-  it('validateCatalog OK: 136 assets = 127 HD 3× + 9 texturas 1×', () => {
+  it('validateCatalog OK: 160 assets = 151 HD 3× + 9 texturas 1×', () => {
     const entries = Object.values(catalog.assets);
-    expect(Object.keys(catalog.assets)).toHaveLength(136);
-    expect(entries.filter((entry) => entry.pixelDensity === 3)).toHaveLength(127);
+    expect(Object.keys(catalog.assets)).toHaveLength(160);
+    expect(entries.filter((entry) => entry.pixelDensity === 3)).toHaveLength(151);
     expect(entries.filter((entry) => entry.pixelDensity === undefined)).toHaveLength(9);
     for (const entry of entries) {
       expect(

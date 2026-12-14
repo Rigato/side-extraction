@@ -351,6 +351,61 @@ export const SFX_RECIPES = {
     ],
   },
 
+  /* ------------------ WP2.3/C2: hazards de bioma ------------------------- */
+  /** Descarga da água eletrificada: estalo elétrico agudo + baque úmido. */
+  water_shock: {
+    tones: [
+      tone('square', 1600, 320, 0.14, 0.18, 0, 0.003, 0.08),
+      tone('sawtooth', 520, 140, 0.24, 0.14, 0.012, 0.004, 0.14),
+      tone('sine', 96, 48, 0.2, 0.12, 0, 0.006, 0.1),
+    ],
+    noises: [
+      noise(0.08, 0.3, 5200, 2400, { filter: 'highpass', q: 1.1 }),
+      noise(0.26, 0.18, 2200, 600, { filter: 'bandpass', q: 1.3, delay: 0.02 }),
+    ],
+  },
+  /** Chiado de vazamento de gás: ruído agudo contínuo com cauda curta. */
+  gas_hiss: {
+    tones: [tone('sine', 340, 300, 0.55, 0.025, 0, 0.12, 0.3)],
+    noises: [
+      noise(0.5, 0.16, 2600, 3200, {
+        filter: 'highpass',
+        q: 0.9,
+        attack: 0.06,
+        release: 0.28,
+      }),
+      noise(0.42, 0.07, 760, 900, {
+        filter: 'bandpass',
+        q: 1.6,
+        delay: 0.03,
+        attack: 0.08,
+        release: 0.24,
+      }),
+    ],
+  },
+  /** Quebra de vitrine: estalo + estilhaços metálicos em sequência curta. */
+  glass_break: {
+    tones: [
+      tone('triangle', 2400, 1700, 0.08, 0.14, 0, 0.002, 0.05),
+      tone('sine', 3100, 2600, 0.1, 0.09, 0.05, 0.002, 0.06),
+      tone('triangle', 1900, 1400, 0.12, 0.08, 0.11, 0.002, 0.08),
+      tone('sine', 2750, 2200, 0.09, 0.06, 0.17, 0.002, 0.06),
+    ],
+    noises: [
+      noise(0.06, 0.34, 6400, 3600, { filter: 'highpass', q: 1.2 }),
+      noise(0.22, 0.2, 5200, 2100, {
+        filter: 'bandpass',
+        q: 1.5,
+        delay: 0.03,
+      }),
+      noise(0.16, 0.1, 3200, 1400, {
+        filter: 'highpass',
+        q: 1.1,
+        delay: 0.12,
+      }),
+    ],
+  },
+
   /* ------------------------------- Extração ------------------------------ */
   beacon_pulse: {
     tones: [

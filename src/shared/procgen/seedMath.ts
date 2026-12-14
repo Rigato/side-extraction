@@ -10,6 +10,7 @@
  * O FNV-1a recebe a seed numérica no lugar do offset basis (xor), de modo que
  * `fnv1a(seed, id)` muda com a seed e com o id, e é estável entre execuções.
  */
+import type { BiomeId } from '../biomes';
 import { mulberry32, pickWeighted, randomInt, shuffle, type Rng } from '../rng';
 
 export { mulberry32, pickWeighted, randomInt, shuffle };
@@ -46,7 +47,20 @@ export function seedForEnemy(layoutSeed: number, spawnId: string): number {
 }
 
 /**
- * Seed de uma retentativa do `buildSector`.
+ * Salt de conteúdo por bioma (WP2.3). O industrial devolve a própria seed
+ * (compatibilidade byte a byte com o layout legado); os demais biomas derivam
+ * uma seed estável com FNV-1a, de modo que `(seed, biome)` determina todo o
+ * layout sem alterar o consumo de RNG do industrial.
+ */
+export function seedForBiome(seed: number, biome: BiomeId = 'industrial'): number {
+  const input = seed >>> 0;
+  if (biome === 'industrial') {
+    return input;
+  }
+  return fnv1a(input, `biome:${biome}`);
+}
+
+/** Seed de uma retentativa do `buildSector`.
  * `attempt = 0` devolve a própria seed (o layout feliz não a deriva).
  */
 export function seedForAttempt(seed: number, attempt: number): number {

@@ -5,6 +5,7 @@ import type {
   InventoryGrid,
   ItemInstance,
 } from './items';
+import type { BiomeId, BiomeProgress } from './biomes';
 import type { DangerPhase } from './dangerPhase';
 import type {
   ExtractionPhase,
@@ -139,6 +140,12 @@ export interface InventoryUiState {
    * backend sempre publica e a UI lê ausência como `0`.
    */
   credits?: number;
+  /**
+   * WP2.3: progresso de extrações/desbloqueio dos biomas. Opcional no tipo
+   * para snapshots/fixtures antigos compilarem; ausência = industrial livre
+   * e zero extrações (`createDefaultBiomeProgress()`).
+   */
+  biomeProgress?: BiomeProgress;
   weight: {
     kg: number;
     maxKg: number;
@@ -236,6 +243,11 @@ export interface RunState {
    * ausência como `null`. Contrato-alvo: `raidSeed: number | null`.
    */
   raidSeed?: number | null;
+  /**
+   * WP2.3/C1b: bioma da raid em andamento (`industrial|mall|metro|labs`).
+   * Opcional para snapshots/fixtures legados; ausência = `industrial`.
+   */
+  biome?: BiomeId;
   /**
    * Tempo restante do relógio da raid em ms. Ausente/`null` fora de uma raid.
    * Contrato-alvo: `raidClockMs: number | null`.

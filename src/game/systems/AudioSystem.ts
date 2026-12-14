@@ -131,6 +131,9 @@ const SFX_MIN_INTERVAL_MS: Partial<Record<SfxKey, number>> = {
   impact_metal: 42,
   footstep_light: 90,
   footstep_heavy: 100,
+  water_shock: 160,
+  gas_hiss: 500,
+  glass_break: 120,
 };
 
 function defaultCreateContext(): AudioContext | null {

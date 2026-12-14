@@ -8,11 +8,19 @@ import {
   FLOOR_PROPS,
   HAZARD_PROP_SIZES,
   OIL_HAZARD_KEY,
+  ROOM_PROP_SIZES,
   SMOKE_PROP_KEY,
   WALL_PROP_KEY,
   planHazardProps,
   planRoomProps,
 } from '../src/game/scenes/roomProps';
+import {
+  BIOME_IDS,
+  floorPropsForBiome,
+  hazardPropsForBiome,
+  propsForBiome,
+  type BiomeId,
+} from '../src/shared/biomes';
 import { buildSector } from '../src/shared/procgen/sectorBuilder';
 import type { SectorLayout } from '../src/shared/sector';
 
@@ -94,6 +102,130 @@ describe('planRoomProps — props decorativos v4', () => {
   });
 });
 
+describe('planRoomProps — props por bioma (WP2.3/C1b)', () => {
+  it('cada bioma usa apenas chaves das próprias listas e nunca hazards inflamáveis', () => {
+    for (const biome of BIOME_IDS) {
+      for (const seed of SEEDS) {
+        const layout = buildSector(seed, biome);
+        const props = planRoomProps(layout);
+        expect(props.length, `${biome}/${seed}`).toBeGreaterThan(0);
+
+        const allowed = new Set<string>(propsForBiome(biome));
+        if (biome === 'industrial') {
+          allowed.add(SMOKE_PROP_KEY);
+        }
+        for (const prop of props) {
+          expect(allowed.has(prop.key), `${biome}/${seed}: ${prop.key}`).toBe(true);
+          expect(prop.key).not.toBe(BARREL_HAZARD_KEY);
+          expect(prop.key).not.toBe(OIL_HAZARD_KEY);
+        }
+      }
+    }
+  });
+
+  it('é determinístico por (seed, bioma)', () => {
+    for (const biome of BIOME_IDS) {
+      for (const seed of SEEDS) {
+        expect(planRoomProps(buildSector(seed, biome))).toEqual(
+          planRoomProps(buildSector(seed, biome)),
+        );
+      }
+    }
+  });
+
+  it('cada bioma novo apresenta todos os props de piso do seu perfil', () => {
+    for (const biome of ['mall', 'metro', 'labs'] as const satisfies readonly BiomeId[]) {
+      const expected = floorPropsForBiome(biome);
+      for (const seed of SEEDS) {
+        const keys = new Set(
+          planRoomProps(buildSector(seed, biome))
+            .filter((prop) => prop.layer === 'floor')
+            .map((prop) => prop.key),
+        );
+        for (const key of expected) {
+          expect(keys.has(key), `${biome}/${seed}: ${key}`).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('conhece os tamanhos lógicos de todos os props novos no catálogo', () => {
+    const newKeys = [
+      'prop_mall_kiosk',
+      'prop_mall_neon_sign',
+      'prop_mall_mannequin',
+      'prop_metro_turnstile',
+      'prop_metro_car_wreck',
+      'prop_labs_cryo_pod',
+      'prop_labs_console',
+    ] as const;
+    for (const key of newKeys) {
+      const size = ROOM_PROP_SIZES[key];
+      expect(size).toBeDefined();
+      const entry = CATALOG.assets[key];
+      expect(entry, `asset ausente: ${key}`).toBeDefined();
+      expect(entry?.width).toBe(size.width);
+      expect(entry?.height).toBe(size.height);
+    }
+    expect(ROOM_PROP_SIZES.prop_metro_car_wreck).toEqual({ width: 96, height: 54 });
+  });
+
+  it('respeita o clearance horizontal do vagão 96 px no metrô', () => {
+    for (const seed of SEEDS) {
+      const layout = buildSector(seed, 'metro');
+      const props = planRoomProps(layout).filter((prop) => prop.layer === 'floor');
+      const byRoom = new Map<string, typeof props>();
+      for (const prop of props) {
+        const list = byRoom.get(prop.roomId) ?? [];
+        list.push(prop);
+        byRoom.set(prop.roomId, list);
+      }
+
+      for (const list of byRoom.values()) {
+        for (let a = 0; a < list.length; a += 1) {
+          for (let b = a + 1; b < list.length; b += 1) {
+            const first = list[a];
+            const second = list[b];
+            if (!first || !second) {
+              continue;
+            }
+            const firstWidth =
+              ROOM_PROP_SIZES[first.key as keyof typeof ROOM_PROP_SIZES]?.width ?? 48;
+            const secondWidth =
+              ROOM_PROP_SIZES[second.key as keyof typeof ROOM_PROP_SIZES]?.width ?? 48;
+            expect(Math.abs(first.x - second.x)).toBeGreaterThanOrEqual(
+              firstWidth / 2 + secondWidth / 2,
+            );
+          }
+        }
+      }
+    }
+  });
+
+  it('neon/consoles/cápsulas levam pistas de tint/emissivo sem afetar o industrial', () => {
+    for (const biome of ['mall', 'labs'] as const satisfies readonly BiomeId[]) {
+      for (const seed of SEEDS) {
+        for (const prop of planRoomProps(buildSector(seed, biome))) {
+          if (
+            prop.key === 'prop_mall_neon_sign' ||
+            prop.key === 'prop_labs_cryo_pod' ||
+            prop.key === 'prop_labs_console'
+          ) {
+            expect(prop.tint, `${biome}/${seed}: ${prop.key}`).toBeDefined();
+            expect(prop.light, `${biome}/${seed}: ${prop.key}`).toBeDefined();
+          }
+        }
+      }
+    }
+    for (const seed of SEEDS) {
+      for (const prop of planRoomProps(buildSector(seed))) {
+        expect(prop.tint).toBeUndefined();
+        expect(prop.light).toBeUndefined();
+      }
+    }
+  });
+});
+
 describe('planHazardProps — barris explosivos e poças de óleo (WP0.3)', () => {
   it('usa as chaves do catálogo e os tamanhos lógicos declarados', () => {
     expect(HAZARD_PROP_SIZES[BARREL_HAZARD_KEY]).toEqual({
@@ -168,6 +300,18 @@ describe('planHazardProps — barris explosivos e poças de óleo (WP0.3)', () =
         }
       }
     }
+  });
+
+  it('não gera barris/poças nos novos biomas; hazardPropsForBiome fica pronto para C2', () => {
+    for (const biome of ['mall', 'metro', 'labs'] as const) {
+      for (const seed of SEEDS) {
+        expect(planHazardProps(buildSector(seed, biome)), `${biome}/${seed}`).toEqual([]);
+      }
+    }
+    expect(hazardPropsForBiome('industrial')).toEqual([BARREL_HAZARD_KEY, OIL_HAZARD_KEY]);
+    expect(hazardPropsForBiome('metro')).toContain('prop_water_electrified_1');
+    expect(hazardPropsForBiome('labs')).toContain('fx_gas_cloud_1');
+    expect(hazardPropsForBiome('mall')).toEqual([]);
   });
 
   it('mantém barris e poças da mesma sala sem sobreposição', () => {

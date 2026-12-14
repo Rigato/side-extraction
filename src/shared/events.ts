@@ -1,6 +1,7 @@
 import type { CatalogReport, CatalogStatus } from './assets';
 import type { AnomalyKind, AnomalyPhase } from './anomalyMath';
 import type { AudioBusId, AudioChannelSettings, SfxKey } from './audio';
+import type { BiomeId } from './biomes';
 import type { FactionId } from './combat';
 import type { CraftRecipeId } from './crafting';
 import type { RepairPayment } from './durability';
@@ -134,7 +135,16 @@ export interface GameEventMap {
   'cmd:repairItem': { instanceId: string; payment: RepairPayment };
   'cmd:resetSave': undefined;
   'cmd:simulateDeath': undefined;
-  'cmd:startRun': { seed?: number };
+  /**
+   * Abrigo → nova incursão. `biome` opcional (WP2.3/C1b): quando presente,
+   * vence a URL; ausente mantém `?biome=` e depois o default `industrial`.
+   */
+  'cmd:startRun': { seed?: number; biome?: BiomeId };
+  /**
+   * WP2.3: libera um destino pagando o custo em CR do `unlockForBiome`.
+   * O backend valida bioma, estado atual e saldo; só debita em sucesso.
+   */
+  'cmd:unlockBiome': { biome: BiomeId };
   'cmd:discardItem': { from: ContainerId; instanceId: string };
   'cmd:requestBasicKit': undefined;
   'cmd:goToBase': undefined;
@@ -197,7 +207,7 @@ export interface GameEventMap {
   'container:state': ContainerUiState | null;
   'ui:mode': { mode: UiMode };
   'ui:toast': ToastPayload;
-  'run:started': { seed: number };
+  'run:started': { seed: number; biome?: BiomeId };
   'run:ended': { outcome: RunOutcome; cause: RunEndCause; stats: RunStats };
   'extraction:state': {
     extractionId: string;

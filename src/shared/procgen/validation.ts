@@ -26,6 +26,7 @@
  * plano §5.3 chama de "distância de grafo" das extrações. Salas de costura são
  * reconhecidas pelo prefixo de id documentado no `sectorBuilder`.
  */
+import { biomeOf, populationProfileForBiome } from '../biomes';
 import { getLootTable } from '../loot';
 import { RAID_CONFIG } from '../raid';
 import {
@@ -1375,10 +1376,16 @@ export function checkPopulation(layout: SectorLayout): ValidationViolation[] {
     }
   }
 
+  const biome = biomeOf(layout);
+  const allowedArchetypes = new Set<string>(populationProfileForBiome(biome).archetypes);
   for (const enemy of layout.enemySpawns) {
-    if (enemy.archetypeId !== 'scavenger' && enemy.archetypeId !== 'corporate') {
+    if (!allowedArchetypes.has(enemy.archetypeId)) {
       violations.push(
-        violation('population', `Inimigo de "${enemy.roomId}" com arquétipo inválido.`, [enemy.roomId]),
+        violation(
+          'population',
+          `Inimigo de "${enemy.roomId}" com arquétipo inválido ("${enemy.archetypeId}") para o bioma "${biome}".`,
+          [enemy.roomId],
+        ),
       );
     }
   }

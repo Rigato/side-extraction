@@ -1,4 +1,5 @@
 import type Phaser from 'phaser';
+import type { BiomeId } from '../../shared/biomes';
 import { gameBus } from '../../shared/gameBus';
 import {
   normalizeDangerPhase,
@@ -51,6 +52,8 @@ export interface StatePublisherOptions {
   readonly enemiesAlive?: () => number;
   /** Seed da raid; `null` fora de uma raid (sala de teste). */
   readonly raidSeed?: () => number | null;
+  /** WP2.3/C1b: bioma da raid; ausente fora de uma raid. */
+  readonly biome?: () => BiomeId | null;
   /** Tempo restante do relógio da raid; `null` fora de uma raid. */
   readonly raidClockMs?: () => number | null;
   /** Distância ao ponto de extração mais próximo; `null` sem raid/sem alvo. */
@@ -136,6 +139,7 @@ export class StatePublisher {
       grapple: this.getGrapplePhase(),
     };
 
+    const biome = this.options.biome?.() ?? null;
     const run: RunState = {
       hp,
       maxHp,
@@ -147,6 +151,7 @@ export class StatePublisher {
       maxBackpackWeightKg: summary.maxWeightKg,
       extractionProximity: this.options.extractionProximity?.() ?? null,
       raidSeed: this.options.raidSeed?.() ?? null,
+      ...(biome !== null ? { biome } : {}),
       raidClockMs: this.options.raidClockMs?.() ?? null,
       extractionChannelMs: this.options.extractionChannelMs?.() ?? null,
       extraction: this.options.extraction?.() ?? null,

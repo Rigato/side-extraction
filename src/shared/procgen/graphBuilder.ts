@@ -30,11 +30,15 @@
  * Containers **5–9**: comuns em corredor/salão, 1 raro fora do cofre e 1
  * `vault_crate` no cofre com `guaranteed: 'loot_electronics'`.
  */
+import type { BiomeId } from '../biomes';
+import { populationProfileForBiome } from '../biomes';
+import type { EnemyArchetypeId } from '../combat';
 import type { ItemId } from '../items';
 import type { LootTableId } from '../loot';
 import { RAID_CONFIG } from '../raid';
 import type { RoomKind } from '../sector';
 import {
+  getRoomTemplate,
   ROOM_TEMPLATES,
   type RoomTemplate,
   type RoomTemplateId,
@@ -56,7 +60,7 @@ export const MAX_COMMON_CRATES = 7;
 /** Sala garantida com o cofre: 1 aresta opcional (a de menor profundidade). */
 export const VAULT_GUARANTEED_ITEM: ItemId = 'loot_electronics';
 
-export type ArchetypeId = 'scavenger' | 'corporate';
+export type ArchetypeId = EnemyArchetypeId;
 
 export type NodeRole = 'spawn' | 'chain' | 'extraction' | 'vault' | 'optional';
 
@@ -151,6 +155,100 @@ const LEAF_TYPE_WEIGHTS: readonly { value: RoomTemplateId; weight: number }[] = 
   { value: 'shaft_deep', weight: 1 },
 ];
 
+interface BiomeGraphProfile {
+  readonly roomCountMin: number;
+  readonly roomCountMax: number;
+  readonly chainTypeWeights: readonly { value: RoomTemplateId; weight: number }[];
+  readonly hostTypeWeights: readonly { value: RoomTemplateId; weight: number }[];
+  readonly leafTypeWeights: readonly { value: RoomTemplateId; weight: number }[];
+  /** Formas específicas do bioma; ausente cai em `GRAPH_SHAPES`. */
+  readonly shapes?: Readonly<Record<number, GraphShape>>;
+}
+
+/**
+ * Perfis de topologia por bioma (WP2.3). O industrial aponta para as tabelas
+ * originais, preservando byte a byte o grafo e o consumo de RNG da v0.4.
+ */
+const BIOME_GRAPH_PROFILES: Readonly<Record<BiomeId, BiomeGraphProfile>> = {
+  industrial: {
+    roomCountMin: RAID_CONFIG.minRooms,
+    roomCountMax: RAID_CONFIG.maxRooms,
+    chainTypeWeights: CHAIN_TYPE_WEIGHTS,
+    hostTypeWeights: HOST_TYPE_WEIGHTS,
+    leafTypeWeights: LEAF_TYPE_WEIGHTS,
+  },
+  mall: {
+    // Salões/lojas em destaque: mezaninos amplos e corredores de vitrine.
+    roomCountMin: RAID_CONFIG.minRooms,
+    roomCountMax: RAID_CONFIG.maxRooms,
+    chainTypeWeights: [
+      { value: 'corridor_h', weight: 2 },
+      { value: 'corridor_v', weight: 1 },
+      { value: 'hall_tall', weight: 4 },
+      { value: 'walkway_split', weight: 3 },
+      { value: 'shaft_deep', weight: 1 },
+      { value: 'shop_room', weight: 5 },
+    ],
+    hostTypeWeights: [
+      { value: 'hall_tall', weight: 2 },
+      { value: 'walkway_split', weight: 2 },
+      { value: 'shop_room', weight: 1 },
+    ],
+    leafTypeWeights: [
+      { value: 'corridor_h', weight: 1 },
+      { value: 'hall_tall', weight: 1 },
+      { value: 'walkway_split', weight: 1 },
+      { value: 'shaft_deep', weight: 1 },
+      { value: 'shop_room', weight: 2 },
+    ],
+  },
+  metro: {
+    // Túneis longos e salas lineares; sem poços e com pouca verticalidade.
+    roomCountMin: RAID_CONFIG.minRooms,
+    roomCountMax: RAID_CONFIG.maxRooms,
+    chainTypeWeights: [
+      { value: 'corridor_h', weight: 9 },
+      { value: 'hall_tall', weight: 1 },
+      { value: 'walkway_split', weight: 1 },
+    ],
+    hostTypeWeights: [
+      { value: 'hall_tall', weight: 1 },
+      { value: 'walkway_split', weight: 1 },
+    ],
+    leafTypeWeights: [
+      { value: 'corridor_h', weight: 2 },
+      { value: 'hall_tall', weight: 1 },
+      { value: 'walkway_split', weight: 1 },
+    ],
+  },
+  labs: {
+    // Sempre 12 salas com 4 hospedeiros/folhas (cofre + 3 módulos opcionais):
+    // mais salas internas e portas, layout modular compacto.
+    roomCountMin: 12,
+    roomCountMax: 12,
+    shapes: {
+      12: { chainA: 4, chainB: 3, extras: 4 },
+    },
+    chainTypeWeights: [
+      { value: 'corridor_h', weight: 2 },
+      { value: 'corridor_v', weight: 2 },
+      { value: 'hall_tall', weight: 3 },
+      { value: 'walkway_split', weight: 4 },
+      { value: 'shaft_deep', weight: 1 },
+    ],
+    hostTypeWeights: [
+      { value: 'hall_tall', weight: 1 },
+      { value: 'walkway_split', weight: 2 },
+    ],
+    leafTypeWeights: [
+      { value: 'corridor_h', weight: 1 },
+      { value: 'hall_tall', weight: 1 },
+      { value: 'walkway_split', weight: 1 },
+      { value: 'shaft_deep', weight: 1 },
+    ],
+  },
+};
+
 /** Limites de inimigos por tipo (plano §5.6). */
 export const ENEMY_BOUNDS: Readonly<Record<RoomKind, { readonly min: number; readonly max: number }>> = {
   spawn: { min: 0, max: 0 },
@@ -188,8 +286,8 @@ function enemyFloorOf(node: DraftNode): number {
   return ENEMY_BOUNDS[node.kind].min;
 }
 
-function commonCapacityOf(node: DraftNode): number {
-  return ROOM_TEMPLATES[node.templateId].commonCrates.max;
+function commonCapacityOf(node: DraftNode, biome: BiomeId): number {
+  return getRoomTemplate(node.templateId, biome).commonCrates.max;
 }
 
 /**
@@ -199,7 +297,12 @@ function commonCapacityOf(node: DraftNode): number {
  * **não hospedeiras** em corredor (mínimo 0, capacidade 1) ou salão
  * (mínimo 2, capacidade 2) até os dois limites fecharem.
  */
-function repairTypeMix(nodes: readonly DraftNode[], hostIds: ReadonlySet<string>, rng: Rng): void {
+function repairTypeMix(
+  nodes: readonly DraftNode[],
+  hostIds: ReadonlySet<string>,
+  rng: Rng,
+  biome: BiomeId,
+): void {
   const convertible = () =>
     shuffle(
       nodes.filter(
@@ -214,7 +317,7 @@ function repairTypeMix(nodes: readonly DraftNode[], hostIds: ReadonlySet<string>
     for (const node of nodes) {
       if (node.role === 'chain' || node.role === 'optional') {
         minTotal += enemyFloorOf(node);
-        capacity += commonCapacityOf(node);
+        capacity += commonCapacityOf(node, biome);
       }
     }
 
@@ -236,7 +339,7 @@ function repairTypeMix(nodes: readonly DraftNode[], hostIds: ReadonlySet<string>
 
     // Capacidade de caixas comuns insuficiente: vira corredor sem subir o piso
     // de inimigos (poço/passarela -> corredor).
-    const target = convertible().find((node) => commonCapacityOf(node) < 1);
+    const target = convertible().find((node) => commonCapacityOf(node, biome) < 1);
     if (!target) {
       return;
     }
@@ -253,26 +356,51 @@ function makeNodeId(index: number): string {
   return `main-${index}`;
 }
 
-function archetypesForRoom(kind: RoomKind, count: number, rng: Rng): EnemyPlan[] {
+function pickArchetype(
+  weights: readonly { readonly archetypeId: EnemyArchetypeId; readonly weight: number }[],
+  rng: Rng,
+): EnemyArchetypeId {
+  if (weights.length === 0) {
+    return 'scavenger';
+  }
+  if (weights.length === 1) {
+    // Não consome RNG: preserva o consumo histórico de corredores/poços.
+    return weights[0]?.archetypeId ?? 'scavenger';
+  }
+  const picked = pickWeighted(
+    weights.map((entry) => ({ weight: entry.weight, value: entry.archetypeId })),
+    rng,
+  );
+  return picked ?? weights[0]?.archetypeId ?? 'scavenger';
+}
+
+function archetypesForRoom(kind: RoomKind, count: number, rng: Rng, biome: BiomeId): EnemyPlan[] {
+  const profile = populationProfileForBiome(biome);
+
   switch (kind) {
     case 'spawn':
       return [];
-    case 'vault':
-      return [
-        { archetypeId: 'corporate' },
-        { archetypeId: 'corporate' },
-        { archetypeId: 'scavenger' },
-      ];
-    case 'extraction':
-      return count > 0 ? [{ archetypeId: 'corporate' }] : [];
+    case 'vault': {
+      const pool: readonly EnemyArchetypeId[] =
+        profile.vaultArchetypes.length > 0 ? profile.vaultArchetypes : ['corporate'];
+      return Array.from({ length: 3 }, (_, index) => ({
+        archetypeId: pool[index % pool.length] ?? 'corporate',
+      }));
+    }
+    case 'extraction': {
+      const pool: readonly EnemyArchetypeId[] =
+        profile.extractionArchetypes.length > 0 ? profile.extractionArchetypes : ['corporate'];
+      return Array.from({ length: count }, (_, index) => ({
+        archetypeId: pool[index % pool.length] ?? 'corporate',
+      }));
+    }
     case 'corridor':
     case 'shaft':
-      return Array.from({ length: count }, () => ({ archetypeId: 'scavenger' as const }));
     case 'hall':
     case 'walkway':
     default:
       return Array.from({ length: count }, () => ({
-        archetypeId: rng() < 0.5 ? ('scavenger' as const) : ('corporate' as const),
+        archetypeId: pickArchetype(profile.weights[kind] ?? [], rng),
       }));
   }
 }
@@ -294,12 +422,14 @@ function templateForChain(weights: readonly { value: RoomTemplateId; weight: num
 /**
  * Constrói o grafo do setor. Determinístico: mesma seed ⇒ mesmo grafo.
  */
-export function buildSectorGraph(seed: number): SectorGraph {
+export function buildSectorGraph(seed: number, biome: BiomeId = 'industrial'): SectorGraph {
   const layoutSeed = seed >>> 0;
-  const rng = mulberry32(fnv1a(layoutSeed, 'graph'));
+  const graphSalt = biome === 'industrial' ? 'graph' : `graph:${biome}`;
+  const rng = mulberry32(fnv1a(layoutSeed, graphSalt));
+  const profile = BIOME_GRAPH_PROFILES[biome] ?? BIOME_GRAPH_PROFILES.industrial;
 
-  const roomCount = randomInt(RAID_CONFIG.minRooms, RAID_CONFIG.maxRooms, rng);
-  const shape = GRAPH_SHAPES[roomCount];
+  const roomCount = randomInt(profile.roomCountMin, profile.roomCountMax, rng);
+  const shape = profile.shapes?.[roomCount] ?? GRAPH_SHAPES[roomCount];
   if (!shape) {
     throw new Error(`buildSectorGraph: forma de grafo inexistente para ${roomCount} salas.`);
   }
@@ -328,7 +458,7 @@ export function buildSectorGraph(seed: number): SectorGraph {
       const isExtraction = step === length;
       const templateId: RoomTemplateId = isExtraction
         ? 'extraction_chamber'
-        : templateForChain(CHAIN_TYPE_WEIGHTS, rng);
+        : templateForChain(profile.chainTypeWeights, rng);
       const node: DraftNode = {
         id: makeNodeId(nodes.length + 1),
         templateId,
@@ -372,7 +502,7 @@ export function buildSectorGraph(seed: number): SectorGraph {
   }
 
   for (const host of hosts) {
-    const templateId = pickWeighted(HOST_TYPE_WEIGHTS, rng) ?? 'hall_tall';
+    const templateId = pickWeighted(profile.hostTypeWeights, rng) ?? 'hall_tall';
     host.templateId = templateId;
     host.kind = kindOfTemplate(templateId);
   }
@@ -389,7 +519,7 @@ export function buildSectorGraph(seed: number): SectorGraph {
     const isVault = index === 0;
     const templateId: RoomTemplateId = isVault
       ? 'vault_room'
-      : (pickWeighted(LEAF_TYPE_WEIGHTS, rng) ?? 'corridor_h');
+      : (pickWeighted(profile.leafTypeWeights, rng) ?? 'corridor_h');
     const leaf: DraftNode = {
       id: makeNodeId(nextId),
       templateId,
@@ -413,7 +543,7 @@ export function buildSectorGraph(seed: number): SectorGraph {
     throw new Error('buildSectorGraph: cofre não criado.');
   }
 
-  repairTypeMix(nodes, new Set(hosts.map((host) => host.id)), rng);
+  repairTypeMix(nodes, new Set(hosts.map((host) => host.id)), rng, biome);
 
   if (nodes.length !== roomCount) {
     throw new Error(
@@ -421,7 +551,7 @@ export function buildSectorGraph(seed: number): SectorGraph {
     );
   }
 
-  const population = planPopulation(nodes, rng);
+  const population = planPopulation(nodes, rng, biome);
 
   return {
     seed: layoutSeed,
@@ -438,10 +568,10 @@ export function buildSectorGraph(seed: number): SectorGraph {
 /* População (planos por sala)                                                */
 /* -------------------------------------------------------------------------- */
 
-function planPopulation(nodes: readonly DraftNode[], rng: Rng): RoomPopulationPlan[] {
+function planPopulation(nodes: readonly DraftNode[], rng: Rng, biome: BiomeId): RoomPopulationPlan[] {
   const counts = new Map<string, number>();
   for (const node of nodes) {
-    const template: RoomTemplate = ROOM_TEMPLATES[node.templateId];
+    const template: RoomTemplate = getRoomTemplate(node.templateId, biome);
     counts.set(node.id, clampEnemyCount(rollCount(template.enemyCount, rng), node.kind));
   }
 
@@ -449,11 +579,11 @@ function planPopulation(nodes: readonly DraftNode[], rng: Rng): RoomPopulationPl
 
   const commonCrates = new Map<string, number>();
   for (const node of nodes) {
-    const template = ROOM_TEMPLATES[node.templateId];
+    const template = getRoomTemplate(node.templateId, biome);
     commonCrates.set(node.id, randomInt(template.commonCrates.min, template.commonCrates.max, rng));
   }
 
-  adjustCommonCrates(nodes, commonCrates, rng);
+  adjustCommonCrates(nodes, commonCrates, rng, biome);
 
   // 1 caixa rara fora do cofre; prioriza salas de passagem.
   const rareCandidates = shuffle(
@@ -481,7 +611,7 @@ function planPopulation(nodes: readonly DraftNode[], rng: Rng): RoomPopulationPl
 
     return {
       roomId: node.id,
-      enemies: archetypesForRoom(node.kind, count, rng),
+      enemies: archetypesForRoom(node.kind, count, rng, biome),
       containers,
     };
   });
@@ -549,12 +679,17 @@ function adjustEnemyTotal(nodes: readonly DraftNode[], counts: Map<string, numbe
   }
 }
 
-function adjustCommonCrates(nodes: readonly DraftNode[], counts: Map<string, number>, rng: Rng): void {
+function adjustCommonCrates(
+  nodes: readonly DraftNode[],
+  counts: Map<string, number>,
+  rng: Rng,
+  biome: BiomeId,
+): void {
   const order = shuffle(nodes.map((node) => node.id), rng);
   let total = totalOf(counts);
 
   const boundsFor = (node: DraftNode): { min: number; max: number } => {
-    const template = ROOM_TEMPLATES[node.templateId];
+    const template = getRoomTemplate(node.templateId, biome);
     return { min: template.commonCrates.min, max: template.commonCrates.max };
   };
 

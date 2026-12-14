@@ -17,6 +17,11 @@
  */
 import type Phaser from 'phaser';
 import type { AssetCatalog } from '../../shared/assets';
+import {
+  biomeOf,
+  parallaxKeysForBiome,
+  type BiomeId,
+} from '../../shared/biomes';
 import { mulberry32 } from '../../shared/rng';
 import { seedForRoom } from '../../shared/procgen/seedMath';
 import type { SectorLayout, SectorRoom } from '../../shared/sector';
@@ -96,6 +101,46 @@ export const RAID_BACKDROP_LAYERS: readonly RaidBackdropLayerSpec[] = [
     scrollFactorY: 1,
   },
 ] as const;
+
+/**
+ * Camadas de parallax dos novos biomas (WP2.3). Cada bioma tem um painel
+ * largo (216×96, pivot 108,96 = base-centro) próprio; o industrial mantém as
+ * três camadas `RAID_BACKDROP_LAYERS` acima sem alteração.
+ */
+export type NonIndustrialBiome = Exclude<BiomeId, 'industrial'>;
+
+export const RAID_BACKDROP_BIOME_SPECS: Readonly<
+  Record<NonIndustrialBiome, RaidBackdropLayerSpec>
+> = {
+  mall: {
+    // `id` é só o slot tipado; a chave real vem de `parallaxKeysForBiome`.
+    id: 'arches',
+    key: parallaxKeysForBiome('mall')[0] ?? 'bg_mall_storefront',
+    depth: -26,
+    alpha: 0.44,
+    tint: 0x2a231f,
+    scrollFactorX: 0.95,
+    scrollFactorY: 0.97,
+  },
+  metro: {
+    id: 'arches',
+    key: parallaxKeysForBiome('metro')[0] ?? 'bg_metro_tunnel',
+    depth: -26,
+    alpha: 0.5,
+    tint: 0x17242a,
+    scrollFactorX: 0.95,
+    scrollFactorY: 0.97,
+  },
+  labs: {
+    id: 'arches',
+    key: parallaxKeysForBiome('labs')[0] ?? 'bg_labs_containment',
+    depth: -26,
+    alpha: 0.42,
+    tint: 0x1c2826,
+    scrollFactorX: 0.95,
+    scrollFactorY: 0.97,
+  },
+};
 
 /** Dimensões/pivot lógicos lidos do catálogo. */
 export interface BackdropPanelSource {
@@ -200,7 +245,14 @@ function layerForRoom(room: SectorRoom): RaidBackdropLayerId | null {
 export function selectBackdropLayers(
   room: SectorRoom,
   layoutSeed: number,
+  biome: BiomeId = 'industrial',
 ): RaidBackdropLayerId[] {
+  if (biome !== 'industrial') {
+    // Novos biomas têm um painel único; a sala de spawn segue limpa para
+    // leitura imediata do operador, como no industrial.
+    return room.kind === 'spawn' ? [] : ['arches'];
+  }
+
   const primary = layerForRoom(room);
   if (!primary) {
     return [];
@@ -221,7 +273,10 @@ export function selectBackdropLayers(
   return selected;
 }
 
-function specOf(id: RaidBackdropLayerId): RaidBackdropLayerSpec {
+function specOf(id: RaidBackdropLayerId, biome: BiomeId = 'industrial'): RaidBackdropLayerSpec {
+  if (biome !== 'industrial') {
+    return RAID_BACKDROP_BIOME_SPECS[biome];
+  }
   const spec = RAID_BACKDROP_LAYERS.find((candidate) => candidate.id === id);
   // A lista acima é exaustiva; o fallback evita `undefined` sob strict.
   return spec ?? (RAID_BACKDROP_LAYERS[0] as RaidBackdropLayerSpec);
@@ -249,10 +304,11 @@ export function planRaidBackdrop(
   catalog?: AssetCatalog,
 ): RaidBackdropPlacement[] {
   const placements: RaidBackdropPlacement[] = [];
+  const biome = biomeOf(layout);
 
   for (const room of layout.rooms) {
-    for (const id of selectBackdropLayers(room, layout.seed)) {
-      const spec = specOf(id);
+    for (const id of selectBackdropLayers(room, layout.seed, biome)) {
+      const spec = specOf(id, biome);
       const panel = backdropPanelForRoom(room, sourceFor(catalog, spec.key));
       placements.push({
         key: spec.key,

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InventorySystem } from '../src/game/systems/InventorySystem';
 import { SaveSystem } from '../src/game/systems/SaveSystem';
 import type { StorageLike } from '../src/game/systems/SaveSystem';
+import { createDefaultBiomeProgress } from '../src/shared/biomes';
 import { STARTING_CREDITS } from '../src/shared/economy';
 import type { ToastPayload } from '../src/shared/events';
 import { GameBus } from '../src/shared/gameBus';
@@ -53,6 +54,7 @@ function makeSave(
     },
     raidWasActive: false,
     credits: STARTING_CREDITS,
+    biomeProgress: createDefaultBiomeProgress(),
   };
 }
 

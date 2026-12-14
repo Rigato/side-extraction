@@ -43,6 +43,10 @@ export const SFX_KEYS = [
   'anomaly_electric_discharge',
   'anomaly_thermal_crackle',
   'anomaly_thermal_burst',
+  // WP2.3/C2: hazards exclusivos de bioma (metrô, laboratórios, shopping).
+  'water_shock',
+  'gas_hiss',
+  'glass_break',
   // Extração.
   'beacon_pulse',
   'beacon_hum',
@@ -151,6 +155,9 @@ export const SFX_VARIATION: Readonly<Record<SfxKey, SfxVariationConfig>> = {
   anomaly_electric_discharge: { semitones: 2.2, volumeDb: 2.6, pan: 0.22 },
   anomaly_thermal_crackle: { semitones: 3.2, volumeDb: 3.4, pan: 0.2 },
   anomaly_thermal_burst: { semitones: 1.8, volumeDb: 2.2, pan: 0.18 },
+  water_shock: { semitones: 2.4, volumeDb: 2.4, pan: 0.24 },
+  gas_hiss: { semitones: 1.6, volumeDb: 2.6, pan: 0.28 },
+  glass_break: { semitones: 2.8, volumeDb: 3.0, pan: 0.26 },
   beacon_pulse: { semitones: 0, volumeDb: 1.0, pan: 0.08 },
   beacon_hum: { semitones: 0, volumeDb: 0.8, pan: 0.1 },
   siren_distant: { semitones: 0.6, volumeDb: 1.2, pan: 0.3 },

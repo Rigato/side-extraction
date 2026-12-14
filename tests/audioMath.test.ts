@@ -23,6 +23,10 @@ import {
   volumeScaleFromDb,
 } from '../src/shared/audio';
 import { mulberry32 } from '../src/shared/rng';
+import {
+  SFX_RECIPES,
+  getSfxDuration,
+} from '../src/game/audio/proceduralSfx';
 
 describe('curvas de volume (slider 0..1 → ganho/dB)', () => {
   it('quadra o slider para espalhar a mudança audível pelo curso', () => {
@@ -188,5 +192,39 @@ describe('persistência de configurações de áudio', () => {
     expect(parsed.muted).toBe(DEFAULT_AUDIO_SETTINGS.muted);
     expect(parsed.sfx).toBe(DEFAULT_AUDIO_SETTINGS.sfx);
     expect(parsed.ambience).toBe(DEFAULT_AUDIO_SETTINGS.ambience);
+  });
+});
+
+describe('WP2.3/C2 — chaves procedurais dos hazards de bioma', () => {
+  const NEW_KEYS = ['water_shock', 'gas_hiss', 'glass_break'] as const;
+
+  it('as 3 chaves estão no catálogo e têm variação configurada', () => {
+    for (const key of NEW_KEYS) {
+      expect(SFX_KEYS).toContain(key);
+      expect(SFX_VARIATION[key]).toBeDefined();
+      expect(SFX_VARIATION[key].semitones).toBeGreaterThan(0);
+    }
+  });
+
+  it('cada chave tem receita procedural não vazia e duração curta', () => {
+    for (const key of NEW_KEYS) {
+      const recipe = SFX_RECIPES[key];
+      expect(recipe, key).toBeDefined();
+      expect(recipe.tones.length + recipe.noises.length, key).toBeGreaterThan(0);
+      const duration = getSfxDuration(key);
+      expect(duration, key).toBeGreaterThan(0.05);
+      expect(duration, key).toBeLessThan(1.5);
+    }
+  });
+
+  it('a variação determinística é finita para as novas chaves', () => {
+    for (const key of NEW_KEYS) {
+      const variation = variationForKey(key, mulberry32(42));
+      expect(Number.isFinite(variation.pitch)).toBe(true);
+      expect(variation.pitch).toBeGreaterThan(0);
+      expect(Number.isFinite(variation.volume)).toBe(true);
+      expect(variation.volume).toBeGreaterThan(0);
+      expect(Math.abs(variation.pan)).toBeLessThanOrEqual(1);
+    }
   });
 });

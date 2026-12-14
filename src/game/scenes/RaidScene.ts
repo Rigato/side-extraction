@@ -17,6 +17,12 @@
  * `layout.seed`: após retry o gerador devolve uma seed derivada diferente.
  */
 import Phaser from 'phaser';
+import {
+  DEFAULT_BIOME,
+  getBiomeDefinition,
+  isBiomeId,
+  type BiomeId,
+} from '../../shared/biomes';
 import { gameBus } from '../../shared/gameBus';
 import {
   KEYCARD_ITEM_ID,
@@ -45,7 +51,7 @@ import {
 } from '../../shared/breachMath';
 import { solidTileKind, type SectorLayout } from '../../shared/sector';
 import { buildSector } from '../../shared/procgen/sectorBuilder';
-import { SceneKeys } from '../../shared/routes';
+import { resolveRaidBiome, SceneKeys } from '../../shared/routes';
 import type {
   RunExtractionState,
   RunStatus,
@@ -55,10 +61,14 @@ import type {
 import { GRENADE_DEF, MEDKIT_HEAL_AMOUNT } from '../../shared/weapons';
 import type { AssetCatalog } from '../../shared/assets';
 import { getGameBootContext } from '../assets/bootstrap';
-import { getCatalogDisplayScale } from '../assets/catalogDisplay';
+import {
+  catalogPivotOrigin,
+  getCatalogDisplayScale,
+} from '../assets/catalogDisplay';
 import { createFallbackTexture } from '../assets/fallbackFactory';
 import { Container } from '../entities/Container';
 import { AnomalyView } from '../entities/fx/anomalyView';
+import { BiomeHazardView } from '../entities/fx/biomeHazardView';
 import { createBreachChargeVisual } from '../entities/fx/breachChargeView';
 import { FireHazardView } from '../entities/fx/fireHazardView';
 import { spawnDustPuff, spawnExplosionBurst } from '../entities/fx/fxSprites';
@@ -69,13 +79,18 @@ import { Player } from '../entities/Player';
 import { PetFollower } from '../entities/PetFollower';
 import { AimSystem } from '../systems/AimSystem';
 import { generateAnomalyZones } from '../../shared/anomalyMath';
+import { generateBiomeHazardZones } from '../../shared/biomeHazardMath';
 import { AnomalySystem } from '../systems/AnomalySystem';
+import { BiomeHazardSystem } from '../systems/BiomeHazardSystem';
 import {
   BREACH_PLANT_FAILURE_MESSAGES,
   BreachChargeSystem,
   type BreachDetonation,
 } from '../systems/BreachChargeSystem';
-import { CombatSystem } from '../systems/CombatSystem';
+import {
+  CombatSystem,
+  resolvePlayerGasResistance,
+} from '../systems/CombatSystem';
 import {
   EnemyAiSystem,
   type BossTelegraphMarker,
@@ -147,6 +162,8 @@ export const DEFAULT_RAID_SEED = 42;
 /** Dados aceitos por `init`/`scene.start`. */
 export interface RaidSceneInit {
   readonly seed?: number;
+  /** WP2.3/C1b: bioma pedido por `cmd:startRun`/boot (`?biome=`). */
+  readonly biome?: BiomeId | string;
 }
 
 /** Spawns/containers derivados do layout pelo plug de população (WP6/WP7). */
@@ -303,6 +320,9 @@ export class RaidScene extends Phaser.Scene {
   private layout!: SectorLayout;
   private plan!: PlannedLevel;
   private runSeed = DEFAULT_RAID_SEED;
+  private runBiome: BiomeId = DEFAULT_BIOME;
+  /** `true` quando `init` trouxe um bioma válido (cmd:startRun/boot). */
+  private requestedBiome: unknown = undefined;
 
   private player!: Player;
   private locomotion!: LocomotionSystem;
@@ -360,6 +380,12 @@ export class RaidScene extends Phaser.Scene {
   /** WP0.3: barris explosivos, óleo, DoT, luz âmbar e cadeia. */
   private fireHazards: FireHazardSystem | null = null;
   private fireView: FireHazardView | null = null;
+  /** WP2.3/C2: cacos (mall), água eletrificada (metro) e gás tóxico (labs). */
+  private biomeHazards: BiomeHazardSystem | null = null;
+  private biomeHazardView: BiomeHazardView | null = null;
+  /** Lentidão causada pela água eletrificada (decai só em gameplay). */
+  private slowRemainingMs = 0;
+  private slowFactor = 1;
   /** WP2.1: cargas de demolição plantáveis com detonação temporizada. */
   private breachCharges: BreachChargeSystem | null = null;
   private fragileEntries: Array<{
@@ -437,6 +463,7 @@ export class RaidScene extends Phaser.Scene {
 
   init(data: RaidSceneInit = {}): void {
     this.runSeed = normalizeSeed(data.seed);
+    this.requestedBiome = data.biome;
   }
 
   create(): void {
@@ -477,6 +504,10 @@ export class RaidScene extends Phaser.Scene {
     this.explosions = null;
     this.fireHazards = null;
     this.fireView = null;
+    this.biomeHazards = null;
+    this.biomeHazardView = null;
+    this.slowRemainingMs = 0;
+    this.slowFactor = 1;
     this.breachCharges = null;
     this.fragileEntries = [];
     this.destroyedFragileIndexes = new Set<number>();
@@ -497,9 +528,14 @@ export class RaidScene extends Phaser.Scene {
     this.cameras.main.setBackgroundColor('#0b100e');
     this.input.mouse?.disableContextMenu();
 
+    // WP2.3/C1b: bioma efetivo na ordem cmd:startRun.biome → ?biome= → industrial.
+    const search =
+      typeof window !== 'undefined' ? window.location.search : '';
+    this.runBiome = resolveRaidBiome(this.requestedBiome, search);
+
     // Seed da RUN fixada no `init`; `layout.seed` pode mudar após retry do
     // gerador e não deve ser usada como identidade da run.
-    this.layout = buildSector(this.runSeed);
+    this.layout = buildSector(this.runSeed, this.runBiome);
     this.plan = planLevelAssembly(this.layout);
     this.drawBackdrop();
     this.createBackgroundLayers();
@@ -765,6 +801,8 @@ export class RaidScene extends Phaser.Scene {
     this.createBreachCharges();
     // WP2.2: anomalias nascem ANTES da luz (provider getAnomalyPoints).
     this.createAnomalies();
+    // WP2.3/C2: hazards de bioma nascem ANTES da luz (getBiomeHazardPoints).
+    this.createBiomeHazards();
     this.createLightingAndFog();
 
     // PLUG WP7: ExtractionSystem (WP5) e RaidClockSystem (WP5).
@@ -809,6 +847,7 @@ export class RaidScene extends Phaser.Scene {
         interactPrompt: () => this.interaction.getPrompt(),
         enemiesAlive: () => this.enemyAi.getAliveCount(),
         raidSeed: () => this.runSeed,
+        biome: () => this.runBiome,
         raidClockMs: () => this.getRaidClockRemainingMs(),
         extractionProximity: () => this.extractionProximityPx,
         extractionChannelMs: () => this.extractionChannelMs,
@@ -876,11 +915,13 @@ export class RaidScene extends Phaser.Scene {
           typeof payload?.seed === 'number' && Number.isFinite(payload.seed)
             ? normalizeSeed(payload.seed)
             : randomRunSeed();
-        this.restartRun(seed);
+        const rawBiome = payload?.biome;
+        const requested = isBiomeId(rawBiome) ? rawBiome : undefined;
+        this.restartRun(seed, requested);
       }),
-      // `debug:resetRoom` em raid regenera o setor com a MESMA seed.
+      // `debug:resetRoom` em raid regenera o setor com a MESMA seed e bioma.
       gameBus.on('debug:resetRoom', () => {
-        this.restartRun(this.runSeed);
+        this.restartRun(this.runSeed, this.runBiome);
       }),
       // Extração (WP5/WP1.1): canal/alarme → snapshot + luz + toasts de fase.
       gameBus.on('extraction:state', (state) => {
@@ -940,11 +981,13 @@ export class RaidScene extends Phaser.Scene {
 
     if (uiMode === 'game') {
       this.locomotion.update(delta);
+      this.applyActiveSlow(delta);
       this.player.rig.root.setPosition(this.player.x, this.player.y);
       this.aim.update();
       this.fog?.update(delta, this.player.eye, this.player.aimAngle);
       this.updateFogFades(delta);
       this.updateAnomalies(delta);
+      this.updateBiomeHazards(delta);
       this.lighting?.update(delta);
       this.weapon.update(delta);
       // Interação antes do grapple para o guard do `E` enxergar o alvo do
@@ -992,6 +1035,11 @@ export class RaidScene extends Phaser.Scene {
   /** Seed da run (identidade da raid; pode diferir de `layout.seed`). */
   getRunSeed(): number {
     return this.runSeed;
+  }
+
+  /** WP2.3/C1b: bioma efetivo da run atual. */
+  getRunBiome(): BiomeId {
+    return this.runBiome;
   }
 
   /** Layout montado; exposto para depuração e para o wiring do WP7. */
@@ -1132,7 +1180,7 @@ export class RaidScene extends Phaser.Scene {
     this.inventory.setRaidWasActive(true);
     this.inventory.saveNow();
 
-    gameBus.emit('run:started', { seed: this.runSeed });
+    gameBus.emit('run:started', { seed: this.runSeed, biome: this.runBiome });
     this.statePublisher.publish();
     this.publishTactical();
   }
@@ -1144,7 +1192,7 @@ export class RaidScene extends Phaser.Scene {
    * `cleanup` do shutdown grava o save e um `raidWasActive=true` remanescente
    * faria a política de abandono disparar no `create` seguinte.
    */
-  private restartRun(seed: number): void {
+  private restartRun(seed: number, biome?: BiomeId): void {
     if (this.restartQueued) {
       return;
     }
@@ -1162,7 +1210,7 @@ export class RaidScene extends Phaser.Scene {
     // equipamento equipados no Abrigo estejam no storage antes de o novo
     // `create` reler o save.
     this.inventory.saveNow();
-    this.scene.restart({ seed });
+    this.scene.restart({ seed, ...(biome !== undefined ? { biome } : {}) });
   }
 
   /**
@@ -1516,11 +1564,16 @@ export class RaidScene extends Phaser.Scene {
     }
 
     this.add
-      .text(72, 72, `RAID // SEED ${this.runSeed}`, {
-        fontFamily: 'monospace',
-        fontSize: '20px',
-        color: COLORS.ink,
-      })
+      .text(
+        72,
+        72,
+        `RAID // SEED ${this.runSeed} // ${getBiomeDefinition(this.runBiome).name.toUpperCase()}`,
+        {
+          fontFamily: 'monospace',
+          fontSize: '20px',
+          color: COLORS.ink,
+        },
+      )
       .setDepth(1);
     this.add
       .text(
@@ -1570,23 +1623,25 @@ export class RaidScene extends Phaser.Scene {
         createFallbackTexture(this, entry);
       }
 
-      this.add
+      const origin = catalogPivotOrigin(entry);
+      const display = getCatalogDisplayScale(this, entry);
+      const image = this.add
         .image(prop.x, prop.y, prop.key)
-        .setOrigin(entry.pivot.x / entry.width, entry.pivot.y / entry.height)
-        .setScale(
-          getCatalogDisplayScale(this, entry).x,
-          getCatalogDisplayScale(this, entry).y,
-        )
+        .setOrigin(origin.x, origin.y)
+        .setScale(display.x, display.y)
         .setDepth(prop.depth);
+      if (prop.tint !== undefined) {
+        image.setTint(prop.tint);
+      }
 
       // v2: luminárias de teto e terminais viram fontes de luz locais.
-      if (prop.key === 'prop_light_fixture') {
+      if (prop.key === 'prop_light_fixture' || prop.light === 'fixture') {
         this.fixturePoints.push({
           id: `fixture-${this.fixturePoints.length}-${prop.roomId}`,
           x: prop.x,
           y: prop.y,
         });
-      } else if (prop.key === 'prop_terminal') {
+      } else if (prop.key === 'prop_terminal' || prop.light === 'terminal') {
         this.terminalPoints.push({
           id: `terminal-${this.terminalPoints.length}-${prop.roomId}`,
           x: prop.x,
@@ -2089,6 +2144,133 @@ export class RaidScene extends Phaser.Scene {
     }
   }
 
+  /* ------------------------------------------------------------------------ */
+  /* WP2.3/C2 — hazards exclusivos de bioma                                    */
+  /* ------------------------------------------------------------------------ */
+
+  /** Instancia o sistema headless + view a partir do layout do bioma. */
+  private createBiomeHazards(): void {
+    this.biomeHazards = new BiomeHazardSystem({
+      getActors: () => this.getAliveActors(),
+      applyDamage: (target, amount) =>
+        this.combat.applyExplosionDamage(target, amount),
+      // Máscara de Gás: lê o capacete equipado pelo inventário publicado
+      // (durabilidade inclusa via `resolvePlayerGasResistance`).
+      getGasResistance: (target) =>
+        target.id === 'player'
+          ? resolvePlayerGasResistance(gameBus.getInventory())
+          : 0,
+      emitNoise: (x, y, radiusPx, faction) => {
+        this.noise?.emit(x, y, radiusPx, faction);
+      },
+      shake: (intensity, durationMs) => {
+        this.cameras.main.shake(durationMs, intensity);
+      },
+      isGameplayActive: () => this.isGameplayActive(),
+      getMotion: (target) => {
+        if (target.id !== 'player' || !this.player) {
+          return null;
+        }
+        const body = this.player.arcadeBody;
+        const grounded =
+          body.blocked.down || body.touching.down || this.player.grounded;
+        return {
+          grounded,
+          speedPx: Math.abs(body.velocity.x),
+          crouching: this.player.crouching,
+        };
+      },
+      applySlow: (target, durationMs, factor) => {
+        if (target.id !== 'player') {
+          return;
+        }
+        this.applyPlayerSlow(durationMs, factor);
+      },
+    });
+
+    for (const zone of generateBiomeHazardZones(this.layout)) {
+      this.biomeHazards.addZone(zone);
+    }
+    this.biomeHazardView = new BiomeHazardView(this, this.catalog);
+    this.biomeHazardView.sync(this.biomeHazards);
+  }
+
+  /** Avança ciclos/DoT, sincroniza a view e emite áudio/FX pontuais. */
+  private updateBiomeHazards(deltaMs: number): void {
+    const system = this.biomeHazards;
+    if (!system) {
+      return;
+    }
+    system.update(deltaMs);
+    this.biomeHazardView?.sync(system);
+
+    for (const event of system.drainEvents()) {
+      if (event.type === 'glassShattered') {
+        this.biomeHazardView?.triggerShatter(event, system.getElapsedMs());
+        gameBus.emit('audio:sfx', {
+          key: 'glass_break',
+          volume: 0.85,
+          x: event.x,
+          y: event.y,
+        });
+      } else if (event.type === 'glassStepped') {
+        gameBus.emit('audio:sfx', {
+          key: 'glass_break',
+          volume: event.running ? 0.42 : 0.26,
+          pitch: 1.22,
+          x: event.x,
+          y: event.y,
+        });
+      } else if (event.type === 'waterShock') {
+        gameBus.emit('audio:sfx', {
+          key: 'water_shock',
+          volume: 0.72,
+          x: event.x,
+          y: event.y,
+        });
+      } else if (event.type === 'gasHiss') {
+        gameBus.emit('audio:sfx', {
+          key: 'gas_hiss',
+          volume: 0.38 + event.intensity * 0.26,
+          x: event.x,
+          y: event.y,
+        });
+      }
+    }
+  }
+
+  /** Aplica a lentidão elétrica ao corpo do operador durante alguns frames. */
+  private applyPlayerSlow(durationMs: number, factor: number): void {
+    const safeFactor = Number.isFinite(factor)
+      ? Math.min(1, Math.max(0.2, factor))
+      : 1;
+    const safeDuration = Number.isFinite(durationMs)
+      ? Math.max(0, durationMs)
+      : 0;
+    this.slowFactor = Math.min(this.slowFactor, safeFactor);
+    this.slowRemainingMs = Math.max(this.slowRemainingMs, safeDuration);
+  }
+
+  /** Reduz a velocidade horizontal enquanto a lentidão estiver ativa. */
+  private applyActiveSlow(deltaMs: number): void {
+    if (this.slowRemainingMs <= 0) {
+      this.slowFactor = 1;
+      return;
+    }
+    this.slowRemainingMs = Math.max(
+      0,
+      this.slowRemainingMs - Math.min(Math.max(0, deltaMs), MAX_TICK_DELTA_MS),
+    );
+    if (this.slowRemainingMs <= 0) {
+      this.slowFactor = 1;
+      return;
+    }
+    const body = this.player.arcadeBody;
+    if (body.velocity.x !== 0) {
+      body.velocity.x *= this.slowFactor;
+    }
+  }
+
   /** Fontes de loot visíveis para a IA humana (containers + pickups). */
   private getEnemyLootSources(): AiLootSource[] {
     const sources: AiLootSource[] = [];
@@ -2212,6 +2394,7 @@ export class RaidScene extends Phaser.Scene {
       getAlarmPoints: () => this.getAlarmLightPoints(),
       getFirePoints: () => this.fireHazards?.getLightPoints() ?? [],
       getAnomalyPoints: () => this.anomalies?.getLightPoints() ?? [],
+      getBiomeHazardPoints: () => this.biomeHazards?.getLightPoints() ?? [],
       getToxicPoints: () => this.updateToxicPoints(),
       getDangerPhase: () => this.dangerPhase,
     });
@@ -2703,6 +2886,12 @@ export class RaidScene extends Phaser.Scene {
     this.fireView = null;
     this.fireHazards?.destroy();
     this.fireHazards = null;
+    this.biomeHazardView?.destroy();
+    this.biomeHazardView = null;
+    this.biomeHazards?.destroy();
+    this.biomeHazards = null;
+    this.slowRemainingMs = 0;
+    this.slowFactor = 1;
     this.breachCharges?.destroy();
     this.breachCharges = null;
     this.explosions?.destroy();

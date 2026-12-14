@@ -37,6 +37,10 @@ export const EMISSIVE_COLORS = {
   anomalyThermal: 0xff7a3c,
   /** WP2.2: glow tóxico verde discreto do Bruto Mutante. */
   toxic: 0x8fe36b,
+  /** WP2.3/C2: água eletrificada (ciano), gás tóxico (lima), cacos (neutro). */
+  biomeWater: 0x22d3ee,
+  biomeGas: 0xa3e635,
+  biomeGlass: 0xc7d8da,
 } as const;
 
 /** Chaves de arte usadas pela iluminação atmosférica v2 (fallback se faltar). */
@@ -242,6 +246,19 @@ export const LIGHTING_TUNING = {
   toxicGlowRadiusPx: 30,
   toxicGlowAlpha: 0.22,
   toxicTint: EMISSIVE_COLORS.toxic,
+
+  /** WP2.3/C2: luz ambiente dos hazards de bioma (provider getBiomeHazardPoints). */
+  biomeHazardWaterLightRadiusPx: 112,
+  biomeHazardGasLightRadiusPx: 92,
+  biomeHazardGlassLightRadiusPx: 46,
+  biomeHazardHoleAlpha: 0.4,
+  biomeHazardGlowRadiusPx: 44,
+  biomeHazardGlowAlpha: 0.26,
+  biomeHazardGasGlowAlpha: 0.2,
+  biomeHazardGlassGlowAlpha: 0.12,
+  biomeHazardWaterTint: EMISSIVE_COLORS.biomeWater,
+  biomeHazardGasTint: EMISSIVE_COLORS.biomeGas,
+  biomeHazardGlassTint: EMISSIVE_COLORS.biomeGlass,
 
   /** Vinheta e camadas atmosféricas. */
   vignetteAlpha: 0.4,

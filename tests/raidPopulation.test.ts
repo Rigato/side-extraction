@@ -13,6 +13,12 @@ import {
   deriveWanderingPatrols,
   type DerivedPopulation,
 } from '../src/game/systems/raidPopulation';
+import {
+  BIOME_IDS,
+  lootProfileForBiome,
+  populationProfileForBiome,
+  type BiomeId,
+} from '../src/shared/biomes';
 import { EXTRACTION_ALARM_CONFIG } from '../src/shared/extractionAlarm';
 import { extraPatrolsForPhase } from '../src/shared/dangerPhase';
 import { getLootTable, LOOT_TABLES } from '../src/shared/loot';
@@ -592,6 +598,217 @@ describe('derivePopulation — ecossistema P2.2 (heavy/researcher/mutantes/boss)
         expect(extra.x).toBeGreaterThanOrEqual(extra.patrolMinX);
         expect(extra.x).toBeLessThanOrEqual(extra.patrolMaxX);
         expect(extra.patrolMinX).toBeLessThan(extra.patrolMaxX);
+      }
+    }
+  });
+});
+
+describe('WP2.3/C1b — população e loot por bioma', () => {
+  const NEW_BIOMES: readonly BiomeId[] = ['mall', 'metro', 'labs'];
+  const BIOME_SEEDS = [1, 42, 1337, 20261209] as const;
+  const derivedFor = (seed: number, biome: BiomeId): DerivedPopulation =>
+    derivePopulation(buildSector(seed, biome));
+
+  it('é determinística por (seed, bioma) e difere entre biomas', () => {
+    for (const biome of BIOME_IDS) {
+      for (const seed of BIOME_SEEDS) {
+        const first = derivedFor(seed, biome);
+        const second = derivedFor(seed, biome);
+        expect(second, `${biome}/${seed}`).toEqual(first);
+      }
+    }
+    for (const seed of BIOME_SEEDS) {
+      const signatures = NEW_BIOMES.map((biome) =>
+        JSON.stringify(derivedFor(seed, biome)),
+      );
+      expect(new Set(signatures).size, `seed ${seed}`).toBe(NEW_BIOMES.length);
+    }
+  });
+
+  it('novos biomas só usam arquétipos permitidos pelo perfil (boss à parte)', () => {
+    for (const biome of NEW_BIOMES) {
+      const profile = populationProfileForBiome(biome);
+      const allowed = new Set<string>(profile.archetypes);
+      for (const seed of BIOME_SEEDS) {
+        const derived = derivedFor(seed, biome);
+        for (const spawn of derived.enemySpawns) {
+          if (spawn.archetypeId === 'boss_warden') {
+            continue;
+          }
+          expect(
+            allowed.has(spawn.archetypeId),
+            `${biome}/${seed}: ${spawn.id} (${spawn.archetypeId})`,
+          ).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('cofre e guardas de extração seguem vaultArchetypes/extractionArchetypes do perfil', () => {
+    for (const biome of NEW_BIOMES) {
+      const profile = populationProfileForBiome(biome);
+      for (const seed of BIOME_SEEDS) {
+        const layout = buildSector(seed, biome);
+        const derived = derivePopulation(layout);
+        const originalCount = layout.enemySpawns.length;
+
+        const vault = derived.enemySpawns
+          .slice(0, originalCount)
+          .filter((_spawn, index) => layout.enemySpawns[index]?.roomId === layout.vaultRoomId)
+          .map((spawn) => spawn.archetypeId);
+        expect(vault, `${biome}/${seed} cofre`).toEqual([...profile.vaultArchetypes]);
+
+        const extractionRooms = layout.rooms.filter((room) => room.kind === 'extraction');
+        for (const room of extractionRooms) {
+          const guards = derived.enemySpawns
+            .slice(0, originalCount)
+            .filter((_spawn, index) => layout.enemySpawns[index]?.roomId === room.id)
+            .map((spawn) => spawn.archetypeId);
+          expect(guards, `${biome}/${seed}/${room.id}`).toHaveLength(1);
+          expect(guards[0]).toBe(profile.extractionArchetypes[0] ?? 'corporate');
+        }
+      }
+    }
+  });
+
+  it('mall: scavengers + corporativos, sem mutantes/heavy/researcher', () => {
+    for (const seed of BIOME_SEEDS) {
+      const derived = derivedFor(seed, 'mall');
+      const ids = new Set(
+        derived.enemySpawns
+          .filter((spawn) => spawn.archetypeId !== 'boss_warden')
+          .map((spawn) => spawn.archetypeId),
+      );
+      expect([...ids].sort()).toEqual(['corporate', 'scavenger']);
+    }
+  });
+
+  it('metro: forte presença de mutantes e cofre com mutantes', () => {
+    for (const seed of BIOME_SEEDS) {
+      const layout = buildSector(seed, 'metro');
+      const derived = derivePopulation(layout);
+      const mutants = derived.enemySpawns.filter(
+        (spawn) =>
+          spawn.archetypeId === 'mutant_stalker' ||
+          spawn.archetypeId === 'mutant_brute',
+      );
+      expect(mutants.length, `seed ${seed}`).toBeGreaterThanOrEqual(2);
+
+      const vault = derived.enemySpawns
+        .slice(0, layout.enemySpawns.length)
+        .filter((_spawn, index) => layout.enemySpawns[index]?.roomId === layout.vaultRoomId)
+        .map((spawn) => spawn.archetypeId);
+      expect(vault).toEqual(['mutant_brute', 'mutant_stalker', 'scavenger']);
+    }
+  });
+
+  it('labs: corporate/researcher/heavy/mutantes, sem scavengers e cofre técnico', () => {
+    for (const seed of BIOME_SEEDS) {
+      const layout = buildSector(seed, 'labs');
+      const derived = derivePopulation(layout);
+      const archetypes = derived.enemySpawns
+        .filter((spawn) => spawn.archetypeId !== 'boss_warden')
+        .map((spawn) => spawn.archetypeId);
+
+      expect(archetypes).not.toContain('scavenger');
+      expect(archetypes).toContain('researcher');
+      expect(archetypes).toContain('heavy');
+      expect(archetypes).toContain('corporate');
+      expect(
+        archetypes.some(
+          (archetype) => archetype === 'mutant_stalker' || archetype === 'mutant_brute',
+        ),
+        `seed ${seed}: esperava mutante nos labs`,
+      ).toBe(true);
+
+      const vault = derived.enemySpawns
+        .slice(0, layout.enemySpawns.length)
+        .filter((_spawn, index) => layout.enemySpawns[index]?.roomId === layout.vaultRoomId)
+        .map((spawn) => spawn.archetypeId);
+      expect(vault).toEqual(['heavy', 'researcher', 'corporate']);
+    }
+  });
+
+  it('Boss Warden segue opcional, único, determinístico e no cofre em todos os biomas', () => {
+    for (const biome of BIOME_IDS) {
+      for (const seed of BIOME_SEEDS) {
+        const layout = buildSector(seed, biome);
+        const first = derivePopulation(layout);
+        const second = derivePopulation(layout);
+        const bosses = first.enemySpawns.filter(
+          (spawn) => spawn.archetypeId === 'boss_warden',
+        );
+        expect(bosses.length, `${biome}/${seed}`).toBeLessThanOrEqual(1);
+        expect(
+          second.enemySpawns.filter((spawn) => spawn.archetypeId === 'boss_warden'),
+        ).toEqual(bosses);
+        if (bosses[0]) {
+          expect(bosses[0].id).toBe(`enemy-boss-${layout.vaultRoomId}-0`);
+          const vault = layout.rooms.find((room) => room.id === layout.vaultRoomId);
+          expect(vault).toBeDefined();
+          if (vault) {
+            expect(bosses[0].x).toBeGreaterThanOrEqual(vault.bounds.x);
+            expect(bosses[0].x).toBeLessThanOrEqual(vault.bounds.x + vault.bounds.width);
+          }
+        }
+      }
+    }
+  });
+
+  it('containers seguem as tabelas e o item garantido do lootProfileForBiome', () => {
+    for (const biome of BIOME_IDS) {
+      const loot = lootProfileForBiome(biome);
+      for (const seed of BIOME_SEEDS) {
+        const layout = buildSector(seed, biome);
+        const derived = derivePopulation(layout);
+
+        derived.containers.forEach((container, index) => {
+          const source = layout.containers[index];
+          expect(source).toBeDefined();
+          if (!source) {
+            return;
+          }
+          const expectedTable =
+            source.tableId === 'common_crate'
+              ? loot.commonTableId
+              : source.tableId === 'rare_crate'
+                ? loot.rareTableId
+                : source.tableId === 'vault_crate'
+                  ? loot.vaultTableId
+                  : source.tableId === 'keycard_crate'
+                    ? loot.keycardTableId
+                    : source.tableId;
+          expect(container.tableId, `${biome}/${seed}/${container.id}`).toBe(expectedTable);
+        });
+
+        const vault = derived.containers.find(
+          (container) => container.tableId === loot.vaultTableId,
+        );
+        expect(vault).toBeDefined();
+        expect(vault?.guaranteed).toEqual([
+          { defId: loot.guaranteedVaultItem, min: 1, max: 1 },
+        ]);
+      }
+    }
+  });
+
+  it('patrulhas e reforços usam arquétipos do perfil do bioma', () => {
+    for (const biome of BIOME_IDS) {
+      const profile = populationProfileForBiome(biome);
+      const allowed = new Set<string>(profile.archetypes);
+      for (const seed of BIOME_SEEDS) {
+        const layout = buildSector(seed, biome);
+        const spawns = [
+          ...deriveWanderingPatrols(layout, 2),
+          ...deriveWanderingPatrols(layout, 3),
+          ...deriveExtractionReinforcements(layout, layout.extractionPoints[0]?.id ?? '', 1),
+        ];
+        for (const spawn of spawns) {
+          expect(
+            allowed.has(spawn.archetypeId),
+            `${biome}/${seed}: ${spawn.id} (${spawn.archetypeId})`,
+          ).toBe(true);
+        }
       }
     }
   });

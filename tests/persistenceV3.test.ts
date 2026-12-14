@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createDefaultBiomeProgress } from '../src/shared/biomes';
 import {
   getItemDurability,
   getItemMaxDurability,
@@ -1454,5 +1455,96 @@ describe('compatibilidade de saves reais legados (v1–v4 P1/P2-A)', () => {
       width: 10,
       height: 7,
     });
+  });
+});
+
+describe('WP2.3 — biomeProgress aditivo na v4', () => {
+  it('save v4 sem o campo migra para industrial livre / 0 extrações sem tocar nas grades', () => {
+    const legacy = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<string, unknown>;
+    delete legacy['biomeProgress'];
+
+    const parsed = requireOk(JSON.stringify(legacy));
+
+    expect(parsed.version).toBe(4);
+    expect(parsed.biomeProgress).toEqual(createDefaultBiomeProgress());
+    expect(parsed.stash).toEqual(SAVE_V4_FIXTURE.stash);
+    expect(parsed.backpack).toEqual(SAVE_V4_FIXTURE.backpack);
+    expect(parsed.belt).toEqual(SAVE_V4_FIXTURE.belt);
+    expect(parsed.safeGrid).toEqual(SAVE_V4_FIXTURE.safeGrid);
+    expect(parsed.loadout).toEqual(SAVE_V4_FIXTURE.loadout);
+    expect(parsed.credits).toBe(SAVE_V4_FIXTURE.credits);
+  });
+
+  it('saves v1/v2/v3 sem o campo também recebem o progresso padrão', () => {
+    const v1 = {
+      version: 1,
+      savedAt: '2026-12-09T12:00:00.000Z',
+      stash: SAVE_V4_FIXTURE.stash,
+      loadout: { weapon: SAVE_V4_FIXTURE.loadout.weapons[0] },
+    };
+    const parsed = requireOk(JSON.stringify(v1));
+    expect(parsed.biomeProgress).toEqual(createDefaultBiomeProgress());
+
+    const v2 = {
+      version: 2,
+      savedAt: '2026-12-09T12:00:00.000Z',
+      stash: SAVE_V4_FIXTURE.stash,
+      loadout: {
+        weapons: SAVE_V4_FIXTURE.loadout.weapons,
+        activeIndex: SAVE_V4_FIXTURE.loadout.activeIndex,
+      },
+    };
+    expect(requireOk(JSON.stringify(v2)).biomeProgress).toEqual(
+      createDefaultBiomeProgress(),
+    );
+
+    const v3 = JSON.parse(JSON.stringify(SAVE_V3_FIXTURE)) as Record<string, unknown>;
+    delete v3['biomeProgress'];
+    expect(requireOk(JSON.stringify(v3)).biomeProgress).toEqual(
+      createDefaultBiomeProgress(),
+    );
+  });
+
+  it('round-trip preserva extrações e desbloqueios e impõe a ordem canônica', () => {
+    const save: SaveV4 = {
+      ...SAVE_V4_FIXTURE,
+      biomeProgress: {
+        extractions: 3,
+        unlocked: ['labs', 'mall', 'industrial', 'mall'],
+      },
+    };
+    const parsed = requireOk(serializeSave(save));
+
+    expect(parsed.biomeProgress).toEqual({
+      extractions: 3,
+      unlocked: ['industrial', 'mall', 'metro', 'labs'],
+    });
+    expect(requireOk(serializeSave(parsed)).biomeProgress).toEqual(
+      parsed.biomeProgress,
+    );
+  });
+
+  it('rejeita progresso malformado sem descartar o resto do save', () => {
+    const broken = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<string, unknown>;
+    broken['biomeProgress'] = { extractions: -1, unlocked: ['industrial'] };
+    expect(parseSave(JSON.stringify(broken)).ok).toBe(false);
+
+    const wrongBiome = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<
+      string,
+      unknown
+    >;
+    wrongBiome['biomeProgress'] = { extractions: 1, unlocked: ['nether'] };
+    expect(parseSave(JSON.stringify(wrongBiome)).ok).toBe(false);
+  });
+
+  it('serializeSave sempre grava o campo, mesmo para writers antigos', () => {
+    const partial: SaveData = {
+      version: 4,
+      savedAt: '2026-12-09T12:00:00.000Z',
+      stash: SAVE_V4_FIXTURE.stash,
+      loadout: SAVE_V4_FIXTURE.loadout,
+    };
+    const raw = JSON.parse(serializeSave(partial)) as Record<string, unknown>;
+    expect(raw['biomeProgress']).toEqual(createDefaultBiomeProgress());
   });
 });

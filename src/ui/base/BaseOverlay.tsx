@@ -1,12 +1,19 @@
 import { useState } from 'react';
+import {
+  BIOME_IDS,
+  DEFAULT_BIOME,
+  createDefaultBiomeProgress,
+  type BiomeId,
+} from '../../shared/biomes';
 import { formatCredits } from '../../shared/economy';
 import { gameBus } from '../../shared/gameBus';
 import { ITEM_DEFS, SAFE_GRID } from '../../shared/items';
+import { isBiomeUnlockBypass, parseBiome } from '../../shared/routes';
 import type { InventoryUiState } from '../../shared/state';
 import { TerminalBadge, TerminalFrame } from '../components/TerminalFrame';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useGameState } from '../hooks/useGameState';
-import { useInventory } from '../hooks/useInventory';
+import { inventoryCommands, useInventory } from '../hooks/useInventory';
 import { InventoryWorkspace } from '../inventory/InventoryWorkspace';
 import { HardResetAction } from '../inventory/HardResetAction';
 import type { ItemDefLookup } from '../inventory/inventoryViewMath';
@@ -21,6 +28,7 @@ import {
   isBasicKitNeeded,
   summarizeBase,
 } from './baseViewMath';
+import { buildBiomeCard } from './biomeCardMath';
 import { CraftingPanel } from './CraftingPanel';
 import { TraderPanel } from './TraderPanel';
 
@@ -32,6 +40,10 @@ const FOCUS_RING =
 const PRIMARY_ACTION = `border border-amber/70 bg-amber/15 px-5 py-2.5 text-[11px] font-semibold tracking-[0.2em] text-amber transition-colors hover:border-amber hover:bg-amber/25 ${FOCUS_RING}`;
 
 const KIT_ACTION = `border px-3 py-2.5 text-[10px] tracking-[0.16em] transition-colors ${FOCUS_RING}`;
+
+const BIOME_CARD_ACTION = `focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus`;
+
+const UNLOCK_ACTION = `mt-1.5 border px-2 py-1 text-[9px] tracking-[0.14em] transition-colors ${BIOME_CARD_ACTION}`;
 
 export interface BaseOverlayProps {
   /** Override para preview com fixtures; sem ele lê `useInventory()`. */
@@ -72,9 +84,26 @@ export function BaseOverlay({
   const size = cellSize ?? autoCellSize;
   const [tab, setTab] = useState<BaseTab>('stash');
 
+  // WP2.3: `?test=1` e `?biome=` liberam todos os cards na UI (modo teste),
+  // sem tocar no progresso persistido nem debitar CR.
+  const [bypass] = useState(() => isBiomeUnlockBypass());
+  const [selectedBiome, setSelectedBiome] = useState<BiomeId>(() =>
+    isBiomeUnlockBypass() ? parseBiome(window.location.search) : DEFAULT_BIOME,
+  );
+
   // Saldo sempre visível no cabeçalho, independente da aba ativa. O backend
   // publica `credits` junto de `inventory:state`; ausência => 0.
   const credits = state?.credits ?? 0;
+
+  const progress = state?.biomeProgress ?? createDefaultBiomeProgress();
+  const cards = BIOME_IDS.map((biome) =>
+    buildBiomeCard(biome, progress, credits, bypass),
+  );
+  // Um destino pode ter sido relido como bloqueado entre renders (save novo).
+  const selected =
+    cards.some((card) => card.biome === selectedBiome && card.selectable)
+      ? selectedBiome
+      : DEFAULT_BIOME;
 
   const seed =
     seedOverride !== undefined
@@ -110,6 +139,13 @@ export function BaseOverlay({
               className="tabular-nums"
             >
               SALDO {formatCredits(credits)}
+            </TerminalBadge>
+            <TerminalBadge
+              tone="olive"
+              title="Extrações bem-sucedidas e setores liberados (WP2.3)"
+            >
+              SETORES {progress.unlocked.length}/{BIOME_IDS.length} · EXTRAÇÕES{' '}
+              {progress.extractions}
             </TerminalBadge>
             <TerminalBadge tone="cyan" title="Seed da última incursão">
               SEED {seedLabel}
@@ -189,9 +225,9 @@ export function BaseOverlay({
                 type="button"
                 onClick={() => {
                   emitUiClick(0.8);
-                  gameBus.emit('cmd:startRun', {});
+                  gameBus.emit('cmd:startRun', { biome: selected });
                 }}
-                title="Inicia uma nova incursão com seed aleatória; equipamento, mochila e cinto atuais seguem com você."
+                title={`Inicia uma nova incursão em ${cards.find((card) => card.biome === selected)?.name ?? 'Complexo Industrial'} com seed aleatória; equipamento, mochila e cinto atuais seguem com você.`}
                 className={PRIMARY_ACTION}
               >
                 ENTRAR NA INCURSÃO
@@ -200,6 +236,104 @@ export function BaseOverlay({
           </div>
         }
       >
+        {/* WP2.3 — seletor de destino (cards com metadados e condição). */}
+        <section className="mb-2 border border-line/50 bg-void/40 p-2" aria-label="Seletor de destino">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[10px] tracking-[0.2em] text-amber">
+              DESTINO DA INCURSÃO // SELETOR DE SETOR
+            </p>
+            <p className="text-[9px] tracking-[0.12em] text-muted">
+              SELECIONE UM SETOR ANTES DE ENTRAR · {progress.extractions}{' '}
+              EXTRAÇÃO(ÕES) BEM-SUCEDIDAS
+            </p>
+          </div>
+          <div
+            role="radiogroup"
+            aria-label="Destino da incursão"
+            className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 xl:grid-cols-4"
+          >
+            {cards.map((card) => {
+              const active = card.biome === selected;
+              return (
+                <div
+                  key={card.biome}
+                  data-biome={card.biome}
+                  className={`flex flex-col border p-2 ${
+                    active
+                      ? 'border-amber/80 bg-amber/5'
+                      : card.selectable
+                        ? 'border-line/60 bg-void/30'
+                        : 'border-line/30 bg-void/20 opacity-70'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    aria-label={`Selecionar ${card.name}`}
+                    disabled={!card.selectable}
+                    onClick={() => {
+                      emitUiClick(0.6);
+                      setSelectedBiome(card.biome);
+                    }}
+                    className={`w-full text-left ${BIOME_CARD_ACTION} ${
+                      card.selectable ? 'cursor-pointer' : 'cursor-not-allowed'
+                    }`}
+                  >
+                    <span className="flex flex-wrap items-baseline justify-between gap-x-2">
+                      <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-ink">
+                        {card.name}
+                      </span>
+                      <span className="text-[9px] tracking-[0.1em] text-amber">
+                        NÍVEL {card.dangerLevel} · {card.dangerLabel}
+                      </span>
+                    </span>
+                    <span className="mt-0.5 block text-[9px] text-muted">
+                      {card.subtitle}
+                    </span>
+                    <span className="mt-1 block text-[9px] leading-relaxed text-muted/85">
+                      HAZARDS: {card.hazards.join(' · ')}
+                    </span>
+                    <span className="mt-0.5 block text-[9px] leading-relaxed text-muted/85">
+                      LOOT: {card.lootSummary} [{card.lootRarity}]
+                    </span>
+                    <span
+                      className={`mt-1 block text-[9px] tracking-[0.12em] ${
+                        card.selectable ? 'text-olive' : 'text-rust'
+                      }`}
+                    >
+                      {card.selectable ? 'LIVRE' : 'BLOQUEADO'} · {card.condition}
+                    </span>
+                  </button>
+                  {card.canPay && (
+                    <button
+                      type="button"
+                      aria-label={`Desbloquear ${card.name} por ${formatCredits(card.view.costCr)}`}
+                      disabled={!card.canAfford}
+                      title={
+                        card.canAfford
+                          ? `Debita ${formatCredits(card.view.costCr)} e libera ${card.name}.`
+                          : `Saldo insuficiente: ${formatCredits(card.view.costCr)} necessários.`
+                      }
+                      onClick={() => {
+                        emitUiClick(0.7);
+                        inventoryCommands.unlockBiome(card.biome);
+                      }}
+                      className={`${UNLOCK_ACTION} ${
+                        card.canAfford
+                          ? 'border-amber/60 text-amber hover:border-amber hover:bg-amber/10'
+                          : 'cursor-not-allowed border-line bg-void/30 text-muted/70'
+                      }`}
+                    >
+                      DESBLOQUEAR ({formatCredits(card.view.costCr)})
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
         <div className="mb-2 flex flex-wrap gap-1.5" role="tablist" aria-label="Seções do abrigo">
           <button
             type="button"

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import type { BiomeId } from '../../shared/biomes';
 import type { RepairPayment } from '../../shared/durability';
 import type { GameEventMap } from '../../shared/events';
 import { gameBus } from '../../shared/gameBus';
@@ -112,6 +113,14 @@ export const inventoryCommands = {
    */
   sortGrid(target: 'stash' | 'backpack'): void {
     gameBus.emit('cmd:sortGrid', { target });
+  },
+
+  /**
+   * WP2.3: libera um bioma pagando o custo em CR. O backend valida e só debita
+   * em sucesso; a UI atualiza quando `inventory:state` é republicado.
+   */
+  unlockBiome(biome: BiomeId): void {
+    gameBus.emit('cmd:unlockBiome', { biome });
   },
 
   resetSave(): void {
