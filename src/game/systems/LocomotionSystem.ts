@@ -66,6 +66,11 @@ export interface LocomotionOptions {
    * `NoiseSystem.emitFootstep` aplica o talento de furtividade).
    */
   onFootstepNoise?: (x: number, y: number, radiusPx: number) => void;
+  /**
+   * WP3.3: multiplicador de velocidade de corrida (perk `speed` da Arena).
+   * Provider lido a cada frame; ausente/ inválido equivale a 1.
+   */
+  getSpeedMultiplier?: () => number;
 }
 
 /** Queda mínima (px/s) para emitir a poeira de aterrissagem. */
@@ -120,6 +125,7 @@ export class LocomotionSystem {
   private readonly onFootstepNoise:
     | ((x: number, y: number, radiusPx: number) => void)
     | undefined;
+  private readonly getSpeedMultiplier: (() => number) | undefined;
 
   private profile: WeightProfile = getWeightProfile(0.5);
   private coyoteMs = 0;
@@ -139,6 +145,7 @@ export class LocomotionSystem {
     this.isAnchored = options.isAnchored;
     this.onLand = options.onLand;
     this.onFootstepNoise = options.onFootstepNoise;
+    this.getSpeedMultiplier = options.getSpeedMultiplier;
 
     const keyboard = scene.input.keyboard;
     if (!keyboard) {
@@ -319,7 +326,16 @@ export class LocomotionSystem {
       grounded,
       crouchMultiplier: LOCOMOTION.crouchSpeedMultiplier,
     });
-    const maxSpeed = LOCOMOTION.runSpeed * this.profile.speedMultiplier * crouchMultiplier;
+    const rawSpeedMultiplier = this.getSpeedMultiplier?.() ?? 1;
+    const speedMultiplier =
+      Number.isFinite(rawSpeedMultiplier) && rawSpeedMultiplier > 0
+        ? rawSpeedMultiplier
+        : 1;
+    const maxSpeed =
+      LOCOMOTION.runSpeed *
+      this.profile.speedMultiplier *
+      crouchMultiplier *
+      speedMultiplier;
     const acceleration = grounded
       ? LOCOMOTION.groundAcceleration
       : LOCOMOTION.airAcceleration;

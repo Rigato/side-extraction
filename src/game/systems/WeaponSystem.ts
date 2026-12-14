@@ -41,6 +41,7 @@ import {
   startReload,
   updateRecoil,
   updateSpread,
+  type WeaponCombatModifiers,
 } from '../../shared/weaponMath';
 import type { Player } from '../entities/Player';
 import type { NoiseSystem } from './NoiseSystem';
@@ -132,6 +133,7 @@ export class WeaponSystem {
   private readonly states = new Map<string, WeaponRuntimeState>();
   private readonly recoilProvider: () => number;
   private readonly getSkillModifiers: () => SkillModifiers;
+  private readonly getCombatModifiers: () => WeaponCombatModifiers;
 
   private active: ActiveWeapon | null = null;
   private visualDefId: string | null | undefined = undefined;
@@ -149,6 +151,7 @@ export class WeaponSystem {
     noiseSystem: NoiseSystem,
     recoilTarget: RecoilProviderTarget | null = null,
     skillModifierProvider: (() => SkillModifiers) | null = null,
+    combatModifierProvider: (() => WeaponCombatModifiers) | null = null,
   ) {
     this.scene = scene;
     this.player = player;
@@ -158,6 +161,7 @@ export class WeaponSystem {
     this.noiseSystem = noiseSystem;
     this.getSkillModifiers =
       skillModifierProvider ?? (() => NEUTRAL_SKILL_MODIFIERS);
+    this.getCombatModifiers = combatModifierProvider ?? (() => ({}));
     this.reloadKey =
       scene.input.keyboard?.addKey(Phaser.Input.Keyboard.KeyCodes.R) ?? null;
     this.rng = mulberry32(Date.now() >>> 0);
@@ -386,6 +390,7 @@ export class WeaponSystem {
             this.readMods(weapon),
             durabilityStats,
             this.getSkillModifiers(),
+            this.getCombatModifiers(),
           )
         : null;
     const magazineSize = stats?.magazineSize ?? weaponDef?.magazineSize ?? 0;
@@ -510,6 +515,7 @@ export class WeaponSystem {
       this.readMods(equipped),
       durabilityStats,
       this.getSkillModifiers(),
+      this.getCombatModifiers(),
     );
     let active = this.active;
 

@@ -88,9 +88,11 @@ describe('economia — constantes e taxas', () => {
     expect(sellValue('ammo_12g', 20)).toBe(36); // 36,0 → 36
   });
 
-  it('keycard nunca é vendável, mesmo sendo loot', () => {
+  it('keycard e Passe da Arena nunca são vendáveis (preservados)', () => {
     expect(isSellable('item_keycard')).toBe(false);
     expect(sellValue('item_keycard', 1)).toBe(0);
+    expect(isSellable('item_arena_pass')).toBe(false);
+    expect(sellValue('item_arena_pass', 1)).toBe(0);
     expect(isSellable('loot_scrap')).toBe(true);
     expect(isSellable('item_inexistente')).toBe(false);
   });
@@ -105,11 +107,11 @@ describe('economia — constantes e taxas', () => {
 });
 
 describe('economia — catálogo do comerciante', () => {
-  it('tem as 33 ofertas (15 v0.1 + 18 P2.1) com IDs únicos e defs conhecidos', () => {
+  it('tem as 34 ofertas (15 v0.1 + 18 P2.1 + Passe da Arena P3.3) com IDs únicos e defs conhecidos', () => {
     const ids = TRADER_OFFERS.map((offer) => offer.offerId);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(TRADER_OFFERS).toHaveLength(33);
-    expect(new Set(TRADER_OFFERS.map((offer) => offer.defId)).size).toBe(33);
+    expect(TRADER_OFFERS).toHaveLength(34);
+    expect(new Set(TRADER_OFFERS.map((offer) => offer.defId)).size).toBe(34);
 
     for (const offer of TRADER_OFFERS) {
       expect(getItemDef(offer.defId)).toBeDefined();
@@ -155,9 +157,11 @@ describe('economia — catálogo do comerciante', () => {
       'equip_backpack_large',
       'equip_helmet_tactical',
       'equip_gas_mask',
+      'item_arena_pass',
     ]) {
       expect(defs).toContain(defId);
     }
+    expect(getTraderOffer('offer_item_arena_pass')?.price).toBe(350);
     expect(getTraderOffer('offer_inexistente')).toBeUndefined();
     for (const offer of TRADER_OFFERS) {
       expect(offer.offerId).toBe(`offer_${offer.defId}`);

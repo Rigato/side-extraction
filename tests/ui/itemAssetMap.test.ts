@@ -36,28 +36,42 @@ function catalogAsset(key: string): CatalogAsset {
 }
 
 describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
-  it('mapeia os 38 defIds canônicos, sem sobra nem falta', () => {
-    expect(defIds).toHaveLength(38);
-    expect(mapped).toHaveLength(38);
+  it('mapeia os 39 defIds canônicos, sem sobra nem falta', () => {
+    expect(defIds).toHaveLength(39);
+    expect(mapped).toHaveLength(39);
     expect(new Set(mapped.map((entry) => entry.defId))).toEqual(new Set(defIds));
   });
 
-  it('cada defId aponta para uma entrada disponível do catálogo', () => {
+  it('cada defId aponta para uma entrada disponível do catálogo (P3 aceita fallback)', () => {
     for (const defId of defIds) {
       const entry = itemAssetEntry(defId) as ItemAssetEntry | null;
       expect(entry, `defId sem arte: ${defId}`).not.toBeNull();
 
+      // `icon_arena_pass` é asset P3: pode ainda não existir no catálogo (160);
+      // a UI cai no fallback SVG sem quebrar.
+      if (entry!.key === 'icon_arena_pass' && !catalog.assets[entry!.key]) {
+        continue;
+      }
       const asset = catalogAsset(entry!.key);
       expect(asset.available).toBe(true);
       expect(asset.path).toBe(entry!.path);
     }
+    const arenaPass = itemAssetEntry('item_arena_pass');
+    expect(arenaPass).toMatchObject({
+      defId: 'item_arena_pass',
+      key: 'icon_arena_pass',
+      path: 'assets/ui/icons/icon_arena_pass.png',
+    });
   });
 
-  it('as 24 entradas de ui/icons são HD 3× de 96×96 e os itens de arma/mods existem', () => {
+  it('as 25 entradas de ui/icons são HD 3× de 96×96 e os itens de arma/mods existem', () => {
     const icons = mapped.filter((entry) => entry.path.startsWith('assets/ui/icons/'));
-    expect(icons).toHaveLength(24);
+    expect(icons).toHaveLength(25);
 
     for (const entry of icons) {
+      if (entry.key === 'icon_arena_pass' && !catalog.assets[entry.key]) {
+        continue;
+      }
       const asset = catalogAsset(entry.key);
       expect(asset.pixelDensity).toBe(3);
       // 32 px lógicos × 3 = PNG de 96×96.

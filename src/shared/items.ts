@@ -172,6 +172,18 @@ export const GAS_MASK_GAS_RESISTANCE = 0.85;
 export const KEYCARD_ITEM_ID = 'item_keycard' as const;
 
 /**
+ * WP3.3: ticket consumível da Arena de Sobrevivência.
+ *
+ * Ocupa 1×1, empilha até 5 e é consumido (1 unidade) ao entrar pelo Portão da
+ * Arena na Base. Não é vendável (como o cartão-chave, para não ser perdido no
+ * "VENDER TODO LOOT" nem virar arbitragem de compra/venda) e não é
+ * desmontável (a desmontagem só cobre arma/mod/equipamento). A entrada aceita
+ * o passe na Stash ou na Mochila — o cinto é reserva tática de combate e não
+ * é consultado (padrão do jogo para compras/custos).
+ */
+export const ARENA_PASS_ITEM_ID = 'item_arena_pass' as const;
+
+/**
  * Grade do cinto básico: uma linha de 3 células 1×1.
  *
  * O cinto é montado como grade por `slots` (WP1); a constante documenta a
@@ -389,6 +401,18 @@ const ITEM_DEFINITIONS = {
     weightKg: 0.1,
     stackMax: 1,
     value: 40,
+  },
+  item_arena_pass: {
+    id: ARENA_PASS_ITEM_ID,
+    name: 'Passe da Arena',
+    description:
+      'Ingresso consumível da Arena de Sobrevivência. Um passe libera uma sessão de ondas; o Portão da Arena fica na Ala 3 da Base.',
+    category: 'consumable',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.1,
+    stackMax: 5,
+    value: 350,
+    assetKey: 'icon_arena_pass',
   },
   equip_body_armor_basic: {
     id: 'equip_body_armor_basic',

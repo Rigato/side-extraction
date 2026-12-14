@@ -13,8 +13,17 @@ import type {
   ItemDef,
   ItemInstance,
 } from '../src/shared/items';
-import type { SaveData } from '../src/shared/persistence';
-import { createDefaultSave } from '../src/shared/persistence';
+import type { SaveData, SaveV3 } from '../src/shared/persistence';
+import {
+  createDefaultSave,
+  parseSave,
+  serializeSave,
+} from '../src/shared/persistence';
+import {
+  arenaReward,
+  arenaXpFor,
+} from '../src/shared/arenaMath';
+import { applyAbandonedRun } from '../src/shared/raid';
 import {
   allocateSkill as allocateSkillPure,
   applyXp,
@@ -2652,5 +2661,378 @@ describe('WP3.1 — InventorySystem Quick-Stack', () => {
     expect(
       findEntry(system.getBackpack(), 'ammo_9mm')?.instance.quantity,
     ).toBe(30);
+  });
+});
+
+describe('WP3.3 — Arena de Sobrevivência (passe, extração, morte e abandono)', () => {
+  function arenaEntry(
+    instanceId: string,
+    defId: string,
+    x: number,
+    y: number,
+    quantity = 1,
+  ): GridItem {
+    return { instance: { instanceId, defId, quantity }, x, y };
+  }
+
+  function makeArenaSystem(options: {
+    credits?: number;
+    stash?: GridItem[];
+    backpack?: GridItem[];
+    belt?: GridItem[];
+    armor?: boolean;
+  } = {}) {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const scheduled: SaveData[] = [];
+    const sink: SaveSink = {
+      schedule: (save) => scheduled.push(save),
+      reset: () => undefined,
+    };
+    const base = createDefaultSave({
+      now: () => new Date('2026-12-14T12:00:00.000Z'),
+    });
+    const armor = options.armor
+      ? { instanceId: 'equip-armor', defId: 'equip_body_armor_basic', quantity: 1 }
+      : base.loadout.equipment.armor;
+    const beltEquipped = options.belt
+      ? { instanceId: 'equip-belt', defId: 'equip_belt_basic', quantity: 1 }
+      : base.loadout.equipment.belt;
+    const initialSave: SaveData = {
+      ...base,
+      credits: options.credits ?? 500,
+      stash: {
+        width: STASH_GRID.w,
+        height: STASH_GRID.h,
+        items: options.stash ?? [],
+      },
+      backpack: {
+        width: BACKPACK_GRID.w,
+        height: BACKPACK_GRID.h,
+        items: options.backpack ?? [],
+      },
+      belt: { width: 3, height: 1, items: options.belt ?? [] },
+      loadout: {
+        ...base.loadout,
+        equipment: {
+          ...base.loadout.equipment,
+          armor,
+          belt: beltEquipped,
+        },
+      },
+    };
+    const system = new InventorySystem({
+      bus,
+      initialSave,
+      saveSink: sink,
+      now: () => new Date('2026-12-14T12:00:00.000Z'),
+    });
+    return { system, bus, sink, toasts, scheduled };
+  }
+
+  function totalIn(system: InventorySystem, defId: string): number {
+    const count = (g: InventoryGrid) =>
+      g.items
+        .filter((e) => e.instance.defId === defId)
+        .reduce((sum, e) => sum + e.instance.quantity, 0);
+    return count(system.getStash()) + count(system.getBackpack());
+  }
+
+  it('cmd:enterArena consome 1 passe da Stash atomicamente, persiste e emite arena:entered', () => {
+    const { system, bus, scheduled, toasts } = makeArenaSystem({
+      stash: [
+        arenaEntry('pass-1', 'item_arena_pass', 0, 0, 3),
+        arenaEntry('scrap-1', 'loot_scrap', 1, 0),
+      ],
+    });
+    const entered: Array<{ seed?: number }> = [];
+    bus.on('arena:entered', (payload) => entered.push(payload));
+    const revision = bus.getInventory()?.revision ?? 0;
+
+    bus.emit('cmd:enterArena', { seed: 77 });
+
+    expect(totalIn(system, 'item_arena_pass')).toBe(2);
+    expect(totalIn(system, 'loot_scrap')).toBe(1);
+    expect(entered).toEqual([{ seed: 77 }]);
+    expect(bus.getInventory()?.revision).toBe(revision + 1);
+    expect(
+      scheduled
+        .at(-1)
+        ?.stash.items.find((e) => e.instance.defId === 'item_arena_pass')?.instance
+        .quantity,
+    ).toBe(2);
+    expect(toasts.at(-1)?.tone).toBe('success');
+  });
+
+  it('cmd:enterArena aceita o passe na Mochila quando a Stash não tem', () => {
+    const { system, bus } = makeArenaSystem({
+      backpack: [
+        arenaEntry('b-pass', 'item_arena_pass', 0, 0, 2),
+        arenaEntry('b-med', 'item_medkit', 1, 0),
+      ],
+    });
+    const entered: Array<{ seed?: number }> = [];
+    bus.on('arena:entered', (payload) => entered.push(payload));
+
+    bus.emit('cmd:enterArena', {});
+
+    expect(totalIn(system, 'item_arena_pass')).toBe(1);
+    expect(totalIn(system, 'item_medkit')).toBe(1);
+    expect(entered).toEqual([{}]);
+  });
+
+  it('sem passe (ou só no cinto) não inicia, não muta e mostra toast', () => {
+    const noPass = makeArenaSystem({
+      stash: [arenaEntry('scrap', 'loot_scrap', 0, 0)],
+    });
+    const entered: unknown[] = [];
+    noPass.bus.on('arena:entered', (payload) => entered.push(payload));
+    const revision = noPass.bus.getInventory()?.revision ?? 0;
+
+    noPass.bus.emit('cmd:enterArena', { seed: 1 });
+
+    expect(entered).toEqual([]);
+    expect(noPass.scheduled).toEqual([]);
+    expect(noPass.bus.getInventory()?.revision).toBe(revision);
+    expect(noPass.toasts.at(-1)?.tone).toBe('warning');
+    expect(noPass.toasts.at(-1)?.message).toContain('Passe da Arena necessário');
+
+    // Passe no cinto não é consultado (decisão documentada: Stash/Mochila).
+    const beltOnly = makeArenaSystem({
+      belt: [arenaEntry('belt-pass', 'item_arena_pass', 0, 0)],
+    });
+    const beltEntered: unknown[] = [];
+    beltOnly.bus.on('arena:entered', (payload) => beltEntered.push(payload));
+    beltOnly.bus.emit('cmd:enterArena', {});
+
+    expect(beltEntered).toEqual([]);
+    expect(
+      beltOnly.system
+        .getBeltGrid()
+        ?.items.filter((e) => e.instance.defId === 'item_arena_pass')
+        .reduce((sum, e) => sum + e.instance.quantity, 0),
+    ).toBe(1);
+    expect(beltOnly.toasts.at(-1)?.message).toContain('cinto não conta');
+  });
+
+  it('cmd:extractArena credita CR + itens na Stash e XP de ondas SEM contar extração de bioma', () => {
+    const { system, bus, scheduled, toasts } = makeArenaSystem({
+      credits: 500,
+      stash: [arenaEntry('med-1', 'item_medkit', 4, 0)],
+      backpack: [],
+      armor: true,
+    });
+    const beforeProgress = system.getBiomeProgress();
+    const reward = arenaReward(5);
+    const expectedXp = arenaXpFor({
+      outcome: 'extracted',
+      wavesCleared: 5,
+      kills: 7,
+    });
+
+    bus.emit('cmd:extractArena', {
+      seed: 42,
+      wavesCleared: 5,
+      kills: 7,
+      elapsedMs: 12345,
+    });
+
+    expect(system.getCredits()).toBe(500 + reward.credits);
+    expect(system.getBiomeProgress()).toEqual(beforeProgress);
+    expect(system.getBiomeProgress().extractions).toBe(0);
+    expect(system.getProgression().xp).toBe(expectedXp);
+
+    // Itens do prêmio agregados na Stash (pilha existente de medkit mantida).
+    const stash = system.getStash();
+    for (const item of reward.items) {
+      const qty = stash.items
+        .filter((e) => e.instance.defId === item.defId)
+        .reduce((sum, e) => sum + e.instance.quantity, 0);
+      const extra = item.defId === 'item_medkit' ? 1 : 0;
+      expect(qty, item.defId).toBe(item.quantity + extra);
+    }
+
+    const ended = bus.getArenaEnded();
+    expect(ended?.outcome).toBe('extracted');
+    expect(ended?.seed).toBe(42);
+    expect(ended?.wavesCleared).toBe(5);
+    expect(ended?.elapsedMs).toBe(12345);
+    expect(ended?.granted?.credits).toBe(reward.credits);
+    expect(ended?.granted?.convertedCredits).toBe(0);
+    expect(ended?.xp).toBe(expectedXp);
+
+    const xpSummary = bus.getXpGained();
+    expect(xpSummary?.source).toBe('arena');
+    expect(xpSummary?.xp).toBe(expectedXp);
+    expect(scheduled.at(-1)?.credits).toBe(500 + reward.credits);
+    expect(scheduled.at(-1)?.biomeProgress?.extractions).toBe(0);
+    expect(toasts.some((toast) => toast.message.includes('Arena extraída'))).toBe(true);
+  });
+
+  it('Stash cheia cai na Mochila; sem espaço nos dois converte o excedente em CR', () => {
+    // Stash 12×8 lotada de sucata: prêmios vão para a Mochila vazia.
+    const fullStash: GridItem[] = [];
+    for (let y = 0; y < STASH_GRID.h; y += 1) {
+      for (let x = 0; x < STASH_GRID.w; x += 1) {
+        fullStash.push(arenaEntry(`stash-${x}-${y}`, 'loot_scrap', x, y));
+      }
+    }
+    const fallback = makeArenaSystem({ stash: fullStash, backpack: [] });
+    const reward = arenaReward(1); // 40 CR + 1 sucata
+
+    fallback.bus.emit('cmd:extractArena', {
+      seed: 1,
+      wavesCleared: 1,
+      kills: 2,
+    });
+    expect(fallback.system.getCredits()).toBe(540);
+    const backpackScrap = fallback.system
+      .getBackpack()
+      .items.filter((e) => e.instance.defId === 'loot_scrap')
+      .reduce((sum, e) => sum + e.instance.quantity, 0);
+    expect(backpackScrap).toBe(1);
+    expect(fallback.bus.getArenaEnded()?.granted?.items).toEqual(reward.items);
+    expect(fallback.bus.getArenaEnded()?.granted?.convertedCredits).toBe(0);
+
+    // Stash e Mochila lotadas: itens viram CR pelo valor de tabela.
+    const fullBackpack: GridItem[] = [];
+    for (let y = 0; y < BACKPACK_GRID.h; y += 1) {
+      for (let x = 0; x < BACKPACK_GRID.w; x += 1) {
+        fullBackpack.push(arenaEntry(`bag-${x}-${y}`, 'loot_scrap', x, y));
+      }
+    }
+    const converted = makeArenaSystem({ stash: fullStash, backpack: fullBackpack });
+    const reward5 = arenaReward(5);
+    const convertedValue = reward5.items.reduce((sum, item) => {
+      const value = ITEM_DEFS[item.defId]?.value ?? 0;
+      return sum + value * item.quantity;
+    }, 0);
+
+    converted.bus.emit('cmd:extractArena', {
+      seed: 1,
+      wavesCleared: 5,
+      kills: 0,
+    });
+    const ended = converted.bus.getArenaEnded();
+    expect(ended?.granted?.items).toEqual([]);
+    expect(ended?.granted?.convertedItems).toEqual(reward5.items);
+    expect(ended?.granted?.convertedCredits).toBe(convertedValue);
+    expect(ended?.granted?.credits).toBe(reward5.credits + convertedValue);
+    expect(converted.system.getCredits()).toBe(500 + reward5.credits + convertedValue);
+  });
+
+  it('morte na Arena não perde equipamento/mochila/stash e concede XP parcial sem prêmios', () => {
+    const { system, bus, toasts } = makeArenaSystem({
+      credits: 500,
+      stash: [arenaEntry('scrap-stash', 'loot_scrap', 0, 0)],
+      backpack: [
+        arenaEntry('med-bag', 'item_medkit', 0, 0),
+        arenaEntry('ammo-bag', 'ammo_9mm', 1, 0, 60),
+      ],
+      armor: true,
+    });
+    const beforeProgress = system.getBiomeProgress();
+    const beforeWeapons = system.getWeaponSlots();
+    const beforeEquipment = system.getEquipment();
+    const expectedXp = arenaXpFor({
+      outcome: 'dead',
+      wavesCleared: 3,
+      kills: 4,
+    });
+
+    const result = system.endArenaSession({
+      outcome: 'dead',
+      seed: 9,
+      wavesCleared: 3,
+      kills: 4,
+      elapsedMs: 5000,
+    });
+
+    expect(result?.granted).toBeNull();
+    expect(system.getCredits()).toBe(500);
+    expect(system.getProgression().xp).toBe(expectedXp);
+    expect(system.getBiomeProgress()).toEqual(beforeProgress);
+    expect(system.getWeaponSlots()).toEqual(beforeWeapons);
+    expect(system.getEquipment()).toEqual(beforeEquipment);
+    expect(totalIn(system, 'item_medkit')).toBe(1);
+    expect(totalIn(system, 'ammo_9mm')).toBe(60);
+    expect(totalIn(system, 'loot_scrap')).toBe(1);
+    // Nenhum item de prêmio entrou.
+    expect(totalIn(system, 'item_medkit')).toBe(1);
+    expect(totalIn(system, 'mod_optic')).toBe(0);
+
+    const ended = bus.getArenaEnded();
+    expect(ended?.outcome).toBe('dead');
+    expect(ended?.granted).toBeNull();
+    expect(ended?.xp).toBe(expectedXp);
+    expect(bus.getXpGained()?.source).toBe('arena');
+    expect(ended?.reward.credits).toBe(arenaReward(3).credits);
+    expect(toasts.some((toast) => toast.message.includes('Nível'))).toBe(false);
+  });
+
+  it('abandono por reload mantém passe consumido, equipamento/stash e save válido (sem prêmios)', () => {
+    const { system } = makeArenaSystem({
+      credits: 777,
+      stash: [
+        arenaEntry('pass-stack', 'item_arena_pass', 0, 0, 2),
+        arenaEntry('keep-scrap', 'loot_scrap', 1, 0),
+      ],
+      backpack: [arenaEntry('bag-med', 'item_medkit', 0, 0)],
+      armor: true,
+    });
+    const equipmentBefore = system.getEquipment();
+
+    system.enterArena(123);
+    const stashAfterEntry = system.getStash();
+    system.setRaidWasActive(true);
+    system.grantXp(150, 'arena');
+    system.saveNow();
+
+    // Simula reload no meio da sessão: a política D14 roda no boot.
+    const activeSave = system.createSaveData();
+    expect(activeSave.raidWasActive).toBe(true);
+    const recovered = applyAbandonedRun(
+      activeSave as unknown as SaveV3,
+      new Date('2026-12-14T13:00:00.000Z'),
+    );
+    const parsed = parseSave(
+      serializeSave(recovered as unknown as SaveData),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) {
+      return;
+    }
+
+    expect(parsed.save.raidWasActive).toBe(false);
+    expect(parsed.save.credits).toBe(777);
+    expect(parsed.save.loadout.equipment.armor).toEqual(equipmentBefore.armor);
+    expect(parsed.save.loadout.weapons).toEqual(activeSave.loadout.weapons);
+    expect(parsed.save.stash).toEqual(stashAfterEntry);
+    // Passe consumido (1 de 2) continua consumido; nenhum prêmio foi creditado.
+    const passes = parsed.save.stash.items
+      .filter((e) => e.instance.defId === 'item_arena_pass')
+      .reduce((sum, e) => sum + e.instance.quantity, 0);
+    expect(passes).toBe(1);
+    expect(
+      parsed.save.stash.items.some((e) => e.instance.defId === 'mod_optic'),
+    ).toBe(false);
+    expect(parsed.save.progression?.xp).toBe(150);
+    // Mochila volta ao kit padrão na política D14.
+    expect(parsed.save.backpack.items.map((e) => e.instance.defId).sort()).toEqual([
+      'ammo_9mm',
+      'item_medkit',
+      'loot_scrap',
+    ]);
+  });
+
+  it('Passe da Arena não pode ser vendido nem usado como consumível comum', () => {
+    const { system, toasts } = makeArenaSystem({
+      stash: [arenaEntry('pass-sale', 'item_arena_pass', 0, 0)],
+    });
+    expect(system.sellItem('pass-sale', 'stash')).toBe(false);
+    expect(toasts.at(-1)?.message).toContain('Passe da Arena não pode ser vendido');
+    expect(system.useItem('pass-sale')).toBe(false);
+    expect(toasts.at(-1)?.message).toContain('Portão da Arena');
+    expect(totalIn(system, 'item_arena_pass')).toBe(1);
   });
 });

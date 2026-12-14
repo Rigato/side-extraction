@@ -64,6 +64,16 @@ import {
   type BuyDestination,
 } from '../../shared/economy';
 import {
+  arenaReward,
+  arenaXpFor,
+  countArenaPasses as countArenaPassesPure,
+  type ArenaEndedPayload,
+  type ArenaRewardItem,
+  type ArenaSettlementGrant,
+  type ArenaSettlementInput,
+  type ArenaSettlementResult,
+} from '../../shared/arenaMath';
+import {
   addCraftOutput,
   applyConsumptionSteps,
   disassemblyOutputs,
@@ -88,6 +98,7 @@ import {
 import type { GameEventMap, ToastPayload } from '../../shared/events';
 import { GameBus, gameBus } from '../../shared/gameBus';
 import {
+  ARENA_PASS_ITEM_ID,
   BACKPACK_GRID,
   BELT_GRID,
   ITEM_DEFS,
@@ -320,6 +331,15 @@ function isEquipmentSlotId(value: string): value is EquipmentSlotId {
 
 function isContainerId(value: string): value is ContainerId {
   return value === 'stash' || value === 'backpack' || value === 'belt';
+}
+
+function sortedRewardItems(
+  totals: ReadonlyMap<ItemId, number>,
+): ArenaRewardItem[] {
+  return [...totals.entries()]
+    .filter(([, quantity]) => quantity > 0)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([defId, quantity]) => ({ defId, quantity }));
 }
 
 /** Item elegível ao cinto: a grade do item precisa ser exatamente 1×1 (E3). */
@@ -597,6 +617,14 @@ export class InventorySystem implements InventoryPort {
       }),
       this.bus.on('cmd:buyPreRaidBuff', (payload) => {
         this.buyPreRaidBuff(payload?.kind);
+      }),
+      // WP3.3: Arena — entrada consome passe atomicamente; extração credita
+      // recompensas/XP sem disparar `run:ended`/`biomeProgress`.
+      this.bus.on('cmd:enterArena', (payload) => {
+        this.enterArena(payload?.seed);
+      }),
+      this.bus.on('cmd:extractArena', (payload) => {
+        this.handleExtractArenaCommand(payload);
       }),
       // WP2.3/WP3.2: extração incrementa biomas; TODA run encerrada (extração
       // ou morte/timeout) concede XP conforme `xpForRun` e publica o resumo.
@@ -1639,6 +1667,11 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
+    if (entry.instance.defId === ARENA_PASS_ITEM_ID) {
+      this.toast('warning', 'Use o Portão da Arena na Base para consumir o passe.');
+      return false;
+    }
+
     if (this.onUseItem && !this.onUseItem(entry.instance, def)) {
       return false;
     }
@@ -1864,6 +1897,11 @@ export class InventorySystem implements InventoryPort {
 
     if (entry.instance.defId === KEYCARD_ITEM_ID) {
       this.toast('warning', 'Cartão-chave não pode ser vendido.');
+      return false;
+    }
+
+    if (entry.instance.defId === ARENA_PASS_ITEM_ID) {
+      this.toast('warning', 'Passe da Arena não pode ser vendido.');
       return false;
     }
 
@@ -2513,6 +2551,296 @@ export class InventorySystem implements InventoryPort {
       source: 'run',
     };
     this.bus.publishXpGained(summary);
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* WP3.3 — Arena de Sobrevivência/Ondas                                   */
+  /* ---------------------------------------------------------------------- */
+
+  /** Passes da Arena disponíveis na Stash + Mochila (o cinto não conta). */
+  countArenaPasses(): number {
+    return countArenaPassesPure(this.stash, this.backpack);
+  }
+
+  /**
+   * `cmd:enterArena`: consome 1 `item_arena_pass` da Stash (preferência) ou
+   * da Mochila de forma atômica e persiste. O cinto é reserva tática e NÃO é
+   * consultado (padrão do jogo para custos/entradas). Sem passe ⇒ toast, nada
+   * muda e `arena:entered` não é emitido.
+   */
+  enterArena(seed?: number): boolean {
+    const available = this.countArenaPasses();
+    if (available < 1) {
+      const inBelt = this.beltGrid
+        ? countArenaPassesPure(null, this.beltGrid)
+        : 0;
+      this.toast(
+        'warning',
+        inBelt > 0
+          ? 'O Passe da Arena no cinto não conta — guarde na Stash ou na Mochila.'
+          : 'Passe da Arena necessário (compre no Comerciante ou encontre em cofres/chefes).',
+      );
+      return false;
+    }
+
+    const simStash = cloneGrid(this.stash);
+    const simBackpack = cloneGrid(this.backpack);
+    let consumed = this.consumeDefFromGrid(simStash, ARENA_PASS_ITEM_ID, 1);
+    let fromBackpack = false;
+    if (consumed < 1) {
+      const extra = this.consumeDefFromGrid(
+        simBackpack,
+        ARENA_PASS_ITEM_ID,
+        1 - consumed,
+      );
+      fromBackpack = extra > 0;
+      consumed += extra;
+    }
+    if (consumed < 1) {
+      this.toast('warning', 'Passe da Arena necessário.');
+      return false;
+    }
+
+    this.stash = simStash;
+    this.backpack = simBackpack;
+    // Só a Mochila altera o peso carregado; o passe saiu da Mochila se a
+    // Stash não tinha unidade.
+    this.commit(fromBackpack, true);
+    this.toast(
+      'success',
+      'PASSE DA ARENA CONSUMIDO — SESSÃO DE SOBREVIVÊNCIA INICIADA.',
+    );
+
+    const nextSeed =
+      typeof seed === 'number' && Number.isFinite(seed)
+        ? Math.trunc(seed) >>> 0
+        : undefined;
+    this.bus.emit(
+      'arena:entered',
+      nextSeed === undefined ? {} : { seed: nextSeed },
+    );
+    return true;
+  }
+
+  /**
+   * Liquida uma sessão da Arena:
+   * - extração: credita CR + itens acumulados (Stash primeiro; excedente vai
+   *   à Mochila respeitando peso; o que ainda não couber vira CR pelo valor de
+   *   tabela — nada é perdido silenciosamente); persiste; NÃO toca
+   *   `biomeProgress` nem incrementa extrações de bioma.
+   * - morte: não concede prêmios; concede XP parcial de ondas/abates; não
+   *   altera equipamento/mochila/stash (regra da Arena: só passa e prêmios
+   *   não extraídos se perdem).
+   * Em ambos os casos aplica XP com `xpForRun(arenaWaves)` e publica
+   * `progression:xpGained` com `source: 'arena'`.
+   */
+  settleArena(input: ArenaSettlementInput): ArenaSettlementResult | null {
+    if (!input || (input.outcome !== 'extracted' && input.outcome !== 'dead')) {
+      return null;
+    }
+    const wavesCleared = input.wavesCleared;
+    const kills = input.kills;
+    if (
+      typeof wavesCleared !== 'number' ||
+      !Number.isInteger(wavesCleared) ||
+      wavesCleared < 0 ||
+      typeof kills !== 'number' ||
+      !Number.isInteger(kills) ||
+      kills < 0 ||
+      typeof input.seed !== 'number' ||
+      !Number.isFinite(input.seed)
+    ) {
+      return null;
+    }
+
+    const seed = Math.trunc(input.seed) >>> 0;
+    const reward = arenaReward(wavesCleared);
+    let granted: ArenaSettlementGrant | null = null;
+    let weightChanged = false;
+
+    if (input.outcome === 'extracted') {
+      const simStash = cloneGrid(this.stash);
+      const simBackpack = cloneGrid(this.backpack);
+      const grantedTotals = new Map<ItemId, number>();
+      const convertedTotals = new Map<ItemId, number>();
+      let totalCredits = reward.credits;
+      let carriedKg = carriedWeight(simBackpack, this.beltGrid);
+      const maxCarryKg = this.getMaxCarryLimitKg();
+
+      for (const item of reward.items) {
+        const def = getItemDef(item.defId);
+        if (!def) {
+          continue;
+        }
+        let remaining = item.quantity;
+
+        if (remaining > 0) {
+          const leftover = this.addQuantityToGrid(simStash, item.defId, remaining);
+          const added = remaining - leftover;
+          if (added > 0) {
+            grantedTotals.set(item.defId, (grantedTotals.get(item.defId) ?? 0) + added);
+          }
+          remaining = leftover;
+        }
+
+        if (remaining > 0) {
+          let fitByWeight = remaining;
+          if (def.weightKg > 0) {
+            const headroom = maxCarryKg - carriedKg;
+            fitByWeight = Math.max(
+              0,
+              Math.floor((headroom + WEIGHT_EPSILON) / def.weightKg),
+            );
+          }
+          const attempt = Math.min(remaining, fitByWeight);
+          if (attempt > 0) {
+            const leftover = this.addQuantityToGrid(simBackpack, item.defId, attempt);
+            const added = attempt - leftover;
+            if (added > 0) {
+              grantedTotals.set(
+                item.defId,
+                (grantedTotals.get(item.defId) ?? 0) + added,
+              );
+              carriedKg += def.weightKg * added;
+              remaining -= added;
+            }
+          }
+        }
+
+        if (remaining > 0) {
+          convertedTotals.set(
+            item.defId,
+            (convertedTotals.get(item.defId) ?? 0) + remaining,
+          );
+          totalCredits += Math.round(def.value * remaining);
+        }
+      }
+
+      const items = sortedRewardItems(grantedTotals);
+      const convertedItems = sortedRewardItems(convertedTotals);
+      const convertedCredits = totalCredits - reward.credits;
+      granted = {
+        credits: totalCredits,
+        items,
+        convertedItems,
+        convertedCredits,
+      };
+
+      weightChanged =
+        carriedWeight(simBackpack, this.beltGrid) > carriedWeight(this.backpack, this.beltGrid) + WEIGHT_EPSILON;
+      this.stash = simStash;
+      this.backpack = simBackpack;
+      this.credits += totalCredits;
+    }
+
+    const xp = arenaXpFor({
+      outcome: input.outcome,
+      wavesCleared,
+      kills,
+    });
+    let xpResult: XpApplication | null = null;
+    if (xp > 0) {
+      xpResult = applyXp(this.progression, xp);
+      this.progression = xpResult.progress;
+    }
+
+    const summary: XpGainedSummary = {
+      xp: xpResult?.xpGained ?? 0,
+      levelBefore: xpResult?.levelBefore ?? this.progression.level,
+      levelAfter: this.progression.level,
+      pointsGained: xpResult?.pointsGained ?? 0,
+      leveledUp: (xpResult?.pointsGained ?? 0) > 0,
+      source: 'arena',
+    };
+
+    if (input.outcome === 'extracted' || xp > 0) {
+      this.commit(weightChanged, true);
+    }
+    this.bus.publishXpGained(summary);
+
+    if (xpResult?.leveledUp) {
+      this.toast(
+        'success',
+        `NÍVEL ${xpResult.levelAfter} — +${xpResult.pointsGained} ponto(s) de talento.`,
+      );
+    }
+    if (granted) {
+      const convertedNote =
+        granted.convertedCredits > 0
+          ? ` (sem espaço: ${granted.convertedCredits} CR convertidos)`
+          : '';
+      this.toast(
+        'success',
+        `Arena extraída: +${formatCredits(granted.credits)}${convertedNote}.`,
+      );
+    }
+
+    return {
+      outcome: input.outcome,
+      seed,
+      wavesCleared,
+      kills,
+      reward,
+      granted,
+      xp,
+      xpSummary: summary,
+    };
+  }
+
+  /**
+   * Encerra a sessão (extração ou morte), persiste, limpa `raidWasActive` e
+   * publica `arena:ended` retido no GameBus.
+   */
+  endArenaSession(input: ArenaSettlementInput): ArenaSettlementResult | null {
+    const result = this.settleArena(input);
+    if (!result) {
+      return null;
+    }
+    const elapsedMs =
+      typeof input.elapsedMs === 'number' &&
+      Number.isFinite(input.elapsedMs) &&
+      input.elapsedMs > 0
+        ? Math.floor(input.elapsedMs)
+        : 0;
+
+    if (this.raidWasActive) {
+      this.raidWasActive = false;
+      this.saveSink?.schedule(this.createSaveData());
+    }
+    this.saveNow();
+
+    const payload: ArenaEndedPayload = {
+      outcome: result.outcome,
+      seed: result.seed,
+      wavesCleared: result.wavesCleared,
+      kills: result.kills,
+      elapsedMs,
+      reward: result.reward,
+      granted: result.granted,
+      xp: result.xp,
+      xpSummary: result.xpSummary,
+    };
+    this.bus.publishArenaEnded(payload);
+    return result;
+  }
+
+  private handleExtractArenaCommand(
+    payload: GameEventMap['cmd:extractArena'] | undefined,
+  ): void {
+    if (!payload || typeof payload !== 'object') {
+      this.toast('error', 'Pedido de extração da Arena inválido.');
+      return;
+    }
+    const result = this.endArenaSession({
+      outcome: 'extracted',
+      seed: payload.seed,
+      wavesCleared: payload.wavesCleared,
+      kills: payload.kills,
+      elapsedMs: payload.elapsedMs,
+    });
+    if (!result) {
+      this.toast('error', 'Pedido de extração da Arena inválido.');
+    }
   }
 
   private publishXpSummary(result: XpApplication, source: XpSource): void {

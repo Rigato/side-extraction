@@ -190,6 +190,24 @@ export class Player extends Phaser.Physics.Arcade.Sprite implements Damageable {
     }
   }
 
+  /**
+   * WP3.3: aumenta o HP máximo (perk `+25 HP máximo` da Arena) e cura a mesma
+   * quantidade enquanto o operador está vivo.
+   */
+  increaseMaxHp(amount: number): void {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return;
+    }
+    const bonus = Math.floor(amount);
+    if (bonus <= 0) {
+      return;
+    }
+    this.maxHp += bonus;
+    if (this.isAlive()) {
+      this.hp = Math.min(this.maxHp, this.hp + bonus);
+    }
+  }
+
   /** Cura até o máximo; devolve o HP efetivamente recuperado. */
   heal(amount: number): number {
     if (!this.isAlive() || !Number.isFinite(amount) || amount <= 0) {

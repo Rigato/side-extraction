@@ -29,6 +29,7 @@ import {
   type BasePanelId,
   type BaseStationDef,
 } from '../../shared/baseSceneMath';
+import { resolveArenaGateDecision } from '../../shared/arenaMath';
 import { isWingUnlocked, type BaseWings } from '../../shared/baseExpansion';
 import { isBiomeId, type BiomeId } from '../../shared/biomes';
 import { gameBus } from '../../shared/gameBus';
@@ -547,13 +548,31 @@ export class BaseScene extends Phaser.Scene {
     }
 
     if (station.action === 'arenaGate') {
-      const unlocked = isWingUnlocked(this.inventory.getBaseWings(), 3);
+      const wings = this.inventory.getBaseWings();
+      const unlocked = isWingUnlocked(wings, 3);
       gameBus.emit('base:arenaAccess', { unlocked });
-      gameBus.emit('ui:toast', {
-        tone: 'info',
-        message:
-          'PORTÃO DA ARENA: ACESSO LIBERADO — A CENA DA ARENA SERÁ LIGADA NA WP3.3.',
-      });
+      const decision = resolveArenaGateDecision(
+        wings,
+        this.inventory.countArenaPasses(),
+      );
+      if (decision === 'locked') {
+        gameBus.emit('ui:toast', {
+          tone: 'warning',
+          message: 'PORTÃO DA ARENA BLOQUEADO — DESBLOQUEIE A ALA 3.',
+        });
+        return;
+      }
+      if (decision === 'no-pass') {
+        gameBus.emit('ui:toast', {
+          tone: 'warning',
+          message:
+            'PASSE DA ARENA NECESSÁRIO — COMPRE NO COMERCIANTE (350 CR) OU DROP EM COFRES/CHEFES.',
+        });
+        return;
+      }
+      // O backend (`InventorySystem`) consome o passe atomicamente e emite
+      // `arena:entered`; o listener abaixo inicia a ArenaScene.
+      gameBus.emit('cmd:enterArena', {});
       return;
     }
 
@@ -621,6 +640,14 @@ export class BaseScene extends Phaser.Scene {
           seed,
           ...(biome !== undefined ? { biome } : {}),
         });
+      }),
+      gameBus.on('arena:entered', (payload) => {
+        const seed =
+          typeof payload?.seed === 'number' && Number.isFinite(payload.seed)
+            ? normalizeSeed(payload.seed)
+            : randomRunSeed();
+        this.inventory.saveNow();
+        this.scene.start(SceneKeys.Arena, { seed });
       }),
       gameBus.on('inventory:state', () => {
         const wings = this.inventory.getBaseWings();

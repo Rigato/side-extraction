@@ -1,8 +1,10 @@
 import { formatCredits } from '../../shared/economy';
+import { countArenaPasses } from '../../shared/arenaMath';
 import {
   BASE_WING_IDS,
   PRE_RAID_BUFF_DEFS,
   createDefaultBaseWings,
+  isArenaGateUnlocked,
   isWingUnlocked,
 } from '../../shared/baseExpansion';
 import { gameBus } from '../../shared/gameBus';
@@ -34,6 +36,8 @@ export function BaseHud() {
   const unlockedCount = BASE_WING_IDS.filter((wing) =>
     isWingUnlocked(wings, wing),
   ).length;
+  const arenaUnlocked = isArenaGateUnlocked(wings);
+  const arenaPasses = countArenaPasses(state?.stash, state?.backpack);
 
   const openPanel = (panel: 'stash' | 'trader' | 'raid') => {
     emitUiClick(0.6);
@@ -111,6 +115,28 @@ export function BaseHud() {
           className={`${HUD_ACTION} border-amber/70 bg-amber/15 text-amber hover:border-amber hover:bg-amber/25`}
         >
           [R] INICIAR RAID
+        </button>
+        <button
+          type="button"
+          disabled={!arenaUnlocked}
+          onClick={() => {
+            emitUiClick(0.6);
+            gameBus.emit('cmd:enterArena', {});
+          }}
+          title={
+            !arenaUnlocked
+              ? 'Portão da Arena bloqueado — desbloqueie a Ala 3.'
+              : arenaPasses > 0
+                ? `Entrar na Arena consumindo 1 Passe da Arena (${arenaPasses} na Stash/Mochila).`
+                : 'Sem Passe da Arena na Stash/Mochila — compre no Comerciante (350 CR) ou encontre em cofres/chefes.'
+          }
+          className={`${HUD_ACTION} ${
+            arenaUnlocked
+              ? 'border-rust/60 bg-rust/10 text-rust hover:border-rust hover:bg-rust/20'
+              : 'cursor-not-allowed border-line bg-void/30 text-muted/60'
+          }`}
+        >
+          [A] ARENA {arenaUnlocked ? `(${arenaPasses}× PASSE)` : 'BLOQUEADA'}
         </button>
       </div>
 

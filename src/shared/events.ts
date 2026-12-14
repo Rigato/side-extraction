@@ -1,5 +1,10 @@
 import type { CatalogReport, CatalogStatus } from './assets';
 import type { AnomalyKind, AnomalyPhase } from './anomalyMath';
+import type {
+  ArenaEndedPayload,
+  ArenaHudState,
+  ArenaPerkId,
+} from './arenaMath';
 import type { AudioBusId, AudioChannelSettings, SfxKey } from './audio';
 import type {
   BaseWings,
@@ -167,6 +172,34 @@ export interface GameEventMap {
    * ≥ 0; o backend aplica level-up/pontos e persiste.
    */
   'cmd:grantXp': { amount: number };
+  /**
+   * WP3.3: entrar na Arena de Sobrevivência pelo Portão da Base/HUD. O
+   * backend (`InventorySystem`) consome 1 `item_arena_pass` da Stash ou da
+   * Mochila atomicamente, persiste e só então emite `arena:entered`. Sem
+   * passe (ou passe apenas no cinto) ⇒ toast e nada muda.
+   */
+  'cmd:enterArena': { seed?: number };
+  /** WP3.3: passe consumido com sucesso; a `BaseScene` inicia `ArenaScene`. */
+  'arena:entered': { seed?: number };
+  /** WP3.3: estado da sessão da Arena (retido no GameBus para o HUD/overlay). */
+  'arena:state': ArenaHudState;
+  /** WP3.3: escolha de perk roguelike (1 entre 3) no modal entre ondas. */
+  'cmd:chooseArenaPerk': { perkId: ArenaPerkId };
+  /** WP3.3: aceitar o risco e iniciar a próxima onda (modal pós-perk). */
+  'cmd:nextArenaWave': undefined;
+  /**
+   * WP3.3: extrair agora com as recompensas acumuladas. O `InventorySystem`
+   * valida, credita CR + itens (Stash → Mochila fallback), concede XP via
+   * `xpForRun(arenaWaves)` sem tocar `biomeProgress` e emite `arena:ended`.
+   */
+  'cmd:extractArena': {
+    seed: number;
+    wavesCleared: number;
+    kills: number;
+    elapsedMs?: number;
+  };
+  /** WP3.3: sessão da Arena encerrada (extração ou morte) — retido no bus. */
+  'arena:ended': ArenaEndedPayload;
   /**
    * WP3.1: desbloqueia a Ala 2 (Oficina & Arsenal) ou Ala 3 (Ala Médica,
    * Doca do Drone & Portão da Arena). Custo em CR + materiais da Stash +

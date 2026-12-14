@@ -1,6 +1,6 @@
 import { DEFAULT_BIOME, isBiomeId, type BiomeId } from './biomes';
 
-export type GameMode = 'test' | 'lab' | 'raid' | 'base';
+export type GameMode = 'test' | 'lab' | 'raid' | 'base' | 'arena';
 
 export const SceneKeys = {
   Boot: 'BootScene',
@@ -8,6 +8,7 @@ export const SceneKeys = {
   Lab: 'LabScene',
   Raid: 'RaidScene',
   Base: 'BaseScene',
+  Arena: 'ArenaScene',
 } as const;
 
 export type SceneKey = (typeof SceneKeys)[keyof typeof SceneKeys];
@@ -15,14 +16,19 @@ export type SceneKey = (typeof SceneKeys)[keyof typeof SceneKeys];
 /**
  * Resolve o modo a partir de `window.location.search`.
  * Sem react-router: `/` abre a raid (default); `?test=1` abre a sala de teste;
- * `?lab=1` abre o Asset Lab; `?base=1` abre a Base 2D (WP3.1); `?raid=1` é
- * aceito como alias do default. Precedência: lab > base > test > raid.
+ * `?lab=1` abre o Asset Lab; `?base=1` abre a Base 2D (WP3.1); `?arena=1`
+ * abre a Arena de Sobrevivência direto para QA (WP3.3); `?raid=1` é aceito
+ * como alias do default. Precedência: lab > arena > base > test > raid.
  */
 export function resolveMode(search: string): GameMode {
   const params = new URLSearchParams(search);
 
   if (params.get('lab') === '1') {
     return 'lab';
+  }
+
+  if (params.get('arena') === '1') {
+    return 'arena';
   }
 
   if (params.get('base') === '1') {
@@ -45,6 +51,8 @@ export function sceneKeyForMode(mode: GameMode): SceneKey {
       return SceneKeys.TestRoom;
     case 'base':
       return SceneKeys.Base;
+    case 'arena':
+      return SceneKeys.Arena;
     case 'raid':
       return SceneKeys.Raid;
   }

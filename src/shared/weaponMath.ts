@@ -79,6 +79,16 @@ export interface WeaponDurabilityInput {
 }
 
 /**
+ * WP3.3: multiplicadores temporários de sessão (perks da Arena) aplicados
+ * DEPOIS dos mods e dos talentos. Ausente/neutro preserva os números atuais.
+ */
+export interface WeaponCombatModifiers {
+  readonly fireRateMultiplier?: number;
+  readonly reloadMultiplier?: number;
+  readonly damageMultiplier?: number;
+}
+
+/**
  * Atributos base da arma com os multiplicadores de todos os mods acoplados.
  *
  * Com `durability` abaixo de 25% (`LOW_DURABILITY_RATIO`), a dispersão base,
@@ -91,8 +101,10 @@ export function effectiveWeaponStats(
   mods: Partial<Record<EquipSlot, ModDef | undefined>>,
   durability?: WeaponDurabilityInput,
   skills?: SkillModifiers,
+  combat?: WeaponCombatModifiers,
 ): EffectiveWeaponStats {
   let damage = weapon.damage;
+  let rpm = weapon.rpm;
   let spreadBaseDeg = weapon.spreadBaseDeg;
   let spreadPerShotDeg = weapon.spreadPerShotDeg;
   let spreadMaxDeg = weapon.spreadMaxDeg;
@@ -136,10 +148,17 @@ export function effectiveWeaponStats(
   recoilKickDeg *= modifier(skillMods.recoilMultiplier);
   recoilLateralDeg *= modifier(skillMods.recoilMultiplier);
 
+  // WP3.3: perks da Arena (cadência/recarga/dano) entram por cima.
+  if (combat) {
+    damage *= modifier(combat.damageMultiplier);
+    reloadMs *= modifier(combat.reloadMultiplier);
+    rpm *= modifier(combat.fireRateMultiplier);
+  }
+
   return {
     damage,
     pellets: weapon.pellets,
-    rpm: weapon.rpm,
+    rpm,
     magazineSize: Math.max(
       1,
       Math.floor(weapon.magazineSize * magazineMultiplier),

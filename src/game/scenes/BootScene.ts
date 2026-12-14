@@ -123,6 +123,13 @@ export class BootScene extends Phaser.Scene {
       return;
     }
 
+    if (mode === 'arena') {
+      // WP3.3: QA direto (`?arena=1`): não exige passe nem Ala 3.
+      const seed = parseBootSeed(search) ?? randomRaidSeed();
+      this.scene.start(SceneKeys.Arena, { seed, direct: true });
+      return;
+    }
+
     // `?base=1` (WP3.1), `?lab=1` e `?test=1` seguem o mapa canônico.
     this.scene.start(sceneKeyForMode(mode));
   }

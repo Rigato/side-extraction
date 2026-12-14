@@ -116,6 +116,8 @@ export const BASE_SCENE_ASSET_SPECS: Readonly<Record<string, BaseAssetSpec>> = {
   tile_base_wall: spec('tile_base_wall', 48, 48, { x: 0, y: 0 }, 'tile', 0x2e241b, 0x8a6a3f),
   tile_base_platform: spec('tile_base_platform', 48, 48, { x: 0, y: 0 }, 'platform', 0x5c4630, 0xd9a441),
   bg_base_bunker: spec('bg_base_bunker', 216, 96, { x: 108, y: 96 }, 'bg', 0x1c1510, 0xd9a441),
+  // WP3.3: fundo da Arena de Sobrevivência (fallback local se ausente no catálogo).
+  bg_arena_pit: spec('bg_arena_pit', 216, 96, { x: 108, y: 96 }, 'bg', 0x1c1110, 0xe07040),
   prop_base_elevator: spec('prop_base_elevator', 56, 68, { x: 28, y: 68 }, 'prop', 0x3a3026, 0xf2c14e),
   prop_base_weapon_rack: spec('prop_base_weapon_rack', 44, 48, { x: 22, y: 48 }, 'prop', 0x3d3227, 0xd9a441),
   prop_base_med_cabinet: spec('prop_base_med_cabinet', 36, 48, { x: 18, y: 48 }, 'prop', 0x2f3a35, 0x7fd6c2),

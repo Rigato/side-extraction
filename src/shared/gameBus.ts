@@ -3,6 +3,11 @@ import { DEFAULT_AUDIO_SETTINGS, type AudioChannelSettings } from './audio';
 import { TypedEventBus, type EventHandler, type Unsubscribe } from './eventBus';
 import type { GameEventMap } from './events';
 import type { BasePanelId } from './baseSceneMath';
+import {
+  createInactiveArenaState,
+  type ArenaEndedPayload,
+  type ArenaHudState,
+} from './arenaMath';
 import type { XpGainedSummary } from './skills';
 import type {
   ContainerUiState,
@@ -37,6 +42,8 @@ export class GameBus {
     prompt: null,
   };
   private basePanelRequestId = 0;
+  private lastArenaState: ArenaHudState = createInactiveArenaState();
+  private lastArenaEnded: ArenaEndedPayload | null = null;
 
   on<K extends keyof GameEventMap & string>(
     event: K,
@@ -83,6 +90,8 @@ export class GameBus {
     this.lastBasePanel = null;
     this.lastBaseScene = { active: false, prompt: null };
     this.basePanelRequestId = 0;
+    this.lastArenaState = createInactiveArenaState();
+    this.lastArenaEnded = null;
   }
 
   publishState(state: GameState): void {
@@ -187,6 +196,26 @@ export class GameBus {
 
   getBaseScene(): { active: boolean; prompt: string | null } {
     return this.lastBaseScene;
+  }
+
+  /** WP3.3: estado da Arena retido para HUD/overlay em montagem tardia. */
+  publishArenaState(payload: ArenaHudState): void {
+    this.lastArenaState = payload;
+    this.bus.emit('arena:state', payload);
+  }
+
+  getArenaState(): ArenaHudState {
+    return this.lastArenaState;
+  }
+
+  /** WP3.3: relatório de encerramento da Arena retido para o overlay final. */
+  publishArenaEnded(payload: ArenaEndedPayload): void {
+    this.lastArenaEnded = payload;
+    this.bus.emit('arena:ended', payload);
+  }
+
+  getArenaEnded(): ArenaEndedPayload | null {
+    return this.lastArenaEnded;
   }
 
   getInventory(): InventoryUiState | null {

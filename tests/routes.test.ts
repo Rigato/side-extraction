@@ -62,6 +62,16 @@ describe('resolveMode', () => {
     expect(resolveMode('?lab=1&base=1&test=1')).toBe('lab');
     expect(resolveMode('?base=1&test=1')).toBe('base');
   });
+
+  it('abre a Arena direto com ?arena=1 (WP3.3) com precedência lab > arena > base', () => {
+    expect(resolveMode('?arena=1')).toBe('arena');
+    expect(resolveMode('?arena=1&seed=7')).toBe('arena');
+    expect(resolveMode('?arena=0')).toBe('raid');
+    expect(resolveMode('?arena=true')).toBe('raid');
+    expect(resolveMode('?arena=1&base=1&test=1')).toBe('arena');
+    expect(resolveMode('?lab=1&arena=1')).toBe('lab');
+    expect(sceneKeyForMode('arena')).toBe('ArenaScene');
+  });
 });
 
 describe('parseBiome / resolveRaidBiome (WP2.3/C1b)', () => {
@@ -114,12 +124,13 @@ describe('isBiomeUnlockBypass (WP2.3)', () => {
 });
 
 describe('SceneKeys', () => {
-  it('define chaves únicas para as cinco cenas (inclui BaseScene)', () => {
+  it('define chaves únicas para as seis cenas (inclui BaseScene e ArenaScene)', () => {
     const values = Object.values(SceneKeys);
-    expect(values).toHaveLength(5);
+    expect(values).toHaveLength(6);
     expect(new Set(values).size).toBe(values.length);
     expect(SceneKeys.Raid).toBe('RaidScene');
     expect(SceneKeys.Base).toBe('BaseScene');
+    expect(SceneKeys.Arena).toBe('ArenaScene');
   });
 
   it('mapeia o modo de boot para a cena inicial', () => {
@@ -127,6 +138,7 @@ describe('SceneKeys', () => {
     expect(sceneKeyForMode('raid')).toBe('RaidScene');
     expect(sceneKeyForMode('test')).toBe('TestRoomScene');
     expect(sceneKeyForMode('lab')).toBe('LabScene');
+    expect(sceneKeyForMode('arena')).toBe('ArenaScene');
   });
 
   it('contrato de transição: cmd:goToBase → BaseScene e cmd:startRun → RaidScene', () => {

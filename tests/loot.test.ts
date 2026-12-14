@@ -86,10 +86,11 @@ describe('LOOT_TABLES', () => {
     ]);
   });
 
-  it('corporate_loot: 2 rolagens e pesos P2.1 somando 100', () => {
+  it('corporate_loot: 2 rolagens e pesos P2.1+P3.3 somando 100', () => {
     expect(LOOT_TABLES.corporate_loot.rolls).toBe(2);
     expectWeights(LOOT_TABLES.corporate_loot, [
-      ['loot_electronics', 28],
+      ['item_arena_pass', 2],
+      ['loot_electronics', 26],
       ['ammo_9mm', 14],
       ['ammo_556', 8],
       ['ammo_762', 8],
@@ -111,7 +112,8 @@ describe('LOOT_TABLES', () => {
   it('vault_crate: cofre concentra tiers altos e capacetes/máscaras', () => {
     expect(LOOT_TABLES.vault_crate.rolls).toBe(3);
     expectWeights(LOOT_TABLES.vault_crate, [
-      ['loot_electronics', 20],
+      ['item_arena_pass', 2],
+      ['loot_electronics', 18],
       ['weapon_shotgun', 8],
       ['weapon_carbine', 5],
       ['weapon_rifle', 4],
@@ -249,7 +251,7 @@ describe('LOOT_TABLES', () => {
     expect(keycards).toBeLessThan(400);
   });
 
-  it('P2.2: boss entrega alto tier/arma rara garantida e munição 40mm', () => {
+  it('P2.2/P3.3: boss entrega alto tier/arma rara garantida, munição 40mm e passe raro', () => {
     const table = LOOT_TABLES.boss_warden_loot;
     expect(table.rolls).toBe(3);
     const defs = table.entries.map((item) => item.defId);
@@ -260,8 +262,20 @@ describe('LOOT_TABLES', () => {
         'weapon_grenade_launcher',
         'equip_body_armor_heavy',
         'ammo_40mm',
+        'item_arena_pass',
       ]),
     );
+    const byDef = new Map(table.entries.map((item) => [item.defId, item]));
+    expect(byDef.get('item_arena_pass')?.weight).toBeLessThanOrEqual(5);
+    expect(
+      LOOT_TABLES.vault_crate.entries.find((e) => e.defId === 'item_arena_pass')
+        ?.weight,
+    ).toBeLessThanOrEqual(5);
+    expect(
+      LOOT_TABLES.corporate_loot.entries.find(
+        (e) => e.defId === 'item_arena_pass',
+      )?.weight,
+    ).toBeLessThanOrEqual(5);
     expect(table.guaranteed).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ defId: 'weapon_rifle', min: 1, max: 1 }),

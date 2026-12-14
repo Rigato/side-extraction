@@ -1,4 +1,5 @@
 import type Phaser from 'phaser';
+import type { ArenaHudState } from '../../shared/arenaMath';
 import type { BiomeId } from '../../shared/biomes';
 import { gameBus } from '../../shared/gameBus';
 import {
@@ -66,6 +67,8 @@ export interface StatePublisherOptions {
   readonly dangerPhase?: () => DangerPhase | null;
   /** WP2.2: estado do chefe de setor (HUD dedicado) ou `null`. */
   readonly boss?: () => BossHudState | null;
+  /** WP3.3: estado opcional da sessão da Arena (HUD dedicado). */
+  readonly arena?: () => ArenaHudState | null;
 }
 
 const DEFAULT_HP = 100;
@@ -159,6 +162,7 @@ export class StatePublisher {
         this.options.dangerPhase?.() ?? 1,
       ),
       boss: resolveBossHud(this.options.boss?.() ?? null),
+      arena: this.options.arena?.() ?? null,
       status: this.options.status?.() ?? 'idle',
       inventory: {
         weightKg: summary.weightKg,

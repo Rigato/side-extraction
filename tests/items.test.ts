@@ -24,6 +24,7 @@ const EXPECTED_IDS = [
   'equip_body_armor_tactical',
   'equip_gas_mask',
   'equip_helmet_tactical',
+  'item_arena_pass',
   'item_breach_charge',
   'item_grenade',
   'item_keycard',
@@ -48,8 +49,20 @@ const EXPECTED_IDS = [
 ] as const;
 
 describe('ITEM_DEFS', () => {
-  it('contém exatamente os 38 itens (29 do P2.0 + 9 equipamentos/ tiers P2.1)', () => {
+  it('contém exatamente os 39 itens (29 do P2.0 + 9 P2.1 + Passe da Arena P3.3)', () => {
     expect(Object.keys(ITEM_DEFS).sort()).toEqual([...EXPECTED_IDS]);
+  });
+
+  it('P3.3: define o Passe da Arena 1×1, empilhável até 5, consumível de alto valor', () => {
+    expect(requireItemDef('item_arena_pass')).toMatchObject({
+      id: 'item_arena_pass',
+      category: 'consumable',
+      grid: { w: 1, h: 1 },
+      stackMax: 5,
+      value: 350,
+      assetKey: 'icon_arena_pass',
+    });
+    expect(requireItemDef('item_arena_pass').description).toContain('Arena');
   });
 
   it('mantém id, grade, peso, pilha e valor consistentes em todas as defs', () => {
@@ -354,10 +367,11 @@ describe('ITEM_DEFS', () => {
     expect(isStackable(requireItemDef('ammo_556'))).toBe(true);
     expect(isStackable(requireItemDef('ammo_762'))).toBe(true);
     expect(isStackable(requireItemDef('ammo_40mm'))).toBe(true);
+    expect(isStackable(requireItemDef('item_arena_pass'))).toBe(true);
 
     for (const id of EXPECTED_IDS) {
       const def = requireItemDef(id);
-      if (def.category !== 'ammo') {
+      if (def.category !== 'ammo' && id !== 'item_arena_pass') {
         expect(isStackable(def)).toBe(false);
       }
     }

@@ -12,6 +12,7 @@ import type {
   ExtractionVariant,
 } from './extractionAlarm';
 import type { BaseWings, PreRaidBuff } from './baseExpansion';
+import type { ArenaHudState } from './arenaMath';
 import type { Progression } from './skills';
 
 export interface Vec2 {
@@ -291,6 +292,12 @@ export interface RunState {
    * Opcional para retrocompatibilidade com snapshots/fixtures antigos.
    */
   boss?: BossHudState | null;
+  /**
+   * WP3.3: estado da sessão da Arena de Sobrevivência (opcional; ausente fora
+   * da Arena ou em snapshots/saves antigos). O HUD da Arena também lê o evento
+   * retido `arena:state` no GameBus.
+   */
+  arena?: ArenaHudState | null;
   status: RunStatus;
   inventory: InventorySummary;
   weapon: WeaponHudState | null;

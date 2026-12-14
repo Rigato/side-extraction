@@ -93,14 +93,38 @@ export function ItemIcon({
           onError={() => setBroken(true)}
         />
       ) : (
-        <CategoryGlyph category={category} />
+        <CategoryGlyph category={category} defId={defId} />
       )}
     </span>
   );
 }
 
 /** Silhueta limpa por categoria: último recurso, nunca um ícone quebrado. */
-function CategoryGlyph({ category }: { category: ItemCategory | null }) {
+function CategoryGlyph({
+  category,
+  defId,
+}: {
+  category: ItemCategory | null;
+  defId?: string | null;
+}) {
+  if (defId === 'item_arena_pass') {
+    return (
+      <svg
+        aria-hidden
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="square"
+        strokeLinejoin="miter"
+        className="pointer-events-none h-full w-full opacity-80"
+      >
+        <rect x="3" y="6" width="18" height="12" rx="1.5" />
+        <path d="M8 6v12M16 6v12M3 12h5M16 12h5" />
+        <path d="M12 9.5l1 2 2.2.2-1.7 1.4.5 2.2-2-1.2-2 1.2.5-2.2-1.7-1.4 2.2-.2z" />
+      </svg>
+    );
+  }
   return (
     <svg
       aria-hidden

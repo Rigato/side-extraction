@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { resolveMode, type GameMode } from '../shared/routes';
 import { AssetLabOverlay } from './lab/AssetLabOverlay';
+import { ArenaHud } from './arena/ArenaHud';
+import { ArenaOverlay } from './arena/ArenaOverlay';
 import { BaseHud } from './base/BaseHud';
 import { BaseOverlay } from './base/BaseOverlay';
 import { DebugHud } from './hud/DebugHud';
@@ -12,6 +14,7 @@ import { ContainerOverlay } from './container/ContainerOverlay';
 import { InventoryOverlay } from './inventory/InventoryOverlay';
 import { SkillTreeOverlay } from './skills/SkillTreeOverlay';
 import { closeSkillTree, useSkillTreeOpen } from './skills/useSkillTree';
+import { useArenaState } from './hooks/useArena';
 import { useBaseScene } from './hooks/useBaseScene';
 import { useUiMode } from './hooks/useUiMode';
 
@@ -19,6 +22,7 @@ export function App() {
   const [mode] = useState<GameMode>(() => resolveMode(window.location.search));
   const uiMode = useUiMode();
   const baseScene = useBaseScene();
+  const arena = useArenaState();
   const skillTreeOpen = useSkillTreeOpen();
 
   useEffect(() => {
@@ -31,6 +35,13 @@ export function App() {
       <div className="pointer-events-none absolute inset-0 z-10">
         {mode === 'lab' ? (
           <AssetLabOverlay />
+        ) : arena.active ? (
+          <>
+            <ToastStack />
+            {uiMode === 'inventory' && <InventoryOverlay />}
+            {arena.phase !== 'ended' && <ArenaHud />}
+            <ArenaOverlay />
+          </>
         ) : baseScene.active ? (
           <>
             <ToastStack />

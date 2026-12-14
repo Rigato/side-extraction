@@ -72,6 +72,28 @@ function drawBackground(
   spec: BaseAssetSpec,
 ): void {
   const { width: w, height: h, color, accent } = spec;
+  if (spec.key === 'bg_arena_pit') {
+    g.fillStyle(color, 1);
+    g.fillRect(0, 0, w, h);
+    // Arena industrial: grades escuras, arcos de concreto e faixas de alerta.
+    g.fillStyle(0x2a1915, 0.85);
+    for (let x = 14; x < w; x += 44) {
+      g.fillRect(x, 10, 8, h - 18);
+    }
+    g.lineStyle(2, accent, 0.25);
+    g.strokeRect(6, 6, w - 12, h - 12);
+    g.lineStyle(1, accent, 0.18);
+    for (let y = 22; y < h - 12; y += 18) {
+      g.lineBetween(8, y, w - 8, y);
+    }
+    g.fillStyle(accent, 0.2);
+    for (let x = 34; x < w; x += 72) {
+      g.fillCircle(x, 24, 12);
+    }
+    g.fillStyle(0x090606, 0.65);
+    g.fillRect(0, h - 14, w, 14);
+    return;
+  }
   g.fillStyle(color, 1);
   g.fillRect(0, 0, w, h);
   // Painéis/pilares quentes de bunker.

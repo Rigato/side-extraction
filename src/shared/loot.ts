@@ -118,13 +118,14 @@ export const LOOT_TABLES: Readonly<Record<LootTableId, LootTable>> = {
   /**
    * Corporativo (P2.1): armas carabina/rifle raras, calibres 5.56/7.62,
    * armadura tática, cinto T2 e capacete/máscara de gás em chance baixa.
-   * Pesos somam 100.
+   * P3.3: Passe da Arena raro (peso 2). Pesos somam 100.
    */
   corporate_loot: {
     id: 'corporate_loot',
     rolls: 2,
     entries: [
-      entry('loot_electronics', 1, 1, 28),
+      entry('item_arena_pass', 1, 1, 2),
+      entry('loot_electronics', 1, 1, 26),
       entry('ammo_9mm', 12, 24, 14),
       entry('ammo_556', 6, 12, 8),
       entry('ammo_762', 4, 8, 8),
@@ -216,13 +217,14 @@ export const LOOT_TABLES: Readonly<Record<LootTableId, LootTable>> = {
   /**
    * Chefe Vigia de Caldeira (WP2.2): 3 rolagens de alto tier + garantidos
    * (rifle raro + eletrônicos). Pesos das rolagens somam 100; entrada de
-   * sniper/lança-granadas 6%/5% e armadura pesada 3%.
+   * sniper/lança-granadas 6%/5%, armadura pesada 3% e Passe da Arena 2%.
    */
   boss_warden_loot: {
     id: 'boss_warden_loot',
     rolls: 3,
     entries: [
-      entry('loot_electronics', 1, 1, 20),
+      entry('item_arena_pass', 1, 1, 2),
+      entry('loot_electronics', 1, 1, 18),
       entry('weapon_rifle', 1, 1, 12),
       entry('weapon_sniper', 1, 1, 6),
       entry('weapon_grenade_launcher', 1, 1, 5),
@@ -243,14 +245,15 @@ export const LOOT_TABLES: Readonly<Record<LootTableId, LootTable>> = {
   /**
    * Cofre (P2.1): tier alto — sniper e lança-granadas (1–2%), munição 40mm,
    * armadura pesada, cinto T3, mochila grande e capacete/máscara (mais
-   * presentes aqui que em qualquer outra tabela). Mantém 2 eletrônicos
-   * garantidos e pesos somando 100.
+   * presentes aqui que em qualquer outra tabela), além do Passe da Arena raro
+   * (peso 2, WP3.3). Mantém 2 eletrônicos garantidos e pesos somando 100.
    */
   vault_crate: {
     id: 'vault_crate',
     rolls: 3,
     entries: [
-      entry('loot_electronics', 1, 1, 20),
+      entry('item_arena_pass', 1, 1, 2),
+      entry('loot_electronics', 1, 1, 18),
       entry('weapon_shotgun', 1, 1, 8),
       entry('weapon_carbine', 1, 1, 5),
       entry('weapon_rifle', 1, 1, 4),

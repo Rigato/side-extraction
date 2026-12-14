@@ -412,7 +412,7 @@ describe('BaseOverlay — P2.1 tiers, capacete e novas receitas', () => {
     render(<BaseOverlay state={makeInventoryState()} seed={null} />);
     await user.click(screen.getByRole('tab', { name: 'COMERCIANTE' }));
 
-    expect(screen.getByText('33 OFERTAS')).toBeTruthy();
+    expect(screen.getByText('34 OFERTAS')).toBeTruthy();
     expect(screen.getByText('Máscara de Gás')).toBeTruthy();
   });
 });

@@ -11,6 +11,7 @@ const MODE_LABEL: Record<GameMode, string> = {
   test: 'TEST',
   lab: 'LAB',
   base: 'BASE',
+  arena: 'ARENA',
 };
 
 const BOOT_LINES = [
