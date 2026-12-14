@@ -4,6 +4,7 @@
  * WP0 congelou os tipos, constantes e assinaturas; o WP2 implementou as
  * funções. Este módulo não importa Phaser nem React e não guarda estado.
  */
+import type { BaseWings, PreRaidBuff } from './baseExpansion';
 import type { BiomeProgress } from './biomes';
 import { getItemDef, ITEM_DEFS } from './items';
 import type { AmmoType, GridItem, ItemInstance } from './items';
@@ -417,6 +418,8 @@ export function applyAbandonedRun(
   readonly safeGrid?: SerializedGrid;
   readonly biomeProgress?: BiomeProgress;
   readonly progression?: Progression;
+  readonly baseWings?: BaseWings;
+  readonly preRaidBuff?: PreRaidBuff | null;
 } {
   if (!save.raidWasActive) {
     return save;
@@ -439,6 +442,15 @@ export function applyAbandonedRun(
   const progression = (
     save as SaveV3 & { readonly progression?: Progression }
   ).progression;
+  // WP3.1: alas construídas e buff pré-raid do Médico também sobrevivem ao
+  // abandono (o buff não é devolvido se já foi consumido ao iniciar a raid;
+  // um buff ainda presente no save é preservado).
+  const baseWings = (
+    save as SaveV3 & { readonly baseWings?: BaseWings }
+  ).baseWings;
+  const preRaidBuff = (
+    save as SaveV3 & { readonly preRaidBuff?: PreRaidBuff | null }
+  ).preRaidBuff;
   // P2.1: a mochila recriada acompanha a grade da mochila equipada (6×5/8×6/10×7).
   const equipment = (
     save.loadout as unknown as {
@@ -464,5 +476,7 @@ export function applyAbandonedRun(
     ...(safeGrid === undefined ? {} : { safeGrid }),
     ...(biomeProgress === undefined ? {} : { biomeProgress }),
     ...(progression === undefined ? {} : { progression }),
+    ...(baseWings === undefined ? {} : { baseWings }),
+    ...(preRaidBuff === undefined ? {} : { preRaidBuff }),
   };
 }

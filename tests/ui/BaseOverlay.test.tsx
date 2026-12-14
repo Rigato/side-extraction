@@ -740,3 +740,302 @@ describe('BaseOverlay — Árvore de Talentos (WP3.2)', () => {
     ).toBeTruthy();
   });
 });
+
+function expansionState(overrides: Parameters<typeof makeInventoryState>[0] = {}) {
+  return makeInventoryState({
+    credits: 1500,
+    stash: makeGrid(12, 8, [
+      { instance: makeItem('mat-scrap-1', 'loot_scrap'), x: 0, y: 0 },
+      { instance: makeItem('mat-scrap-2', 'loot_scrap'), x: 1, y: 0 },
+      { instance: makeItem('mat-scrap-3', 'loot_scrap'), x: 2, y: 0 },
+      { instance: makeItem('mat-scrap-4', 'loot_scrap'), x: 3, y: 0 },
+      { instance: makeItem('mat-elec-1', 'loot_electronics'), x: 0, y: 2 },
+      { instance: makeItem('mat-elec-2', 'loot_electronics'), x: 1, y: 2 },
+      { instance: makeItem('mat-med-1', 'loot_medsupplies'), x: 2, y: 2 },
+      { instance: makeItem('mat-med-2', 'loot_medsupplies'), x: 3, y: 2 },
+    ]),
+    backpack: makeGrid(8, 6, []),
+    baseWings: { unlocked: [1] },
+    preRaidBuff: null,
+    ...overrides,
+  });
+}
+
+describe('BaseOverlay — Construção da Base (WP3.1)', () => {
+  it('aba CONSTRUÇÃO mostra alas, custos e emite cmd:unlockBaseWing', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:unlockBaseWing'][] = [];
+    const unsubscribe = gameBus.on('cmd:unlockBaseWing', (payload) =>
+      commands.push(payload),
+    );
+    render(<BaseOverlay state={expansionState()} seed={null} />);
+
+    await user.click(screen.getByRole('tab', { name: 'CONSTRUÇÃO' }));
+    expect(screen.getByRole('tab', { name: 'CONSTRUÇÃO' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('region', { name: 'Construção da Base' })).toBeTruthy();
+    expect(document.body.textContent).toContain('CUSTO: 400 CR + 4× Sucata');
+    expect(document.body.textContent).toContain(
+      '900 CR + 2× Eletrônicos + 2× Suprimentos médicos',
+    );
+    expect(document.body.textContent).toContain('−10% no custo de reparo e fabricação');
+
+    const wing2 = screen.getByRole('button', { name: /Desbloquear ALA 2/ }) as HTMLButtonElement;
+    const wing3 = screen.getByRole('button', { name: /Desbloquear ALA 3/ }) as HTMLButtonElement;
+    expect(wing2.disabled).toBe(false);
+    expect(wing3.disabled).toBe(false);
+    await user.click(wing2);
+    await user.click(wing3);
+    expect(commands).toEqual([{ wing: 2 }, { wing: 3 }]);
+    unsubscribe();
+  });
+
+  it('sem saldo/materiais os botões ficam desabilitados e mostram faltas', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:unlockBaseWing'][] = [];
+    const unsubscribe = gameBus.on('cmd:unlockBaseWing', (payload) =>
+      commands.push(payload),
+    );
+    render(
+      <BaseOverlay
+        state={expansionState({
+          credits: 100,
+          stash: makeGrid(12, 8, []),
+        })}
+        seed={null}
+        initialPanel="expansion"
+      />,
+    );
+    expect(screen.getByRole('tab', { name: 'CONSTRUÇÃO' }).getAttribute('aria-selected')).toBe('true');
+    const wing2 = screen.getByRole('button', { name: /Desbloquear ALA 2/ }) as HTMLButtonElement;
+    expect(wing2.disabled).toBe(true);
+    expect(document.body.textContent).toContain('faltam 300 CR');
+    expect(document.body.textContent).toContain('faltam 4× Sucata');
+    await user.click(wing2);
+    expect(commands).toEqual([]);
+    unsubscribe();
+  });
+
+  it('upgrade do cofre 2×2 → 3×2 exige Ala 3 e emite cmd:upgradeDroneSafe', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:upgradeDroneSafe'][] = [];
+    const unsubscribe = gameBus.on('cmd:upgradeDroneSafe', (payload) =>
+      commands.push(payload),
+    );
+
+    const locked = render(
+      <BaseOverlay state={expansionState()} seed={null} initialPanel="expansion" />,
+    );
+    const lockedButton = screen.getByRole('button', {
+      name: 'Expandir cofre do drone para 3×2',
+    }) as HTMLButtonElement;
+    expect(lockedButton.disabled).toBe(true);
+    expect(document.body.textContent).toContain('REQUER ALA 3');
+    locked.unmount();
+
+    render(
+      <BaseOverlay
+        state={expansionState({
+          credits: 500,
+          baseWings: { unlocked: [1, 2, 3] },
+          safeGrid: makeGrid(2, 2, []),
+          stash: makeGrid(12, 8, [
+            { instance: makeItem('mat-elec-1', 'loot_electronics'), x: 0, y: 0 },
+          ]),
+        })}
+        seed={null}
+        initialPanel="expansion"
+      />,
+    );
+    const button = screen.getByRole('button', {
+      name: 'Expandir cofre do drone para 3×2',
+    }) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    expect(document.body.textContent).toContain('CUSTO: 150 CR + 1× Eletrônicos');
+    await user.click(button);
+    expect(commands).toEqual([undefined]);
+    unsubscribe();
+  });
+
+  it('cofre já expandido (3×2) mostra estado sem botão de upgrade', () => {
+    render(
+      <BaseOverlay
+        state={expansionState({
+          baseWings: { unlocked: [1, 2, 3] },
+          safeGrid: makeGrid(3, 2, []),
+        })}
+        seed={null}
+        initialPanel="expansion"
+      />,
+    );
+    expect(document.body.textContent).toContain('COFRE EXPANDIDO (3×2)');
+    expect(
+      screen.queryByRole('button', { name: 'Expandir cofre do drone para 3×2' }),
+    ).toBeNull();
+  });
+});
+
+describe('BaseOverlay — Ala Médica (WP3.1)', () => {
+  it('mostra fallback do retrato, emite cura e compra dos buffs', async () => {
+    const user = userEvent.setup();
+    const heals: GameEventMap['cmd:medicHeal'][] = [];
+    const buffs: GameEventMap['cmd:buyPreRaidBuff'][] = [];
+    const unsubscribe = gameBus.on('cmd:medicHeal', (payload) => heals.push(payload));
+    const unsubscribeBuff = gameBus.on('cmd:buyPreRaidBuff', (payload) =>
+      buffs.push(payload),
+    );
+
+    render(
+      <BaseOverlay
+        state={expansionState({
+          credits: 400,
+          baseWings: { unlocked: [1, 2, 3] },
+          preRaidBuff: null,
+        })}
+        seed={null}
+        initialPanel="infirmary"
+      />,
+    );
+
+    expect(screen.getByRole('tab', { name: 'ALA MÉDICA' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('region', { name: 'Ala Médica' })).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'Retrato do médico' })).toBeTruthy();
+    expect(document.body.textContent).toContain('SEM BUFF ATIVO');
+    expect(document.body.textContent).toContain('120 CR');
+
+    await user.click(screen.getByRole('button', { name: 'ATENDIMENTO MÉDICO' }));
+    await user.click(screen.getByRole('button', { name: 'Comprar +15 HP MÁXIMO' }));
+    await user.click(screen.getByRole('button', { name: 'Comprar +10% RESISTÊNCIA' }));
+    expect(heals).toEqual([undefined]);
+    expect(buffs).toEqual([{ kind: 'max_hp' }, { kind: 'resistance' }]);
+    unsubscribe();
+    unsubscribeBuff();
+  });
+
+  it('com buff ativo ou Ala 3 bloqueada, ações ficam desabilitadas', () => {
+    const first = render(
+      <BaseOverlay
+        state={expansionState({
+          credits: 400,
+          baseWings: { unlocked: [1, 2, 3] },
+          preRaidBuff: { kind: 'resistance' },
+        })}
+        seed={null}
+        initialPanel="infirmary"
+      />,
+    );
+    expect(document.body.textContent).toContain('ATIVO: +10% RESISTÊNCIA');
+    expect(
+      (screen.getByRole('button', { name: 'Comprar +15 HP MÁXIMO' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    first.unmount();
+
+    render(
+      <BaseOverlay
+        state={expansionState({
+          credits: 400,
+          baseWings: { unlocked: [1] },
+        })}
+        seed={null}
+        initialPanel="infirmary"
+      />,
+    );
+    expect(document.body.textContent).toContain('ALA 3 BLOQUEADA');
+    expect(
+      (screen.getByRole('button', { name: 'ATENDIMENTO MÉDICO' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: 'Comprar +15 HP MÁXIMO' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+});
+
+describe('BaseOverlay — ui:basePanel, Esc e Quick-Stack (WP3.1)', () => {
+  it('publishBasePanel troca a aba e o painel raid destaca o seletor', () => {
+    render(<BaseOverlay state={makeInventoryState()} seed={null} />);
+    expect(screen.getByRole('tab', { name: 'LOADOUT & STASH' }).getAttribute('aria-selected')).toBe('true');
+
+    act(() => {
+      gameBus.publishBasePanel('trader');
+    });
+    expect(screen.getByRole('tab', { name: 'COMERCIANTE' }).getAttribute('aria-selected')).toBe('true');
+
+    act(() => {
+      gameBus.publishBasePanel('raid');
+    });
+    expect(screen.getByRole('tab', { name: 'LOADOUT & STASH' }).getAttribute('aria-selected')).toBe('true');
+    expect(
+      screen.getByRole('region', { name: 'Seletor de destino' }).getAttribute('data-raid-focus'),
+    ).toBe('true');
+  });
+
+  it('Esc fecha a Árvore de Talentos primeiro e depois publica cmd:closeUi', () => {
+    const commands: GameEventMap['cmd:closeUi'][] = [];
+    const unsubscribe = gameBus.on('cmd:closeUi', (payload) => commands.push(payload));
+    render(<BaseOverlay state={makeInventoryState()} seed={null} />);
+
+    act(() => {
+      gameBus.publishSkillTreeOpen(true);
+    });
+    const talentDialog = screen.getByRole('dialog', { name: 'Árvore de Talentos' });
+    fireEvent.keyDown(talentDialog, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Árvore de Talentos' })).toBeNull();
+    expect(commands).toEqual([]);
+
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Abrigo' }), {
+      key: 'Escape',
+    });
+    expect(commands).toEqual([undefined]);
+    unsubscribe();
+  });
+
+  it('botão QUICK-STACK no cabeçalho da Mochila reflete pares e emite cmd:quickStack', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:quickStack'][] = [];
+    const unsubscribe = gameBus.on('cmd:quickStack', (payload) =>
+      commands.push(payload),
+    );
+
+    const noPair = render(
+      <BaseOverlay
+        state={makeInventoryState({
+          stash: makeGrid(12, 8, [
+            { instance: makeItem('s-med', 'item_medkit'), x: 0, y: 0 },
+          ]),
+          backpack: makeGrid(8, 6, [
+            { instance: makeItem('b-scrap', 'loot_scrap'), x: 0, y: 0 },
+          ]),
+        })}
+        seed={null}
+      />,
+    );
+    const disabled = screen.getByRole('button', {
+      name: /Quick-Stack mochila/,
+    }) as HTMLButtonElement;
+    expect(disabled.disabled).toBe(true);
+    noPair.unmount();
+
+    render(
+      <BaseOverlay
+        state={makeInventoryState({
+          stash: makeGrid(12, 8, [
+            { instance: makeItem('s-ammo', 'ammo_9mm', 60), x: 0, y: 0 },
+          ]),
+          backpack: makeGrid(8, 6, [
+            { instance: makeItem('b-ammo', 'ammo_9mm', 40), x: 0, y: 0 },
+          ]),
+        })}
+        seed={null}
+      />,
+    );
+    const button = screen.getByRole('button', {
+      name: /Quick-Stack mochila/,
+    }) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    await user.click(button);
+    expect(commands).toEqual([undefined]);
+    unsubscribe();
+  });
+});

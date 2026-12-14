@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InventorySystem } from '../src/game/systems/InventorySystem';
 import { SaveSystem } from '../src/game/systems/SaveSystem';
 import type { StorageLike } from '../src/game/systems/SaveSystem';
+import { createDefaultBaseWings } from '../src/shared/baseExpansion';
 import { createDefaultBiomeProgress } from '../src/shared/biomes';
 import { STARTING_CREDITS } from '../src/shared/economy';
 import { createDefaultProgression } from '../src/shared/skills';
@@ -57,6 +58,8 @@ function makeSave(
     credits: STARTING_CREDITS,
     biomeProgress: createDefaultBiomeProgress(),
     progression: createDefaultProgression(),
+    baseWings: createDefaultBaseWings(),
+    preRaidBuff: null,
   };
 }
 
@@ -1431,5 +1434,90 @@ describe('saveSystem — progressão RPG entre sessões (WP3.2)', () => {
       unspentPoints: 3,
     });
     expect(reloaded.getProgression().allocated.combat_reload).toBe(1);
+  });
+});
+
+describe('saveSystem — Base 2D: alas, cofre 3×2 e buff (WP3.1)', () => {
+  it('persiste alas, cofre 3×2 e preRaidBuff entre sessões', () => {
+    const storage = new MemoryStorage();
+    const bus = new GameBus();
+    const saves = new SaveSystem({ storage, bus, now: FIXED_NOW });
+    const base = createDefaultSave({ now: FIXED_NOW });
+    const initial = {
+      ...base,
+      credits: 5000,
+      stash: {
+        width: 12,
+        height: 8,
+        items: [
+          { instance: { instanceId: 's-scrap-1', defId: 'loot_scrap', quantity: 1 }, x: 0, y: 0 },
+          { instance: { instanceId: 's-scrap-2', defId: 'loot_scrap', quantity: 1 }, x: 1, y: 0 },
+          { instance: { instanceId: 's-scrap-3', defId: 'loot_scrap', quantity: 1 }, x: 2, y: 0 },
+          { instance: { instanceId: 's-scrap-4', defId: 'loot_scrap', quantity: 1 }, x: 3, y: 0 },
+          { instance: { instanceId: 's-elec-1', defId: 'loot_electronics', quantity: 1 }, x: 4, y: 0 },
+          { instance: { instanceId: 's-elec-2', defId: 'loot_electronics', quantity: 1 }, x: 5, y: 0 },
+          { instance: { instanceId: 's-elec-3', defId: 'loot_electronics', quantity: 1 }, x: 6, y: 0 },
+          { instance: { instanceId: 's-med-1', defId: 'loot_medsupplies', quantity: 1 }, x: 7, y: 0 },
+          { instance: { instanceId: 's-med-2', defId: 'loot_medsupplies', quantity: 1 }, x: 8, y: 0 },
+        ],
+      },
+      backpack: { width: 8, height: 6, items: [] },
+    };
+    const inventory = new InventorySystem({
+      bus,
+      initialSave: initial,
+      saveSink: saves,
+      now: FIXED_NOW,
+    });
+
+    expect(inventory.unlockBaseWing(2)).toBe(true);
+    expect(inventory.unlockBaseWing(3)).toBe(true);
+    expect(inventory.upgradeDroneSafe()).toBe(true);
+    expect(inventory.buyPreRaidBuff('resistance')).toBe(true);
+    inventory.saveNow();
+    inventory.dispose();
+    saves.dispose();
+
+    const loaded = new SaveSystem({ storage, bus, now: FIXED_NOW }).load();
+    expect(loaded.baseWings).toEqual({ unlocked: [1, 2, 3] });
+    expect(loaded.preRaidBuff).toEqual({ kind: 'resistance' });
+    expect(loaded.safeGrid).toMatchObject({ width: 3, height: 2 });
+    expect(loaded.credits).toBe(5000 - 400 - 900 - 150 - 120);
+
+    const reloaded = new InventorySystem({
+      bus,
+      initialSave: loaded,
+      saveSink: null,
+      now: FIXED_NOW,
+    });
+    expect(reloaded.getBaseWings()).toEqual({ unlocked: [1, 2, 3] });
+    expect(reloaded.getSafeGrid()).toMatchObject({ width: 3, height: 2 });
+    expect(reloaded.getPreRaidBuff()).toEqual({ kind: 'resistance' });
+    expect(reloaded.consumePreRaidBuff()).toEqual({ kind: 'resistance' });
+    expect(reloaded.createSaveData().preRaidBuff).toBeNull();
+  });
+
+  it('save v4 legado sem baseWings/preRaidBuff carrega defaults e regrava os campos', () => {
+    const storage = new MemoryStorage();
+    const bus = new GameBus();
+    const legacy = JSON.parse(
+      serializeSave(createDefaultSave({ now: FIXED_NOW })),
+    ) as Record<string, unknown>;
+    delete legacy['baseWings'];
+    delete legacy['preRaidBuff'];
+    storage.setItem(SAVE_STORAGE_KEY, JSON.stringify(legacy));
+
+    const system = new SaveSystem({ storage, bus, now: FIXED_NOW });
+    const loaded = system.load();
+    expect(loaded.baseWings).toEqual(createDefaultBaseWings());
+    expect(loaded.preRaidBuff).toBeNull();
+
+    system.saveNow(loaded);
+    const stored = JSON.parse(storage.getItem(SAVE_STORAGE_KEY) ?? '{}') as Record<
+      string,
+      unknown
+    >;
+    expect(stored['baseWings']).toEqual({ unlocked: [1] });
+    expect(stored['preRaidBuff']).toBeNull();
   });
 });

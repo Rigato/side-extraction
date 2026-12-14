@@ -22,6 +22,26 @@
  * Não importa Phaser: o `GameBus` é a única ponte de I/O.
  */
 import {
+  BASE_WING_COSTS,
+  BASE_WING_DEFINITIONS,
+  DRONE_SAFE_UPGRADE_COST,
+  MEDIC_BUFF_COST_CR,
+  PRE_RAID_BUFF_DEFS,
+  baseRepairCraftCostMultiplier,
+  createDefaultBaseWings,
+  countDefInBaseMaterials,
+  formatBaseCost,
+  isPreRaidBuffKind,
+  isWingUnlocked,
+  normalizeBaseWings,
+  normalizePreRaidBuff,
+  withWingUnlocked,
+  type BaseCost,
+  type BaseWings,
+  type PreRaidBuff,
+  type PreRaidBuffKind,
+} from '../../shared/baseExpansion';
+import {
   BIOMES,
   createDefaultBiomeProgress,
   isBiomeId,
@@ -73,6 +93,7 @@ import {
   ITEM_DEFS,
   KEYCARD_ITEM_ID,
   SAFE_GRID,
+  SAFE_GRID_UPGRADED,
   getItemDef,
 } from '../../shared/items';
 import type {
@@ -118,9 +139,11 @@ import {
 } from '../../shared/raid';
 import {
   isSafeEligibleDef,
+  isSafeGridUpgraded,
   resolveSafeGridDimensions,
   safeRejectionReason,
 } from '../../shared/safeContainer';
+import { planQuickStack } from '../../shared/quickStack';
 import {
   allocateSkill as allocateSkillPure,
   applyXp,
@@ -354,6 +377,10 @@ export class InventorySystem implements InventoryPort {
   private biomeProgress: BiomeProgress = createDefaultBiomeProgress();
   /** WP3.2: progressão RPG (XP, nível, pontos e talentos alocados). */
   private progression: Progression = createDefaultProgression();
+  /** WP3.1: alas desbloqueadas da Base (Ala 1 sempre presente). */
+  private baseWings: BaseWings = createDefaultBaseWings();
+  /** WP3.1: buff pré-raid comprado no Médico (consumido na próxima raid). */
+  private preRaidBuff: PreRaidBuff | null = null;
   /**
    * WP3.2: resto fracionário do desgaste de arma (ex.: −15% ⇒ 0,85 por
    * disparo). `ItemInstance.durability` continua inteiro no save; o resíduo
@@ -464,6 +491,11 @@ export class InventorySystem implements InventoryPort {
     this.progression = normalizeProgression(
       initialSave.progression ?? createDefaultProgression(),
     );
+    // WP3.1: alas e buff pré-raid aditivos; ausência cai nos defaults.
+    this.baseWings = normalizeBaseWings(
+      initialSave.baseWings ?? createDefaultBaseWings(),
+    );
+    this.preRaidBuff = normalizePreRaidBuff(initialSave.preRaidBuff ?? null);
 
     for (const entry of this.backpack.items) {
       this.collectInstanceIds(entry.instance);
@@ -549,6 +581,22 @@ export class InventorySystem implements InventoryPort {
       }),
       this.bus.on('cmd:grantXp', (payload) => {
         this.grantXp(payload?.amount, 'grant');
+      }),
+      // WP3.1: expansão da Base, Quick-Stack e Serviços do Médico/Drone.
+      this.bus.on('cmd:unlockBaseWing', (payload) => {
+        this.unlockBaseWing(payload?.wing);
+      }),
+      this.bus.on('cmd:upgradeDroneSafe', () => {
+        this.upgradeDroneSafe();
+      }),
+      this.bus.on('cmd:quickStack', () => {
+        this.quickStack();
+      }),
+      this.bus.on('cmd:medicHeal', () => {
+        this.healAtMedic();
+      }),
+      this.bus.on('cmd:buyPreRaidBuff', (payload) => {
+        this.buyPreRaidBuff(payload?.kind);
       }),
       // WP2.3/WP3.2: extração incrementa biomas; TODA run encerrada (extração
       // ou morte/timeout) concede XP conforme `xpForRun` e publica o resumo.
@@ -1676,8 +1724,8 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * Mochila → cofre. Só itens elegíveis (`isSafeEligibleDef`: cabe em 2×2 e
-   * nunca arma) e que não estejam equipados como arma/armadura.
+   * Mochila → cofre. Só itens elegíveis (`isSafeEligibleDef`: cabe na grade
+   * atual 2×2/3×2 e nunca arma) e que não estejam equipados.
    */
   private storeInSafe(instanceId: string): boolean {
     const entry = findItem(this.backpack, instanceId);
@@ -1692,7 +1740,10 @@ export class InventorySystem implements InventoryPort {
     }
 
     const def = getItemDef(entry.instance.defId);
-    const reason = safeRejectionReason(def);
+    const reason = safeRejectionReason(def, {
+      w: this.safeGrid.width,
+      h: this.safeGrid.height,
+    });
     if (reason) {
       this.toast('warning', reason);
       return false;
@@ -2047,6 +2098,263 @@ export class InventorySystem implements InventoryPort {
     return skillModifiers(this.progression.allocated);
   }
 
+  /** Cópia das alas desbloqueadas da Base (Ala 1 sempre presente). */
+  getBaseWings(): BaseWings {
+    return { unlocked: [...this.baseWings.unlocked] };
+  }
+
+  /** Buff pré-raid ativo (cópia) ou `null`. */
+  getPreRaidBuff(): PreRaidBuff | null {
+    return this.preRaidBuff ? { kind: this.preRaidBuff.kind } : null;
+  }
+
+  /**
+   * Multiplicador efetivo de reparo/crafting: talento `logistics_discount`
+   * × bônus da Ala 2 (−10%). Usado pelo backend e replicado nos previews.
+   */
+  getRepairCraftCostMultiplier(): number {
+    return (
+      this.getSkillModifiers().repairCraftCostMultiplier *
+      baseRepairCraftCostMultiplier(this.baseWings)
+    );
+  }
+
+  /**
+   * WP3.1: Quick-Stack (Mochila → Stash). Só com stash disponível; a regra
+   * pura `planQuickStack` garante atomicidade por instância e zero perdas.
+   */
+  quickStack(): boolean {
+    if (!this.stashAvailable) {
+      this.stashLockedToast();
+      return false;
+    }
+
+    const result = planQuickStack(this.stash, this.backpack);
+    if (!result.changed) {
+      this.toast('info', 'Quick-Stack: nada para mover (nenhum item repetido na stash).');
+      return false;
+    }
+
+    this.stash = result.stash;
+    this.backpack = result.backpack;
+    this.commit(true, true);
+    this.toast(
+      'success',
+      `Quick-Stack: ${result.movedQuantity} unidade(s) em ${result.movedInstances} item(ns) movidas para a stash.`,
+    );
+    return true;
+  }
+
+  /**
+   * WP3.1: consome CR + materiais (Stash primeiro, Mochila depois; cinto não
+   * conta) de forma atômica. Devolve grades simuladas ou `null` sem mutação.
+   */
+  private prepareBaseCostPayment(
+    cost: BaseCost,
+    label: string,
+  ): { stash: InventoryGrid; backpack: InventoryGrid } | null {
+    if (this.credits < cost.credits) {
+      this.toast(
+        'warning',
+        `Créditos insuficientes: ${label} custa ${formatCredits(cost.credits)} (saldo ${formatCredits(this.credits)}).`,
+      );
+      return null;
+    }
+
+    const missing: string[] = [];
+    for (const item of cost.items) {
+      const have = countDefInBaseMaterials(
+        item.defId,
+        this.stash,
+        this.backpack,
+      );
+      if (have < item.quantity) {
+        const name = getItemDef(item.defId)?.name ?? item.defId;
+        missing.push(`${item.quantity - have}× ${name}`);
+      }
+    }
+    if (missing.length > 0) {
+      this.toast(
+        'warning',
+        `Materiais insuficientes para ${label}: faltam ${missing.join(', ')}.`,
+      );
+      return null;
+    }
+
+    const simStash = cloneGrid(this.stash);
+    const simBackpack = cloneGrid(this.backpack);
+    for (const item of cost.items) {
+      const fromStash = this.consumeDefFromGrid(
+        simStash,
+        item.defId,
+        item.quantity,
+      );
+      this.consumeDefFromGrid(
+        simBackpack,
+        item.defId,
+        item.quantity - fromStash,
+      );
+    }
+    return { stash: simStash, backpack: simBackpack };
+  }
+
+  /**
+   * WP3.1: desbloqueia a Ala 2 ou Ala 3 pagando CR + materiais. Valida tudo
+   * antes: já desbloqueada, ala inválida, saldo e materiais; falha = nada muda.
+   */
+  unlockBaseWing(wing: unknown): boolean {
+    if (wing !== 2 && wing !== 3) {
+      this.toast('error', `Ala inválida: ${String(wing)}.`);
+      return false;
+    }
+
+    const definition = BASE_WING_DEFINITIONS[wing];
+    if (isWingUnlocked(this.baseWings, wing)) {
+      this.toast('info', `${definition.name} já está desbloqueada.`);
+      return false;
+    }
+
+    const cost = BASE_WING_COSTS[wing];
+    const weightBefore = this.getCarriedWeightKg();
+    const payment = this.prepareBaseCostPayment(cost, definition.name);
+    if (!payment) {
+      return false;
+    }
+
+    this.credits -= cost.credits;
+    this.stash = payment.stash;
+    this.backpack = payment.backpack;
+    this.baseWings = withWingUnlocked(this.baseWings, wing);
+    const weightChanged =
+      Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+    this.commit(weightChanged, true);
+    if (wing === 3) {
+      this.bus.emit('base:arenaAccess', { unlocked: true });
+    }
+    this.toast(
+      'success',
+      `${definition.name} desbloqueada · -${formatBaseCost(cost)}.`,
+    );
+    return true;
+  }
+
+  /**
+   * WP3.1: Especialista em Drones expande o `safeGrid` 2×2 → 3×2. Exige Ala 3
+   * e custa 150 CR + 1 Eletrônico; itens existentes preservam as coordenadas.
+   */
+  upgradeDroneSafe(): boolean {
+    if (!isWingUnlocked(this.baseWings, 3)) {
+      this.toast(
+        'warning',
+        'O upgrade do cofre do drone exige a Ala 3 (Especialista em Drones).',
+      );
+      return false;
+    }
+
+    if (
+      isSafeGridUpgraded({
+        w: this.safeGrid.width,
+        h: this.safeGrid.height,
+      })
+    ) {
+      this.toast('info', 'O cofre do drone já está expandido (3×2 · 6 células).');
+      return false;
+    }
+
+    const label = 'Upgrade do cofre do drone (3×2)';
+    const weightBefore = this.getCarriedWeightKg();
+    const payment = this.prepareBaseCostPayment(
+      DRONE_SAFE_UPGRADE_COST,
+      label,
+    );
+    if (!payment) {
+      return false;
+    }
+
+    this.credits -= DRONE_SAFE_UPGRADE_COST.credits;
+    this.stash = payment.stash;
+    this.backpack = payment.backpack;
+    this.safeGrid = {
+      width: SAFE_GRID_UPGRADED.w,
+      height: SAFE_GRID_UPGRADED.h,
+      items: this.safeGrid.items,
+    };
+    const weightChanged =
+      Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+    this.commit(weightChanged, true);
+    this.toast(
+      'success',
+      `Cofre do drone expandido para 3×2 (6 células) · -${formatBaseCost(DRONE_SAFE_UPGRADE_COST)}.`,
+    );
+    return true;
+  }
+
+  /** WP3.1: atendimento do Médico (Ala 3) — cura total sem custo. */
+  healAtMedic(): boolean {
+    if (!isWingUnlocked(this.baseWings, 3)) {
+      this.toast('warning', 'O Médico está na Ala 3 (bloqueada).');
+      return false;
+    }
+    this.toast(
+      'success',
+      'Atendimento médico concluído: HP restaurado ao máximo.',
+    );
+    return true;
+  }
+
+  /**
+   * WP3.1: compra um buff pré-raid no Médico (Ala 3) por 120 CR. Um buff por
+   * vez; falha = nada debitado.
+   */
+  buyPreRaidBuff(kind: unknown): boolean {
+    if (!isPreRaidBuffKind(kind)) {
+      this.toast('error', `Buff pré-raid inválido: ${String(kind)}.`);
+      return false;
+    }
+    if (!isWingUnlocked(this.baseWings, 3)) {
+      this.toast('warning', 'O Médico está na Ala 3 (bloqueada).');
+      return false;
+    }
+    if (this.preRaidBuff !== null) {
+      const active = PRE_RAID_BUFF_DEFS[this.preRaidBuff.kind];
+      this.toast(
+        'info',
+        `Já existe um buff pré-raid ativo: ${active.label}.`,
+      );
+      return false;
+    }
+    if (this.credits < MEDIC_BUFF_COST_CR) {
+      this.toast(
+        'warning',
+        `Créditos insuficientes: ${PRE_RAID_BUFF_DEFS[kind].label} custa ${formatCredits(MEDIC_BUFF_COST_CR)}.`,
+      );
+      return false;
+    }
+
+    this.credits -= MEDIC_BUFF_COST_CR;
+    this.preRaidBuff = { kind };
+    this.commit(false, true);
+    this.toast(
+      'success',
+      `Buff pré-raid ativado: ${PRE_RAID_BUFF_DEFS[kind].label} · -${formatCredits(MEDIC_BUFF_COST_CR)}.`,
+    );
+    return true;
+  }
+
+  /**
+   * WP3.1: consome o buff pré-raid no início da raid (RaidScene). Devolve o
+   * buff aplicado e persiste `null` para valer só na próxima incursão.
+   */
+  consumePreRaidBuff(): PreRaidBuff | null {
+    if (!this.preRaidBuff) {
+      return null;
+    }
+    const buff: PreRaidBuff = { kind: this.preRaidBuff.kind };
+    this.preRaidBuff = null;
+    this.commit(false, true);
+    return buff;
+  }
+
   /**
    * `cmd:allocateSkill`: aloca 1 ponto em um nó (rank 1). Valida existência,
    * já alocado, pré-requisitos e pontos disponíveis; falha = nada muda.
@@ -2242,7 +2550,7 @@ export class InventorySystem implements InventoryPort {
       stashAvailable: true,
       beltWeightKg: this.beltWeightKg(),
       maxWeightKg: this.getMaxCarryLimitKg(),
-      costMultiplier: this.getSkillModifiers().repairCraftCostMultiplier,
+      costMultiplier: this.getRepairCraftCostMultiplier(),
     });
 
     if (!plan.ok || !plan.recipe || !plan.output || !plan.target) {
@@ -2544,7 +2852,7 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
-    const costMultiplier = this.getSkillModifiers().repairCraftCostMultiplier;
+    const costMultiplier = this.getRepairCraftCostMultiplier();
     const costs = getRepairCosts(target, def, costMultiplier);
     const creditsCost =
       costs?.creditsCost ??
@@ -2947,6 +3255,9 @@ export class InventorySystem implements InventoryPort {
     this.biomeProgress = createDefaultBiomeProgress();
     // WP3.2: o reset zera XP/nível/talentos (volta ao padrão nível 1).
     this.progression = createDefaultProgression();
+    // WP3.1: reset também volta à Ala 1 e limpa o buff pré-raid.
+    this.baseWings = createDefaultBaseWings();
+    this.preRaidBuff = null;
     this.weaponWearCarry.clear();
 
     this.commit(true, false);
@@ -3119,6 +3430,8 @@ export class InventorySystem implements InventoryPort {
       credits: this.credits,
       biomeProgress: this.getBiomeProgress(),
       progression: this.getProgression(),
+      baseWings: this.getBaseWings(),
+      preRaidBuff: this.getPreRaidBuff(),
       weight: {
         kg: weightKg,
         maxKg: maxWeightKg,
@@ -3210,6 +3523,8 @@ export class InventorySystem implements InventoryPort {
   publishInventory(): void {
     this.revision += 1;
     this.bus.publishInventory(this.getInventoryUiState());
+    this.bus.emit('base:wings', this.getBaseWings());
+    this.bus.emit('base:preRaidBuff', this.getPreRaidBuff());
   }
 
   /* ---------------------------------------------------------------------- */
@@ -3273,6 +3588,8 @@ export class InventorySystem implements InventoryPort {
       credits: this.credits,
       biomeProgress: this.getBiomeProgress(),
       progression: this.getProgression(),
+      baseWings: this.getBaseWings(),
+      preRaidBuff: this.getPreRaidBuff(),
       loadout: {
         weapons: [
           this.weapons[0] ? cloneInstance(this.weapons[0]) : null,

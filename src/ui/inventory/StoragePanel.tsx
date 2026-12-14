@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { ITEM_DEFS, type InventoryGrid } from '../../shared/items';
+import { QuickStackIcon } from '../components/CraftIcons';
 import {
   formatWeightKg,
   gridUsedCells,
@@ -33,6 +34,13 @@ export interface StoragePanelProps {
   onSort?: () => void;
   /** Desabilita o `ORDENAR` por regra externa (default: ≤ 1 item desabilita). */
   sortDisabled?: boolean;
+  /**
+   * WP3.1: ação `QUICK-STACK` no cabeçalho (Mochila → Stash). Quando ausente,
+   * o botão não aparece; desabilitado quando não há nada a mover.
+   */
+  onQuickStack?: () => void;
+  quickStackDisabled?: boolean;
+  quickStackTitle?: string;
   className?: string;
 }
 
@@ -57,6 +65,9 @@ export function StoragePanel({
   children,
   onSort,
   sortDisabled = false,
+  onQuickStack,
+  quickStackDisabled = false,
+  quickStackTitle,
   className,
 }: StoragePanelProps) {
   const defs = defsOverride ?? ITEM_DEFS;
@@ -114,6 +125,31 @@ export function StoragePanel({
                 {formatWeightKg(weight)}
               </span>
             </div>
+          )}
+
+          {onQuickStack && (
+            <button
+              type="button"
+              onClick={onQuickStack}
+              disabled={quickStackDisabled}
+              aria-label={`Quick-Stack ${title.toLowerCase()}: mover itens repetidos para a stash`}
+              title={
+                quickStackTitle ??
+                (quickStackDisabled
+                  ? `QUICK-STACK desabilitado: sem itens repetidos na stash ou stash indisponível.`
+                  : `Move para a STASH os itens de ${title.toLowerCase()} cujo defId já existe na STASH.`)
+              }
+              className={`inline-flex shrink-0 items-center gap-1 border px-2 py-1 tracking-[0.16em] transition-colors ${
+                compact ? 'text-[8px]' : 'text-[9px]'
+              } ${
+                quickStackDisabled
+                  ? 'cursor-not-allowed border-line/50 text-muted/40'
+                  : 'border-amber/60 bg-amber/10 text-amber hover:border-amber hover:bg-amber/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus'
+              }`}
+            >
+              <QuickStackIcon size={14} />
+              [ QUICK-STACK ]
+            </button>
           )}
 
           {onSort && (

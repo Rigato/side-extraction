@@ -4,6 +4,8 @@ import {
   parseBiome,
   resolveMode,
   resolveRaidBiome,
+  sceneForCommand,
+  sceneKeyForMode,
   SceneKeys,
 } from '../src/shared/routes';
 
@@ -47,6 +49,18 @@ describe('resolveMode', () => {
   it('abre a raid para query strings sem lab/test', () => {
     expect(resolveMode('?foo=bar')).toBe('raid');
     expect(resolveMode('?seed=42')).toBe('raid');
+  });
+
+  it('abre a Base 2D com ?base=1 (WP3.1) e ignora valores diferentes de 1', () => {
+    expect(resolveMode('?base=1')).toBe('base');
+    expect(resolveMode('?base=1&foo=bar')).toBe('base');
+    expect(resolveMode('?base=0')).toBe('raid');
+    expect(resolveMode('?base=true')).toBe('raid');
+    expect(resolveMode('?base=')).toBe('raid');
+    expect(resolveMode('?base')).toBe('raid');
+    // Precedência: lab > base > test > raid.
+    expect(resolveMode('?lab=1&base=1&test=1')).toBe('lab');
+    expect(resolveMode('?base=1&test=1')).toBe('base');
   });
 });
 
@@ -100,10 +114,23 @@ describe('isBiomeUnlockBypass (WP2.3)', () => {
 });
 
 describe('SceneKeys', () => {
-  it('define chaves únicas para as quatro cenas', () => {
+  it('define chaves únicas para as cinco cenas (inclui BaseScene)', () => {
     const values = Object.values(SceneKeys);
-    expect(values).toHaveLength(4);
+    expect(values).toHaveLength(5);
     expect(new Set(values).size).toBe(values.length);
     expect(SceneKeys.Raid).toBe('RaidScene');
+    expect(SceneKeys.Base).toBe('BaseScene');
+  });
+
+  it('mapeia o modo de boot para a cena inicial', () => {
+    expect(sceneKeyForMode('base')).toBe('BaseScene');
+    expect(sceneKeyForMode('raid')).toBe('RaidScene');
+    expect(sceneKeyForMode('test')).toBe('TestRoomScene');
+    expect(sceneKeyForMode('lab')).toBe('LabScene');
+  });
+
+  it('contrato de transição: cmd:goToBase → BaseScene e cmd:startRun → RaidScene', () => {
+    expect(sceneForCommand('cmd:goToBase')).toBe('BaseScene');
+    expect(sceneForCommand('cmd:startRun')).toBe('RaidScene');
   });
 });

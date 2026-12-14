@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import {
   BIOME_IDS,
   DEFAULT_BIOME,
@@ -9,6 +10,7 @@ import { createDefaultProgression, skillModifiers } from '../../shared/skills';
 import { formatCredits } from '../../shared/economy';
 import { gameBus } from '../../shared/gameBus';
 import { ITEM_DEFS, SAFE_GRID } from '../../shared/items';
+import type { BasePanelId } from '../../shared/baseSceneMath';
 import { isBiomeUnlockBypass, parseBiome } from '../../shared/routes';
 import type { InventoryUiState } from '../../shared/state';
 import { TerminalBadge, TerminalFrame } from '../components/TerminalFrame';
@@ -31,6 +33,8 @@ import {
 } from './baseViewMath';
 import { buildBiomeCard } from './biomeCardMath';
 import { CraftingPanel } from './CraftingPanel';
+import { ExpansionPanel } from './ExpansionPanel';
+import { InfirmaryPanel } from './InfirmaryPanel';
 import { TraderPanel } from './TraderPanel';
 import { SkillTreeOverlay } from '../skills/SkillTreeOverlay';
 import {
@@ -39,7 +43,23 @@ import {
   useSkillTreeOpen,
 } from '../skills/useSkillTree';
 
-type BaseTab = 'stash' | 'craft' | 'trader';
+type BaseTab = 'stash' | 'craft' | 'trader' | 'infirmary' | 'expansion';
+
+function panelToTab(panel: BasePanelId): BaseTab {
+  switch (panel) {
+    case 'stash':
+    case 'raid':
+      return 'stash';
+    case 'craft':
+      return 'craft';
+    case 'trader':
+      return 'trader';
+    case 'infirmary':
+      return 'infirmary';
+    case 'expansion':
+      return 'expansion';
+  }
+}
 
 const FOCUS_RING =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus';
@@ -63,6 +83,8 @@ export interface BaseOverlayProps {
   /** Lookup opcional para preview com fixtures; padrão `ITEM_DEFS`. */
   defs?: ItemDefLookup;
   cellSize?: number;
+  /** WP3.1: painel inicial (também controlado por `ui:basePanel` no bus). */
+  initialPanel?: BasePanelId;
   className?: string;
 }
 
@@ -80,6 +102,7 @@ export function BaseOverlay({
   seed: seedOverride,
   defs: defsOverride,
   cellSize,
+  initialPanel,
   className,
 }: BaseOverlayProps) {
   const hookState = useInventory();
@@ -89,11 +112,38 @@ export function BaseOverlay({
   const dialogRef = useFocusTrap<HTMLElement>();
   const autoCellSize = useResponsiveCellSize();
   const size = cellSize ?? autoCellSize;
-  const [tab, setTab] = useState<BaseTab>('stash');
+  const [tab, setTab] = useState<BaseTab>(() =>
+    panelToTab(initialPanel ?? gameBus.getBasePanel()?.panel ?? 'stash'),
+  );
+  const [raidFocus, setRaidFocus] = useState<boolean>(
+    () => (initialPanel ?? gameBus.getBasePanel()?.panel) === 'raid',
+  );
   const skillTreeOpen = useSkillTreeOpen();
+
+  // WP3.1: BaseScene/HUD pedem painéis via `ui:basePanel` (retido no bus).
+  useEffect(
+    () =>
+      gameBus.on('ui:basePanel', ({ panel }) => {
+        setTab(panelToTab(panel));
+        setRaidFocus(panel === 'raid');
+      }),
+    [],
+  );
 
   // Ao sair do Abrigo (troca de cena/overlay), o modal de talentos fecha.
   useEffect(() => () => closeSkillTree(), []);
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Escape') {
+      return;
+    }
+    event.stopPropagation();
+    if (skillTreeOpen) {
+      closeSkillTree();
+      return;
+    }
+    gameBus.emit('cmd:closeUi', undefined);
+  };
 
   const progression = state?.progression ?? createDefaultProgression();
 
@@ -197,6 +247,7 @@ export function BaseOverlay({
         }
         className="h-auto max-h-[92dvh] w-fit max-w-[min(96vw,84rem)]"
         bodyClassName="p-2"
+        onKeyDown={handleKeyDown}
         footer={
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="min-w-0">
@@ -275,7 +326,13 @@ export function BaseOverlay({
         }
       >
         {/* WP2.3 — seletor de destino (cards com metadados e condição). */}
-        <section className="mb-2 border border-line/50 bg-void/40 p-2" aria-label="Seletor de destino">
+        <section
+          className={`mb-2 border bg-void/40 p-2 ${
+            raidFocus ? 'border-amber/80 ring-1 ring-amber/40' : 'border-line/50'
+          }`}
+          aria-label="Seletor de destino"
+          data-raid-focus={raidFocus ? 'true' : undefined}
+        >
           <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
             <p className="text-[10px] tracking-[0.2em] text-amber">
               DESTINO DA INCURSÃO // SELETOR DE SETOR
@@ -381,6 +438,7 @@ export function BaseOverlay({
             aria-selected={tab === 'stash'}
             onClick={() => {
               emitUiClick(0.6);
+              setRaidFocus(false);
               setTab('stash');
             }}
             className={`border px-3 py-1.5 text-[10px] tracking-[0.16em] transition-colors ${FOCUS_RING} ${
@@ -417,6 +475,7 @@ export function BaseOverlay({
             aria-selected={tab === 'trader'}
             onClick={() => {
               emitUiClick(0.6);
+              setRaidFocus(false);
               setTab('trader');
             }}
             className={`border px-3 py-1.5 text-[10px] tracking-[0.16em] transition-colors ${FOCUS_RING} ${
@@ -426,6 +485,44 @@ export function BaseOverlay({
             }`}
           >
             COMERCIANTE
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="base-tab-expansion"
+            aria-controls="base-panel-expansion"
+            aria-selected={tab === 'expansion'}
+            onClick={() => {
+              emitUiClick(0.6);
+              setRaidFocus(false);
+              setTab('expansion');
+            }}
+            className={`border px-3 py-1.5 text-[10px] tracking-[0.16em] transition-colors ${FOCUS_RING} ${
+              tab === 'expansion'
+                ? 'border-amber/70 bg-amber/15 text-amber'
+                : 'border-line/70 text-muted hover:border-cyan/50 hover:text-cyan'
+            }`}
+          >
+            CONSTRUÇÃO
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="base-tab-infirmary"
+            aria-controls="base-panel-infirmary"
+            aria-selected={tab === 'infirmary'}
+            onClick={() => {
+              emitUiClick(0.6);
+              setRaidFocus(false);
+              setTab('infirmary');
+            }}
+            className={`border px-3 py-1.5 text-[10px] tracking-[0.16em] transition-colors ${FOCUS_RING} ${
+              tab === 'infirmary'
+                ? 'border-amber/70 bg-amber/15 text-amber'
+                : 'border-line/70 text-muted hover:border-cyan/50 hover:text-cyan'
+            }`}
+          >
+            ALA MÉDICA
           </button>
         </div>
 
@@ -457,7 +554,7 @@ export function BaseOverlay({
             />
           ) : tab === 'craft' ? (
             <CraftingPanel state={state} defs={defs} />
-          ) : (
+          ) : tab === 'trader' ? (
             <TraderPanel
               credits={credits}
               stash={state.stash}
@@ -465,6 +562,10 @@ export function BaseOverlay({
               defs={defs}
               sellMultiplier={skillModifiers(progression.allocated).sellValueMultiplier}
             />
+          ) : tab === 'infirmary' ? (
+            <InfirmaryPanel state={state} />
+          ) : (
+            <ExpansionPanel state={state} />
           )}
         </div>
       </TerminalFrame>

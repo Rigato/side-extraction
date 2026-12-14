@@ -1,12 +1,13 @@
 import { DEFAULT_BIOME, isBiomeId, type BiomeId } from './biomes';
 
-export type GameMode = 'test' | 'lab' | 'raid';
+export type GameMode = 'test' | 'lab' | 'raid' | 'base';
 
 export const SceneKeys = {
   Boot: 'BootScene',
   TestRoom: 'TestRoomScene',
   Lab: 'LabScene',
   Raid: 'RaidScene',
+  Base: 'BaseScene',
 } as const;
 
 export type SceneKey = (typeof SceneKeys)[keyof typeof SceneKeys];
@@ -14,7 +15,8 @@ export type SceneKey = (typeof SceneKeys)[keyof typeof SceneKeys];
 /**
  * Resolve o modo a partir de `window.location.search`.
  * Sem react-router: `/` abre a raid (default); `?test=1` abre a sala de teste;
- * `?lab=1` abre o Asset Lab; `?raid=1` é aceito como alias do default.
+ * `?lab=1` abre o Asset Lab; `?base=1` abre a Base 2D (WP3.1); `?raid=1` é
+ * aceito como alias do default. Precedência: lab > base > test > raid.
  */
 export function resolveMode(search: string): GameMode {
   const params = new URLSearchParams(search);
@@ -23,11 +25,40 @@ export function resolveMode(search: string): GameMode {
     return 'lab';
   }
 
+  if (params.get('base') === '1') {
+    return 'base';
+  }
+
   if (params.get('test') === '1') {
     return 'test';
   }
 
   return 'raid';
+}
+
+/** Cena inicial de cada modo de boot/rota (testável sem Phaser). */
+export function sceneKeyForMode(mode: GameMode): SceneKey {
+  switch (mode) {
+    case 'lab':
+      return SceneKeys.Lab;
+    case 'test':
+      return SceneKeys.TestRoom;
+    case 'base':
+      return SceneKeys.Base;
+    case 'raid':
+      return SceneKeys.Raid;
+  }
+}
+
+/**
+ * Contrato WP3.1 de transição de cenas por comando do Event Bus:
+ * `cmd:goToBase` (resultado/fim de raid) → BaseScene; `cmd:startRun` → RaidScene.
+ * As cenas usam este helper para não divergirem do contrato testado.
+ */
+export type SceneTransitionCommand = 'cmd:goToBase' | 'cmd:startRun';
+
+export function sceneForCommand(command: SceneTransitionCommand): SceneKey {
+  return command === 'cmd:goToBase' ? SceneKeys.Base : SceneKeys.Raid;
 }
 
 /**

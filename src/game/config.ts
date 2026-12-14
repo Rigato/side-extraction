@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import type { GameBootContext } from './assets/bootstrap';
 import { REGISTRY_KEYS } from './assets/bootstrap';
+import { BaseScene } from './scenes/BaseScene';
 import { BootScene } from './scenes/BootScene';
 import { LabScene } from './scenes/LabScene';
 import { RaidScene } from './scenes/RaidScene';
@@ -41,7 +42,7 @@ export function createGameConfig(
       antialias: true,
       roundPixels: false,
     },
-    scene: [BootScene, TestRoomScene, LabScene, RaidScene],
+    scene: [BootScene, TestRoomScene, LabScene, RaidScene, BaseScene],
     callbacks: {
       preBoot: (game) => {
         game.registry.set(REGISTRY_KEYS.mode, mode);

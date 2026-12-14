@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import type { CatalogReport } from '../../shared/assets';
 import { gameBus } from '../../shared/gameBus';
-import { parseBiome, resolveMode, SceneKeys } from '../../shared/routes';
+import { parseBiome, resolveMode, sceneKeyForMode, SceneKeys } from '../../shared/routes';
 import { getGameBootContext } from '../assets/bootstrap';
 import { assetUrl } from '../assets/catalogLoader';
 import { createFallbackTexture } from '../assets/fallbackFactory';
@@ -123,7 +123,8 @@ export class BootScene extends Phaser.Scene {
       return;
     }
 
-    this.scene.start(mode === 'lab' ? SceneKeys.Lab : SceneKeys.TestRoom);
+    // `?base=1` (WP3.1), `?lab=1` e `?test=1` seguem o mapa canônico.
+    this.scene.start(sceneKeyForMode(mode));
   }
 
   private handleFileLoadError(file: Phaser.Loader.File): void {

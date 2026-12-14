@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import type { AssetCatalog } from '../../shared/assets';
+import type { PreRaidBuffEffect } from '../../shared/baseExpansion';
 import { canDamage, type FactionId } from '../../shared/combat';
 import { normalizeAngle } from '../../shared/math';
 import type { Damageable } from '../../shared/ports';
@@ -68,9 +69,12 @@ export class Player extends Phaser.Physics.Arcade.Sprite implements Damageable {
   readonly rig: PlayerRig;
   readonly id = 'player';
   readonly faction: FactionId = 'player';
-  readonly maxHp: number = PLAYER_COMBAT.maxHp;
+  /** WP3.1: mutável para o buff pré-raid `+15 HP máximo` do Médico. */
+  maxHp: number = PLAYER_COMBAT.maxHp;
 
   hp: number = PLAYER_COMBAT.maxHp;
+  /** WP3.1: multiplicador de dano recebido (buff resistência = 0,9). */
+  private incomingDamageMultiplier = 1;
   facing: Facing = 1;
   grounded = false;
   crouching = false;
@@ -153,7 +157,8 @@ export class Player extends Phaser.Physics.Arcade.Sprite implements Damageable {
     }
 
     this.invulnerableUntil = now + PLAYER_COMBAT.invulnerabilityMs;
-    this.hp = Math.max(0, this.hp - amount);
+    const effectiveDamage = amount * this.incomingDamageMultiplier;
+    this.hp = Math.max(0, this.hp - effectiveDamage);
 
     if (!this.isAlive()) {
       this.applyDeathVisual();
@@ -161,6 +166,28 @@ export class Player extends Phaser.Physics.Arcade.Sprite implements Damageable {
     }
 
     this.flashHit();
+  }
+
+  /**
+   * WP3.1: aplica o buff pré-raid comprado no Médico (consumido na criação
+   * da RaidScene). `max_hp` soma +15 ao máximo e ao HP atual; `resistance`
+   * reduz em 10% todo o dano recebido (armadura/hazards inclusos, pois passa
+   * por `takeDamage`).
+   */
+  applyPreRaidBuff(effect: PreRaidBuffEffect): void {
+    if (Number.isFinite(effect.maxHpBonus) && effect.maxHpBonus > 0) {
+      this.maxHp += effect.maxHpBonus;
+      if (this.isAlive()) {
+        this.hp = Math.min(this.maxHp, this.hp + effect.maxHpBonus);
+      }
+    }
+    if (
+      Number.isFinite(effect.incomingDamageMultiplier) &&
+      effect.incomingDamageMultiplier > 0 &&
+      effect.incomingDamageMultiplier <= 1
+    ) {
+      this.incomingDamageMultiplier = effect.incomingDamageMultiplier;
+    }
   }
 
   /** Cura até o máximo; devolve o HP efetivamente recuperado. */

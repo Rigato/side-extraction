@@ -1,6 +1,12 @@
 import type { CatalogReport, CatalogStatus } from './assets';
 import type { AnomalyKind, AnomalyPhase } from './anomalyMath';
 import type { AudioBusId, AudioChannelSettings, SfxKey } from './audio';
+import type {
+  BaseWings,
+  PreRaidBuff,
+  PreRaidBuffKind,
+} from './baseExpansion';
+import type { BasePanelId } from './baseSceneMath';
 import type { BiomeId } from './biomes';
 import type { FactionId } from './combat';
 import type { CraftRecipeId } from './crafting';
@@ -161,8 +167,31 @@ export interface GameEventMap {
    * ≥ 0; o backend aplica level-up/pontos e persiste.
    */
   'cmd:grantXp': { amount: number };
+  /**
+   * WP3.1: desbloqueia a Ala 2 (Oficina & Arsenal) ou Ala 3 (Ala Médica,
+   * Doca do Drone & Portão da Arena). Custo em CR + materiais da Stash +
+   * Mochila, atômico; falha = nada muda.
+   */
+  'cmd:unlockBaseWing': { wing: 2 | 3 };
+  /**
+   * WP3.1: Especialista em Drones expande o `safeGrid` 2×2 → 3×2. Exige Ala 3
+   * + custo; atômico, itens existentes preservados.
+   */
+  'cmd:upgradeDroneSafe': undefined;
+  /**
+   * WP3.1: Quick-Stack — move da Mochila para a Stash itens cujo `defId` já
+   * exista na Stash. Só funciona com a stash disponível; nunca perde itens.
+   */
+  'cmd:quickStack': undefined;
+  /** WP3.1: atendimento do Médico (cura total; exige Ala 3). */
+  'cmd:medicHeal': undefined;
+  /** WP3.1: compra um buff pré-raid pago em CR no Médico (exige Ala 3). */
+  'cmd:buyPreRaidBuff': { kind: PreRaidBuffKind };
+  /** WP3.1: atalho/HUD da Base pede para abrir um painel do BaseOverlay. */
+  'cmd:openBasePanel': { panel: BasePanelId };
   'cmd:discardItem': { from: ContainerId; instanceId: string };
   'cmd:requestBasicKit': undefined;
+  /** Resultado/fim de raid → inicia a cena BaseScene. */
   'cmd:goToBase': undefined;
   /**
    * v0.4/D3: arremesso de granada. Decisão de contrato: o evento EXISTE no
@@ -223,6 +252,23 @@ export interface GameEventMap {
   'container:state': ContainerUiState | null;
   'ui:mode': { mode: UiMode };
   'ui:toast': ToastPayload;
+  /**
+   * WP3.1: painel pedido ao BaseOverlay (retido no GameBus). A BaseScene
+   * publica antes de abrir o `uiMode 'base'`; o HUD também pode emitir
+   * `cmd:openBasePanel`.
+   */
+  'ui:basePanel': { panel: BasePanelId; requestId: number };
+  /** WP3.1: estado da BaseScene para o HUD React (ativo + prompt de `E`). */
+  'ui:baseScene': { active: boolean; prompt: string | null };
+  /**
+   * WP3.1: gancho do Portão da Arena (WP3.3 liga a ArenaScene). `unlocked`
+   * deriva da Ala 3; emitido ao interagir com o portão e ao desbloquear a ala.
+   */
+  'base:arenaAccess': { unlocked: boolean };
+  /** WP3.1: alas da Base publicadas/retidas junto do inventário. */
+  'base:wings': BaseWings;
+  /** WP3.1: buff pré-raid do Médico publicado junto do inventário. */
+  'base:preRaidBuff': PreRaidBuff | null;
   /**
    * WP3.2: resumo de XP concedido (run/Arena/grant avulso). Retido no GameBus
    * para o ResultOverlay montar depois e exibir XP/level-up/pontos.

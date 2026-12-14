@@ -11,6 +11,7 @@ import type {
   ExtractionPhase,
   ExtractionVariant,
 } from './extractionAlarm';
+import type { BaseWings, PreRaidBuff } from './baseExpansion';
 import type { Progression } from './skills';
 
 export interface Vec2 {
@@ -153,6 +154,13 @@ export interface InventoryUiState {
    * (nível 1, 0 XP, 1 ponto, nenhum talento).
    */
   progression?: Progression;
+  /**
+   * WP3.1: alas da Base desbloqueadas (Ala 1 sempre presente). Opcional para
+   * fixtures antigas; ausência = `[1]`.
+   */
+  baseWings?: BaseWings;
+  /** WP3.1: buff pré-raid ativo comprado no Médico (Ala 3), ou `null`. */
+  preRaidBuff?: PreRaidBuff | null;
   weight: {
     kg: number;
     maxKg: number;

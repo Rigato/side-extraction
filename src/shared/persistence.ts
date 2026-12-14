@@ -29,6 +29,15 @@
  * stash/loadout/credits/safeGrid é alterado pela migração.
  */
 import {
+  createDefaultBaseWings,
+  isBaseWingId,
+  isPreRaidBuffKind,
+  normalizeBaseWings,
+  normalizePreRaidBuff,
+  type BaseWings,
+  type PreRaidBuff,
+} from './baseExpansion';
+import {
   createDefaultBiomeProgress,
   isBiomeId,
   normalizeBiomeProgress,
@@ -40,6 +49,7 @@ import {
   BELT_GRID,
   ITEM_DEFS,
   SAFE_GRID,
+  SAFE_GRID_UPGRADED,
   STASH_GRID,
   getItemDef,
 } from './items';
@@ -182,6 +192,10 @@ export interface SaveV4 {
   readonly biomeProgress: BiomeProgress;
   /** WP3.2: progressão RPG (XP, nível, pontos e talentos) — aditivo na v4. */
   readonly progression: Progression;
+  /** WP3.1: alas construídas da Base (Ala 1 sempre presente) — aditivo na v4. */
+  readonly baseWings: BaseWings;
+  /** WP3.1: buff pré-raid do Médico (consumido ao iniciar a próxima raid). */
+  readonly preRaidBuff: PreRaidBuff | null;
 }
 
 /**
@@ -207,6 +221,8 @@ export type SaveData = Omit<
   | 'credits'
   | 'biomeProgress'
   | 'progression'
+  | 'baseWings'
+  | 'preRaidBuff'
 > & {
   readonly version: number;
   readonly backpack?: SerializedGrid;
@@ -220,6 +236,10 @@ export type SaveData = Omit<
   readonly biomeProgress?: BiomeProgress;
   /** WP3.2: ausente em saves/writers antigos ⇒ nível 1, 0 XP, 1 ponto. */
   readonly progression?: Progression;
+  /** WP3.1: ausente em saves/writers antigos ⇒ Ala 1 apenas. */
+  readonly baseWings?: BaseWings;
+  /** WP3.1: ausente em saves/writers antigos ⇒ sem buff pré-raid. */
+  readonly preRaidBuff?: PreRaidBuff | null;
   readonly loadout: SerializedLoadoutV2 &
     Partial<Pick<SerializedLoadoutV4, 'equipment'>>;
 };
@@ -846,8 +866,18 @@ function parseSafeGrid(
   const rawHeight = isRecord(raw) ? raw['height'] : undefined;
   const legacy =
     rawWidth === LEGACY_SAFE_GRID.w && rawHeight === LEGACY_SAFE_GRID.h;
-  const width = legacy ? LEGACY_SAFE_GRID.w : SAFE_GRID.w;
-  const height = legacy ? LEGACY_SAFE_GRID.h : SAFE_GRID.h;
+  const expanded =
+    rawWidth === SAFE_GRID_UPGRADED.w && rawHeight === SAFE_GRID_UPGRADED.h;
+  const width = legacy
+    ? LEGACY_SAFE_GRID.w
+    : expanded
+      ? SAFE_GRID_UPGRADED.w
+      : SAFE_GRID.w;
+  const height = legacy
+    ? LEGACY_SAFE_GRID.h
+    : expanded
+      ? SAFE_GRID_UPGRADED.h
+      : SAFE_GRID.h;
 
   const gridResult = parseGrid(raw, width, height, 'save.safeGrid', seenIds);
   if (!gridResult.ok) {
@@ -858,7 +888,7 @@ function parseSafeGrid(
     const entry = gridResult.value.items[index];
     const def = entry ? getItemDef(entry.instance.defId) : undefined;
 
-    if (!isSafeEligibleDef(def)) {
+    if (!isSafeEligibleDef(def, { w: width, h: height })) {
       const defId = entry?.instance.defId ?? '?';
       const kind = def ? (def.category === 'weapon' ? 'arma' : 'item grande') : 'item';
       return fail(`save.safeGrid.items[${index}]: ${kind} não pode ir no cofre (${defId})`);
@@ -1212,6 +1242,49 @@ function parseProgression(raw: unknown): Parsed<Progression> {
 }
 
 /**
+ * WP3.1: alas da Base são aditivas em TODAS as versões. Ausente ⇒ apenas a
+ * Ala 1 (Abrigo Inicial). Presente mas malformada (estrutura inválida, `wing`
+ * fora de 1..3 ou lista de alas não-array) é corrupção.
+ */
+function parseBaseWings(raw: unknown): Parsed<BaseWings> {
+  if (raw === undefined) {
+    return { ok: true, value: createDefaultBaseWings() };
+  }
+  if (!isRecord(raw)) {
+    return fail('save.baseWings: estrutura inválida');
+  }
+  const rawUnlocked = raw['unlocked'];
+  if (!Array.isArray(rawUnlocked)) {
+    return fail('save.baseWings.unlocked: lista esperada');
+  }
+  for (const candidate of rawUnlocked) {
+    if (!isBaseWingId(candidate)) {
+      return fail(`save.baseWings.unlocked: ala inválida (${String(candidate)})`);
+    }
+  }
+  return { ok: true, value: normalizeBaseWings({ unlocked: rawUnlocked }) };
+}
+
+/**
+ * WP3.1: buff pré-raid do Médico é aditivo em TODAS as versões. Ausente/null
+ * ⇒ sem buff. Presente mas com `kind` desconhecido ou estrutura inválida é
+ * corrupção.
+ */
+function parsePreRaidBuff(raw: unknown): Parsed<PreRaidBuff | null> {
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: null };
+  }
+  if (!isRecord(raw)) {
+    return fail('save.preRaidBuff: estrutura inválida');
+  }
+  const kind = raw['kind'];
+  if (!isPreRaidBuffKind(kind)) {
+    return fail(`save.preRaidBuff.kind: buff inválido (${String(kind)})`);
+  }
+  return { ok: true, value: { kind } };
+}
+
+/**
  * Migração v1/v2/v3→v4 (E5): stash aditiva + equipamento padrão.
  *
  * A mochila básica entra EQUIPADA (preserva a experiência 8×6), armadura/
@@ -1229,6 +1302,8 @@ function buildMigratedSave(
   credits: number,
   biomeProgress: BiomeProgress,
   progression: Progression,
+  baseWings: BaseWings,
+  preRaidBuff: PreRaidBuff | null,
   seenIds: Set<string>,
 ): SaveV4 {
   const migratedStash = ensureStashEquipment(stash, seenIds);
@@ -1246,6 +1321,8 @@ function buildMigratedSave(
     credits,
     biomeProgress,
     progression,
+    baseWings,
+    preRaidBuff,
   };
 }
 
@@ -1286,6 +1363,17 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
     return progressionResult;
   }
 
+  // WP3.1: alas e buff pré-raid são aditivos em TODAS as versões.
+  const baseWingsResult = parseBaseWings(raw['baseWings']);
+  if (!baseWingsResult.ok) {
+    return baseWingsResult;
+  }
+
+  const preRaidBuffResult = parsePreRaidBuff(raw['preRaidBuff']);
+  if (!preRaidBuffResult.ok) {
+    return preRaidBuffResult;
+  }
+
   const seenIds = new Set<string>();
 
   const stashResult = parseGrid(raw['stash'], STASH_GRID.w, STASH_GRID.h, 'save.stash', seenIds);
@@ -1323,6 +1411,8 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         creditsResult.value,
         biomeProgressResult.value,
         progressionResult.value,
+        baseWingsResult.value,
+        preRaidBuffResult.value,
         seenIds,
       ),
     };
@@ -1346,6 +1436,8 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         creditsResult.value,
         biomeProgressResult.value,
         progressionResult.value,
+        baseWingsResult.value,
+        preRaidBuffResult.value,
         seenIds,
       ),
     };
@@ -1416,6 +1508,8 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         creditsResult.value,
         biomeProgressResult.value,
         progressionResult.value,
+        baseWingsResult.value,
+        preRaidBuffResult.value,
         seenIds,
       ),
     };
@@ -1445,6 +1539,8 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
       credits: creditsResult.value,
       biomeProgress: biomeProgressResult.value,
       progression: progressionResult.value,
+      baseWings: baseWingsResult.value,
+      preRaidBuff: preRaidBuffResult.value,
     },
   };
 }
@@ -1589,6 +1685,10 @@ export function serializeSave(save: SaveData): string {
   const progression = normalizeProgression(
     save.progression ?? createDefaultProgression(),
   );
+  const baseWings = normalizeBaseWings(
+    save.baseWings ?? createDefaultBaseWings(),
+  );
+  const preRaidBuff = normalizePreRaidBuff(save.preRaidBuff);
 
   return JSON.stringify({
     ...save,
@@ -1601,6 +1701,8 @@ export function serializeSave(save: SaveData): string {
     credits,
     biomeProgress,
     progression,
+    baseWings,
+    preRaidBuff,
   });
 }
 
@@ -1703,5 +1805,7 @@ export function createDefaultSave(options: DefaultSaveOptions = {}): SaveV4 {
     credits: STARTING_CREDITS,
     biomeProgress: createDefaultBiomeProgress(),
     progression: createDefaultProgression(),
+    baseWings: createDefaultBaseWings(),
+    preRaidBuff: null,
   };
 }

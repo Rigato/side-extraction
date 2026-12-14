@@ -10,6 +10,7 @@ const MODE_LABEL: Record<GameMode, string> = {
   raid: 'RAID',
   test: 'TEST',
   lab: 'LAB',
+  base: 'BASE',
 };
 
 const BOOT_LINES = [

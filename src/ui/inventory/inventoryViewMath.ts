@@ -1198,15 +1198,16 @@ export function safeStorageGrid(
 }
 
 /**
- * O cofre aceita a instância? Espelha o backend (`isSafeEligibleDef`): cabe em
- * 2×2 sem rotação (inclusive 1×2) e nunca é arma. Previews com fixtures usam o
- * próprio lookup.
+ * O cofre aceita a instância? Espelha o backend (`isSafeEligibleDef`): cabe
+ * na grade atual (2×2 ou 3×2 após upgrade) sem rotação e nunca é arma.
+ * Previews com fixtures usam o próprio lookup.
  */
 export function safeAcceptsInstance(
   instance: ItemInstance,
   defs: ItemDefLookup | null | undefined = null,
+  grid: { readonly w: number; readonly h: number } = SAFE_GRID,
 ): boolean {
-  return isSafeEligibleDef(resolveItemDef(defs, instance.defId));
+  return isSafeEligibleDef(resolveItemDef(defs, instance.defId), grid);
 }
 
 /**

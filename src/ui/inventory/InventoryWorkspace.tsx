@@ -22,6 +22,8 @@ import {
   type ItemInstance,
 } from '../../shared/items';
 import { canPlaceInBelt, stackMergeRoom } from '../../shared/inventoryMath';
+import { planQuickStack } from '../../shared/quickStack';
+import { baseRepairCraftCostMultiplier } from '../../shared/baseExpansion';
 import { skillModifiers } from '../../shared/skills';
 import type {
   InventoryUiState,
@@ -579,7 +581,12 @@ export function InventoryWorkspace({
   const safeStore =
     resolved?.kind === 'container' && resolved.container === 'backpack'
       ? (() => {
-          if (!safeAcceptsInstance(resolved.item, defs)) {
+          if (
+            !safeAcceptsInstance(resolved.item, defs, {
+              w: safeGrid.width,
+              h: safeGrid.height,
+            })
+          ) {
             return {
               enabled: false,
               reason:
@@ -631,7 +638,8 @@ export function InventoryWorkspace({
     const costs = getRepairCosts(
       resolved.item,
       itemDef,
-      skillModifiers(state.progression?.allocated).repairCraftCostMultiplier,
+      skillModifiers(state.progression?.allocated).repairCraftCostMultiplier *
+        baseRepairCraftCostMultiplier(state.baseWings),
     );
     if (!costs) {
       return null;
@@ -943,6 +951,20 @@ export function InventoryWorkspace({
   /* Layout                                                                  */
   /* ---------------------------------------------------------------------- */
 
+  const quickStackPlan =
+    stashAvailable && backpackEquipped
+      ? planQuickStack(state.stash, state.backpack)
+      : null;
+  const quickStackDisabled =
+    !stashAvailable || !backpackEquipped || !(quickStackPlan?.changed ?? false);
+  const quickStackTitle = !stashAvailable
+    ? 'Stash indisponível durante a incursão.'
+    : !backpackEquipped
+      ? 'Equipe uma mochila antes de usar o Quick-Stack.'
+      : quickStackDisabled
+        ? 'Nada a mover: nenhum item da Mochila tem o mesmo defId na Stash.'
+        : 'Transfere para a Stash os itens da Mochila cujo defId já existe nela.';
+
   const backpackBlock = (
     <StoragePanel
       title="MOCHILA"
@@ -957,6 +979,16 @@ export function InventoryWorkspace({
             }
           : undefined
       }
+      onQuickStack={
+        backpackEquipped
+          ? () => {
+              emitUiSfx('ui_sort', 0.75);
+              inventoryCommands.quickStack();
+            }
+          : undefined
+      }
+      quickStackDisabled={quickStackDisabled}
+      quickStackTitle={quickStackTitle}
       emptyMessage="SEM MOCHILA EQUIPADA"
       emptyHint="Equipe uma mochila pela faixa de equipamento para carregar itens."
       emptyMinHeight={state.backpack.height * size}

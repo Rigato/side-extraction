@@ -194,6 +194,13 @@ export const BELT_GRID: GridSize = { w: BELT_SLOTS_BASIC, h: 1 };
 export const SAFE_GRID: GridSize = { w: 2, h: 2 };
 
 /**
+ * WP3.1: grade do cofre após o upgrade do Especialista em Drones (Ala 3).
+ * 3×2 = 6 células; o cofre legado 2×2 continua válido e é expandido sem
+ * mover os itens existentes (o retângulo 2×2 cabe inteiro no 3×2).
+ */
+export const SAFE_GRID_UPGRADED: GridSize = { w: 3, h: 2 };
+
+/**
  * Definições canônicas de todos os itens do v0.2 (plano, seção 7.1).
  *
  * Apenas metadados de inventário; atributos de arma/mod/consumível vivem em

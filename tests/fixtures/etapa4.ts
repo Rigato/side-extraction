@@ -5,6 +5,7 @@
  * `persistence.ts`) e as grades usadas por `containerMath` (WP2). Nenhuma
  * fixture depende de `src/game/**` ou de React.
  */
+import { createDefaultBaseWings } from '../../src/shared/baseExpansion';
 import { createDefaultBiomeProgress } from '../../src/shared/biomes';
 import { STARTING_CREDITS } from '../../src/shared/economy';
 import { createDefaultProgression } from '../../src/shared/skills';
@@ -195,6 +196,8 @@ export const SAVE_V4_FIXTURE: SaveV4 = {
   credits: STARTING_CREDITS,
   biomeProgress: createDefaultBiomeProgress(),
   progression: createDefaultProgression(),
+  baseWings: createDefaultBaseWings(),
+  preRaidBuff: null,
 };
 
 /** Nomes de slot na ordem canônica (útil em asserts). */

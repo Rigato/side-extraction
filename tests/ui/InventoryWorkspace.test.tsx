@@ -80,6 +80,79 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
     ).toBe(true);
   });
 
+  it('WP3.1: Quick-Stack no cabeçalho da Mochila move itens repetidos para a Stash e desabilita depois', async () => {
+    const user = userEvent.setup();
+    const { system, toasts } = setup({
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('s-ammo', 'ammo_9mm', 50), x: 0, y: 0 },
+      ]),
+      backpack: makeGrid(8, 6, [
+        { instance: makeItem('b-ammo', 'ammo_9mm', 100), x: 0, y: 0 },
+        { instance: makeItem('b-med', 'item_medkit'), x: 1, y: 0 },
+      ]),
+    });
+    render(<InventoryOverlay />);
+
+    const quickStack = screen.getByRole('button', {
+      name: /Quick-Stack mochila/i,
+    }) as HTMLButtonElement;
+    expect(quickStack.disabled).toBe(false);
+    // Fallback SVG de icon_quick_stack quando o catálogo não está publicado.
+    expect(within(quickStack).getByRole('img', { name: 'Quick-Stack' })).toBeTruthy();
+
+    await user.click(quickStack);
+
+    expect(system.getBackpack().items.some((e) => e.instance.defId === 'ammo_9mm')).toBe(false);
+    expect(
+      system
+        .getStash()
+        .items.filter((e) => e.instance.defId === 'ammo_9mm')
+        .map((e) => e.instance.quantity)
+        .sort((a, b) => a - b),
+    ).toEqual([30, 120]);
+    // Medkit sem par na stash permanece na mochila.
+    expect(system.getBackpack().items.some((e) => e.instance.defId === 'item_medkit')).toBe(true);
+    expect(toasts.at(-1)?.message).toContain('Quick-Stack');
+    expect(
+      (screen.getByRole('button', { name: /Quick-Stack mochila/i }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it('WP3.1: Quick-Stack fica desabilitado sem par na Stash e com a Stash indisponível (raid)', () => {
+    const noPair = setup({
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('s-med', 'item_medkit'), x: 0, y: 0 },
+      ]),
+      backpack: makeGrid(8, 6, [
+        { instance: makeItem('b-scrap', 'loot_scrap'), x: 0, y: 0 },
+      ]),
+    });
+    render(<InventoryOverlay />);
+    expect(
+      (screen.getByRole('button', { name: /Quick-Stack mochila/i }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    noPair.system.dispose();
+  });
+
+  it('WP3.1: Quick-Stack em raid (stash indisponível) não aparece habilitado', () => {
+    const { system } = setup({
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('s-ammo', 'ammo_9mm', 50), x: 0, y: 0 },
+      ]),
+      backpack: makeGrid(8, 6, [
+        { instance: makeItem('b-ammo', 'ammo_9mm', 40), x: 0, y: 0 },
+      ]),
+    });
+    system.setStashAvailable(false);
+    render(<InventoryOverlay />);
+    const button = screen.getByRole('button', {
+      name: /Quick-Stack mochila/i,
+    }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+  });
+
   it('equipar mochila da stash preserva o conteúdo da mochila atual', async () => {
     const user = userEvent.setup();
     const { system } = setup({

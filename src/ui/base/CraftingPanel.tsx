@@ -18,6 +18,7 @@ import {
   MAX_WEIGHT_RATIO,
 } from '../../shared/items';
 import { sumGridWeight } from '../../shared/inventoryMath';
+import { baseRepairCraftCostMultiplier } from '../../shared/baseExpansion';
 import { skillModifiers } from '../../shared/skills';
 import type { InventoryUiState } from '../../shared/state';
 import {
@@ -74,7 +75,9 @@ export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
       stashAvailable: state.stashAvailable,
       beltWeightKg,
       maxWeightKg,
-      costMultiplier: skillMods.repairCraftCostMultiplier,
+      costMultiplier:
+        skillMods.repairCraftCostMultiplier *
+        baseRepairCraftCostMultiplier(state.baseWings),
     }),
   }));
 

@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from 'react';
 import type { BiomeId } from '../../shared/biomes';
 import type { RepairPayment } from '../../shared/durability';
+import type { PreRaidBuffKind } from '../../shared/baseExpansion';
+import type { BasePanelId } from '../../shared/baseSceneMath';
 import type { GameEventMap } from '../../shared/events';
 import { gameBus } from '../../shared/gameBus';
 import type {
@@ -131,6 +133,36 @@ export const inventoryCommands = {
   /** WP3.2: RESPEC pago em CR — devolve todos os pontos alocados. */
   respecSkills(): void {
     gameBus.emit('cmd:respecSkills', undefined);
+  },
+
+  /** WP3.1: desbloqueia Ala 2 ou Ala 3 pagando CR + materiais. */
+  unlockBaseWing(wing: 2 | 3): void {
+    gameBus.emit('cmd:unlockBaseWing', { wing });
+  },
+
+  /** WP3.1: Especialista em Drones expande o cofre 2×2 → 3×2. */
+  upgradeDroneSafe(): void {
+    gameBus.emit('cmd:upgradeDroneSafe', undefined);
+  },
+
+  /** WP3.1: Quick-Stack — move da Mochila para a Stash itens com par na Stash. */
+  quickStack(): void {
+    gameBus.emit('cmd:quickStack', undefined);
+  },
+
+  /** WP3.1: atendimento do Médico (cura total). */
+  medicHeal(): void {
+    gameBus.emit('cmd:medicHeal', undefined);
+  },
+
+  /** WP3.1: compra um buff pré-raid no Médico. */
+  buyPreRaidBuff(kind: PreRaidBuffKind): void {
+    gameBus.emit('cmd:buyPreRaidBuff', { kind });
+  },
+
+  /** WP3.1: atalho/HUD pede um painel do BaseOverlay à BaseScene. */
+  openBasePanel(panel: BasePanelId): void {
+    gameBus.emit('cmd:openBasePanel', { panel });
   },
 
   resetSave(): void {

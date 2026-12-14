@@ -2512,3 +2512,145 @@ describe('InventorySystem — Progressão RPG (WP3.2)', () => {
     expect(system.getWeaponSlots()[0]?.durability).toBe(83);
   });
 });
+
+describe('WP3.1 — InventorySystem Quick-Stack', () => {
+  function itemEntry(
+    instanceId: string,
+    defId: string,
+    x: number,
+    y: number,
+    quantity = 1,
+  ): GridItem {
+    return { instance: { instanceId, defId, quantity }, x, y };
+  }
+
+  function saveWith(options: {
+    credits?: number;
+    stash?: GridItem[];
+    backpack?: GridItem[];
+  }): SaveData {
+    const base = createDefaultSave({
+      now: () => new Date('2026-12-14T12:00:00.000Z'),
+    });
+    return {
+      ...base,
+      credits: options.credits ?? base.credits,
+      stash: {
+        width: STASH_GRID.w,
+        height: STASH_GRID.h,
+        items: options.stash ?? [],
+      },
+      backpack: {
+        width: BACKPACK_GRID.w,
+        height: BACKPACK_GRID.h,
+        items: options.backpack ?? [],
+      },
+      belt: { width: 3, height: 1, items: [] },
+    };
+  }
+
+  it('cmd:quickStack consolida pilhas da Mochila na Stash, publica e persiste', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const scheduled: SaveData[] = [];
+    const sink: SaveSink = {
+      schedule: (save) => scheduled.push(save),
+      reset: () => undefined,
+    };
+    const { system } = makeSystem({
+      bus,
+      saveSink: sink,
+      initialSave: saveWith({
+        stash: [itemEntry('s-ammo', 'ammo_9mm', 0, 0, 50)],
+        backpack: [
+          itemEntry('b-ammo', 'ammo_9mm', 0, 0, 100),
+          itemEntry('b-med', 'item_medkit', 1, 0),
+        ],
+      }),
+    });
+
+    bus.emit('cmd:quickStack', undefined);
+
+    expect(countBackpack(system, 'ammo_9mm')).toBe(0);
+    const stashAmmo = system
+      .getStash()
+      .items.filter((e) => e.instance.defId === 'ammo_9mm');
+    expect(stashAmmo.map((e) => e.instance.quantity)).toEqual([120, 30]);
+    // Item sem par na stash fica na mochila.
+    expect(findEntry(system.getBackpack(), 'item_medkit')).toBeDefined();
+    expect(scheduled.at(-1)?.stash.items.filter((e) => e.instance.defId === 'ammo_9mm')).toHaveLength(2);
+    expect(toasts.at(-1)?.tone).toBe('success');
+    expect(toasts.at(-1)?.message).toContain('Quick-Stack');
+  });
+
+  it('sem itens repetidos não muta grades nem agenda save', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const schedule = vi.fn();
+    const { system } = makeSystem({
+      bus,
+      saveSink: { schedule, reset: () => undefined },
+      initialSave: saveWith({
+        stash: [itemEntry('s-med', 'item_medkit', 0, 0)],
+        backpack: [itemEntry('b-scrap', 'loot_scrap', 0, 0)],
+      }),
+    });
+    const stashSnapshot = JSON.stringify(system.getStash());
+    const backpackSnapshot = JSON.stringify(system.getBackpack());
+
+    bus.emit('cmd:quickStack', undefined);
+
+    expect(JSON.stringify(system.getStash())).toBe(stashSnapshot);
+    expect(JSON.stringify(system.getBackpack())).toBe(backpackSnapshot);
+    expect(schedule).not.toHaveBeenCalled();
+    expect(toasts.at(-1)?.tone).toBe('info');
+  });
+
+  it('recusa com stash indisponível (raid) sem tocar nas grades', () => {
+    const bus = new GameBus();
+    const toasts = captureToasts(bus);
+    const { system } = makeSystem({
+      bus,
+      initialSave: saveWith({
+        stash: [itemEntry('s-scrap', 'loot_scrap', 0, 0)],
+        backpack: [itemEntry('b-scrap', 'loot_scrap', 0, 0)],
+      }),
+    });
+    system.setStashAvailable(false);
+
+    expect(system.quickStack()).toBe(false);
+    expect(findEntry(system.getBackpack(), 'loot_scrap')).toBeDefined();
+    expect(toasts.at(-1)?.message).toContain('Stash indisponível');
+  });
+
+  it('sem espaço na stash completa só a pilha parcial e mantém a sobra na Mochila', () => {
+    const bus = new GameBus();
+    const fullStash: GridItem[] = [];
+    for (let y = 0; y < STASH_GRID.h; y += 1) {
+      for (let x = 0; x < STASH_GRID.w; x += 1) {
+        if (x === STASH_GRID.w - 1 && y === STASH_GRID.h - 1) {
+          fullStash.push(itemEntry('s-ammo', 'ammo_9mm', x, y, 100));
+        } else {
+          fullStash.push(itemEntry(`s-scrap-${x}-${y}`, 'loot_scrap', x, y));
+        }
+      }
+    }
+    const { system } = makeSystem({
+      bus,
+      initialSave: saveWith({
+        stash: fullStash,
+        backpack: [itemEntry('b-ammo', 'ammo_9mm', 0, 0, 50)],
+      }),
+    });
+
+    expect(system.quickStack()).toBe(true);
+    expect(
+      system
+        .getStash()
+        .items.find((e) => e.instance.instanceId === 's-ammo')?.instance.quantity,
+    ).toBe(120);
+    expect(
+      findEntry(system.getBackpack(), 'ammo_9mm')?.instance.quantity,
+    ).toBe(30);
+  });
+});

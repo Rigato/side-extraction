@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createDefaultBaseWings } from '../src/shared/baseExpansion';
 import { createDefaultBiomeProgress } from '../src/shared/biomes';
 import {
   getItemDurability,
@@ -1686,5 +1687,194 @@ describe('SaveV4 — progressão RPG (WP3.2)', () => {
     };
     const abandoned = applyAbandonedRun(save);
     expect(abandoned.progression).toEqual(progression);
+  });
+});
+
+describe('WP3.1 — baseWings, preRaidBuff e safeGrid 3×2 (save v4 aditivo)', () => {
+  it('default save começa com Ala 1 e sem buff pré-raid', () => {
+    const save = createDefaultSave();
+    expect(save.baseWings).toEqual({ unlocked: [1] });
+    expect(save.preRaidBuff).toBeNull();
+  });
+
+  it('save v4 sem baseWings/preRaidBuff migra para defaults preservando tudo', () => {
+    const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<string, unknown>;
+    delete raw['baseWings'];
+    delete raw['preRaidBuff'];
+
+    const parsed = requireOk(raw);
+    expect(parsed.baseWings).toEqual(createDefaultBaseWings());
+    expect(parsed.preRaidBuff).toBeNull();
+    expect(parsed.stash).toEqual(SAVE_V4_FIXTURE.stash);
+    expect(parsed.backpack).toEqual(SAVE_V4_FIXTURE.backpack);
+    expect(parsed.belt).toEqual(SAVE_V4_FIXTURE.belt);
+    expect(parsed.safeGrid).toEqual(SAVE_V4_FIXTURE.safeGrid);
+    expect(parsed.loadout).toEqual(SAVE_V4_FIXTURE.loadout);
+    expect(parsed.credits).toBe(SAVE_V4_FIXTURE.credits);
+    expect(parsed.biomeProgress).toEqual(SAVE_V4_FIXTURE.biomeProgress);
+    expect(parsed.progression).toEqual(SAVE_V4_FIXTURE.progression);
+  });
+
+  it('saves v1/v2/v3 sem os campos também recebem Ala 1 e buff nulo', () => {
+    expect(requireOk(JSON.parse(JSON.stringify(SAVE_V3_FIXTURE))).baseWings).toEqual({
+      unlocked: [1],
+    });
+    expect(requireOk(JSON.parse(JSON.stringify(SAVE_V3_FIXTURE))).preRaidBuff).toBeNull();
+  });
+
+  it('faz roundtrip de alas + buff pré-raid e canonicaliza a ordem/duplicatas', () => {
+    const save = {
+      ...JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)),
+      baseWings: { unlocked: [3, 1, 2, 2] },
+      preRaidBuff: { kind: 'resistance' },
+    };
+    const parsed = requireOk(save);
+    expect(parsed.baseWings).toEqual({ unlocked: [1, 2, 3] });
+    expect(parsed.preRaidBuff).toEqual({ kind: 'resistance' });
+
+    const roundtrip = requireOk(serializeSave(parsed));
+    expect(roundtrip).toEqual(parsed);
+  });
+
+  it('rejeita baseWings/preRaidBuff malformados com motivo claro', () => {
+    const base = () => JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<string, unknown>;
+    const badBaseWings = [
+      { ...base(), baseWings: 'todas' },
+      { ...base(), baseWings: { unlocked: '1' } },
+      { ...base(), baseWings: { unlocked: [0, 1] } },
+      { ...base(), baseWings: { unlocked: [1, 4] } },
+    ];
+    for (const raw of badBaseWings) {
+      const parsed = parseSave(raw);
+      expect(parsed.ok).toBe(false);
+      if (!parsed.ok) {
+        expect(parsed.reason).toContain('baseWings');
+      }
+    }
+    const badBuff = [
+      { ...base(), preRaidBuff: 'hp' },
+      { ...base(), preRaidBuff: { kind: 'mana' } },
+      { ...base(), preRaidBuff: {} },
+    ];
+    for (const raw of badBuff) {
+      const parsed = parseSave(raw);
+      expect(parsed.ok).toBe(false);
+      if (!parsed.ok) {
+        expect(parsed.reason).toContain('preRaidBuff');
+      }
+    }
+  });
+
+  it('safeGrid 3×2 é persistido, preserva itens 2×2 existentes e sobrevive ao roundtrip', () => {
+    const items = [
+      {
+        instance: {
+          instanceId: 'safe-armor',
+          defId: 'equip_body_armor_basic',
+          quantity: 1,
+        },
+        x: 0,
+        y: 0,
+      },
+      {
+        instance: { instanceId: 'safe-ammo', defId: 'ammo_9mm', quantity: 30 },
+        x: 2,
+        y: 1,
+      },
+    ];
+    const raw = {
+      ...JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)),
+      safeGrid: { width: 3, height: 2, items },
+    };
+    const parsed = requireOk(raw);
+    expect(parsed.safeGrid).toEqual({ width: 3, height: 2, items });
+    expect(requireOk(serializeSave(parsed)).safeGrid).toEqual({
+      width: 3,
+      height: 2,
+      items,
+    });
+  });
+
+  it('safeGrid 3×2 aceita item 3×2 (não-arma) mas continua recusando armas e itens 2×3', () => {
+    const base = () => JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<string, unknown>;
+
+    const accepted = parseSave({
+      ...base(),
+      safeGrid: {
+        width: 3,
+        height: 2,
+        items: [
+          {
+            instance: {
+              instanceId: 'safe-large-bag',
+              defId: 'equip_backpack_large',
+              quantity: 1,
+            },
+            x: 0,
+            y: 0,
+          },
+        ],
+      },
+    });
+    expect(accepted.ok).toBe(true);
+
+    const weapon = parseSave({
+      ...base(),
+      safeGrid: {
+        width: 3,
+        height: 2,
+        items: [
+          {
+            instance: {
+              instanceId: 'safe-gun',
+              defId: 'weapon_pistol',
+              quantity: 1,
+            },
+            x: 0,
+            y: 0,
+          },
+        ],
+      },
+    });
+    expect(weapon.ok).toBe(false);
+    if (!weapon.ok) {
+      expect(weapon.reason).toContain('arma');
+    }
+
+    const oversized = parseSave({
+      ...base(),
+      safeGrid: {
+        width: 3,
+        height: 2,
+        items: [
+          {
+            instance: {
+              instanceId: 'safe-heavy',
+              defId: 'equip_body_armor_heavy',
+              quantity: 1,
+            },
+            x: 0,
+            y: 0,
+          },
+        ],
+      },
+    });
+    expect(oversized.ok).toBe(false);
+  });
+
+  it('applyAbandonedRun preserva baseWings e preRaidBuff', () => {
+    const save = {
+      ...JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)),
+      raidWasActive: true,
+      baseWings: { unlocked: [1, 2, 3] },
+      preRaidBuff: { kind: 'max_hp' },
+    };
+    const abandoned = applyAbandonedRun(save);
+    expect(abandoned.baseWings).toEqual({ unlocked: [1, 2, 3] });
+    expect(abandoned.preRaidBuff).toEqual({ kind: 'max_hp' });
+    const roundtrip = requireOk(serializeSave(abandoned));
+    expect(roundtrip.baseWings).toEqual({ unlocked: [1, 2, 3] });
+    expect(roundtrip.preRaidBuff).toEqual({ kind: 'max_hp' });
+    expect(roundtrip.safeGrid).toEqual(SAVE_V4_FIXTURE.safeGrid);
   });
 });

@@ -24,7 +24,7 @@ export async function createGame(
  * um modo apenas-UI (abrigo/base sem canvas) não pague o custo do jogo.
  */
 export function needsGameBundle(mode: GameMode): boolean {
-  return mode === 'raid' || mode === 'test' || mode === 'lab';
+  return mode === 'raid' || mode === 'test' || mode === 'lab' || mode === 'base';
 }
 
 /** Bootstrap chamado pelo entry do index.html; guardado para permitir testes Node. */

@@ -16,6 +16,7 @@ export const CATALOG_ICON_KEYS = {
   workbench: 'icon_workbench',
   disassemble: 'icon_disassemble',
   petSafe: 'icon_pet_safe',
+  quickStack: 'icon_quick_stack',
 } as const;
 
 export interface CatalogIconProps {
@@ -133,6 +134,45 @@ export function PetSafeIcon({
       height={size}
       fallback={<PetSafeGlyph />}
       className={className}
+    />
+  );
+}
+
+/**
+ * Quick-Stack (WP3.1): caixas empilhadas com seta para a Stash. Usado quando
+ * `icon_quick_stack` ainda não está disponível no catálogo.
+ */
+export function QuickStackGlyph({ className }: { className?: string }) {
+  return (
+    <svg
+      role="img"
+      aria-label="Quick-Stack"
+      viewBox="0 0 32 32"
+      width="100%"
+      height="100%"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="square"
+      className={`text-amber/85 ${className ?? ''}`}
+    >
+      <rect x="3" y="18" width="10" height="9" />
+      <rect x="15" y="18" width="10" height="9" />
+      <path d="M8 18V9M20 18V9" />
+      <path d="M4 12l4-5 4 5M16 12l4-5 4 5M26 8v12" />
+      <path d="M23 17l3 4 3-4" />
+    </svg>
+  );
+}
+
+export function QuickStackIcon({ size = 14 }: { size?: number }) {
+  return (
+    <CatalogIcon
+      iconKey={CATALOG_ICON_KEYS.quickStack}
+      alt="Quick-Stack"
+      width={size}
+      height={size}
+      fallback={<QuickStackGlyph />}
     />
   );
 }

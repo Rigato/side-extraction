@@ -1,0 +1,395 @@
+/**
+ * WP3.1 — matemática pura da BaseScene 2D (sem Phaser).
+ *
+ * Centraliza layout lógico, estações/NPCs por ala, proximidade (`E`),
+ * atalhos rápidos do HUD (`[I]`, `[T]`, `[B]`, `[R]`) e os metadados dos
+ * assets P3 (chaves/dimensões/pivôs do contrato congelado). A cena Phaser
+ * consome estes dados; quando o catálogo ainda não tem a chave P3, a cena
+ * desenha o fallback geométrico a partir daqui.
+ */
+import { isWingUnlocked, type BaseWingId, type BaseWings } from './baseExpansion';
+import type { Point } from './assets';
+
+export type BasePanelId =
+  | 'stash'
+  | 'craft'
+  | 'trader'
+  | 'infirmary'
+  | 'expansion'
+  | 'raid';
+
+export type BaseStationId =
+  | 'elevator'
+  | 'trader'
+  | 'ammo_crate'
+  | 'stash'
+  | 'npc_mechanic'
+  | 'workbench'
+  | 'weapon_rack'
+  | 'npc_medic'
+  | 'med_cabinet'
+  | 'npc_pet_handler'
+  | 'pet_station'
+  | 'arena_gate';
+
+export interface BaseStationDef {
+  readonly id: BaseStationId;
+  readonly wing: BaseWingId;
+  readonly kind: 'prop' | 'npc';
+  readonly spriteKey: string;
+  /** Rótulo curto exibido acima/abaixo do sprite e no HUD. */
+  readonly label: string;
+  /** Prompt de interação por proximidade (`E`). */
+  readonly prompt: string;
+  /** Centro horizontal do sprite em px de mundo. */
+  readonly x: number;
+  /** Base do sprite (piso) em px de mundo. */
+  readonly y: number;
+  /** Ação ao pressionar `E`: abre um painel ou dispara o gancho da Arena. */
+  readonly action: 'panel' | 'arenaGate';
+  readonly panel: BasePanelId | null;
+}
+
+export const BASE_WORLD = {
+  width: 3400,
+  height: 1080,
+  floorTop: 936,
+  tileSize: 48,
+} as const;
+
+/** Alcance padrão de interação por proximidade na Base (px). */
+export const BASE_INTERACTION_RANGE_PX = 118;
+
+/** Plataformas alcançáveis por pulo (topo em y, largura em px). */
+export interface BasePlatformDef {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export const BASE_PLATFORMS: readonly BasePlatformDef[] = [
+  { id: 'p1-a', x: 320, y: 768, width: 480, height: 24 },
+  { id: 'p1-b', x: 760, y: 600, width: 384, height: 24 },
+  { id: 'p2-a', x: 1280, y: 768, width: 480, height: 24 },
+  { id: 'p2-b', x: 1720, y: 600, width: 384, height: 24 },
+  { id: 'p3-a', x: 2240, y: 768, width: 480, height: 24 },
+  { id: 'p3-b', x: 2680, y: 600, width: 384, height: 24 },
+];
+
+export const BASE_SPAWN: Point = { x: 260, y: BASE_WORLD.floorTop };
+
+/** Teto lógico da base para o fundo e as paredes. */
+export const BASE_CEILING_Y = 120;
+
+/**
+ * Dados dos assets P3 (contrato do plano). Usados apenas como fallback
+ * geométrico e para origem/escala quando o catálogo ainda não tem a chave;
+ * quando a entrada existe no catálogo, `catalogPivotOrigin` e
+ * `getCatalogDisplayScale` são a fonte da verdade.
+ */
+export interface BaseAssetSpec {
+  readonly key: string;
+  readonly width: number;
+  readonly height: number;
+  readonly pivot: Point;
+  readonly kind: 'tile' | 'platform' | 'bg' | 'prop' | 'npc';
+  readonly color: number;
+  readonly accent: number;
+}
+
+function spec(
+  key: string,
+  width: number,
+  height: number,
+  pivot: Point,
+  kind: BaseAssetSpec['kind'],
+  color: number,
+  accent: number,
+): BaseAssetSpec {
+  return { key, width, height, pivot, kind, color, accent };
+}
+
+export const BASE_SCENE_ASSET_SPECS: Readonly<Record<string, BaseAssetSpec>> = {
+  tile_base_floor: spec('tile_base_floor', 48, 48, { x: 0, y: 0 }, 'tile', 0x4a3a2a, 0xd9a441),
+  tile_base_wall: spec('tile_base_wall', 48, 48, { x: 0, y: 0 }, 'tile', 0x2e241b, 0x8a6a3f),
+  tile_base_platform: spec('tile_base_platform', 48, 48, { x: 0, y: 0 }, 'platform', 0x5c4630, 0xd9a441),
+  bg_base_bunker: spec('bg_base_bunker', 216, 96, { x: 108, y: 96 }, 'bg', 0x1c1510, 0xd9a441),
+  prop_base_elevator: spec('prop_base_elevator', 56, 68, { x: 28, y: 68 }, 'prop', 0x3a3026, 0xf2c14e),
+  prop_base_weapon_rack: spec('prop_base_weapon_rack', 44, 48, { x: 22, y: 48 }, 'prop', 0x3d3227, 0xd9a441),
+  prop_base_med_cabinet: spec('prop_base_med_cabinet', 36, 48, { x: 18, y: 48 }, 'prop', 0x2f3a35, 0x7fd6c2),
+  prop_base_ammo_crate: spec('prop_base_ammo_crate', 40, 32, { x: 20, y: 32 }, 'prop', 0x4a3b27, 0xd9a441),
+  prop_base_workbench: spec('prop_base_workbench', 52, 40, { x: 26, y: 40 }, 'prop', 0x423327, 0xd9a441),
+  prop_base_pet_station: spec('prop_base_pet_station', 40, 42, { x: 20, y: 42 }, 'prop', 0x2b3a3d, 0x4fd1c5),
+  prop_arena_gate: spec('prop_arena_gate', 56, 64, { x: 28, y: 64 }, 'prop', 0x3a2b24, 0xe07040),
+  npc_trader_idle: spec('npc_trader_idle', 36, 44, { x: 18, y: 44 }, 'npc', 0x4b3d2a, 0xd9a441),
+  npc_mechanic_idle: spec('npc_mechanic_idle', 36, 44, { x: 18, y: 44 }, 'npc', 0x3c3e33, 0x9fbf6a),
+  npc_medic_idle: spec('npc_medic_idle', 36, 44, { x: 18, y: 44 }, 'npc', 0x34433f, 0x7fd6c2),
+  npc_pet_handler_idle: spec('npc_pet_handler_idle', 36, 44, { x: 18, y: 44 }, 'npc', 0x2f3c44, 0x4fd1c5),
+  prop_locker: spec('prop_locker', 48, 64, { x: 24, y: 64 }, 'prop', 0x40342a, 0xd9a441),
+};
+
+export function baseAssetOrigin(specValue: BaseAssetSpec): Point {
+  return {
+    x: specValue.pivot.x / specValue.width,
+    y: specValue.pivot.y / specValue.height,
+  };
+}
+
+export const BASE_STATIONS: readonly BaseStationDef[] = [
+  // Ala 1 — Abrigo Inicial
+  {
+    id: 'elevator',
+    wing: 1,
+    kind: 'prop',
+    spriteKey: 'prop_base_elevator',
+    label: 'ELEVADOR DE INCURSÃO',
+    prompt: '[E] ELEVADOR — SELECIONAR SETOR',
+    x: 400,
+    y: BASE_WORLD.floorTop,
+    action: 'panel',
+    panel: 'raid',
+  },
+  {
+    id: 'trader',
+    wing: 1,
+    kind: 'npc',
+    spriteKey: 'npc_trader_idle',
+    label: 'COMERCIANTE',
+    prompt: '[E] COMERCIANTE — NEGOCIAR',
+    x: 650,
+    y: BASE_WORLD.floorTop,
+    action: 'panel',
+    panel: 'trader',
+  },
+  {
+    id: 'ammo_crate',
+    wing: 1,
+    kind: 'prop',
+    spriteKey: 'prop_base_ammo_crate',
+    label: 'CAIXA DE MUNIÇÃO',
+    prompt: '[E] CAIXA DE MUNIÇÃO — MUNIÇÕES',
+    x: 870,
+    y: BASE_WORLD.floorTop,
+    action: 'panel',
+    panel: 'trader',
+  },
+  {
+    id: 'stash',
+    wing: 1,
+    kind: 'prop',
+    spriteKey: 'prop_locker',
+    label: 'STASH PRINCIPAL',
+    prompt: '[E] STASH PRINCIPAL — ABRIR',
+    x: 1080,
+    y: BASE_WORLD.floorTop,
+    action: 'panel',
+    panel: 'stash',
+  },
+  // Ala 2 — Oficina & Arsenal
+  {
+    id: 'npc_mechanic',
+    wing: 2,
+    kind: 'npc',
+    spriteKey: 'npc_mechanic_idle',
+    label: 'MECÂNICO',
+    prompt: '[E] MECÂNICO — BANCADA',
+    x: 1370,
+    y: BASE_WORLD.floorTop,
+    action: 'panel',
+    panel: 'craft',
+  },
+  {
+    id: 'workbench',
+    wing: 2,
+    kind: 'prop',
+    spriteKey: 'prop_base_workbench',
+    label: 'BANCADA',
+    prompt: '[E] BANCADA — FABRICAR',
+    x: 1600,
+    y: BASE_WORLD.floorTop,
+    action: 'panel',
+    panel: 'craft',
+  },
+  {
+    id: 'weapon_rack',
+    wing: 2,
+    kind: 'prop',
+    spriteKey: 'prop_base_weapon_rack',
+    label: 'RACK DE ARMAS',
+    prompt: '[E] RACK DE ARMAS — EQUIPAR',
+    x: 1840,
+    y: BASE_WORLD.floorTop,
+    action: 'panel',
+    panel: 'stash',
+  },
+  // Ala 3 — Ala Médica, Doca do Drone & Portão da Arena
+  {
+    id: 'npc_medic',
+    wing: 3,
+    kind: 'npc',
+    spriteKey: 'npc_medic_idle',
+    label: 'MÉDICO',
+    prompt: '[E] MÉDICO — ATENDIMENTO',
+    x: 2320,
+    y: BASE_WORLD.floorTop,
+    action: 'panel',
+    panel: 'infirmary',
+  },
+  {
+    id: 'med_cabinet',
+    wing: 3,
+    kind: 'prop',
+    spriteKey: 'prop_base_med_cabinet',
+    label: 'ARMÁRIO MÉDICO',
+    prompt: '[E] ARMÁRIO MÉDICO — ALA MÉDICA',
+    x: 2540,
+    y: BASE_WORLD.floorTop,
+    action: 'panel',
+    panel: 'infirmary',
+  },
+  {
+    id: 'npc_pet_handler',
+    wing: 3,
+    kind: 'npc',
+    spriteKey: 'npc_pet_handler_idle',
+    label: 'ESPECIALISTA EM DRONES',
+    prompt: '[E] ESPECIALISTA — DRONE E ALAS',
+    x: 2750,
+    y: BASE_WORLD.floorTop,
+    action: 'panel',
+    panel: 'expansion',
+  },
+  {
+    id: 'pet_station',
+    wing: 3,
+    kind: 'prop',
+    spriteKey: 'prop_base_pet_station',
+    label: 'DOCA DO DRONE',
+    prompt: '[E] DOCA DO DRONE — COFRE 3×2',
+    x: 2950,
+    y: BASE_WORLD.floorTop,
+    action: 'panel',
+    panel: 'expansion',
+  },
+  {
+    id: 'arena_gate',
+    wing: 3,
+    kind: 'prop',
+    spriteKey: 'prop_arena_gate',
+    label: 'PORTÃO DA ARENA',
+    prompt: '[E] PORTÃO DA ARENA — ACESSAR',
+    x: 3170,
+    y: BASE_WORLD.floorTop,
+    action: 'arenaGate',
+    panel: null,
+  },
+];
+
+/** Estações/NPCs visíveis para as alas atualmente desbloqueadas. */
+export function resolveBaseStations(
+  wings: BaseWings | null | undefined,
+): readonly BaseStationDef[] {
+  return BASE_STATIONS.filter((station) => isWingUnlocked(wings, station.wing));
+}
+
+export interface BaseNearestStation {
+  readonly station: BaseStationDef;
+  readonly distance: number;
+}
+
+/**
+ * Estação mais próxima dentro do alcance. Recebe a posição dos pés/centro do
+ * operador e devolve `null` quando nenhuma está no raio.
+ */
+export function findNearestStation(
+  player: Point,
+  stations: readonly BaseStationDef[],
+  rangePx: number = BASE_INTERACTION_RANGE_PX,
+): BaseStationDef | null {
+  const limit = Number.isFinite(rangePx) && rangePx > 0 ? rangePx : BASE_INTERACTION_RANGE_PX;
+  let nearest: BaseNearestStation | null = null;
+
+  for (const station of stations) {
+    // A base do sprite fica no piso; mede-se a partir do centro do sprite para
+    // que o jogador possa interagir em pé ao lado (mesma altura do piso).
+    const centerY = station.y - 24;
+    const dx = player.x - station.x;
+    const dy = player.y - centerY;
+    const distance = Math.hypot(dx, dy);
+    if (distance > limit) {
+      continue;
+    }
+    if (!nearest || distance < nearest.distance) {
+      nearest = { station, distance };
+    }
+  }
+
+  return nearest?.station ?? null;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Atalhos rápidos do HUD/BaseScene                                           */
+/* -------------------------------------------------------------------------- */
+
+export type BaseShortcutKey = 'I' | 'T' | 'B' | 'R';
+
+export type BaseShortcutIntent =
+  | { readonly type: 'panel'; readonly panel: BasePanelId }
+  | { readonly type: 'skillTree' };
+
+export interface BaseShortcutDef {
+  readonly key: BaseShortcutKey;
+  readonly label: string;
+  readonly description: string;
+  readonly intent: BaseShortcutIntent;
+}
+
+export const BASE_SHORTCUTS: readonly BaseShortcutDef[] = [
+  {
+    key: 'I',
+    label: 'STASH & LOADOUT',
+    description: 'Abrir Stash/Loadout do Abrigo (BaseOverlay).',
+    intent: { type: 'panel', panel: 'stash' },
+  },
+  {
+    key: 'T',
+    label: 'TALENTOS',
+    description: 'Abrir a Árvore de Talentos.',
+    intent: { type: 'skillTree' },
+  },
+  {
+    key: 'B',
+    label: 'COMERCIANTE / BANCADA',
+    description: 'Abrir o Comerciante/Bancada do Abrigo.',
+    intent: { type: 'panel', panel: 'trader' },
+  },
+  {
+    key: 'R',
+    label: 'INICIAR RAID',
+    description: 'Abrir o seletor de bioma para iniciar uma incursão.',
+    intent: { type: 'panel', panel: 'raid' },
+  },
+];
+
+export function resolveBaseShortcut(key: string): BaseShortcutDef | null {
+  const normalized = key.trim().toUpperCase();
+  return BASE_SHORTCUTS.find((shortcut) => shortcut.key === normalized) ?? null;
+}
+
+/** Painel/estado resultante de um atalho de teclado (testável sem Phaser). */
+export function applyShortcutIntent(
+  key: string,
+  currentPanel: BasePanelId | null = null,
+): { readonly kind: 'panel'; readonly panel: BasePanelId } | { readonly kind: 'skillTree' } | null {
+  const shortcut = resolveBaseShortcut(key);
+  if (!shortcut) {
+    return null;
+  }
+  void currentPanel;
+  if (shortcut.intent.type === 'skillTree') {
+    return { kind: 'skillTree' };
+  }
+  return { kind: 'panel', panel: shortcut.intent.panel };
+}

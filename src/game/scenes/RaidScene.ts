@@ -17,6 +17,7 @@
  * `layout.seed`: após retry o gerador devolve uma seed derivada diferente.
  */
 import Phaser from 'phaser';
+import { resolvePreRaidBuffEffect } from '../../shared/baseExpansion';
 import {
   DEFAULT_BIOME,
   getBiomeDefinition,
@@ -51,7 +52,7 @@ import {
 } from '../../shared/breachMath';
 import { solidTileKind, type SectorLayout } from '../../shared/sector';
 import { buildSector } from '../../shared/procgen/sectorBuilder';
-import { resolveRaidBiome, SceneKeys } from '../../shared/routes';
+import { resolveRaidBiome, sceneForCommand, SceneKeys } from '../../shared/routes';
 import type {
   RunExtractionState,
   RunStatus,
@@ -306,6 +307,10 @@ function toCompleteSave(save: SaveData): SaveV3 {
     ...(save.progression === undefined
       ? {}
       : { progression: save.progression }),
+    ...(save.baseWings === undefined ? {} : { baseWings: save.baseWings }),
+    ...(save.preRaidBuff === undefined
+      ? {}
+      : { preRaidBuff: save.preRaidBuff }),
   };
 }
 
@@ -690,6 +695,21 @@ export class RaidScene extends Phaser.Scene {
       },
     });
 
+    // WP3.1: consome e aplica o buff pré-raid do Médico (se houver) somente
+    // nesta raid; o save é atualizado para `null` no mesmo commit.
+    const preRaidBuff = this.inventory.consumePreRaidBuff();
+    if (preRaidBuff) {
+      const effect = resolvePreRaidBuffEffect(preRaidBuff);
+      this.player.applyPreRaidBuff(effect);
+      gameBus.emit('ui:toast', {
+        tone: 'info',
+        message:
+          preRaidBuff.kind === 'max_hp'
+            ? 'BUFF PRÉ-RAID ATIVO: +15 HP MÁXIMO.'
+            : 'BUFF PRÉ-RAID ATIVO: +10% RESISTÊNCIA.',
+      });
+    }
+
     // WP3.2: liga os providers de talentos aos sistemas reais (default
     // neutro quando nada está alocado).
     this.grapple.setSkillModifiersProvider(() =>
@@ -919,21 +939,22 @@ export class RaidScene extends Phaser.Scene {
           this.setUiMode('game');
         }
       }),
-      // Resultado → abrigo. Só vale depois de uma run encerrada.
+      // Resultado → BaseScene 2D (WP3.1). Só vale depois de uma run encerrada.
       gameBus.on('cmd:goToBase', () => {
         if (!this.runEndHandled) {
           return;
         }
 
-        // v0.3.1: libera a stash ANTES de publicar o modo — o BaseOverlay
-        // monta lendo `inventory:state` e o backend precisa aceitar os
-        // movimentos de stash já no primeiro render. `setStashAvailable`
-        // publica o snapshot completo quando o valor muda (a run travou a
-        // stash no início, então o abrigo sempre chega com `false` → `true`).
+        // A stash volta a ficar disponível e o save é gravado antes de a
+        // BaseScene recarregar o perfil do storage. O cleanup da cena também
+        // faz save/dispose, mas o flush explícito garante o estado mais novo.
         this.inventory.setStashAvailable(true);
-        this.setUiMode('base');
+        this.inventory.saveNow();
+        this.scene.start(sceneForCommand('cmd:goToBase'));
       }),
-      // Abrigo → nova incursão: reinicia a cena (create re-monta o setor).
+      // Raid → nova incursão (restart com nova seed/bioma). A partir da
+      // BaseScene, quem escuta `cmd:startRun` é a própria BaseScene, que
+      // transiciona para a RaidScene.
       gameBus.on('cmd:startRun', (payload) => {
         const seed =
           typeof payload?.seed === 'number' && Number.isFinite(payload.seed)

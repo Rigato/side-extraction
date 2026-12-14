@@ -2,6 +2,7 @@ import type { CatalogReport, CatalogStatus } from './assets';
 import { DEFAULT_AUDIO_SETTINGS, type AudioChannelSettings } from './audio';
 import { TypedEventBus, type EventHandler, type Unsubscribe } from './eventBus';
 import type { GameEventMap } from './events';
+import type { BasePanelId } from './baseSceneMath';
 import type { XpGainedSummary } from './skills';
 import type {
   ContainerUiState,
@@ -30,6 +31,12 @@ export class GameBus {
   private lastAudio: AudioChannelSettings = DEFAULT_AUDIO_SETTINGS;
   private lastXpGained: XpGainedSummary | null = null;
   private lastSkillTreeOpen = false;
+  private lastBasePanel: { panel: BasePanelId; requestId: number } | null = null;
+  private lastBaseScene: { active: boolean; prompt: string | null } = {
+    active: false,
+    prompt: null,
+  };
+  private basePanelRequestId = 0;
 
   on<K extends keyof GameEventMap & string>(
     event: K,
@@ -73,6 +80,9 @@ export class GameBus {
     this.lastAudio = DEFAULT_AUDIO_SETTINGS;
     this.lastXpGained = null;
     this.lastSkillTreeOpen = false;
+    this.lastBasePanel = null;
+    this.lastBaseScene = { active: false, prompt: null };
+    this.basePanelRequestId = 0;
   }
 
   publishState(state: GameState): void {
@@ -155,6 +165,28 @@ export class GameBus {
 
   getAudio(): AudioChannelSettings {
     return this.lastAudio;
+  }
+
+  /** WP3.1: pedido de painel do BaseOverlay (retido para montagem tardia). */
+  publishBasePanel(panel: BasePanelId): void {
+    this.basePanelRequestId += 1;
+    const payload = { panel, requestId: this.basePanelRequestId };
+    this.lastBasePanel = payload;
+    this.bus.emit('ui:basePanel', payload);
+  }
+
+  getBasePanel(): { panel: BasePanelId; requestId: number } | null {
+    return this.lastBasePanel;
+  }
+
+  /** WP3.1: estado ativo/prompt da BaseScene para o HUD. */
+  publishBaseScene(payload: { active: boolean; prompt: string | null }): void {
+    this.lastBaseScene = payload;
+    this.bus.emit('ui:baseScene', payload);
+  }
+
+  getBaseScene(): { active: boolean; prompt: string | null } {
+    return this.lastBaseScene;
   }
 
   getInventory(): InventoryUiState | null {
