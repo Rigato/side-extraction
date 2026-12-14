@@ -2358,6 +2358,183 @@
         "trader"
       ],
       "available": true
+    },
+    "pet_companion_idle": {
+      "key": "pet_companion_idle",
+      "category": "world/props",
+      "path": "assets/world/props/pet_companion_idle.png",
+      "width": 24,
+      "height": 24,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 12,
+        "y": 12
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#46513f",
+        "label": "DRONE"
+      },
+      "tags": [
+        "pet",
+        "companion",
+        "safe-container",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "pet_companion_move": {
+      "key": "pet_companion_move",
+      "category": "world/props",
+      "path": "assets/world/props/pet_companion_move.png",
+      "width": 24,
+      "height": 24,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 12,
+        "y": 12
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#2dd4bf",
+        "label": "DRONE"
+      },
+      "tags": [
+        "pet",
+        "companion",
+        "safe-container",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_extraction_terminal_idle": {
+      "key": "prop_extraction_terminal_idle",
+      "category": "world/props",
+      "path": "assets/world/props/extraction_terminal_idle.png",
+      "width": 36,
+      "height": 56,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18,
+        "y": 56
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#3a4341",
+        "label": "TERM"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "extraction",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_extraction_terminal_active": {
+      "key": "prop_extraction_terminal_active",
+      "category": "world/props",
+      "path": "assets/world/props/extraction_terminal_active.png",
+      "width": 36,
+      "height": 56,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18,
+        "y": 56
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#f59e0b",
+        "label": "EXTRACT!"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "extraction",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_pet_safe": {
+      "key": "icon_pet_safe",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_pet_safe.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#2dd4bf",
+        "label": "SAFE"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "pet",
+        "safe-container",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_workbench": {
+      "key": "icon_workbench",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_workbench.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#f59e0b",
+        "label": "CRAFT"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "crafting",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_disassemble": {
+      "key": "icon_disassemble",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_disassemble.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#864428",
+        "label": "SCRAP"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "crafting",
+        "ai-upgrade-pending"
+      ],
+      "available": true
     }
   }
 }
