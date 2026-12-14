@@ -2535,6 +2535,614 @@
         "ai-upgrade-pending"
       ],
       "available": true
+    },
+    "weapon_carbine": {
+      "key": "weapon_carbine",
+      "category": "weapons",
+      "path": "assets/weapons/carbine.png",
+      "width": 44,
+      "height": 18,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 13.0,
+        "y": 12.5
+      },
+      "sockets": {
+        "grip": {
+          "x": 13.0,
+          "y": 12.5
+        },
+        "foregrip": {
+          "x": 30.0,
+          "y": 9.5
+        },
+        "stock": {
+          "x": 5.5,
+          "y": 7.5
+        },
+        "muzzle": {
+          "x": 43.0,
+          "y": 6.5
+        },
+        "optic": {
+          "x": 19.5,
+          "y": 4.0
+        },
+        "underbarrel": {
+          "x": 30.0,
+          "y": 10.0
+        },
+        "magazine": {
+          "x": 21.5,
+          "y": 13.0
+        }
+      },
+      "fallback": {
+        "shape": "weapon",
+        "color": "#5c6858",
+        "label": "CARBINE"
+      },
+      "tags": [
+        "weapon",
+        "carbine",
+        "556",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "weapon_rifle": {
+      "key": "weapon_rifle",
+      "category": "weapons",
+      "path": "assets/weapons/rifle.png",
+      "width": 48,
+      "height": 20,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 13.5,
+        "y": 13.5
+      },
+      "sockets": {
+        "grip": {
+          "x": 13.5,
+          "y": 13.5
+        },
+        "foregrip": {
+          "x": 32.5,
+          "y": 10.5
+        },
+        "stock": {
+          "x": 5.5,
+          "y": 8.0
+        },
+        "muzzle": {
+          "x": 47.0,
+          "y": 7.0
+        },
+        "optic": {
+          "x": 21.0,
+          "y": 4.0
+        },
+        "underbarrel": {
+          "x": 32.5,
+          "y": 11.0
+        },
+        "magazine": {
+          "x": 24.0,
+          "y": 14.0
+        }
+      },
+      "fallback": {
+        "shape": "weapon",
+        "color": "#4e5654",
+        "label": "RIFLE"
+      },
+      "tags": [
+        "weapon",
+        "rifle",
+        "556",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "weapon_sniper": {
+      "key": "weapon_sniper",
+      "category": "weapons",
+      "path": "assets/weapons/sniper.png",
+      "width": 56,
+      "height": 18,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 14.5,
+        "y": 12.5
+      },
+      "sockets": {
+        "grip": {
+          "x": 14.5,
+          "y": 12.5
+        },
+        "foregrip": {
+          "x": 35.0,
+          "y": 9.5
+        },
+        "stock": {
+          "x": 5.5,
+          "y": 7.5
+        },
+        "muzzle": {
+          "x": 55.0,
+          "y": 6.0
+        },
+        "optic": {
+          "x": 23.0,
+          "y": 3.5
+        },
+        "underbarrel": {
+          "x": 35.0,
+          "y": 10.0
+        },
+        "magazine": {
+          "x": 24.5,
+          "y": 13.0
+        }
+      },
+      "fallback": {
+        "shape": "weapon",
+        "color": "#465248",
+        "label": "SNIPER"
+      },
+      "tags": [
+        "weapon",
+        "sniper",
+        "762",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "weapon_grenade_launcher": {
+      "key": "weapon_grenade_launcher",
+      "category": "weapons",
+      "path": "assets/weapons/grenade_launcher.png",
+      "width": 44,
+      "height": 22,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 11.5,
+        "y": 16.0
+      },
+      "sockets": {
+        "grip": {
+          "x": 11.5,
+          "y": 16.0
+        },
+        "foregrip": {
+          "x": 32.5,
+          "y": 13.5
+        },
+        "stock": {
+          "x": 4.5,
+          "y": 9.5
+        },
+        "muzzle": {
+          "x": 43.0,
+          "y": 8.0
+        },
+        "optic": {
+          "x": 21.0,
+          "y": 4.0
+        },
+        "underbarrel": {
+          "x": 32.5,
+          "y": 14.0
+        },
+        "magazine": {
+          "x": 22.0,
+          "y": 17.5
+        }
+      },
+      "fallback": {
+        "shape": "weapon",
+        "color": "#6b5a42",
+        "label": "40MM GL"
+      },
+      "tags": [
+        "weapon",
+        "heavy",
+        "40mm",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "mod_stock_light": {
+      "key": "mod_stock_light",
+      "category": "weapons",
+      "path": "assets/weapons/mods/stock_light.png",
+      "width": 14,
+      "height": 10,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 13.5,
+        "y": 4.5
+      },
+      "sockets": {
+        "stock": {
+          "x": 13.5,
+          "y": 4.5
+        }
+      },
+      "fallback": {
+        "shape": "rect",
+        "color": "#636b68",
+        "label": "L-STOCK"
+      },
+      "tags": [
+        "mod",
+        "stock",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "mod_stock_heavy": {
+      "key": "mod_stock_heavy",
+      "category": "weapons",
+      "path": "assets/weapons/mods/stock_heavy.png",
+      "width": 16,
+      "height": 12,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 15.5,
+        "y": 5.0
+      },
+      "sockets": {
+        "stock": {
+          "x": 15.5,
+          "y": 5.0
+        }
+      },
+      "fallback": {
+        "shape": "rect",
+        "color": "#4f5b48",
+        "label": "H-STOCK"
+      },
+      "tags": [
+        "mod",
+        "stock",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "fx_breach_charge": {
+      "key": "fx_breach_charge",
+      "category": "world/props",
+      "path": "assets/world/props/fx_breach_charge.png",
+      "width": 16,
+      "height": 18,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 8,
+        "y": 9
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#d97706",
+        "label": "C4"
+      },
+      "tags": [
+        "fx",
+        "explosive",
+        "breach",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_ammo_556": {
+      "key": "icon_ammo_556",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_ammo_556.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#8c9a5e",
+        "label": "5.56"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "ammo",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_ammo_762": {
+      "key": "icon_ammo_762",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_ammo_762.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#9e5c42",
+        "label": "7.62"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "ammo",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_ammo_40mm": {
+      "key": "icon_ammo_40mm",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_ammo_40mm.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#d99b26",
+        "label": "40MM"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "ammo",
+        "explosive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_breach_charge": {
+      "key": "icon_breach_charge",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_breach_charge.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#d97706",
+        "label": "C4"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "explosive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_armor_light": {
+      "key": "icon_armor_light",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_armor_light.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#6b7862",
+        "label": "ARM-L"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "equipment",
+        "armor",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_armor_heavy": {
+      "key": "icon_armor_heavy",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_armor_heavy.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#3f4946",
+        "label": "ARM-H"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "equipment",
+        "armor",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_belt_t2": {
+      "key": "icon_belt_t2",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_belt_t2.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#596a5c",
+        "label": "BELT2"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "equipment",
+        "belt",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_belt_t3": {
+      "key": "icon_belt_t3",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_belt_t3.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#6d5f47",
+        "label": "BELT3"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "equipment",
+        "belt",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_backpack_small": {
+      "key": "icon_backpack_small",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_backpack_small.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#5a6650",
+        "label": "PACK1"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "equipment",
+        "backpack",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_backpack_large": {
+      "key": "icon_backpack_large",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_backpack_large.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#665944",
+        "label": "PACK3"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "equipment",
+        "backpack",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_helmet_tactical": {
+      "key": "icon_helmet_tactical",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_helmet_tactical.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#56634e",
+        "label": "HELM"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "equipment",
+        "helmet",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_gas_mask": {
+      "key": "icon_gas_mask",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_gas_mask.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#4c5954",
+        "label": "MASK"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "equipment",
+        "helmet",
+        "ai-upgrade-pending"
+      ],
+      "available": true
     }
   }
 }

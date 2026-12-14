@@ -21,3 +21,14 @@ Este documento registra todos os assets que foram produzidos em **modo vetorial/
 | `icon_disassemble` | `assets/ui/icons/icon_disassemble.png` | `32×32` → `96×96` | `{16, 16}` | Vetorial HD 3× ativo | **Baixa** (ícone técnico 32×32, já lê bem) |
 
 > **Dica de economia de cota quando resetar:** gerar todos os 7 sprites acima em **1 única prancha 4×2 `#FF00FF`** (1 única chamada ao Nano Banana, sem retries/edições automáticas) e remover a tag `"ai-upgrade-pending"` do `asset_catalog.json` após publicar.
+
+---
+
+## Onda P2-A — 19 Assets Provisórios Vetoriais (Script `./scripts/assets/generate_p2a_vector_assets.py`)
+
+| Grupo | Chaves (`asset_catalog.json`) | Lógico → HD 3× | Prioridade de Upgrade IA |
+| :--- | :--- | :---: | :---: |
+| **4 Novas Armas** | `weapon_carbine` (`44×18`), `weapon_rifle` (`48×20`), `weapon_sniper` (`56×18`), `weapon_grenade_launcher` (`44×22`) | `132×54`..`168×54` | **Alta** (armas equipadas na mão do operador; manter sockets exatos!) |
+| **2 Mods Coronha + C4** | `mod_stock_light` (`14×10`), `mod_stock_heavy` (`16×12`), `fx_breach_charge` (`16×18`) | `42×30`..`48×54` | **Média** (combinar na mesma prancha das 4 armas = 7 sprites em 1 chamada) |
+| **12 Ícones UI** | `icon_ammo_556`, `icon_ammo_762`, `icon_ammo_40mm`, `icon_breach_charge`, `icon_armor_light`, `icon_armor_heavy`, `icon_belt_t2`, `icon_belt_t3`, `icon_backpack_small`, `icon_backpack_large`, `icon_helmet_tactical`, `icon_gas_mask` | `32×32` → `96×96` | **Baixa** (ícones vetoriais já estão nítidos e coesos; 2 pranchas 3×2 se quiser refazer) |
+
