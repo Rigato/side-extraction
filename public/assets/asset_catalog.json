@@ -3143,6 +3143,673 @@
         "ai-upgrade-pending"
       ],
       "available": true
+    },
+    "char_heavy_body": {
+      "key": "char_heavy_body",
+      "category": "characters",
+      "path": "assets/characters/heavy/body.png",
+      "width": 36,
+      "height": 44,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18.0,
+        "y": 44.0
+      },
+      "sockets": {
+        "back": {
+          "x": 7.5,
+          "y": 31.0
+        },
+        "weapon_anchor": {
+          "x": 25.0,
+          "y": 34.0
+        },
+        "eye": {
+          "x": 24.0,
+          "y": 14.5
+        },
+        "feet_origin": {
+          "x": 18.0,
+          "y": 44.0
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#36424a",
+        "label": "HEAVY"
+      },
+      "tags": [
+        "enemy",
+        "faction:corporate",
+        "elite",
+        "rig:body",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "char_heavy_backpack": {
+      "key": "char_heavy_backpack",
+      "category": "characters",
+      "path": "assets/characters/heavy/backpack.png",
+      "width": 20,
+      "height": 24,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16.0,
+        "y": 12.0
+      },
+      "sockets": {
+        "back": {
+          "x": 16.0,
+          "y": 12.0
+        }
+      },
+      "fallback": {
+        "shape": "rect",
+        "color": "#2b353c",
+        "label": "HVY PACK"
+      },
+      "tags": [
+        "enemy",
+        "faction:corporate",
+        "elite",
+        "rig:backpack",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "char_heavy_foot": {
+      "key": "char_heavy_foot",
+      "category": "characters",
+      "path": "assets/characters/heavy/foot.png",
+      "width": 14,
+      "height": 10,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 7.0,
+        "y": 10.0
+      },
+      "sockets": {
+        "sole": {
+          "x": 7.0,
+          "y": 10.0
+        },
+        "ankle": {
+          "x": 7.0,
+          "y": 2.0
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#232b30",
+        "label": "HVY FOOT"
+      },
+      "tags": [
+        "enemy",
+        "faction:corporate",
+        "elite",
+        "rig:foot",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "char_heavy_hand": {
+      "key": "char_heavy_hand",
+      "category": "characters",
+      "path": "assets/characters/heavy/hand.png",
+      "width": 10,
+      "height": 10,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 5.0,
+        "y": 5.0
+      },
+      "sockets": {
+        "grip": {
+          "x": 5.0,
+          "y": 5.0
+        }
+      },
+      "fallback": {
+        "shape": "circle",
+        "color": "#36424a",
+        "label": "HVY HAND"
+      },
+      "tags": [
+        "enemy",
+        "faction:corporate",
+        "elite",
+        "rig:hand",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "char_researcher_body": {
+      "key": "char_researcher_body",
+      "category": "characters",
+      "path": "assets/characters/researcher/body.png",
+      "width": 36,
+      "height": 44,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18.0,
+        "y": 44.0
+      },
+      "sockets": {
+        "back": {
+          "x": 7.5,
+          "y": 31.0
+        },
+        "weapon_anchor": {
+          "x": 25.0,
+          "y": 34.0
+        },
+        "eye": {
+          "x": 24.0,
+          "y": 14.5
+        },
+        "feet_origin": {
+          "x": 18.0,
+          "y": 44.0
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#8a844a",
+        "label": "TECH"
+      },
+      "tags": [
+        "enemy",
+        "faction:researcher",
+        "rig:body",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "char_researcher_backpack": {
+      "key": "char_researcher_backpack",
+      "category": "characters",
+      "path": "assets/characters/researcher/backpack.png",
+      "width": 20,
+      "height": 24,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16.0,
+        "y": 12.0
+      },
+      "sockets": {
+        "back": {
+          "x": 16.0,
+          "y": 12.0
+        }
+      },
+      "fallback": {
+        "shape": "rect",
+        "color": "#5c6048",
+        "label": "LAB PACK"
+      },
+      "tags": [
+        "enemy",
+        "faction:researcher",
+        "rig:backpack",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "char_researcher_foot": {
+      "key": "char_researcher_foot",
+      "category": "characters",
+      "path": "assets/characters/researcher/foot.png",
+      "width": 14,
+      "height": 10,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 7.0,
+        "y": 10.0
+      },
+      "sockets": {
+        "sole": {
+          "x": 7.0,
+          "y": 10.0
+        },
+        "ankle": {
+          "x": 7.0,
+          "y": 2.0
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#3c4036",
+        "label": "LAB FOOT"
+      },
+      "tags": [
+        "enemy",
+        "faction:researcher",
+        "rig:foot",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "char_researcher_hand": {
+      "key": "char_researcher_hand",
+      "category": "characters",
+      "path": "assets/characters/researcher/hand.png",
+      "width": 10,
+      "height": 10,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 5.0,
+        "y": 5.0
+      },
+      "sockets": {
+        "grip": {
+          "x": 5.0,
+          "y": 5.0
+        }
+      },
+      "fallback": {
+        "shape": "circle",
+        "color": "#5c6048",
+        "label": "LAB HAND"
+      },
+      "tags": [
+        "enemy",
+        "faction:researcher",
+        "rig:hand",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "enemy_mutant_stalker_idle": {
+      "key": "enemy_mutant_stalker_idle",
+      "category": "characters",
+      "path": "assets/characters/mutants/stalker_idle.png",
+      "width": 36,
+      "height": 28,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18.0,
+        "y": 28.0
+      },
+      "sockets": {
+        "eye": {
+          "x": 28.0,
+          "y": 11.5
+        },
+        "feet_origin": {
+          "x": 18.0,
+          "y": 28.0
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#6c746e",
+        "label": "STALKER"
+      },
+      "tags": [
+        "enemy",
+        "faction:mutant",
+        "melee",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "enemy_mutant_stalker_move": {
+      "key": "enemy_mutant_stalker_move",
+      "category": "characters",
+      "path": "assets/characters/mutants/stalker_move.png",
+      "width": 36,
+      "height": 28,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18.0,
+        "y": 28.0
+      },
+      "sockets": {
+        "eye": {
+          "x": 29.5,
+          "y": 10.5
+        },
+        "feet_origin": {
+          "x": 18.0,
+          "y": 28.0
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#7b847d",
+        "label": "STALKER"
+      },
+      "tags": [
+        "enemy",
+        "faction:mutant",
+        "melee",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "enemy_mutant_brute_idle": {
+      "key": "enemy_mutant_brute_idle",
+      "category": "characters",
+      "path": "assets/characters/mutants/brute_idle.png",
+      "width": 44,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 22.0,
+        "y": 48.0
+      },
+      "sockets": {
+        "eye": {
+          "x": 33.5,
+          "y": 17.5
+        },
+        "feet_origin": {
+          "x": 22.0,
+          "y": 48.0
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#584c4a",
+        "label": "BRUTE"
+      },
+      "tags": [
+        "enemy",
+        "faction:mutant",
+        "heavy",
+        "melee",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "enemy_mutant_brute_move": {
+      "key": "enemy_mutant_brute_move",
+      "category": "characters",
+      "path": "assets/characters/mutants/brute_move.png",
+      "width": 44,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 22.0,
+        "y": 48.0
+      },
+      "sockets": {
+        "eye": {
+          "x": 35.0,
+          "y": 16.5
+        },
+        "feet_origin": {
+          "x": 22.0,
+          "y": 48.0
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#685856",
+        "label": "BRUTE"
+      },
+      "tags": [
+        "enemy",
+        "faction:mutant",
+        "heavy",
+        "melee",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "fx_anomaly_electric_1": {
+      "key": "fx_anomaly_electric_1",
+      "category": "world/props",
+      "path": "assets/world/props/fx_anomaly_electric_1.png",
+      "width": 48,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 24,
+        "y": 24
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "circle",
+        "color": "#2dd4bf",
+        "label": "ELEC"
+      },
+      "tags": [
+        "fx",
+        "hazard",
+        "anomaly",
+        "electric",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "fx_anomaly_electric_2": {
+      "key": "fx_anomaly_electric_2",
+      "category": "world/props",
+      "path": "assets/world/props/fx_anomaly_electric_2.png",
+      "width": 48,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 24,
+        "y": 24
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "circle",
+        "color": "#38bdf8",
+        "label": "ELEC"
+      },
+      "tags": [
+        "fx",
+        "hazard",
+        "anomaly",
+        "electric",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "fx_anomaly_thermal_1": {
+      "key": "fx_anomaly_thermal_1",
+      "category": "world/props",
+      "path": "assets/world/props/fx_anomaly_thermal_1.png",
+      "width": 48,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 24,
+        "y": 24
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "circle",
+        "color": "#f59e0b",
+        "label": "THERM"
+      },
+      "tags": [
+        "fx",
+        "hazard",
+        "anomaly",
+        "thermal",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "fx_anomaly_thermal_2": {
+      "key": "fx_anomaly_thermal_2",
+      "category": "world/props",
+      "path": "assets/world/props/fx_anomaly_thermal_2.png",
+      "width": 48,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 24,
+        "y": 24
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "circle",
+        "color": "#ea580c",
+        "label": "THERM"
+      },
+      "tags": [
+        "fx",
+        "hazard",
+        "anomaly",
+        "thermal",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "boss_warden_body": {
+      "key": "boss_warden_body",
+      "category": "characters",
+      "path": "assets/characters/boss_warden/body.png",
+      "width": 52,
+      "height": 64,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 26.0,
+        "y": 64.0
+      },
+      "sockets": {
+        "back": {
+          "x": 11.0,
+          "y": 45.0
+        },
+        "weapon_anchor": {
+          "x": 36.0,
+          "y": 49.0
+        },
+        "eye": {
+          "x": 34.5,
+          "y": 21.0
+        },
+        "feet_origin": {
+          "x": 26.0,
+          "y": 64.0
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#5c4238",
+        "label": "WARDEN"
+      },
+      "tags": [
+        "enemy",
+        "boss",
+        "rig:body",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "boss_warden_backpack": {
+      "key": "boss_warden_backpack",
+      "category": "characters",
+      "path": "assets/characters/boss_warden/backpack.png",
+      "width": 28,
+      "height": 34,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 22.5,
+        "y": 17.0
+      },
+      "sockets": {
+        "back": {
+          "x": 22.5,
+          "y": 17.0
+        }
+      },
+      "fallback": {
+        "shape": "rect",
+        "color": "#6b3c28",
+        "label": "BOILER"
+      },
+      "tags": [
+        "enemy",
+        "boss",
+        "rig:backpack",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "boss_warden_foot": {
+      "key": "boss_warden_foot",
+      "category": "characters",
+      "path": "assets/characters/boss_warden/foot.png",
+      "width": 20,
+      "height": 14,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 10.0,
+        "y": 14.0
+      },
+      "sockets": {
+        "sole": {
+          "x": 10.0,
+          "y": 14.0
+        },
+        "ankle": {
+          "x": 10.0,
+          "y": 3.0
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#362e2b",
+        "label": "B FOOT"
+      },
+      "tags": [
+        "enemy",
+        "boss",
+        "rig:foot",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "boss_warden_hand": {
+      "key": "boss_warden_hand",
+      "category": "characters",
+      "path": "assets/characters/boss_warden/hand.png",
+      "width": 14,
+      "height": 14,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 7.0,
+        "y": 7.0
+      },
+      "sockets": {
+        "grip": {
+          "x": 7.0,
+          "y": 7.0
+        }
+      },
+      "fallback": {
+        "shape": "circle",
+        "color": "#4c3e39",
+        "label": "B HAND"
+      },
+      "tags": [
+        "enemy",
+        "boss",
+        "rig:hand",
+        "ai-upgrade-pending"
+      ],
+      "available": true
     }
   }
 }

@@ -32,3 +32,16 @@ Este documento registra todos os assets que foram produzidos em **modo vetorial/
 | **2 Mods Coronha + C4** | `mod_stock_light` (`14×10`), `mod_stock_heavy` (`16×12`), `fx_breach_charge` (`16×18`) | `42×30`..`48×54` | **Média** (combinar na mesma prancha das 4 armas = 7 sprites em 1 chamada) |
 | **12 Ícones UI** | `icon_ammo_556`, `icon_ammo_762`, `icon_ammo_40mm`, `icon_breach_charge`, `icon_armor_light`, `icon_armor_heavy`, `icon_belt_t2`, `icon_belt_t3`, `icon_backpack_small`, `icon_backpack_large`, `icon_helmet_tactical`, `icon_gas_mask` | `32×32` → `96×96` | **Baixa** (ícones vetoriais já estão nítidos e coesos; 2 pranchas 3×2 se quiser refazer) |
 
+---
+
+## Onda P2-B — 20 Assets Provisórios Vetoriais (Script `./scripts/assets/generate_p2b_vector_assets.py`)
+
+| Grupo | Chaves (`asset_catalog.json`) | Lógico → HD 3× | Prioridade de Upgrade IA |
+| :--- | :--- | :---: | :---: |
+| **Heavy Juggernaut (4)** | `char_heavy_body`, `char_heavy_backpack`, `char_heavy_foot`, `char_heavy_hand` | `36×44`, `20×24`, `14×10`, `10×10` (×3) | **Alta** (rig modular 4 peças; 1 prancha 2×2) |
+| **Researcher Hazmat (4)** | `char_researcher_body`, `char_researcher_backpack`, `char_researcher_foot`, `char_researcher_hand` | `36×44`, `20×24`, `14×10`, `10×10` (×3) | **Alta** (rig modular 4 peças; 1 prancha 2×2) |
+| **Mutantes (4)** | `enemy_mutant_stalker_idle/move` (`36×28`), `enemy_mutant_brute_idle/move` (`44×48`) | `108×84`, `132×144` | **Alta** (criaturas orgânicas se beneficiam muito de pintura IA; 1 prancha 2×2) |
+| **Anomalias (4)** | `fx_anomaly_electric_1/2`, `fx_anomaly_thermal_1/2` | `48×48` → `144×144` | **Média** (FX gráficos já leem muito bem; 1 prancha 2×2 se quiser) |
+| **Boss Warden (4)** | `boss_warden_body` (`52×64`), `boss_warden_backpack` (`28×34`), `boss_warden_foot` (`20×14`), `boss_warden_hand` (`14×14`) | `156×192`..`42×42` | **Alta** (chefe de setor; 1 prancha 2×2 mantendo sockets proporcionais) |
+
+
