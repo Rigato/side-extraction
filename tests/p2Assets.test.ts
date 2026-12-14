@@ -31,6 +31,7 @@ import {
   ITEM_ASSET_MAP,
   itemAssetEntry,
 } from '../src/ui/inventory/itemAssetMap';
+import { LAB_MOD_PRESETS } from '../src/ui/lab/labModPresets';
 
 const CATALOG_PATH = join(process.cwd(), 'public/assets/asset_catalog.json');
 const RAW: unknown = JSON.parse(readFileSync(CATALOG_PATH, 'utf8'));
@@ -447,8 +448,23 @@ function fakeImage(key: string): FakeImage {
   };
 }
 
-function fakeWeaponScene(): { scene: Phaser.Scene; images: FakeImage[] } {
+interface FakeContainer {
+  readonly index: number;
+  readonly children: unknown[];
+  add(...items: unknown[]): void;
+  setPosition(): FakeContainer;
+  setRotation(): FakeContainer;
+  setScale(): FakeContainer;
+  destroy(): void;
+}
+
+function fakeWeaponScene(): {
+  scene: Phaser.Scene;
+  images: FakeImage[];
+  containers: FakeContainer[];
+} {
   const images: FakeImage[] = [];
+  const containers: FakeContainer[] = [];
   const graphics = () =>
     ({
       setVisible: () => undefined,
@@ -462,14 +478,28 @@ function fakeWeaponScene(): { scene: Phaser.Scene; images: FakeImage[] } {
       setPosition: () => undefined,
       setAlpha: () => undefined,
     }) as unknown as Phaser.GameObjects.Graphics;
-  const container = () =>
-    ({
-      add: () => undefined,
-      setPosition: () => undefined,
-      setRotation: () => undefined,
-      setScale: () => undefined,
+  const container = () => {
+    const value: FakeContainer = {
+      index: containers.length,
+      children: [],
+      add(...items: unknown[]) {
+        for (const item of items) {
+          // Phaser aceita tanto `add(child)` quanto `add([child, ...])`.
+          if (Array.isArray(item)) {
+            this.children.push(...item);
+          } else {
+            this.children.push(item);
+          }
+        }
+      },
+      setPosition: () => value,
+      setRotation: () => value,
+      setScale: () => value,
       destroy: () => undefined,
-    }) as unknown as Phaser.GameObjects.Container;
+    };
+    containers.push(value);
+    return value as unknown as Phaser.GameObjects.Container;
+  };
 
   const scene = {
     textures: {
@@ -494,7 +524,7 @@ function fakeWeaponScene(): { scene: Phaser.Scene; images: FakeImage[] } {
       container,
     },
   } as unknown as Phaser.Scene;
-  return { scene, images };
+  return { scene, images, containers };
 }
 
 describe('WeaponMount — mods de coronha P2-A', () => {
@@ -538,6 +568,93 @@ describe('WeaponMount — mods de coronha P2-A', () => {
     expect(mod!.x).toBeCloseTo(-Math.max(8, carbine.width * 0.22), 10);
     expect(mod!.y).toBeCloseTo(-Math.max(2, carbine.height * 0.22), 10);
     mount.destroy();
+  });
+});
+
+describe('WeaponMount — fechamento P2-A nas 4 armas longas', () => {
+  const LONG_WEAPONS = [
+    'weapon_carbine',
+    'weapon_rifle',
+    'weapon_sniper',
+    'weapon_grenade_launcher',
+  ] as const;
+
+  for (const defId of LONG_WEAPONS) {
+    it(`${defId}: coronha alinhada, escala 1/3 e z-order atrás do receptor`, () => {
+      const { scene, images, containers } = fakeWeaponScene();
+      const mount = new WeaponMount(scene, catalog, defId);
+      // Payload do Lab: defIds canônicos de MOD_DEFS (não chaves de arte).
+      mount.setMods({ ...LAB_MOD_PRESETS.kit });
+
+      const weapon = entryOf(defId);
+      const grip = weapon.sockets.grip!;
+      const stock = weapon.sockets.stock!;
+      const body = images.find((image) => image.key === defId);
+      const mod = images.find((image) => image.key === 'mod_stock_light');
+      expect(body, 'imagem do corpo da arma').toBeDefined();
+      expect(mod, 'imagem da coronha').toBeDefined();
+      expect(mod!.visible).toBe(true);
+
+      // O socket `stock` da coronha coincide com o próprio pivot (borda
+      // direita). Com origem no pivot, basta posicionar no socket da arma:
+      // o ponto de encaixe cai exatamente em stock − grip (espaço local da mão).
+      const modEntry = entryOf('mod_stock_light');
+      const modStock = modEntry.sockets.stock!;
+      expect(modStock).toEqual(modEntry.pivot);
+      expect(mod!.origin).toEqual(catalogPivotOrigin(modEntry));
+      expect(mod!.scale.x).toBeCloseTo(1 / 3, 10);
+      expect(mod!.scale.y).toBeCloseTo(1 / 3, 10);
+      expect(mod!.x + (modStock.x - modEntry.pivot.x) * mod!.scale.x).toBeCloseTo(
+        stock.x - grip.x,
+        10,
+      );
+      expect(mod!.y + (modStock.y - modEntry.pivot.y) * mod!.scale.y).toBeCloseTo(
+        stock.y - grip.y,
+        10,
+      );
+
+      // z-order: a camada da coronha entra ANTES do corpo na lista de desenho.
+      const recoilRoot = containers.find((item) => item.children.includes(body))!;
+      const stockLayer = containers.find((item) => item.children.includes(mod))!;
+      expect(recoilRoot.children.indexOf(stockLayer)).toBeLessThan(
+        recoilRoot.children.indexOf(body),
+      );
+
+      // defId canônico do Lab convertido para a chave de arte real.
+      const silencer = images.find((image) => image.key === 'mod_silencer');
+      expect(silencer, 'mod_suppressor → mod_silencer').toBeDefined();
+      expect(silencer!.visible).toBe(true);
+      mount.destroy();
+    });
+  }
+
+  it('coronha pesada também resolve por defId e mantém escala lógica', () => {
+    const { scene, images } = fakeWeaponScene();
+    const mount = new WeaponMount(scene, catalog, 'weapon_rifle');
+    mount.setMods({ stock: 'mod_stock_heavy' });
+
+    const mod = images.find((image) => image.key === 'mod_stock_heavy');
+    expect(mod, 'imagem da coronha pesada').toBeDefined();
+    expect(mod!.visible).toBe(true);
+    expect(mod!.scale.x).toBeCloseTo(1 / 3, 10);
+    expect(mod!.scale.y).toBeCloseTo(1 / 3, 10);
+    expect(mod!.origin).toEqual(catalogPivotOrigin(entryOf('mod_stock_heavy')));
+    mount.destroy();
+  });
+
+  it('defId do Lab e chave já convertida pelo WeaponSystem chegam ao mesmo mod', () => {
+    // O Lab emite `mod_suppressor`; o WeaponSystem emite `mod_silencer`.
+    // `WeaponMount.setMods` (via PlayerRig) normaliza os dois para a mesma arte.
+    for (const payload of ['mod_suppressor', 'mod_silencer'] as const) {
+      const { scene, images } = fakeWeaponScene();
+      const mount = new WeaponMount(scene, catalog, 'weapon_carbine');
+      mount.setMods({ muzzle: payload });
+      const art = images.find((image) => image.key === 'mod_silencer');
+      expect(art, payload).toBeDefined();
+      expect(art!.visible, payload).toBe(true);
+      expect(art!.scale.x, payload).toBeCloseTo(1 / 3, 10);
+      mount.destroy();
+    }
   });
 });
 
@@ -607,5 +724,13 @@ describe('itemAssetMap — cobertura dos novos defIds P2-A', () => {
   it('defId desconhecido devolve null (caminho de fallback da UI)', () => {
     expect(itemAssetEntry('def_inexistente')).toBeNull();
     expect(itemAssetEntry(null)).toBeNull();
+  });
+
+  it('os 12 ícones P2-A estão mapeados no itemAssetMap', () => {
+    const mappedKeys = new Set(Object.values(ITEM_ASSET_MAP).map((entry) => entry.key));
+    for (const expected of ICON_KEYS) {
+      expect(mappedKeys.has(expected.key), expected.key).toBe(true);
+    }
+    expect(mappedKeys.size).toBeGreaterThanOrEqual(ICON_KEYS.length);
   });
 });

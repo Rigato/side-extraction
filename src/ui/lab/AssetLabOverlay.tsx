@@ -1,38 +1,20 @@
 import { useState } from 'react';
 import type { AssetEntry, CatalogStatus, Point } from '../../shared/assets';
-import type { EquipSlot } from '../../shared/items';
 import { gameBus } from '../../shared/gameBus';
 import { useCatalog } from '../hooks/useCatalog';
 import { CatalogGrid } from './CatalogGrid';
+import {
+  LAB_MOD_PRESETS,
+  LAB_MOD_PRESET_LABEL,
+  LAB_MOD_PRESET_ORDER,
+  type LabModPreset,
+} from './labModPresets';
 
 const DEFAULT_AIM = 0;
 const DEFAULT_WEIGHT = 0.5;
 const MIN_AIM = -180;
 const MAX_AIM = 180;
 const MAX_WEIGHT = 1.2;
-
-type ModPreset = 'off' | 'kit' | 'comp';
-
-const MOD_PRESETS: Readonly<
-  Record<
-    ModPreset,
-    Partial<Record<EquipSlot, string>>
-  >
-> = {
-  off: {},
-  kit: {
-    muzzle: 'mod_silencer',
-    optic: 'mod_optic_basic',
-    underbarrel: 'mod_grip_tactical',
-    magazine: 'mod_mag_extended',
-  },
-  comp: {
-    muzzle: 'mod_compensator',
-    optic: 'mod_optic_basic',
-    underbarrel: 'mod_grip_tactical',
-    magazine: 'mod_mag_extended',
-  },
-};
 
 function formatNumber(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
@@ -128,7 +110,7 @@ export function AssetLabOverlay() {
   const [markersEnabled, setMarkersEnabled] = useState(true);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [faction, setFaction] = useState<'operator' | 'scavenger' | 'corporate'>('operator');
-  const [modPreset, setModPreset] = useState<ModPreset>('off');
+  const [modPreset, setModPreset] = useState<LabModPreset>('off');
 
   const assets = catalog ? Object.values(catalog.assets) : [];
   const selected = catalog && selectedKey ? (catalog.assets[selectedKey] ?? null) : null;
@@ -164,9 +146,9 @@ export function AssetLabOverlay() {
     gameBus.emit('debug:setFaction', { faction: next });
   };
 
-  const handleMods = (next: ModPreset) => {
+  const handleMods = (next: LabModPreset) => {
     setModPreset(next);
-    gameBus.emit('debug:setWeaponMods', { mods: { ...MOD_PRESETS[next] } });
+    gameBus.emit('debug:setWeaponMods', { mods: { ...LAB_MOD_PRESETS[next] } });
   };
 
   const handleReset = () => {
@@ -315,8 +297,8 @@ export function AssetLabOverlay() {
                 {modPreset}
               </span>
             </div>
-            <div className="mt-2 grid grid-cols-3 gap-1">
-              {(['off', 'kit', 'comp'] as const).map((option) => (
+            <div className="mt-2 grid grid-cols-4 gap-1">
+              {LAB_MOD_PRESET_ORDER.map((option) => (
                 <button
                   key={option}
                   type="button"
@@ -329,7 +311,7 @@ export function AssetLabOverlay() {
                       : 'border-line text-muted hover:text-ink',
                   ].join(' ')}
                 >
-                  {option === 'off' ? 'OFF' : option === 'kit' ? 'KIT' : 'COMP'}
+                  {LAB_MOD_PRESET_LABEL[option]}
                 </button>
               ))}
             </div>

@@ -3,8 +3,16 @@ import { join } from 'node:path';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { validateCatalog } from '../../src/game/assets/catalogValidator';
+import { modCatalogKey } from '../../src/game/entities/weapons/weaponMountResolution';
+import type { GameEventMap } from '../../src/shared/events';
 import { gameBus } from '../../src/shared/gameBus';
+import { MOD_DEFS } from '../../src/shared/weapons';
 import { AssetLabOverlay } from '../../src/ui/lab/AssetLabOverlay';
+import {
+  LAB_MOD_PRESETS,
+  LAB_MOD_PRESET_LABEL,
+  LAB_MOD_PRESET_ORDER,
+} from '../../src/ui/lab/labModPresets';
 
 const catalog = validateCatalog(
   JSON.parse(
@@ -92,5 +100,69 @@ describe('Asset Lab — cards das 7 chaves P1', () => {
     } finally {
       unsubscribe();
     }
+  });
+});
+
+describe('Asset Lab — presets de mod canônicos', () => {
+  it('OFF/KIT/COMP/STOCK emitem defIds de MOD_DEFS, incluindo o 5º slot stock', () => {
+    publishRealCatalog();
+    const calls: GameEventMap['debug:setWeaponMods'][] = [];
+    const unsubscribe = gameBus.on('debug:setWeaponMods', (payload) => {
+      calls.push(payload);
+    });
+
+    try {
+      render(<AssetLabOverlay />);
+      for (const preset of LAB_MOD_PRESET_ORDER) {
+        fireEvent.click(
+          screen.getByRole('button', { name: LAB_MOD_PRESET_LABEL[preset] }),
+        );
+      }
+
+      expect(calls).toEqual(
+        LAB_MOD_PRESET_ORDER.map((preset) => ({ mods: { ...LAB_MOD_PRESETS[preset] } })),
+      );
+      expect(calls[0]?.mods).toEqual({});
+      expect(calls[1]?.mods).toMatchObject({
+        muzzle: 'mod_suppressor',
+        optic: 'mod_optic',
+        underbarrel: 'mod_foregrip',
+        magazine: 'mod_extended_mag',
+        stock: 'mod_stock_light',
+      });
+      expect(calls[2]?.mods).toMatchObject({
+        muzzle: 'mod_compensator',
+        stock: 'mod_stock_heavy',
+      });
+      expect(calls[3]?.mods).toEqual({ stock: 'mod_stock_light' });
+
+      // Nenhum id stale/chave de arte ("mod_silencer" etc.) vaza no evento.
+      for (const { mods } of calls) {
+        for (const value of Object.values(mods)) {
+          const defId = value!;
+          expect(MOD_DEFS[defId as keyof typeof MOD_DEFS], defId).toBeDefined();
+          const key = modCatalogKey(defId);
+          expect(key, defId).not.toBeNull();
+          expect(catalog.assets[key!], defId).toBeDefined();
+        }
+      }
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('marca o preset ativo com aria-pressed e limpa no RESET VIEW', () => {
+    publishRealCatalog();
+    render(<AssetLabOverlay />);
+
+    const comp = screen.getByRole('button', { name: 'COMP' });
+    fireEvent.click(comp);
+    expect(comp.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'RESET VIEW' }));
+    expect(comp.getAttribute('aria-pressed')).toBe('false');
+    expect(
+      screen.getByRole('button', { name: 'OFF' }).getAttribute('aria-pressed'),
+    ).toBe('true');
   });
 });

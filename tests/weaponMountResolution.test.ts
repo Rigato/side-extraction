@@ -4,6 +4,8 @@ import type { AssetCatalog, AssetEntry } from '../src/shared/assets';
 import { validateCatalog } from '../src/game/assets/catalogValidator';
 import { resolveWeaponMount } from '../src/game/entities/weapons/weaponMountResolution';
 import { modCatalogKey } from '../src/game/entities/weapons/weaponMountResolution';
+import { MOD_DEFS } from '../src/shared/weapons';
+import { LAB_MOD_PRESETS } from '../src/ui/lab/labModPresets';
 
 const catalogJson: unknown = JSON.parse(
   readFileSync(
@@ -255,6 +257,85 @@ describe('WP2.1 — sockets de coronha e fallback geométrico das novas armas', 
       } else {
         expect(result.kind, defId).toBe('procedural');
       }
+    }
+  });
+});
+
+describe('WP2-A — presets canônicos e encaixe da coronha', () => {
+  const LONG_WEAPONS = [
+    'weapon_carbine',
+    'weapon_rifle',
+    'weapon_sniper',
+    'weapon_grenade_launcher',
+  ] as const;
+
+  it('os presets do Lab usam somente defIds de MOD_DEFS', () => {
+    for (const mods of Object.values(LAB_MOD_PRESETS)) {
+      for (const defId of Object.values(mods)) {
+        expect(MOD_DEFS[defId! as keyof typeof MOD_DEFS], defId).toBeDefined();
+      }
+    }
+    expect(LAB_MOD_PRESETS.kit.stock).toBe('mod_stock_light');
+    expect(LAB_MOD_PRESETS.comp.stock).toBe('mod_stock_heavy');
+    expect(LAB_MOD_PRESETS.stock.stock).toBe('mod_stock_light');
+  });
+
+  it('as 4 armas longas resolvem stockLocal alinhado ao socket da arma', () => {
+    for (const defId of LONG_WEAPONS) {
+      const entry = requireEntry(defId);
+      const grip = entry.sockets.grip!;
+      const stock = entry.sockets.stock!;
+      const result = resolveWeaponMount(defId, catalog);
+
+      expect(result.kind, defId).toBe('catalog');
+      if (result.kind !== 'catalog') {
+        continue;
+      }
+      expect(result.stockLocal, defId).toEqual({
+        x: stock.x - grip.x,
+        y: stock.y - grip.y,
+      });
+      expect(result.modSockets.stock, defId).toEqual(result.stockLocal);
+      expect(result.gripPose, defId).toBe('long');
+      expect(stock.x, defId).toBeLessThan(grip.x);
+      expect(result.stockLocal!.x, defId).toBeLessThan(0);
+    }
+  });
+
+  it('a mod de coronha tem socket/pivot na borda direita e é chave de catálogo real', () => {
+    for (const defId of ['mod_stock_light', 'mod_stock_heavy'] as const) {
+      const entry = requireEntry(defId);
+      expect(entry.sockets.stock, defId).toEqual(entry.pivot);
+      expect(entry.sockets.stock!.x, defId).toBeGreaterThan(entry.width / 2);
+      // WeaponSystem.syncWeaponMods converte defId→chave; para coronhas a
+      // conversão é identidade e a chave precisa existir no catálogo.
+      expect(modCatalogKey(defId), defId).toBe(defId);
+      expect(catalog.assets[modCatalogKey(defId)!], defId).toBeDefined();
+    }
+  });
+
+  it('arma sem socket stock não expõe encaixe nem mod de coronha', () => {
+    const result = resolveWeaponMount('weapon_pistol', catalog);
+    expect(result.kind).toBe('catalog');
+    if (result.kind !== 'catalog') {
+      return;
+    }
+    expect(result.stockLocal).toBeNull();
+    expect(result.modSockets.stock).toBeUndefined();
+    expect(result.gripPose).toBe('pistol');
+  });
+
+  it('chaves de arte antigas não são defIds canônicos (presets stale corrigidos)', () => {
+    for (const stale of [
+      'mod_silencer',
+      'mod_optic_basic',
+      'mod_grip_tactical',
+      'mod_mag_extended',
+    ]) {
+      expect(MOD_DEFS[stale as keyof typeof MOD_DEFS], stale).toBeUndefined();
+      // São chaves de catálogo: modCatalogKey não as converte (já são finais).
+      expect(modCatalogKey(stale), stale).toBeNull();
+      expect(catalog.assets[stale], stale).toBeDefined();
     }
   });
 });

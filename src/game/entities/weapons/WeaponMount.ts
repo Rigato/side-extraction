@@ -8,7 +8,7 @@ import {
   drawMuzzleFlash,
   drawProceduralWeapon,
 } from './weaponVisual';
-import { resolveWeaponMount } from './weaponMountResolution';
+import { modCatalogKey, resolveWeaponMount } from './weaponMountResolution';
 import type { WeaponGripPose } from './weaponMountResolution';
 import { CHIBI_POSE } from '../rig/rigMath';
 
@@ -49,6 +49,8 @@ export class WeaponMount {
   readonly container: Phaser.GameObjects.Container;
 
   private readonly recoilRoot: Phaser.GameObjects.Container;
+  /** Coronha: camada própria, inserida ANTES do corpo da arma (z-order atrás). */
+  private readonly stockLayer: Phaser.GameObjects.Container;
   private readonly modLayer: Phaser.GameObjects.Container;
   private readonly modImages = new Map<EquipSlot, Phaser.GameObjects.Image>();
   private readonly modKeys: Partial<Record<EquipSlot, string>> = {};
@@ -144,9 +146,12 @@ export class WeaponMount {
     this.handFrontImage?.setVisible(false);
 
     this.recoilRoot = scene.add.container(0, 0);
+    this.stockLayer = scene.add.container(0, 0);
     this.modLayer = scene.add.container(0, 0);
     this.recoilRoot.add([
       ...(this.handRearImage ? [this.handRearImage] : []),
+      // Coronha atrás do receptor: nunca cobre o corpo da arma.
+      this.stockLayer,
       this.smgImage,
       this.weaponImage,
       this.proceduralGraphics,
@@ -310,30 +315,39 @@ export class WeaponMount {
     this.applyMods();
   }
 
-  /** Define os mods visuais equipados (chaves de catálogo por slot). */
+  /**
+   * Ponto de sincronização dos mods visuais (chamado por `PlayerRig.setWeaponMods`).
+   *
+   * Aceita **defIds canônicos de `MOD_DEFS`** (usados pelo Lab) e também chaves
+   * de arte do catálogo (já convertidas por `WeaponSystem.syncWeaponMods`).
+   * A normalização via `modCatalogKey` é idempotente: `mod_stock_light` e
+   * `mod_stock_heavy` são ambas chave e defId. A imagem da coronha entra na
+   * camada `stockLayer`, atrás do corpo da arma.
+   */
   setMods(mods: Partial<Record<EquipSlot, string>>): void {
     let changed = false;
 
     for (const slot of MOD_SLOTS) {
       const next = mods[slot] ?? null;
-      if ((this.modKeys[slot] ?? null) === next) {
+      const catalogKey = next === null ? null : (modCatalogKey(next) ?? next);
+      if ((this.modKeys[slot] ?? null) === catalogKey) {
         continue;
       }
       changed = true;
-      if (next === null) {
+      if (catalogKey === null) {
         this.modKeys[slot] = undefined;
         this.modImages.get(slot)?.setVisible(false);
         continue;
       }
 
-      const entry = this.catalog.assets[next];
+      const entry = this.catalog.assets[catalogKey];
       if (!entry) {
         this.modKeys[slot] = undefined;
         this.modImages.get(slot)?.setVisible(false);
         continue;
       }
 
-      this.modKeys[slot] = next;
+      this.modKeys[slot] = catalogKey;
       let image = this.modImages.get(slot);
       if (!image) {
         if (!this.scene.textures.exists(entry.key)) {
@@ -346,7 +360,7 @@ export class WeaponMount {
           .setOrigin(origin.x, origin.y)
           .setScale(display.x, display.y)
           .setVisible(false);
-        this.modLayer.add(image);
+        (slot === 'stock' ? this.stockLayer : this.modLayer).add(image);
         this.modImages.set(slot, image);
       } else {
         image.setTexture(entry.key);

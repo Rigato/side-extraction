@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fireEvent, render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { AssetCatalog, AssetEntry } from '../../src/shared/assets';
+import { validateCatalog } from '../../src/game/assets/catalogValidator';
 import { gameBus } from '../../src/shared/gameBus';
 import { ITEM_ASSET_MAP } from '../../src/ui/inventory/itemAssetMap';
 import { ItemIcon } from '../../src/ui/components/ItemIcon';
@@ -142,6 +145,42 @@ describe('ItemIcon — catálogo/available (P2.1)', () => {
     for (const [defId, path] of expected) {
       const { container, unmount } = render(<ItemIcon defId={defId} />);
       expect(container.querySelector('img')?.getAttribute('src')).toContain(path);
+      unmount();
+    }
+  });
+});
+
+describe('ItemIcon — grades P2-A com sprite real', () => {
+  const realCatalog = validateCatalog(
+    JSON.parse(
+      readFileSync(join(process.cwd(), 'public/assets/asset_catalog.json'), 'utf8'),
+    ),
+  );
+
+  it('4 armas longas e 2 coronhas usam o PNG real (available:true, HD 3×)', () => {
+    gameBus.publishCatalog({
+      catalog: realCatalog,
+      fallbackKeys: [],
+      failedKeys: [],
+    });
+
+    const expected: Array<[string, string]> = [
+      ['weapon_carbine', 'assets/weapons/carbine.png'],
+      ['weapon_rifle', 'assets/weapons/rifle.png'],
+      ['weapon_sniper', 'assets/weapons/sniper.png'],
+      ['weapon_grenade_launcher', 'assets/weapons/grenade_launcher.png'],
+      ['mod_stock_light', 'assets/weapons/mods/stock_light.png'],
+      ['mod_stock_heavy', 'assets/weapons/mods/stock_heavy.png'],
+    ];
+
+    for (const [defId, path] of expected) {
+      const entry = Object.values(realCatalog.assets).find((item) => item.path === path);
+      expect(entry, `entrada real de ${defId}`).toBeDefined();
+      expect(entry!.available, defId).toBe(true);
+      expect(entry!.pixelDensity, defId).toBe(3);
+
+      const { container, unmount } = render(<ItemIcon defId={defId} />);
+      expect(container.querySelector('img')?.getAttribute('src'), defId).toContain(path);
       unmount();
     }
   });

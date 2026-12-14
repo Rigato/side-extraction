@@ -239,6 +239,16 @@ function charge(overrides: Partial<BreachChargeState> = {}): BreachChargeState {
 }
 
 describe('breachChargeView — plano e fallback', () => {
+  it('a chave fx_breach_charge tem 16×18 lógicos, density 3 e pivot 8/9', () => {
+    expect(ENTRY.key).toBe('fx_breach_charge');
+    expect(ENTRY.available).toBe(true);
+    expect(ENTRY.width).toBe(16);
+    expect(ENTRY.height).toBe(18);
+    expect(ENTRY.pixelDensity).toBe(3);
+    expect(ENTRY.pivot).toEqual({ x: 8, y: 9 });
+    expect(ENTRY.sockets).toEqual({});
+  });
+
   it('usa sprite do catálogo com escala lógica 1/3 e pivot normalizado', () => {
     const { scene } = fakeScene(true);
     const plan = planBreachChargeVisual(scene, catalog);
@@ -259,6 +269,10 @@ describe('breachChargeView — plano e fallback', () => {
     expect(fake.images).toHaveLength(1);
     expect(fake.images[0]?.origin).toEqual(plan.origin);
     expect(fake.images[0]?.scale.x).toBeCloseTo(1 / 3, 10);
+    expect(fake.images[0]?.scale.y).toBeCloseTo(1 / 3, 10);
+    // Frame físico 48×54 × 1/3 = 16×18 lógicos (sem escala 3× na screen).
+    expect(fake.images[0]!.scale.x * ENTRY.width * ENTRY.pixelDensity!).toBeCloseTo(16, 10);
+    expect(fake.images[0]!.scale.y * ENTRY.height * ENTRY.pixelDensity!).toBeCloseTo(18, 10);
     expect(fake.images[0]?.depth).toBe(BREACH_CHARGE_DEPTH);
   });
 
