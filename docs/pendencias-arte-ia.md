@@ -54,5 +54,27 @@ Este documento registra todos os assets que foram produzidos em **modo vetorial/
 | **Metrô Alagado (`metro`, 8)** | `tile_metro_floor/wall/platform`, `bg_metro_tunnel`, `prop_metro_turnstile`, `prop_metro_car_wreck`, `prop_water_electrified_1/2` | `48×48`..`216×96` (×3) | **Média** (vagão e azulejos ganham muito detalhe pintado via IA) |
 | **Laboratórios (`labs`, 8)** | `tile_labs_floor/wall/platform`, `bg_labs_containment`, `prop_labs_cryo_pod`, `prop_labs_console`, `fx_gas_cloud_1/2` | `48×48`..`216×96` (×3) | **Média** (cápsula cryo e painéis estéreis) |
 
+---
+
+## Lote P3 — 24 Assets Provisórios Vetoriais (Script `./scripts/assets/generate_p3_vector_assets.py`)
+
+| Grupo | Chaves (`asset_catalog.json`) | Lógico → HD 3× | Prioridade de Upgrade IA |
+| :--- | :--- | :---: | :---: |
+| **Base 2D Arquitetura (4)** | `tile_base_floor/wall/platform`, `bg_base_bunker` | `48×48`..`216×96` (×3) | **Média** (painel bunker aconchegante) |
+| **6 Estações da Base (6)** | `prop_base_elevator`, `prop_base_weapon_rack`, `prop_base_med_cabinet`, `prop_base_ammo_crate`, `prop_base_workbench`, `prop_base_pet_station` | `36×48`..`56×68` (×3) | **Média** (1 prancha 3×2 quando resetar) |
+| **4 NPCs + 3 Retratos UI (7)** | `npc_trader_idle`, `npc_mechanic_idle`, `npc_medic_idle`, `npc_pet_handler_idle`, `ui_portrait_mechanic`, `ui_portrait_medic`, `ui_portrait_pet_handler` | `36×44` e `96×112` (×3) | **Alta** (retratos combinando com `ui_portrait_trader` e `ui_portrait_operator`!) |
+| **Talentos, Quick-Stack & Arena (7)** | `icon_skill_combat/logistics/survival`, `icon_quick_stack`, `icon_arena_pass`, `prop_arena_gate`, `bg_arena_pit` | `32×32`..`216×96` (×3) | **Baixa** (ícones vetoriais já estão nítidos) |
+
+---
+
+## Lote P4 — 14 Assets Provisórios Vetoriais (Script `./scripts/assets/generate_p4_vector_assets.py`)
+
+| Grupo | Chaves (`asset_catalog.json`) | Lógico → HD 3× | Prioridade de Upgrade IA |
+| :--- | :--- | :---: | :---: |
+| **UI & Multitool (3)** | `icon_multitool`, `icon_save_slot`, `icon_brightness` | `32×32` → `96×96` | **Baixa** |
+| **3 Caixas Temáticas (3)** | `prop_crate_military`, `prop_crate_medical`, `prop_crate_tech` | `36×28` → `108×84` | **Média** (combinar com gatilhos em 1 prancha) |
+| **Gatilhos & Terminal Silencioso (8)** | `prop_silent_lever_off/on`, `prop_hacker_terminal_idle/done`, `prop_override_panel_locked/open`, `prop_extraction_silent_locked/ready` | `28×36`..`36×56` (×3) | **Média** (manter silhuetas idênticas off↔on) |
+
+
 
 

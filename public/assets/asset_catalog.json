@@ -4429,6 +4429,1011 @@
         "ai-upgrade-pending"
       ],
       "available": true
+    },
+    "tile_base_floor": {
+      "key": "tile_base_floor",
+      "category": "world/tiles",
+      "path": "assets/world/tiles/base_floor.png",
+      "width": 48,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#3d443e",
+        "label": "BASE FLR"
+      },
+      "tags": [
+        "world",
+        "tile",
+        "base",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "tile_base_wall": {
+      "key": "tile_base_wall",
+      "category": "world/tiles",
+      "path": "assets/world/tiles/base_wall.png",
+      "width": 48,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#2f3530",
+        "label": "BASE WALL"
+      },
+      "tags": [
+        "world",
+        "tile",
+        "base",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "tile_base_platform": {
+      "key": "tile_base_platform",
+      "category": "world/tiles",
+      "path": "assets/world/tiles/base_platform.png",
+      "width": 48,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 0,
+        "y": 0
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#6a4c32",
+        "label": "BASE PLAT"
+      },
+      "tags": [
+        "world",
+        "tile",
+        "platform",
+        "base",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "bg_base_bunker": {
+      "key": "bg_base_bunker",
+      "category": "world/props",
+      "path": "assets/world/props/bg_base_bunker.png",
+      "width": 216,
+      "height": 96,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 108,
+        "y": 96
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#262b27",
+        "label": "BG BASE"
+      },
+      "tags": [
+        "world",
+        "background",
+        "parallax",
+        "base",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_base_elevator": {
+      "key": "prop_base_elevator",
+      "category": "world/props",
+      "path": "assets/world/props/base_elevator.png",
+      "width": 56,
+      "height": 68,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 28,
+        "y": 68
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#4b5554",
+        "label": "ELEVATOR"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "base",
+        "interactive",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_base_weapon_rack": {
+      "key": "prop_base_weapon_rack",
+      "category": "world/props",
+      "path": "assets/world/props/base_weapon_rack.png",
+      "width": 44,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 22,
+        "y": 48
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#485249",
+        "label": "RACK"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "base",
+        "interactive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_base_med_cabinet": {
+      "key": "prop_base_med_cabinet",
+      "category": "world/props",
+      "path": "assets/world/props/base_med_cabinet.png",
+      "width": 36,
+      "height": 48,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18,
+        "y": 48
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#b2b8ae",
+        "label": "MED CAB"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "base",
+        "interactive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_base_ammo_crate": {
+      "key": "prop_base_ammo_crate",
+      "category": "world/props",
+      "path": "assets/world/props/base_ammo_crate.png",
+      "width": 40,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 20,
+        "y": 32
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#4a5640",
+        "label": "AMMO"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "base",
+        "interactive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_base_workbench": {
+      "key": "prop_base_workbench",
+      "category": "world/props",
+      "path": "assets/world/props/base_workbench.png",
+      "width": 52,
+      "height": 40,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 26,
+        "y": 40
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#6a4c32",
+        "label": "BENCH"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "base",
+        "interactive",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_base_pet_station": {
+      "key": "prop_base_pet_station",
+      "category": "world/props",
+      "path": "assets/world/props/base_pet_station.png",
+      "width": 40,
+      "height": 42,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 20,
+        "y": 42
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#2dd4bf",
+        "label": "PET DOCK"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "base",
+        "interactive",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "npc_trader_idle": {
+      "key": "npc_trader_idle",
+      "category": "characters",
+      "path": "assets/characters/npcs/trader_idle.png",
+      "width": 36,
+      "height": 44,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18,
+        "y": 44
+      },
+      "sockets": {
+        "eye": {
+          "x": 24,
+          "y": 14.5
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#8b6f47",
+        "label": "TRADER"
+      },
+      "tags": [
+        "npc",
+        "base",
+        "trader",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "npc_mechanic_idle": {
+      "key": "npc_mechanic_idle",
+      "category": "characters",
+      "path": "assets/characters/npcs/mechanic_idle.png",
+      "width": 36,
+      "height": 44,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18,
+        "y": 44
+      },
+      "sockets": {
+        "eye": {
+          "x": 24,
+          "y": 14.5
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#8a4628",
+        "label": "MECH"
+      },
+      "tags": [
+        "npc",
+        "base",
+        "mechanic",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "npc_medic_idle": {
+      "key": "npc_medic_idle",
+      "category": "characters",
+      "path": "assets/characters/npcs/medic_idle.png",
+      "width": 36,
+      "height": 44,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18,
+        "y": 44
+      },
+      "sockets": {
+        "eye": {
+          "x": 24,
+          "y": 14.5
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#b2b8ae",
+        "label": "MEDIC"
+      },
+      "tags": [
+        "npc",
+        "base",
+        "medic",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "npc_pet_handler_idle": {
+      "key": "npc_pet_handler_idle",
+      "category": "characters",
+      "path": "assets/characters/npcs/pet_handler_idle.png",
+      "width": 36,
+      "height": 44,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18,
+        "y": 44
+      },
+      "sockets": {
+        "eye": {
+          "x": 24,
+          "y": 14.5
+        }
+      },
+      "fallback": {
+        "shape": "capsule",
+        "color": "#3d5e5c",
+        "label": "DRONE OP"
+      },
+      "tags": [
+        "npc",
+        "base",
+        "pet-handler",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "ui_portrait_mechanic": {
+      "key": "ui_portrait_mechanic",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/portrait_mechanic.png",
+      "width": 96,
+      "height": 112,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 48,
+        "y": 112
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "capsule",
+        "color": "#8a4628",
+        "label": "MECHANIC"
+      },
+      "tags": [
+        "ui",
+        "portrait",
+        "npc",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "ui_portrait_medic": {
+      "key": "ui_portrait_medic",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/portrait_medic.png",
+      "width": 96,
+      "height": 112,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 48,
+        "y": 112
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "capsule",
+        "color": "#b2b8ae",
+        "label": "MEDIC"
+      },
+      "tags": [
+        "ui",
+        "portrait",
+        "npc",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "ui_portrait_pet_handler": {
+      "key": "ui_portrait_pet_handler",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/portrait_pet_handler.png",
+      "width": 96,
+      "height": 112,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 48,
+        "y": 112
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "capsule",
+        "color": "#3d5e5c",
+        "label": "HANDLER"
+      },
+      "tags": [
+        "ui",
+        "portrait",
+        "npc",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_skill_combat": {
+      "key": "icon_skill_combat",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_skill_combat.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "circle",
+        "color": "#e03834",
+        "label": "COMBAT"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "skill",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_skill_logistics": {
+      "key": "icon_skill_logistics",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_skill_logistics.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#2dd4bf",
+        "label": "LOGIST"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "skill",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_skill_survival": {
+      "key": "icon_skill_survival",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_skill_survival.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "circle",
+        "color": "#f59e0b",
+        "label": "SURVIVE"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "skill",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_quick_stack": {
+      "key": "icon_quick_stack",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_quick_stack.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#2dd4bf",
+        "label": "Q-STACK"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "base",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_arena_pass": {
+      "key": "icon_arena_pass",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_arena_pass.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#f59e0b",
+        "label": "ARENA"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "arena",
+        "consumable",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_arena_gate": {
+      "key": "prop_arena_gate",
+      "category": "world/props",
+      "path": "assets/world/props/arena_gate.png",
+      "width": 56,
+      "height": 64,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 28,
+        "y": 64
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#842020",
+        "label": "ARENA"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "arena",
+        "interactive",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "bg_arena_pit": {
+      "key": "bg_arena_pit",
+      "category": "world/props",
+      "path": "assets/world/props/bg_arena_pit.png",
+      "width": 216,
+      "height": 96,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 108,
+        "y": 96
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#221a1a",
+        "label": "BG ARENA"
+      },
+      "tags": [
+        "world",
+        "background",
+        "parallax",
+        "arena",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_multitool": {
+      "key": "icon_multitool",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_multitool.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#d97706",
+        "label": "TOOL"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "tool",
+        "disassemble",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_save_slot": {
+      "key": "icon_save_slot",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_save_slot.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#2dd4bf",
+        "label": "SAVE"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "menu",
+        "save",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_brightness": {
+      "key": "icon_brightness",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_brightness.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "circle",
+        "color": "#f59e0b",
+        "label": "LIGHT"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "settings",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_crate_military": {
+      "key": "prop_crate_military",
+      "category": "world/props",
+      "path": "assets/world/props/crate_military.png",
+      "width": 36,
+      "height": 28,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18,
+        "y": 28
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#4e5c44",
+        "label": "MIL BOX"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "container",
+        "loot:military",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_crate_medical": {
+      "key": "prop_crate_medical",
+      "category": "world/props",
+      "path": "assets/world/props/crate_medical.png",
+      "width": 36,
+      "height": 28,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18,
+        "y": 28
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#b4bab0",
+        "label": "MED BOX"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "container",
+        "loot:medical",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_crate_tech": {
+      "key": "prop_crate_tech",
+      "category": "world/props",
+      "path": "assets/world/props/crate_tech.png",
+      "width": 36,
+      "height": 28,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18,
+        "y": 28
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#384445",
+        "label": "TECH BOX"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "container",
+        "loot:tech",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_silent_lever_off": {
+      "key": "prop_silent_lever_off",
+      "category": "world/props",
+      "path": "assets/world/props/silent_lever_off.png",
+      "width": 28,
+      "height": 36,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 14,
+        "y": 36
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#6b3830",
+        "label": "LEVER"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "extraction",
+        "silent-trigger",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_silent_lever_on": {
+      "key": "prop_silent_lever_on",
+      "category": "world/props",
+      "path": "assets/world/props/silent_lever_on.png",
+      "width": 28,
+      "height": 36,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 14,
+        "y": 36
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#2dd4bf",
+        "label": "LEVER ON"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "extraction",
+        "silent-trigger",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_hacker_terminal_idle": {
+      "key": "prop_hacker_terminal_idle",
+      "category": "world/props",
+      "path": "assets/world/props/hacker_terminal_idle.png",
+      "width": 36,
+      "height": 42,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18,
+        "y": 42
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#22c55e",
+        "label": "HACKER"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "extraction",
+        "silent-trigger",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_hacker_terminal_done": {
+      "key": "prop_hacker_terminal_done",
+      "category": "world/props",
+      "path": "assets/world/props/hacker_terminal_done.png",
+      "width": 36,
+      "height": 42,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18,
+        "y": 42
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#2dd4bf",
+        "label": "HACKED"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "extraction",
+        "silent-trigger",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_override_panel_locked": {
+      "key": "prop_override_panel_locked",
+      "category": "world/props",
+      "path": "assets/world/props/override_panel_locked.png",
+      "width": 28,
+      "height": 38,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 14,
+        "y": 38
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#d97706",
+        "label": "OVERRIDE"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "extraction",
+        "silent-trigger",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_override_panel_open": {
+      "key": "prop_override_panel_open",
+      "category": "world/props",
+      "path": "assets/world/props/override_panel_open.png",
+      "width": 28,
+      "height": 38,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 14,
+        "y": 38
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#2dd4bf",
+        "label": "BYPASS"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "extraction",
+        "silent-trigger",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_extraction_silent_locked": {
+      "key": "prop_extraction_silent_locked",
+      "category": "world/props",
+      "path": "assets/world/props/extraction_silent_locked.png",
+      "width": 36,
+      "height": 56,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18,
+        "y": 56
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#52463a",
+        "label": "SILENT LOCK"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "extraction",
+        "silent",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "prop_extraction_silent_ready": {
+      "key": "prop_extraction_silent_ready",
+      "category": "world/props",
+      "path": "assets/world/props/extraction_silent_ready.png",
+      "width": 36,
+      "height": 56,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 18,
+        "y": 56
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#2dd4bf",
+        "label": "SILENT OK"
+      },
+      "tags": [
+        "world",
+        "prop",
+        "extraction",
+        "silent",
+        "emissive",
+        "ai-upgrade-pending"
+      ],
+      "available": true
     }
   }
 }
