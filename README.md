@@ -1,6 +1,6 @@
 # Side Extraction
 
-Protótipo de *extraction shooter* 2D lateral, com tema industrial subterrâneo. A Etapa 1 entrega a fundação técnica, o personagem modular de 114 px, a sala de teste de movimento/mira/grappling e o Asset Lab.
+Jogo 2D lateral *extraction shooter* (PvE) de tema industrial subterrâneo sombrio. O estado atual (pós-Ondas P0–P4) inclui Menu Principal com 3 slots de save, Base 2D construível com NPCs, 4 biomas procedurais, progressão RPG, modo Arena, IA tática, extração ruidosa e extração silenciosa condicional.
 
 ## Ambiente de teste
 
@@ -12,11 +12,11 @@ O deploy é feito pelo GitHub Actions a cada push em `main`.
 ## Stack
 
 - TypeScript strict
-- Phaser 3
+- Phaser 3.90
 - React 19
 - Tailwind CSS 4
 - Vite 7
-- Vitest 3
+- Vitest 3 + Playwright (smoke)
 
 ## Rodar localmente
 
@@ -25,10 +25,15 @@ npm ci
 npm run dev
 ```
 
-Rotas:
+Rotas (precedência `lab > arena > base > test > raid > menu`):
 
-- `http://localhost:5173/` — sala de teste
-- `http://localhost:5173/?lab=1` — Asset Lab
+- `/` — Menu Principal (3 slots de save)
+- `/?lab=1` — Asset Lab (todos os assets do catálogo, rig, pivots e sockets)
+- `/?raid=1` — raid direta (`?seed=42&biome=industrial`)
+- `/?base=1` — Base direta
+- `/?arena=1` — Arena de Sobrevivência direta
+- `/?test=1` — Sala de Teste (QA)
+- `?anomalies=1` — override de depuração para religar anomalias (desligadas por padrão)
 
 Validação:
 
@@ -36,43 +41,44 @@ Validação:
 npm run typecheck
 npm run test:run
 npm run build
+npm run smoke:run
 npm run preview
 ```
 
-## Controles da sala de teste
+## Controles principais (raid)
 
 | Input | Ação |
 |---|---|
-| `A` / `D` | Correr; ancorado, bombear o balanço (funciona com o botão solto) |
-| `W` / `Espaço` | Pular; ancorado, solta a corda e aplica o pulo |
-| `S` | Agachar |
-| Mouse | Mirar 360° |
-| Botão direito / `E` | Grappling toggle: ancora no primeiro sólido na direção do mouse; segundo clique solta sem redisparar (alcance 1024 px) |
-| Scroll do mouse | Ajustar a corda: para cima recolhe, para baixo solta |
-| `Backspace` | Resetar a sala |
-
-O HUD mostra `JUMP DETACH` enquanto a corda está presa e o label `ALCANCE 1024 px`; soltar o botão/tecla não solta a corda. O gancho usa raycast direcional: ancora no primeiro sólido na direção da mira, mesmo que o cursor esteja no vazio.
-
-A arma é visual nesta etapa; não há tiro, inimigos, loot ou extração.
+| `A` / `D` | Correr (velocidade afetada pelo peso) |
+| `W` / `Espaço` | Pular / escalar bordas |
+| `S` | Agachar / descer por plataforma one-way |
+| Mouse | Mirar 360° e direcionar a lanterna |
+| Clique esquerdo | Atirar |
+| Clique direito / `E` | Grappling hook |
+| `E` | Interagir (containers, estações, extrações e gatilhos) |
+| `R` | Recarregar |
+| `G` | Lançar granada/explosivo |
+| `Tab` | Inventário / mochila |
+| `Ctrl`/`Cmd` + clique | Fast move entre Caixa ↔ Mochila e Stash ↔ Mochila/Cinto |
+| `F10` | Configurações (áudio, gamepad, penumbra, Hard Reset) |
 
 ## Estrutura
 
 ```text
-src/game/      # Phaser: cenas, entidades, sistemas, loader/fallback
-src/ui/        # React: HUD e Asset Lab
-src/shared/    # Event Bus tipado, estado, catálogo, rotas
-public/assets/ # asset_catalog.json (PNGs entram pelo fluxo do Antigravity)
-docs/          # GDD, especificação, plano e brainstorm
-art-raw/       # referências de arte (fora do build)
+src/game/      # Phaser: cenas, entidades, sistemas, loader/fallback e áudio
+src/ui/        # React: HUD, overlays, Base, Menu, Arena, Asset Lab
+src/shared/    # Event Bus tipado, estado, matemática pura, procgen, persistência, assets
+tests/         # Vitest (node + ui/jsdom) e contratos de assets
+scripts/smoke/ # Smoke Playwright do build de produção
+public/assets/ # 198 assets catalogados (HD 3×) + asset_catalog.json
+art-raw/       # referências e lotes brutos (fluxo Antigravity)
+docs/          # GDD, especificação técnica, pendências ativas e histórico em old/
 ```
-
-## Assets
-
-A Etapa 1 roda 100% com fallback geométrico. O catálogo inicial tem 12 chaves com `available: false`; o loader não faz requisições de PNG. Quando o Antigravity entregar um PNG, ele atualiza `public/assets/asset_catalog.json` com dimensões, `pivot`, `sockets` e `available: true`.
 
 ## Documentação
 
 - `docs/gdd-preliminar.md` — fonte da verdade de design
 - `docs/especificacao-tecnica.md` — fonte da verdade técnica
-- `docs/plano_implementacao_etapa_1.md` — plano e notas de execução da Etapa 1
-- `agents.md` — regras operacionais dos agentes
+- `docs/pendencias-arte-ia.md` — backlog ativo de upgrade de assets vetoriais para IA
+- `docs/old/` — planos, handoffs e relatórios históricos (não são regra vigente)
+- `AGENTS.md` / `GEMINI.md` — governança e regras operacionais dos agentes
