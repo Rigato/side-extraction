@@ -7,6 +7,12 @@ import {
   type DangerPhase,
 } from '../../shared/dangerPhase';
 import { RAID_CONFIG } from '../../shared/raid';
+import {
+  EXTRACTION_ALARM_LABEL,
+  EXTRACTION_SILENT_LOCKED_LABEL,
+  EXTRACTION_SILENT_READY_LABEL,
+  type SilentExtractionStatePayload,
+} from '../../shared/silentExtractionMath';
 import type { RunState, TacticalHudState } from '../../shared/state';
 import { SegmentedBar } from '../components/SegmentedBar';
 import { useGameState } from '../hooks/useGameState';
@@ -69,6 +75,20 @@ function useTacticalHud(): TacticalHudState | null {
   );
 }
 
+const subscribeSilentExtraction = (onStoreChange: () => void) =>
+  gameBus.on('silentExtraction:state', onStoreChange);
+const getSilentExtractionSnapshot = (): SilentExtractionStatePayload | null =>
+  gameBus.getSilentExtractionState();
+
+/** WP4.11: status retido da saída silenciosa (trancada/liberada + dica). */
+function useSilentExtraction(): SilentExtractionStatePayload | null {
+  return useSyncExternalStore(
+    subscribeSilentExtraction,
+    getSilentExtractionSnapshot,
+    getSilentExtractionSnapshot,
+  );
+}
+
 export interface RaidStatusProps {
   /**
    * Override para preview/testes. Sem ele lê `run` do snapshot de 10 Hz.
@@ -128,6 +148,7 @@ function AlertGlyph({ className }: { className?: string }) {
 export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
   const snapshot = useGameState();
   const tactical = useTacticalHud();
+  const silentExtractionEvent = useSilentExtraction();
   const presentation = usePromptPresentation();
   const run =
     runOverride === undefined ? (snapshot?.run ?? null) : runOverride;
@@ -153,6 +174,18 @@ export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
   const extraction = run.extraction ?? null;
   const extractionPhase = extraction?.phase ?? null;
   const alarmExtraction = extraction?.variant === 'alarm' ? extraction : null;
+  const silentExtraction =
+    extraction?.variant === 'silent' ? extraction : null;
+  const silentState: SilentExtractionStatePayload | null =
+    silentExtractionEvent ??
+    (silentExtraction
+      ? {
+          extractionId: silentExtraction.id,
+          kind: silentExtraction.triggerKind ?? 'lever',
+          lockState: silentExtraction.lockState ?? 'ready',
+          hint: silentExtraction.hint ?? '',
+        }
+      : null);
   const extractionCountdown =
     extraction === null
       ? null
@@ -314,6 +347,9 @@ export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
           role="group"
           aria-label={`Extração por sinalizador: ${extractionLabel}`}
         >
+          <p className="mb-1 text-[8px] tracking-[0.14em] text-amber/90">
+            {EXTRACTION_ALARM_LABEL}
+          </p>
           <div className="flex items-baseline justify-between gap-2">
             <span
               role="status"
@@ -361,6 +397,55 @@ export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
               {alarmExtraction.reinforcementWave > 0
                 ? ` · ONDA ${alarmExtraction.reinforcementWave}`
                 : ''}
+            </p>
+          )}
+        </div>
+      )}
+
+      {silentState !== null && (
+        <div
+          className={`mt-1.5 border-t pt-1.5 ${
+            silentState.lockState === 'ready'
+              ? 'border-cyan/55'
+              : 'border-line/80'
+          }`}
+          role="group"
+          aria-label={`Extração silenciosa: ${
+            silentState.lockState === 'ready'
+              ? EXTRACTION_SILENT_READY_LABEL
+              : EXTRACTION_SILENT_LOCKED_LABEL
+          }`}
+        >
+          <div className="flex items-baseline justify-between gap-2">
+            <span
+              role="status"
+              aria-live="polite"
+              className={`text-[9px] tracking-[0.16em] ${
+                silentState.lockState === 'ready'
+                  ? 'text-cyan'
+                  : 'text-muted'
+              }`}
+            >
+              {silentState.lockState === 'ready'
+                ? EXTRACTION_SILENT_READY_LABEL
+                : EXTRACTION_SILENT_LOCKED_LABEL}
+            </span>
+            <span
+              className={`border px-1 py-0 text-[8px] tracking-[0.12em] ${
+                silentState.lockState === 'ready'
+                  ? 'border-cyan/55 text-cyan'
+                  : 'border-line/80 text-muted/80'
+              }`}
+            >
+              {silentState.lockState === 'ready' ? 'PRONTA' : 'TRAVADA'}
+            </span>
+          </div>
+          {silentState.lockState === 'locked' && silentState.hint.length > 0 && (
+            <p
+              className="mt-1 text-[8px] leading-snug tracking-[0.08em] text-amber/90"
+              role="note"
+            >
+              {silentState.hint}
             </p>
           )}
         </div>

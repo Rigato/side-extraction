@@ -10,6 +10,7 @@ import {
   type ArenaHudState,
 } from './arenaMath';
 import type { SaveSlotId } from './persistence';
+import type { SilentExtractionStatePayload } from './silentExtractionMath';
 import type { XpGainedSummary } from './skills';
 import type {
   ContainerUiState,
@@ -49,6 +50,7 @@ export class GameBus {
   private lastSettingsOpen = false;
   private lastInputState: InputUiState = NEUTRAL_INPUT_UI_STATE;
   private lastActiveSlot: SaveSlotId | null = null;
+  private lastSilentExtraction: SilentExtractionStatePayload | null = null;
 
   on<K extends keyof GameEventMap & string>(
     event: K,
@@ -100,6 +102,7 @@ export class GameBus {
     this.lastSettingsOpen = false;
     this.lastInputState = NEUTRAL_INPUT_UI_STATE;
     this.lastActiveSlot = null;
+    this.lastSilentExtraction = null;
   }
 
   publishState(state: GameState): void {
@@ -214,6 +217,16 @@ export class GameBus {
 
   getArenaState(): ArenaHudState {
     return this.lastArenaState;
+  }
+
+  /** WP4.11: publica/retém o estado da saída silenciosa (trancada/liberada). */
+  publishSilentExtraction(state: SilentExtractionStatePayload | null): void {
+    this.lastSilentExtraction = state;
+    this.bus.emit('silentExtraction:state', state);
+  }
+
+  getSilentExtractionState(): SilentExtractionStatePayload | null {
+    return this.lastSilentExtraction;
   }
 
   /** WP3.3: relatório de encerramento da Arena retido para o overlay final. */

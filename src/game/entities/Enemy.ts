@@ -237,6 +237,19 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite implements Damageable {
     }
   }
 
+  /**
+   * WP4.10: cura breve (estado `heal` dos humanos). Clampa em `maxHp`,
+   * ignora mortos/valores inválidos e devolve o HP efetivamente restaurado.
+   */
+  heal(amount: number): number {
+    if (this.dead || !Number.isFinite(amount) || amount <= 0) {
+      return 0;
+    }
+    const before = this.hp;
+    this.hp = Math.min(this.maxHp, this.hp + amount);
+    return this.hp - before;
+  }
+
   /** Restaura HP, corpo e visual no spawn original (reset da sala). */
   reset(): void {
     this.dead = false;

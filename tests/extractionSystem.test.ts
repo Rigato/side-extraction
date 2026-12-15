@@ -318,6 +318,8 @@ describe('ExtractionSystem — canal silencioso (variante de menor risco)', () =
     const harness = makeHarness();
     try {
       harness.setCenter({ x: 800, y: 400 });
+      expect(harness.system.getSilentLockState()).toBe('locked');
+      expect(harness.system.unlockSilent()).toBe(true);
       harness.setHolding(true);
 
       expect(harness.system.getVariant(FAR_ID)).toBe('silent');
@@ -337,6 +339,7 @@ describe('ExtractionSystem — canal silencioso (variante de menor risco)', () =
     const harness = makeHarness();
     try {
       harness.setCenter({ x: 800, y: 400 });
+      harness.system.unlockSilent();
       harness.setHolding(true);
       advance(harness.system, 1_000);
 
@@ -362,6 +365,7 @@ describe('ExtractionSystem — canal silencioso (variante de menor risco)', () =
     const harness = makeHarness();
     try {
       harness.setCenter({ x: 800, y: 400 });
+      harness.system.unlockSilent();
       harness.setHolding(true);
       advance(harness.system, 750);
       harness.setHolding(false);

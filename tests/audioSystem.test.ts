@@ -870,3 +870,134 @@ describe('WP2.3/C2 — áudio dos hazards de bioma via audio:sfx', () => {
     harness.audio.dispose();
   });
 });
+
+describe('WP4.11 — pista sonora de proximidade do gatilho secreto', () => {
+  it('toca zumbido/faísca baixo ao aproximar e respeita throttle por bucket de distância', async () => {
+    const harness = setup();
+    await harness.audio.unlock();
+    const spy = vi.spyOn(harness.audio, 'play');
+
+    harness.bus.emit('audio:silent-trigger', {
+      kind: 'lever',
+      x: 300,
+      y: 400,
+      distancePx: 80,
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0]?.[0]).toBe('anomaly_electric_hum');
+    const nearOptions = spy.mock.calls[0]?.[1];
+    expect(nearOptions?.volume).toBeGreaterThan(0);
+    expect(nearOptions?.volume).toBeLessThanOrEqual(0.3);
+    expect(nearOptions?.x).toBe(300);
+    expect(nearOptions?.y).toBe(400);
+
+    // Mesmo bucket: não repete.
+    harness.bus.emit('audio:silent-trigger', {
+      kind: 'lever',
+      x: 300,
+      y: 400,
+      distancePx: 80,
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    // Passou o intervalo mínimo da distância: toca de novo.
+    harness.clock.advance(200);
+    harness.bus.emit('audio:silent-trigger', {
+      kind: 'lever',
+      x: 300,
+      y: 400,
+      distancePx: 80,
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+    harness.clock.advance(900);
+    harness.bus.emit('audio:silent-trigger', {
+      kind: 'lever',
+      x: 300,
+      y: 400,
+      distancePx: 80,
+    });
+    expect(spy).toHaveBeenCalledTimes(2);
+
+    // Fora do alcance: silêncio total (sem chamar play).
+    const callsBeforeFar = spy.mock.calls.length;
+    harness.clock.advance(5000);
+    harness.bus.emit('audio:silent-trigger', {
+      kind: 'lever',
+      x: 300,
+      y: 400,
+      distancePx: 400,
+    });
+    expect(spy.mock.calls.length).toBe(callsBeforeFar);
+
+    // Em overlay de UI: silêncio.
+    harness.bus.publishUiMode('inventory');
+    harness.bus.emit('audio:silent-trigger', {
+      kind: 'lever',
+      x: 300,
+      y: 400,
+      distancePx: 80,
+    });
+    expect(spy.mock.calls.length).toBe(callsBeforeFar);
+
+    harness.audio.dispose();
+  });
+
+  it('quanto mais perto, maior o volume da pista (atenuação por distância)', async () => {
+    const near = setup();
+    await near.audio.unlock();
+    const nearSpy = vi.spyOn(near.audio, 'play');
+    near.bus.emit('audio:silent-trigger', {
+      kind: 'hacker',
+      x: 100,
+      y: 100,
+      distancePx: 30,
+    });
+    expect(nearSpy).toHaveBeenCalledTimes(1);
+    expect(nearSpy.mock.calls[0]?.[0]).toBe('beacon_hum');
+    const nearVolume = nearSpy.mock.calls[0]?.[1]?.volume ?? 0;
+
+    const far = setup();
+    await far.audio.unlock();
+    const farSpy = vi.spyOn(far.audio, 'play');
+    far.bus.emit('audio:silent-trigger', {
+      kind: 'hacker',
+      x: 100,
+      y: 100,
+      distancePx: 300,
+    });
+    expect(farSpy).toHaveBeenCalledTimes(1);
+    const farVolume = farSpy.mock.calls[0]?.[1]?.volume ?? 0;
+
+    expect(nearVolume).toBeGreaterThan(farVolume);
+    expect(farVolume).toBeGreaterThan(0);
+    expect(nearVolume).toBeLessThanOrEqual(0.3);
+
+    near.audio.dispose();
+    far.audio.dispose();
+  });
+
+  it('sem distancePx deriva do snapshot do jogador e ignora sem snapshot', async () => {
+    const harness = setup();
+    await harness.audio.unlock();
+    const spy = vi.spyOn(harness.audio, 'play');
+
+    harness.bus.emit('audio:silent-trigger', {
+      kind: 'override',
+      x: 300,
+      y: 400,
+    });
+    expect(spy).not.toHaveBeenCalled();
+
+    const snapshot = snapshotWithPhase(1);
+    snapshot.player.position = { x: 300, y: 400 };
+    harness.bus.publishState(snapshot);
+    harness.bus.emit('audio:silent-trigger', {
+      kind: 'override',
+      x: 340,
+      y: 400,
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0]?.[0]).toBe('anomaly_electric_hum');
+    harness.audio.dispose();
+  });
+});

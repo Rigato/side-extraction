@@ -21,6 +21,11 @@ import type {
   ExtractionPhase,
   ExtractionVariant,
 } from './extractionAlarm';
+import type {
+  SilentExtractionLockState,
+  SilentExtractionStatePayload,
+  SilentTriggerKind,
+} from './silentExtractionMath';
 import type { ContainerId, EquipmentSlotId, EquipSlot } from './items';
 import type { LootRoll } from './loot';
 import type { RunEndCause, RunOutcome, RunStats } from './raid';
@@ -279,6 +284,18 @@ export interface GameEventMap {
     x?: number;
     y?: number;
   };
+  /**
+   * WP4.11: pista sonora sutil de proximidade de um gatilho secreto da saída
+   * silenciosa. A cena emite enquanto o jogador está perto; o AudioSystem faz
+   * o throttle por distância e a atenuação espacial.
+   */
+  'audio:silent-trigger': {
+    kind: SilentTriggerKind;
+    x: number;
+    y: number;
+    /** Distância atual do jogador ao gatilho (px); ausente = deriva do snapshot. */
+    distancePx?: number;
+  };
   /** WP0.4: configurações de áudio publicadas pelo mixer (retenção no bus). */
   'audio:state': AudioChannelSettings;
   /** WP0.4: comandos da UI de áudio para o mixer. */
@@ -354,7 +371,18 @@ export interface GameEventMap {
     progress: number;
     hostileWarning: boolean;
     reinforcementWave: number;
+    /** WP4.11: trava da extração silenciosa (opcional, compatível). */
+    lockState?: SilentExtractionLockState | null;
+    /** WP4.11: dica da condição sorteada (opcional, compatível). */
+    hint?: string | null;
+    /** WP4.11: tipo do gatilho secreto (opcional, compatível). */
+    triggerKind?: SilentTriggerKind | null;
   } | null;
+  /**
+   * WP4.11: estado retido da saída silenciosa (trancada/liberada + dica) para
+   * o HUD exibir mesmo quando nenhum canal/alarme está em andamento.
+   */
+  'silentExtraction:state': SilentExtractionStatePayload | null;
   /** HUD tático v0.4: granadas, keycard e estado da porta do cofre. */
   'hud:tactical': TacticalHudState;
 

@@ -237,6 +237,13 @@ export const LIGHTING_TUNING = {
   alarmGlowRadiusPx: 62,
   alarmGlowAlpha: 0.52,
 
+  /** WP4.11: pulso discreto do gatilho secreto da extração silenciosa. */
+  silentTriggerLightRadiusPx: 60,
+  silentTriggerHoleAlpha: 0.24,
+  silentTriggerGlowRadiusPx: 32,
+  silentTriggerGlowAlpha: 0.2,
+  silentTriggerTint: EMISSIVE_COLORS.cyan,
+
   /** WP0.3: focos de fogo (barris/óleo) — âmbar oscilante e quente. */
   fireLightRadiusPx: 150,
   fireHoleAlpha: 0.5,

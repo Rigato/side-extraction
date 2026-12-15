@@ -36,6 +36,7 @@ import {
   EXTRACTION_ALARM_CONFIG,
   alarmPulseAlpha,
 } from '../src/shared/extractionAlarm';
+import { silentTriggerPulseAlpha } from '../src/shared/silentExtractionMath';
 
 interface CatalogFile {
   readonly assets: Record<string, AssetEntry>;
@@ -588,5 +589,70 @@ describe('WP4.2 — piso de escuridão x visibilidade ambiente', () => {
 
     settingsStore.resetPreferences();
     expect(settingsStore.getSnapshot().ambientVisibility).toBe(40);
+  });
+});
+
+describe('WP4.11 — pulso luminoso discreto do gatilho secreto', () => {
+  it('tem tuning sutil (menor que alarme/terminal) e pulso lento em faixa baixa', () => {
+    expect(LIGHTING_TUNING.silentTriggerLightRadiusPx).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.silentTriggerLightRadiusPx).toBeLessThan(
+      LIGHTING_TUNING.alarmLightRadiusPx,
+    );
+    expect(LIGHTING_TUNING.silentTriggerLightRadiusPx).toBeLessThanOrEqual(
+      LIGHTING_TUNING.terminalLightRadiusPx,
+    );
+    expect(LIGHTING_TUNING.silentTriggerHoleAlpha).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.silentTriggerHoleAlpha).toBeLessThanOrEqual(0.3);
+    expect(LIGHTING_TUNING.silentTriggerHoleAlpha).toBeLessThan(
+      LIGHTING_TUNING.alarmHoleAlpha,
+    );
+    expect(LIGHTING_TUNING.silentTriggerGlowRadiusPx).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.silentTriggerGlowRadiusPx).toBeLessThan(
+      LIGHTING_TUNING.alarmGlowRadiusPx,
+    );
+    expect(LIGHTING_TUNING.silentTriggerGlowAlpha).toBeGreaterThan(0);
+    expect(LIGHTING_TUNING.silentTriggerGlowAlpha).toBeLessThanOrEqual(0.22);
+    expect(LIGHTING_TUNING.silentTriggerGlowAlpha).toBeLessThan(
+      LIGHTING_TUNING.alarmGlowAlpha,
+    );
+
+    for (let ms = 0; ms <= 6000; ms += 40) {
+      const alpha = silentTriggerPulseAlpha(ms);
+      expect(alpha).toBeGreaterThanOrEqual(0.22 - 1e-9);
+      expect(alpha).toBeLessThanOrEqual(0.55 + 1e-9);
+      expect(alpha).toBe(silentTriggerPulseAlpha(ms));
+    }
+    expect(silentTriggerPulseAlpha(6000)).toBeCloseTo(
+      silentTriggerPulseAlpha(0),
+      6,
+    );
+  });
+
+  it('aceita provider opcional getSilentTriggerPoints sem quebrar opções legadas', () => {
+    const trigger: LightingPoint = {
+      id: 'silent-trigger-t1',
+      x: 720,
+      y: 486,
+      color: EMISSIVE_COLORS.amber,
+      alpha: 0.68,
+    };
+    const withProvider: LightingSystemOptions = {
+      getOrigin: () => ({ x: 0, y: 0 }),
+      getAimAngleDeg: () => 0,
+      getBlockers: () => [],
+      getSilentTriggerPoints: () => [trigger],
+    };
+    expect(withProvider.getSilentTriggerPoints?.()).toEqual([trigger]);
+
+    // Gatilho confirmado reduz o alpha (fica quase apagado).
+    const activated: LightingPoint = { ...trigger, alpha: 0.16 };
+    expect(activated.alpha).toBeLessThan(trigger.alpha ?? 1);
+
+    const legacy: LightingSystemOptions = {
+      getOrigin: () => ({ x: 0, y: 0 }),
+      getAimAngleDeg: () => 0,
+      getBlockers: () => [],
+    };
+    expect(legacy.getSilentTriggerPoints).toBeUndefined();
   });
 });

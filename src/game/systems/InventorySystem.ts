@@ -3437,6 +3437,130 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
+   * WP4.11: debita `amount` CR do saldo persistente do slot ativo de forma
+   * atômica. Valor inválido ou saldo insuficiente devolve `false` sem mutar
+   * nada (o chamador decide toast/som). Em sucesso publica `inventory:state`
+   * e agenda o save (`commit(false, true)`).
+   */
+  canAfford(amount: number): boolean {
+    if (
+      !Number.isFinite(amount) ||
+      !Number.isInteger(amount) ||
+      amount <= 0
+    ) {
+      return false;
+    }
+    return this.credits >= amount;
+  }
+
+  spendCredits(amount: number): boolean {
+    if (!this.canAfford(amount)) {
+      return false;
+    }
+    this.credits -= amount;
+    this.commit(false, true);
+    return true;
+  }
+
+  /**
+   * WP4.11: consome `amount` de um item entre as grades da raid — Mochila,
+   * Cinto e cofre seguro do Pet (`safeGrid`) — de forma atômica.
+   *
+   * `defIds` é a ordem de PRIORIDADE: o primeiro defId com quantidade total
+   * suficiente é consumido antes de tentar o próximo. Dentro do defId, a
+   * ordem das grades é Mochila → Cinto → safeGrid (pilhas parciais podem ser
+   * combinadas). Nada é mutado/devido se nenhum candidato tiver saldo; em
+   * sucesso publica UI/peso e persiste no save. Devolve o defId consumido ou
+   * `null`.
+   */
+  consumeItemFromAnyGrid(
+    defIds: ItemId | readonly ItemId[],
+    amount = 1,
+  ): boolean {
+    return this.consumeItemFromAnyGridWithId(defIds, amount) !== null;
+  }
+
+  /**
+   * Variante detalhada de `consumeItemFromAnyGrid`: devolve o `defId`
+   * efetivamente consumido (ou `null`). Útil para HUD/toasts.
+   */
+  consumeItemFromAnyGridWithId(
+    defIds: ItemId | readonly ItemId[],
+    amount = 1,
+  ): ItemId | null {
+    if (!Number.isFinite(amount) || !Number.isInteger(amount) || amount <= 0) {
+      return null;
+    }
+    const requested = (
+      typeof defIds === 'string' ? [defIds] : [...defIds]
+    ).filter((defId) => typeof defId === 'string' && defId.length > 0);
+    const order = [...new Set(requested)];
+    if (order.length === 0) {
+      return null;
+    }
+
+    const countDefInGrid = (grid: InventoryGrid, defId: ItemId): number => {
+      let total = 0;
+      for (const entry of grid.items) {
+        if (entry.instance.defId === defId) {
+          total += entry.instance.quantity;
+        }
+      }
+      return total;
+    };
+
+    for (const defId of order) {
+      let available = countDefInGrid(this.backpack, defId);
+      if (this.beltGrid) {
+        available += countDefInGrid(this.beltGrid, defId);
+      }
+      available += countDefInGrid(this.safeGrid, defId);
+      if (available < amount) {
+        continue;
+      }
+
+      const simulatedBackpack = cloneGrid(this.backpack);
+      const simulatedBelt = this.beltGrid ? cloneGrid(this.beltGrid) : null;
+      const simulatedSafe = cloneGrid(this.safeGrid);
+      let remaining = amount;
+
+      const takenBackpack = this.consumeDefFromGrid(
+        simulatedBackpack,
+        defId,
+        remaining,
+      );
+      remaining -= takenBackpack;
+      let takenBelt = 0;
+      if (remaining > 0 && simulatedBelt) {
+        takenBelt = this.consumeDefFromGrid(simulatedBelt, defId, remaining);
+        remaining -= takenBelt;
+      }
+      if (remaining > 0) {
+        const takenSafe = this.consumeDefFromGrid(
+          simulatedSafe,
+          defId,
+          remaining,
+        );
+        remaining -= takenSafe;
+      }
+      if (remaining > 0) {
+        continue;
+      }
+
+      this.backpack = simulatedBackpack;
+      if (simulatedBelt) {
+        this.beltGrid = simulatedBelt;
+      }
+      this.safeGrid = simulatedSafe;
+      const carriedChanged = takenBackpack > 0 || takenBelt > 0;
+      this.commit(carriedChanged, true);
+      return defId;
+    }
+
+    return null;
+  }
+
+  /**
    * EQUIPAMENTO BÁSICO (D17). O grant é decidido por `buildBasicKitGrant`:
    * desarmado ⇒ pistola + 45× 9mm + 1 medkit; armado sem munição do tipo ⇒ só
    * munição; armado e com munição ⇒ grant vazio (toast informativo, nada muda).

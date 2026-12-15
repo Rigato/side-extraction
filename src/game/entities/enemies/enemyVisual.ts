@@ -113,6 +113,7 @@ export const ENEMY_RIG_KEYS: Readonly<
 const STATE_COLORS = {
   alert: '#f2c14e',
   combat: '#e06c5a',
+  heal: '#7fd18b',
 } as const;
 
 function fallbackProfileFor(archetype: EnemyArchetype): EnemyFallbackProfile {
@@ -572,9 +573,27 @@ export class EnemyVisual {
   setState(state: EnemyAiState): void {
     this.state = state;
 
-    if (state === 'alert' || state === 'combat') {
-      const color = state === 'alert' ? STATE_COLORS.alert : STATE_COLORS.combat;
-      this.stateMark.setText('!').setColor(color).setVisible(true);
+    if (state === 'alert' || state === 'investigate') {
+      // Legado `alert` e tático `investigate` compartilham o marcador âmbar.
+      this.stateMark
+        .setText(state === 'investigate' ? '?' : '!')
+        .setColor(STATE_COLORS.alert)
+        .setVisible(true);
+    } else if (
+      state === 'combat' ||
+      state === 'engage' ||
+      state === 'reposition_flank' ||
+      state === 'retreat_cover'
+    ) {
+      this.stateMark
+        .setText('!')
+        .setColor(STATE_COLORS.combat)
+        .setVisible(true);
+    } else if (state === 'heal') {
+      this.stateMark
+        .setText('+')
+        .setColor(STATE_COLORS.heal)
+        .setVisible(true);
     } else {
       this.stateMark.setVisible(false);
     }

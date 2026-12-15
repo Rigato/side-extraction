@@ -52,6 +52,11 @@ import {
   EXTRACTION_ALARM_CONFIG,
   type ExtractionPhase,
 } from '../../shared/extractionAlarm';
+import {
+  silentTriggerCueFor,
+  silentTriggerCueIntervalMs,
+  silentTriggerCueVolume,
+} from '../../shared/silentExtractionMath';
 import type { GameState, UiMode } from '../../shared/state';
 import { playProceduralSfx } from '../audio/proceduralSfx';
 
@@ -235,6 +240,8 @@ export class AudioSystem {
   /** WP1.2: fase de perigo corrente e instante da última sirene distante. */
   private dangerPhase: DangerPhase = 1;
   private lastSirenAt = -Infinity;
+  /** WP4.11: último instante da pista sonora do gatilho secreto. */
+  private lastSilentTriggerAt = -Infinity;
   private readonly lastPlayAt = new Map<SfxKey, number>();
 
   constructor(options: AudioSystemOptions = {}) {
@@ -796,6 +803,9 @@ export class AudioSystem {
       this.bus.on('audio:anomaly', (payload) => {
         this.handleAnomaly(payload);
       }),
+      this.bus.on('audio:silent-trigger', (payload) => {
+        this.handleSilentTrigger(payload);
+      }),
       this.bus.on('cmd:audio:setMute', (payload) => {
         this.setMuted(payload.muted);
       }),
@@ -809,6 +819,7 @@ export class AudioSystem {
         // WP1.2: run nova sempre recomeça na fase estável.
         this.dangerPhase = 1;
         this.lastSirenAt = -Infinity;
+        this.lastSilentTriggerAt = -Infinity;
         this.startAmbience();
       }),
       this.bus.on('run:ended', () => {
@@ -903,6 +914,46 @@ export class AudioSystem {
     this.play(key, {
       volume: burst ? 0.55 + intensity * 0.4 : 0.3 + intensity * 0.5,
       pitch: 1 + variation,
+      x: payload.x,
+      y: payload.y,
+    });
+  }
+
+  /**
+   * WP4.11: pista sonora sutil de proximidade do gatilho secreto. O pulso
+   * mínimo cresce ao aproximar e é throttled por distância, sem spam.
+   */
+  private handleSilentTrigger(
+    payload: GameEventMap['audio:silent-trigger'],
+  ): void {
+    if (this.disposed || this.bus.getUiMode() !== 'game') {
+      return;
+    }
+    let distance = payload.distancePx;
+    if (typeof distance !== 'number' || !Number.isFinite(distance)) {
+      const player = this.bus.getSnapshot()?.player.position;
+      if (!player) {
+        return;
+      }
+      distance = Math.hypot(payload.x - player.x, payload.y - player.y);
+    }
+    const interval = silentTriggerCueIntervalMs(distance);
+    if (!Number.isFinite(interval)) {
+      return;
+    }
+    const now = this.now();
+    if (now - this.lastSilentTriggerAt < interval) {
+      return;
+    }
+    const volume = silentTriggerCueVolume(distance);
+    if (volume <= 0) {
+      return;
+    }
+    this.lastSilentTriggerAt = now;
+    const cue = silentTriggerCueFor(payload.kind);
+    this.play(cue.key, {
+      volume,
+      pitch: cue.pitch,
       x: payload.x,
       y: payload.y,
     });

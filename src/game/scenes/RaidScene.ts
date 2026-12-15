@@ -47,12 +47,24 @@ import {
 } from '../../shared/dangerPhase';
 import { getActiveSlot } from '../../shared/saveSlots';
 import { EXTRACTION_ALARM_CONFIG } from '../../shared/extractionAlarm';
+import {
+  SILENT_EXTRACTION_UNLOCKED_TOAST,
+  SILENT_HACKER_COST_CR,
+  SILENT_OVERRIDE_ITEM_IDS,
+  SILENT_TRIGGER_CUE_MAX_DISTANCE_PX,
+  deriveSilentTrigger,
+  silentTriggerConfirmSfx,
+  silentTriggerDeniedSfx,
+  type SilentTriggerKind,
+  type SilentTriggerPlan,
+} from '../../shared/silentExtractionMath';
+import { REINFORCEMENT_MIN_DISTANCE_PX } from '../../shared/reinforcementPlacementMath';
 import { circleIntersectsRect } from '../../shared/explosionMath';
 import {
   BREACH_CHARGE_ITEM_ID,
   type BreachTarget,
 } from '../../shared/breachMath';
-import { solidTileKind, type SectorLayout } from '../../shared/sector';
+import { solidTileKind, type SectorExtractionPoint, type SectorLayout } from '../../shared/sector';
 import { buildSector } from '../../shared/procgen/sectorBuilder';
 import { resolveRaidBiome, sceneForCommand, SceneKeys } from '../../shared/routes';
 import type {
@@ -81,6 +93,7 @@ import type { ContainerDefinition } from '../entities/Container';
 import type { Enemy } from '../entities/Enemy';
 import type { EnemySpawnConfig } from '../entities/enemies/enemyArchetypes';
 import { Player } from '../entities/Player';
+import { SilentTrigger } from '../entities/SilentTrigger';
 import { PetFollower } from '../entities/PetFollower';
 import { AimSystem } from '../systems/AimSystem';
 import { generateAnomalyZones } from '../../shared/anomalyMath';
@@ -99,6 +112,7 @@ import {
 import {
   EnemyAiSystem,
   type BossTelegraphMarker,
+  type RadioAlertEvent,
 } from '../systems/EnemyAiSystem';
 import type { AiLootSource } from '../systems/enemyAiMath';
 import {
@@ -110,6 +124,7 @@ import { ExtractionSystem } from '../systems/ExtractionSystem';
 import type {
   ExtractionStatePayload,
   ExtractionWavePayload,
+  SilentLockedInteractPayload,
 } from '../systems/ExtractionSystem';
 import { FireHazardSystem } from '../systems/FireHazardSystem';
 import {
@@ -225,6 +240,10 @@ export interface RaidExtractionDeps {
   readonly onReinforcementWave?: (payload: ExtractionWavePayload) => void;
   /** WP1.1: alarme recém-ativado (toast/luz). */
   readonly onAlarmStart?: (payload: ExtractionWavePayload) => void;
+  /** WP4.11: tipo do gatilho secreto sorteado para a raia silenciosa. */
+  readonly silentTriggerKind?: SilentTriggerKind | null;
+  /** WP4.11: interação na saída silenciosa trancada (dica/som). */
+  readonly onSilentLockedInteract?: (payload: SilentLockedInteractPayload) => void;
 }
 
 /**
@@ -236,6 +255,12 @@ export interface RaidExtractionDeps {
 export interface RaidExtractionHandle {
   update(deltaMs: number): void;
   destroy?: () => void;
+  /** WP4.11: destrava a saída silenciosa (gatilho secreto ativado). */
+  unlockSilent?: (kind?: SilentTriggerKind) => boolean;
+  getSilentLockState?: () => 'locked' | 'ready' | null;
+  getSilentHint?: () => string | null;
+  getSilentTriggerKind?: () => SilentTriggerKind | null;
+  getSilentPointId?: () => string | null;
 }
 
 /**
@@ -393,6 +418,14 @@ export class RaidScene extends Phaser.Scene {
   private anomalies: AnomalySystem | null = null;
   private anomalyView: AnomalyView | null = null;
   private bossTelegraphMarker: Phaser.GameObjects.Container | null = null;
+  /**
+   * WP4.10: marcadores de rádio transitórios. O valor é o tween que os remove,
+   * para que o SHUTDOWN possa parar o tween antes de destruir o container.
+   */
+  private readonly radioMarkers = new Map<
+    Phaser.GameObjects.Container,
+    Phaser.Tweens.Tween
+  >();
   private fogTargets: FogTarget[] = [];
   private fogFades: FogFade[] = [];
   /** Origem da lanterna (muzzle recuado); reaproveitada por frame. */
@@ -445,6 +478,9 @@ export class RaidScene extends Phaser.Scene {
   private extractionChannelMs: number | null = null;
   /** WP1.1: último payload de extração (alarme/embarque/silencioso) para HUD/luz. */
   private extractionState: ExtractionStatePayload | null = null;
+  /** WP4.11: gatilho secreto determinístico e entidade interativa da raid. */
+  private silentTriggerPlan: SilentTriggerPlan | null = null;
+  private silentTrigger: SilentTrigger | null = null;
 
   /** FSM de run: `active` durante o gameplay, `extracted`/`dead` após `run:ended`. */
   private runStatus: RunStatus = 'idle';
@@ -516,6 +552,8 @@ export class RaidScene extends Phaser.Scene {
     this.extractionProximityPx = null;
     this.extractionChannelMs = null;
     this.extractionState = null;
+    this.silentTriggerPlan = null;
+    this.silentTrigger = null;
     this.lighting = null;
     this.fog = null;
     this.visionBlockers = [];
@@ -529,6 +567,7 @@ export class RaidScene extends Phaser.Scene {
     this.anomalies = null;
     this.anomalyView = null;
     this.bossTelegraphMarker = null;
+    this.radioMarkers.clear();
     this.fogTargets = [];
     this.fogFades = [];
     this.explosions = null;
@@ -566,6 +605,8 @@ export class RaidScene extends Phaser.Scene {
     // Seed da RUN fixada no `init`; `layout.seed` pode mudar após retry do
     // gerador e não deve ser usada como identidade da run.
     this.layout = buildSector(this.runSeed, this.runBiome);
+    // WP4.11: 1 gatilho secreto determinístico por raid, em outra sala/ala.
+    this.silentTriggerPlan = deriveSilentTrigger(this.layout);
     this.plan = planLevelAssembly(this.layout);
     this.drawBackdrop();
     this.createBackgroundLayers();
@@ -825,6 +866,10 @@ export class RaidScene extends Phaser.Scene {
       onBossTelegraph: (marker) => {
         this.showBossTelegraph(marker);
       },
+      // WP4.10: getter LAZY — `this.layout` já existe aqui (buildSector no
+      // início de `create`), e o getter acompanha o layout de cada restart.
+      getLayout: () => this.layout,
+      onRadioAlert: (event) => this.handleRadioAlert(event),
     });
 
     this.weapon = new WeaponSystem(
@@ -905,7 +950,12 @@ export class RaidScene extends Phaser.Scene {
       onAlarmStart: (payload) => this.handleAlarmStarted(payload),
       onReinforcementWave: (payload) =>
         this.handleExtractionReinforcementWave(payload),
+      silentTriggerKind: this.silentTriggerPlan?.kind ?? null,
+      onSilentLockedInteract: (payload) =>
+        this.handleSilentLockedInteract(payload),
     });
+    // WP4.11: entidade do gatilho secreto (interage via E como os demais).
+    this.createSilentTrigger();
     this.raidClock = this.createRaidClock();
 
     this.grapple.setInteractionGuard(
@@ -1084,6 +1134,7 @@ export class RaidScene extends Phaser.Scene {
       this.updateAnomalies(delta);
       this.updateBiomeHazards(delta);
       this.lighting?.update(delta);
+      this.updateSilentTriggerCue();
       this.weapon.update(delta);
       // Interação antes do grapple para o guard do `E` enxergar o alvo do
       // frame corrente (mesma correção F4 da sala de teste).
@@ -1140,6 +1191,22 @@ export class RaidScene extends Phaser.Scene {
   /** Layout montado; exposto para depuração e para o wiring do WP7. */
   getLayout(): SectorLayout {
     return this.layout;
+  }
+
+  /** WP4.11: definição do ponto de extração (topologia/entryDirections). */
+  getExtractionPointDefinition(
+    extractionId: string,
+  ): SectorExtractionPoint | null {
+    return (
+      this.layout.extractionPoints.find(
+        (point) => point.id === extractionId,
+      ) ?? null
+    );
+  }
+
+  /** WP4.11: gatilho secreto da raid (debug/testes de integração). */
+  getSilentTrigger(): SilentTrigger | null {
+    return this.silentTrigger;
   }
 
   /** Distância (px) ao ponto de extração mais próximo, ou `null`. */
@@ -1405,6 +1472,127 @@ export class RaidScene extends Phaser.Scene {
     });
   }
 
+  /* ------------------------------------------------------------------------ */
+  /* WP4.11 — extração silenciosa, gatilho secreto e pistas sutis              */
+  /* ------------------------------------------------------------------------ */
+
+  /** Interação com a saída silenciosa trancada: dica exata + som negado. */
+  private handleSilentLockedInteract(payload: SilentLockedInteractPayload): void {
+    gameBus.emit('ui:toast', {
+      tone: 'warning',
+      message: payload.hint,
+    });
+    gameBus.emit('audio:sfx', silentTriggerDeniedSfx());
+  }
+
+  /**
+   * Resolve a ativação do gatilho secreto: `lever` é gratuito, `hacker` debita
+   * 150 CR do saldo persistente e `override` consome 1× `loot_electronics` OU
+   * 1× `item_keycard` (eletrônico primeiro) da Mochila/Cinto/safeGrid.
+   * Falha mantém o gatilho inativo e a saída trancada.
+   */
+  private handleSilentTriggerActivate(trigger: SilentTrigger): boolean {
+    if (
+      !this.extraction ||
+      this.extraction.unlockSilent === undefined ||
+      this.extraction.getSilentPointId?.() === null
+    ) {
+      return false;
+    }
+    const kind = trigger.kind;
+    if (kind === 'hacker') {
+      if (
+        !this.inventory.canAfford(SILENT_HACKER_COST_CR) ||
+        !this.inventory.spendCredits(SILENT_HACKER_COST_CR)
+      ) {
+        gameBus.emit('ui:toast', {
+          tone: 'error',
+          message: `CR INSUFICIENTE: O TERMINAL CLANDESTINO EXIGE ${SILENT_HACKER_COST_CR} CR.`,
+        });
+        gameBus.emit('audio:sfx', silentTriggerDeniedSfx());
+        return false;
+      }
+      gameBus.emit('ui:toast', {
+        tone: 'info',
+        message: `TAXA PAGA: -${SILENT_HACKER_COST_CR} CR — CONTATO ANÔNIMO ACIONADO.`,
+      });
+    } else if (kind === 'override') {
+      const used = this.inventory.consumeItemFromAnyGrid(
+        SILENT_OVERRIDE_ITEM_IDS,
+        1,
+      );
+      if (!used) {
+        gameBus.emit('ui:toast', {
+          tone: 'error',
+          message: 'OVERRIDE FALHOU — REQUER 1× ELETRÔNICO OU KEYCARD.',
+        });
+        gameBus.emit('audio:sfx', silentTriggerDeniedSfx());
+        return false;
+      }
+      gameBus.emit('ui:toast', {
+        tone: 'info',
+        message: 'OVERRIDE APLICADO — 1× ELETRÔNICO/KEYCARD CONSUMIDO.',
+      });
+    }
+
+    if (!this.extraction.unlockSilent?.(kind)) {
+      return false;
+    }
+    gameBus.emit('ui:toast', {
+      tone: 'success',
+      message: SILENT_EXTRACTION_UNLOCKED_TOAST,
+    });
+    gameBus.emit('audio:sfx', silentTriggerConfirmSfx(kind));
+    return true;
+  }
+
+  /** Cria o gatilho secreto determinístico e registra no InteractionSystem. */
+  private createSilentTrigger(): void {
+    const plan = this.silentTriggerPlan;
+    if (!plan || !this.interaction) {
+      return;
+    }
+    const trigger = new SilentTrigger(this, {
+      id: plan.id,
+      kind: plan.kind,
+      roomId: plan.roomId,
+      x: plan.x,
+      y: plan.y,
+      catalog: this.catalog,
+      onActivate: (target) => this.handleSilentTriggerActivate(target),
+    });
+    this.silentTrigger = trigger;
+    this.interaction.register(trigger);
+  }
+
+  /** Ponto de luz discreto do gatilho (pista visual sutil). */
+  private getSilentTriggerLightPoints(): readonly LightingPoint[] {
+    const trigger = this.silentTrigger;
+    if (!trigger) {
+      return [];
+    }
+    return [trigger.getLightPoint()];
+  }
+
+  /** Pista sonora de proximidade: o AudioSystem faz throttle/atenuação. */
+  private updateSilentTriggerCue(): void {
+    const trigger = this.silentTrigger;
+    if (!trigger || trigger.isActivated()) {
+      return;
+    }
+    const center = this.player.center;
+    const distancePx = Math.hypot(trigger.x - center.x, trigger.y - center.y);
+    if (distancePx > SILENT_TRIGGER_CUE_MAX_DISTANCE_PX) {
+      return;
+    }
+    gameBus.emit('audio:silent-trigger', {
+      kind: trigger.kind,
+      x: trigger.x,
+      y: trigger.y,
+      distancePx,
+    });
+  }
+
   /**
    * Onda do alarme: deriva spawns determinísticos das salas vizinhas, registra
    * no `EnemyAiSystem` e no FoW (mesmo caminho das patrulhas do WP1.2).
@@ -1414,16 +1602,41 @@ export class RaidScene extends Phaser.Scene {
       return;
     }
 
+    // WP4.11: contexto real da câmera/LoS para spawns fora da tela e
+    // multidirecionais. `visionBlockers` é a mesma referência de luz/FoW/IA.
+    const view = this.cameras.main.worldView;
     const spawns = deriveExtractionReinforcements(
       this.layout,
       payload.extractionId,
       payload.wave,
+      EXTRACTION_ALARM_CONFIG,
+      {
+        player: this.player.center,
+        viewport: {
+          x: view.x,
+          y: view.y,
+          width: view.width,
+          height: view.height,
+        },
+        visionBlockers: this.visionBlockers,
+        minDistancePx: REINFORCEMENT_MIN_DISTANCE_PX,
+      },
     );
     if (spawns.length === 0) {
       return;
     }
 
-    const spawned = this.enemyAi.spawnReinforcements(spawns);
+    // INTEGRAÇÃO WP4.10: a base da extração é o alvo de todos os reforços e
+    // as direções reais da câmara são distribuídas por índice dentro da onda.
+    // Ordem por onda: 1 = pressão direta (`engage`), 2 = flanco
+    // (`reposition_flank`) — ambas aparecem ao longo do alarme.
+    const point = this.getExtractionPointDefinition(payload.extractionId);
+    const initialMode = payload.wave % 2 === 1 ? 'engage' : 'reposition_flank';
+    const spawned = this.enemyAi.spawnReinforcements(spawns, {
+      initialMode,
+      targetPoint: point ? { x: point.x, y: point.y } : null,
+      entryDirections: point?.entryDirections,
+    });
     this.registerEnemyFogTargets(spawned);
     this.fog?.setTargets(this.fogTargets);
 
@@ -1454,6 +1667,20 @@ export class RaidScene extends Phaser.Scene {
       progress: state.progress,
       hostileWarning: state.hostileWarning,
       reinforcementWave: state.reinforcementWave,
+      ...(state.variant === 'silent'
+        ? {
+            lockState:
+              state.lockState ??
+              this.extraction?.getSilentLockState?.() ??
+              'ready',
+            hint:
+              state.hint ?? this.extraction?.getSilentHint?.() ?? null,
+            triggerKind:
+              state.triggerKind ??
+              this.extraction?.getSilentTriggerKind?.() ??
+              null,
+          }
+        : {}),
     };
   }
 
@@ -2502,6 +2729,49 @@ export class RaidScene extends Phaser.Scene {
     this.bossTelegraphMarker = container;
   }
 
+  /**
+   * WP4.10: feedback DISCRETO do rádio corporativo. O sistema já aplica o
+   * cooldown de 5 s por emissor; aqui só um SFX espacial de volume baixo e um
+   * marcador transitório — sem toast e sem asset novo. O container entra na
+   * lista de limpeza para não vazar num restart com o tween ainda correndo.
+   */
+  private handleRadioAlert(event: RadioAlertEvent): void {
+    gameBus.emit('audio:sfx', {
+      key: 'anomaly_electric_hum',
+      volume: 0.26,
+      pitch: 0.86,
+      x: event.x,
+      y: event.y,
+    });
+
+    const container = this.add.container(event.x, event.y - 40).setDepth(6);
+    const ring = this.add
+      .circle(0, 0, 11, EMISSIVE_COLORS.red, 0.06)
+      .setStrokeStyle(1.5, EMISSIVE_COLORS.red, 0.85);
+    const label = this.add
+      .text(0, -4, 'RÁDIO', {
+        fontFamily: 'monospace',
+        fontSize: '9px',
+        color: '#ffb1aa',
+      })
+      .setOrigin(0.5, 0.5);
+    container.add([ring, label]);
+
+    const tween = this.tweens.add({
+      targets: container,
+      alpha: 0,
+      scaleX: 1.35,
+      scaleY: 1.35,
+      duration: 620,
+      ease: 'Quad.easeOut',
+      onComplete: () => {
+        this.radioMarkers.delete(container);
+        container.destroy(true);
+      },
+    });
+    this.radioMarkers.set(container, tween);
+  }
+
   private createLightingAndFog(): void {
     this.fog = new FogOfWarSystem();
     this.fog.setBlockers(this.visionBlockers);
@@ -2539,6 +2809,7 @@ export class RaidScene extends Phaser.Scene {
       getReaderPoints: () => this.readerPoints,
       getWispPoints: () => this.wispPoints,
       getAlarmPoints: () => this.getAlarmLightPoints(),
+      getSilentTriggerPoints: () => this.getSilentTriggerLightPoints(),
       getFirePoints: () => this.fireHazards?.getLightPoints() ?? [],
       getAnomalyPoints: () => this.anomalies?.getLightPoints() ?? [],
       getBiomeHazardPoints: () => this.biomeHazards?.getLightPoints() ?? [],
@@ -3126,6 +3397,9 @@ export class RaidScene extends Phaser.Scene {
 
     this.extraction?.destroy?.();
     this.extraction = null;
+    this.silentTrigger?.destroy();
+    this.silentTrigger = null;
+    this.silentTriggerPlan = null;
     this.raidClock?.destroy?.();
     this.raidClock = null;
     this.pet?.destroy();
@@ -3148,6 +3422,11 @@ export class RaidScene extends Phaser.Scene {
     this.anomalies = null;
     this.bossTelegraphMarker?.destroy(true);
     this.bossTelegraphMarker = null;
+    for (const [container, tween] of this.radioMarkers) {
+      tween.stop();
+      container.destroy(true);
+    }
+    this.radioMarkers.clear();
     this.fireView?.destroy();
     this.fireView = null;
     this.fireHazards?.destroy();

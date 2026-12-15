@@ -38,6 +38,12 @@ import {
   type ExtractionVariant,
   type ExtractionVariantAssignment,
 } from '../../shared/extractionAlarm';
+import {
+  silentTriggerHint,
+  type SilentExtractionLockState,
+  type SilentExtractionStatePayload,
+  type SilentTriggerKind,
+} from '../../shared/silentExtractionMath';
 import { getGameBootContext } from '../assets/bootstrap';
 import { gameBus } from '../../shared/gameBus';
 import {
@@ -108,8 +114,30 @@ export interface ExtractionSystemOptions {
   readonly onReinforcementWave?: (payload: ExtractionWavePayload) => void;
   /** Alarme recém-ativado (toast/luz); opcional. */
   readonly onAlarmStart?: (payload: ExtractionWavePayload) => void;
+  /**
+   * WP4.11: tipo sorteado do gatilho secreto desta raid, usado para a dica da
+   * extração silenciosa trancada. Ausente cai em `lever` (headless/testes).
+   */
+  readonly silentTriggerKind?: SilentTriggerKind | null;
+  /** WP4.11: interação com a saída silenciosa ainda trancada (dica/som). */
+  readonly onSilentLockedInteract?: (payload: SilentLockedInteractPayload) => void;
+  /** WP4.11: saída silenciosa destravada (gatilho ativado). */
+  readonly onSilentUnlocked?: (payload: SilentUnlockedPayload) => void;
   /** Override de tuning (QA/testes); default = `EXTRACTION_ALARM_CONFIG`. */
   readonly tuning?: Partial<ExtractionAlarmConfig>;
+}
+
+/** WP4.11: evento de tentativa de uso da saída silenciosa trancada. */
+export interface SilentLockedInteractPayload {
+  readonly extractionId: string;
+  readonly kind: SilentTriggerKind;
+  readonly hint: string;
+}
+
+/** WP4.11: evento de destrave da saída silenciosa. */
+export interface SilentUnlockedPayload {
+  readonly extractionId: string;
+  readonly kind: SilentTriggerKind;
 }
 
 /** Payload publicado em `extraction:state` (compatível com o contrato antigo). */
@@ -127,6 +155,12 @@ export interface ExtractionStatePayload {
   readonly hostileWarning: boolean;
   /** Ondas de reforço já liberadas (0..waveCount). */
   readonly reinforcementWave: number;
+  /** WP4.11: trava da saída silenciosa (opcional; presente em `silent`). */
+  readonly lockState?: SilentExtractionLockState | null;
+  /** WP4.11: dica atmosférica da condição sorteada (opcional). */
+  readonly hint?: string | null;
+  /** WP4.11: tipo do gatilho secreto (opcional). */
+  readonly triggerKind?: SilentTriggerKind | null;
 }
 
 const IDLE_CHANNEL: ExtractionChannelState = { extractionId: null, heldMs: 0 };
@@ -152,6 +186,12 @@ export class ExtractionSystem {
     | ((payload: ExtractionWavePayload) => void)
     | null;
   private readonly onAlarmStart: ((payload: ExtractionWavePayload) => void) | null;
+  private readonly onSilentLockedInteract:
+    | ((payload: SilentLockedInteractPayload) => void)
+    | null;
+  private readonly onSilentUnlocked:
+    | ((payload: SilentUnlockedPayload) => void)
+    | null;
   private readonly points: ExtractionPoint[] = [];
   private readonly pointsById = new Map<string, ExtractionPoint>();
   private readonly variants = new Map<string, ExtractionVariant>();
@@ -161,6 +201,12 @@ export class ExtractionSystem {
   private alarm: ExtractionRunState = IDLE_EXTRACTION_RUN_STATE;
   private damagedThisTick = false;
   private completedId: string | null = null;
+
+  /** WP4.11: ponto silencioso (se houver), tipo do gatilho e trava da raid. */
+  private silentPointId: string | null = null;
+  private silentKind: SilentTriggerKind = 'lever';
+  private silentLocked = true;
+  private lastSilentKey: string | null = null;
 
   private lastPublishedKey: string | null = null;
 
@@ -179,6 +225,9 @@ export class ExtractionSystem {
     this.noise = options.noise ?? null;
     this.onReinforcementWave = options.onReinforcementWave ?? null;
     this.onAlarmStart = options.onAlarmStart ?? null;
+    this.onSilentLockedInteract = options.onSilentLockedInteract ?? null;
+    this.onSilentUnlocked = options.onSilentUnlocked ?? null;
+    this.silentKind = options.silentTriggerKind ?? 'lever';
 
     let catalog = options.catalog ?? null;
     if (!catalog) {
@@ -202,6 +251,9 @@ export class ExtractionSystem {
       );
     for (const assignment of assignments) {
       this.variants.set(assignment.id, assignment.variant);
+      if (assignment.variant === 'silent' && this.silentPointId === null) {
+        this.silentPointId = assignment.id;
+      }
     }
 
     for (const definition of options.extractionPoints) {
@@ -219,8 +271,10 @@ export class ExtractionSystem {
         y: definition.y,
         catalog: catalog ?? undefined,
         variant,
+        locked: variant === 'silent' ? true : false,
+        hint: variant === 'silent' ? silentTriggerHint(this.silentKind) : null,
         onInteract: (target) => {
-          this.activate(target.id);
+          this.handlePointInteract(target);
         },
       });
 
@@ -228,6 +282,9 @@ export class ExtractionSystem {
       this.pointsById.set(point.id, point);
       this.registerTarget?.(point);
     }
+
+    this.lastSilentKey = null;
+    this.publishSilentState();
 
     this.unsubscribe = gameBus.on('combat:hit', (payload) => {
       if (this.destroyed) {
@@ -335,7 +392,11 @@ export class ExtractionSystem {
       target !== null && isPlayerInRange(center.x, center.y, target);
     const variant: ExtractionVariant =
       target === null ? 'alarm' : this.variants.get(target.id) ?? 'alarm';
-    const eligible = inRange && variant === 'silent' && this.isHoldingInteract();
+    const eligible =
+      inRange &&
+      variant === 'silent' &&
+      !this.silentLocked &&
+      this.isHoldingInteract();
     const damaged = this.damagedThisTick;
     this.damagedThisTick = false;
 
@@ -383,18 +444,81 @@ export class ExtractionSystem {
     return this.variants.get(extractionId) ?? 'alarm';
   }
 
+  /** WP4.11: id do ponto silencioso da raid (ou `null` se só há alarme). */
+  getSilentPointId(): string | null {
+    return this.silentPointId;
+  }
+
+  /** WP4.11: trava atual (`locked`/`ready`), ou `null` sem ponto silencioso. */
+  getSilentLockState(): SilentExtractionLockState | null {
+    if (this.silentPointId === null) {
+      return null;
+    }
+    return this.silentLocked ? 'locked' : 'ready';
+  }
+
+  /** WP4.11: `true` quando existe saída silenciosa e ela ainda está trancada. */
+  isSilentLocked(): boolean {
+    return this.silentPointId !== null && this.silentLocked;
+  }
+
+  /** WP4.11: dica atmosférica da condição sorteada nesta raid. */
+  getSilentHint(): string | null {
+    if (this.silentPointId === null) {
+      return null;
+    }
+    return silentTriggerHint(this.silentKind);
+  }
+
+  /** WP4.11: tipo do gatilho secreto sorteado (ou `null` sem saída silenciosa). */
+  getSilentTriggerKind(): SilentTriggerKind | null {
+    return this.silentPointId === null ? null : this.silentKind;
+  }
+
   /**
-   * Zera canal, alarme, flag de dano e latch de conclusão. Os pontos e seus
-   * visuais permanecem — o reset é do estado da run, não do layout.
+   * WP4.11: destrava a extração silenciosa (gatilho secreto ativado).
+   * Idempotente; devolve `true` quando há ponto silencioso e ele está livre.
+   */
+  unlockSilent(kind?: SilentTriggerKind): boolean {
+    if (this.destroyed || this.silentPointId === null) {
+      return false;
+    }
+    if (kind !== undefined && kind !== this.silentKind) {
+      this.silentKind = kind;
+      this.applyVisuals();
+      this.publishSilentState();
+      this.publishState();
+    }
+    if (!this.silentLocked) {
+      return true;
+    }
+    this.silentLocked = false;
+    this.applyVisuals();
+    this.publishSilentState();
+    this.publishState();
+    this.onSilentUnlocked?.({
+      extractionId: this.silentPointId,
+      kind: this.silentKind,
+    });
+    return true;
+  }
+
+  /**
+   * Zera canal, alarme, flag de dano, latch de conclusão e volta a trava
+   * silenciosa ao estado inicial (`locked`). Os pontos e seus visuais
+   * permanecem — o reset é do estado da run, não do layout.
    */
   reset(): void {
     this.channel = IDLE_CHANNEL;
     this.alarm = IDLE_EXTRACTION_RUN_STATE;
     this.damagedThisTick = false;
     this.completedId = null;
+    this.silentLocked = true;
     this.lastPublishedKey = null;
+    this.lastSilentKey = null;
     this.lastProximity = undefined;
     this.applyVisuals();
+    this.publishSilentState();
     this.publishState();
   }
 
@@ -406,6 +530,7 @@ export class ExtractionSystem {
     this.channel = IDLE_CHANNEL;
     this.alarm = IDLE_EXTRACTION_RUN_STATE;
     this.publishState();
+    this.emitSilentState(null);
     this.destroyed = true;
     this.unsubscribe();
 
@@ -523,7 +648,67 @@ export class ExtractionSystem {
       point.setPhase(
         current.extractionId === point.id ? current.phase : 'idle',
       );
+      if (point.variant === 'silent') {
+        point.setLocked(this.silentLocked);
+        point.setHint(silentTriggerHint(this.silentKind));
+      }
     }
+  }
+
+  /** WP4.11: borda do E no ponto — alarme ativa; silenciosa trancada dá dica. */
+  private handlePointInteract(point: ExtractionPoint): void {
+    if (this.destroyed || this.completedId !== null) {
+      return;
+    }
+    const variant = this.variants.get(point.id) ?? 'alarm';
+    if (variant === 'alarm') {
+      this.activate(point.id);
+      return;
+    }
+    if (this.silentLocked) {
+      const payload: SilentLockedInteractPayload = {
+        extractionId: point.id,
+        kind: this.silentKind,
+        hint: silentTriggerHint(this.silentKind),
+      };
+      if (this.onSilentLockedInteract) {
+        this.onSilentLockedInteract(payload);
+      } else {
+        gameBus.emit('ui:toast', {
+          tone: 'warning',
+          message: payload.hint,
+        });
+      }
+    }
+  }
+
+  private emitSilentState(state: SilentExtractionStatePayload | null): void {
+    const key = state
+      ? [
+          state.extractionId,
+          state.kind,
+          state.lockState,
+          state.hint,
+        ].join('|')
+      : 'null';
+    if (key === this.lastSilentKey) {
+      return;
+    }
+    this.lastSilentKey = key;
+    gameBus.publishSilentExtraction(state);
+  }
+
+  private publishSilentState(): void {
+    if (this.silentPointId === null) {
+      this.emitSilentState(null);
+      return;
+    }
+    this.emitSilentState({
+      extractionId: this.silentPointId,
+      kind: this.silentKind,
+      lockState: this.silentLocked ? 'locked' : 'ready',
+      hint: silentTriggerHint(this.silentKind),
+    });
   }
 
   /** Publica apenas quando `extraction:state` muda (fase/progresso/onda). */
@@ -539,6 +724,11 @@ export class ExtractionSystem {
             state.elapsedMs,
             state.totalMs,
             state.wave,
+            state.variant === 'silent'
+              ? this.silentLocked
+                ? 'locked'
+                : 'ready'
+              : '',
           ].join('|');
 
     if (key === this.lastPublishedKey) {
@@ -552,6 +742,14 @@ export class ExtractionSystem {
       return;
     }
 
+    const silentMetadata =
+      state.variant === 'silent'
+        ? {
+            lockState: (this.silentLocked ? 'locked' : 'ready') as SilentExtractionLockState,
+            hint: silentTriggerHint(this.silentKind),
+            triggerKind: this.silentKind,
+          }
+        : {};
     const payload: ExtractionStatePayload = {
       extractionId: state.extractionId,
       variant: state.variant ?? 'alarm',
@@ -564,6 +762,7 @@ export class ExtractionSystem {
         state.variant === 'alarm' &&
         (state.phase === 'alarm' || state.wave > 0),
       reinforcementWave: state.wave,
+      ...silentMetadata,
     };
     gameBus.emit('extraction:state', payload);
   }

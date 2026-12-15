@@ -27,6 +27,11 @@ import type { LootRoll } from '../../shared/loot';
 import { normalizeAngle } from '../../shared/math';
 import type { Damageable, ProjectileSpawner } from '../../shared/ports';
 import { mulberry32, type Rng } from '../../shared/rng';
+import type {
+  DoorSide,
+  SectorLayout,
+  SectorRoom,
+} from '../../shared/sector';
 import type { BossHudState, Facing, Vec2 } from '../../shared/state';
 import { isPointVisible, type VisionRect } from '../../shared/visibilityMath';
 import { Enemy, ENEMY_PHYSICS } from '../entities/Enemy';
@@ -36,6 +41,12 @@ import {
   type EnemyAiTuning,
   type EnemySpawnConfig,
 } from '../entities/enemies/enemyArchetypes';
+import {
+  DROP_THROUGH_MS,
+  findPlatformUnderFeet,
+  getOneWayPlatforms,
+  type OneWayPlatform,
+} from '../entities/playerPhysics';
 import { CombatSystem } from './CombatSystem';
 import { FactionSystem } from './FactionSystem';
 import {
@@ -64,7 +75,6 @@ import {
   resolvePatrolDirection,
   selectLootTarget,
   selectTarget,
-  stepAiState,
   stepLootDwell,
   type AiLootSource,
   type AiTargetCandidate,
@@ -74,9 +84,44 @@ import {
   type LanternConeBuffer,
 } from './enemyAiMath';
 import {
+  burstIsReloading,
+  buildSectorNavigation,
+  corporateTacticFor,
+  detectDamageEvent,
+  findCoverPoint,
+  healAmountFor,
+  isBehindTarget,
+  navigablePlatformsFromLayout,
+  nextRoomToward,
+  pickFleeRoom,
+  pickRoamRoom,
+  planDropThrough,
+  planFlank,
+  planJumpToPlatform,
+  planReinforcementSpawn,
+  profileForArchetype,
+  resolveRadioAlert,
+  roomIdAtPoint,
+  roomTransitionPoint,
+  sectorRoomById,
+  stalkerAmbushPoint,
+  stepTacticalAi,
+  TACTICAL_JUMP,
+  type FlankPlan,
+  type JumpPlan,
+  type NavigablePlatform,
+  type RadioAlertEvent,
+  type SectorNavigation,
+  type TacticalAiState,
+  type TacticalProfile,
+} from './tacticalAiMath';
+import type { RadioDecision } from './tacticalAiMath';
+import {
   V04_LANTERN_CONE_HALF_ANGLE_DEG,
   V04_LANTERN_CONE_RANGE_PX,
 } from './lightingTuning';
+
+export type { RadioAlertEvent } from './tacticalAiMath';
 
 export interface EnemyAiSystemOptions {
   readonly solids: readonly RectLike[];
@@ -124,6 +169,29 @@ export interface EnemyAiSystemOptions {
   readonly applyKnockback?: (targetId: string, vx: number, vy: number) => void;
   /** WP2.2: marcador visual do morteiro 40mm telegrafado (`null` = fim). */
   readonly onBossTelegraph?: (marker: BossTelegraphMarker | null) => void;
+  /**
+   * WP4.10: layout do setor para roaming/investigação/flanqueio/fuga/rádio.
+   * Opcional: sem ele a IA cai na patrulha local legada (seguro).
+   */
+  readonly getLayout?: () => SectorLayout | null;
+  /**
+   * WP4.10: emitido quando um corporativo chama reforços por rádio
+   * (throttle por cooldown). A cena pode tocar SFX discreto e mostrar marcador.
+   * Contrato: `event.x/y` = posição do emissor; `event.sourceX/sourceY` =
+   * ponto de alerta (ruído/último alvo); `event.targetRoomIds` = salas
+   * vizinhas alertadas.
+   */
+  readonly onRadioAlert?: (event: RadioAlertEvent) => void;
+}
+
+/** Opções retrocompatíveis de `spawnReinforcements` (WP4.10). */
+export interface ReinforcementSpawnOptions {
+  /** Quando ausente, os reforços nascem em `patrol` como antes. */
+  readonly initialMode?: 'engage' | 'reposition_flank';
+  /** Zona/ponto do alarme rumo ao qual os reforços avançam. */
+  readonly targetPoint?: Vec2 | null;
+  /** Direções reais de entrada da câmara (distribuídas por índice). */
+  readonly entryDirections?: readonly DoorSide[];
 }
 
 /** Resultado do saque de um container por facção humana. */
@@ -162,6 +230,7 @@ interface BossTelegraphState {
 
 interface EnemyRuntime {
   readonly enemy: Enemy;
+  readonly profile: TacticalProfile;
   state: EnemyAiState;
   alertRemainingMs: number;
   heardNoise: boolean;
@@ -171,6 +240,7 @@ interface EnemyRuntime {
   patrolDirection: Facing;
   burst: BurstState;
   rng: Rng;
+  roamRng: Rng;
   baseWeaponDefId: string | null;
   loot: EnemyLootInventory;
   upgradedWeaponDefId: string | null;
@@ -181,6 +251,31 @@ interface EnemyRuntime {
   bossTelegraph: BossTelegraphState | null;
   bossCooldownUntilMs: number;
   bossEngaged: boolean;
+  /* WP4.10 — estado tático. */
+  roomId: string | null;
+  lastHp: number;
+  healUsed: boolean;
+  healElapsedMs: number;
+  lastDamageAtMs: number;
+  stateEnteredAtMs: number;
+  repositionTarget: Vec2 | null;
+  repositionRoomId: string | null;
+  flankReached: boolean;
+  flankReadyAtMs: number;
+  coverPoint: Vec2 | null;
+  fleeRoomId: string | null;
+  retreatUntilMs: number;
+  lastRoamRoomId: string | null;
+  previousRoamRoomId: string | null;
+  roamTargetRoomId: string | null;
+  roamDwellUntilMs: number;
+  radioCooldownUntilMs: number;
+  assaultOrder: boolean;
+  assaultUntilMs: number;
+  dropPlatform: OneWayPlatform | null;
+  dropUntilMs: number;
+  dropCooldownUntilMs: number;
+  jumpCooldownUntilMs: number;
 }
 
 /** Arma-base visual/tática do arquétipo (para upgrades de looting). */
@@ -208,6 +303,16 @@ function lootCapacityFor(archetype: EnemyArchetype): number {
 }
 
 const SHOT_RNG_SALT = 0x9e3779b9;
+const ROAM_RNG_SALT = 0x85ebca6b;
+const HEAL_SAFE_AFTER_DAMAGE_MS = 600;
+const ASSAULT_ORDER_DURATION_MS = 15_000;
+const FLANK_REACHED_DISTANCE_PX = 30;
+const COMBAT_TRACKING_STATES: ReadonlySet<string> = new Set([
+  'engage',
+  'reposition_flank',
+  'retreat_cover',
+  'combat',
+]);
 
 function toCandidate(target: Damageable): AiTargetCandidate {
   return {
@@ -235,12 +340,19 @@ export class EnemyAiSystem {
   private readonly lootWorld: EnemyLootWorld | null;
   private readonly applyKnockback: ((targetId: string, vx: number, vy: number) => void) | null;
   private readonly onBossTelegraph: ((marker: BossTelegraphMarker | null) => void) | null;
+  private readonly getLayout: (() => SectorLayout | null) | null;
+  private readonly onRadioAlert: ((event: RadioAlertEvent) => void) | null;
   private readonly lanternBlockers: readonly VisionRect[];
   private readonly lanternCone: LanternConeBuffer;
   private readonly colliders: Phaser.Physics.Arcade.Collider[] = [];
   private readonly fallbackSolids: Phaser.GameObjects.Zone[] = [];
   private readonly runtimes: EnemyRuntime[] = [];
   private readonly unsubscribeNoise: () => void;
+  private cachedLayout: SectorLayout | null = null;
+  private cachedNav: SectorNavigation | null = null;
+  private cachedOneWayPlatforms: readonly OneWayPlatform[] | null = null;
+  private navigablePlatforms: readonly NavigablePlatform[] = [];
+  private layoutPlatforms: readonly NavigablePlatform[] = [];
   private dangerPhase: DangerPhase = 1;
   private destroyed = false;
 
@@ -259,6 +371,8 @@ export class EnemyAiSystem {
     this.lootWorld = options.lootWorld ?? null;
     this.applyKnockback = options.applyKnockback ?? null;
     this.onBossTelegraph = options.onBossTelegraph ?? null;
+    this.getLayout = options.getLayout ?? null;
+    this.onRadioAlert = options.onRadioAlert ?? null;
     this.lanternBlockers =
       options.lanternBlockers ??
       options.solids.map((solid): VisionRect => ({
@@ -285,6 +399,7 @@ export class EnemyAiSystem {
       this.handleNoise(noise);
     });
 
+    this.refreshNavigation();
     this.spawnAll();
   }
 
@@ -300,6 +415,7 @@ export class EnemyAiSystem {
     const now = this.scene.time.now;
     const candidates = this.collectCandidates(this.getPlayerTarget()).map(toCandidate);
     this.dangerPhase = normalizeDangerPhase(this.getDangerPhase?.() ?? 1);
+    const nav = this.refreshNavigation();
 
     const lanternOrigin = this.getLanternOrigin?.() ?? null;
     const hasLantern =
@@ -319,9 +435,13 @@ export class EnemyAiSystem {
           runtime.state = 'dead';
           runtime.target = null;
           runtime.alertRemainingMs = 0;
+          runtime.healElapsedMs = 0;
+          runtime.lastHp = 0;
+          this.releaseDropThrough(runtime);
           this.cancelBossTelegraph(runtime);
           enemy.setAiState('dead');
         }
+        this.releaseDropThrough(runtime);
         enemy.arcadeBody.setVelocityX(0);
         enemy.updateVisual(delta);
         continue;
@@ -333,6 +453,7 @@ export class EnemyAiSystem {
         now,
         delta,
         hasLantern ? lanternOrigin : null,
+        nav,
       );
     }
   }
@@ -359,14 +480,21 @@ export class EnemyAiSystem {
    */
   spawnReinforcements(
     spawns: readonly EnemySpawnConfig[],
+    options?: ReinforcementSpawnOptions,
   ): readonly Enemy[] {
     if (this.destroyed) {
       return [];
     }
 
+    this.refreshNavigation();
+    const now = this.scene.time.now;
     const spawned: Enemy[] = [];
 
-    for (const spawn of spawns) {
+    for (let index = 0; index < spawns.length; index += 1) {
+      const spawn = spawns[index];
+      if (!spawn) {
+        continue;
+      }
       const archetype = getEnemyArchetype(spawn.archetypeId);
       if (!archetype) {
         continue;
@@ -384,7 +512,38 @@ export class EnemyAiSystem {
         );
       }
 
-      this.runtimes.push(this.createRuntime(enemy));
+      const runtime = this.createRuntime(enemy);
+      const plan = options
+        ? planReinforcementSpawn({
+            spawn,
+            index,
+            initialMode: options.initialMode,
+            targetPoint: options.targetPoint ?? null,
+            entryDirections: options.entryDirections,
+          })
+        : null;
+      if (plan) {
+        runtime.state = plan.state;
+        runtime.stateEnteredAtMs = now;
+        runtime.alertPoint = { x: plan.targetPoint.x, y: plan.targetPoint.y };
+        runtime.lastKnownTarget = { x: plan.targetPoint.x, y: plan.targetPoint.y };
+        runtime.alertRemainingMs = this.getTuning(runtime).alertDurationMs;
+        runtime.assaultOrder = true;
+        runtime.assaultUntilMs = now + ASSAULT_ORDER_DURATION_MS;
+        runtime.patrolDirection = plan.facing;
+        enemy.setFacing(plan.facing);
+        if (plan.state === 'reposition_flank') {
+          runtime.repositionTarget = plan.flankPoint
+            ? { x: plan.flankPoint.x, y: plan.flankPoint.y }
+            : { x: plan.targetPoint.x, y: plan.targetPoint.y };
+          runtime.repositionRoomId = null;
+          runtime.flankReached = false;
+          runtime.flankReadyAtMs = now + runtime.profile.flankCooldownMs;
+        }
+        enemy.setAiState(plan.state);
+      }
+
+      this.runtimes.push(runtime);
       spawned.push(enemy);
     }
 
@@ -405,6 +564,7 @@ export class EnemyAiSystem {
     const now = this.scene.time.now;
 
     for (const runtime of this.runtimes) {
+      this.releaseDropThrough(runtime);
       this.cancelBossTelegraph(runtime);
       runtime.enemy.reset();
       this.combat.register(runtime.enemy);
@@ -418,11 +578,41 @@ export class EnemyAiSystem {
       runtime.patrolDirection = runtime.enemy.spawn.facing;
       runtime.burst = createBurstState(now, runtime.enemy.archetype.burst);
       runtime.rng = this.createRng(runtime.enemy.deathInfo.seed, SHOT_RNG_SALT);
+      runtime.roamRng = this.createRng(runtime.enemy.deathInfo.seed, ROAM_RNG_SALT);
       this.resetLootRuntime(runtime);
       runtime.meleeCooldownUntilMs = 0;
       runtime.bossCooldownUntilMs = 0;
       runtime.bossEngaged = false;
       runtime.enemy.setCarriedLoot([]);
+      runtime.roomId = this.cachedNav
+        ? roomIdAtPoint(this.cachedNav, {
+            x: runtime.enemy.x,
+            y: runtime.enemy.y,
+          })
+        : null;
+      runtime.lastHp = runtime.enemy.hp;
+      runtime.healUsed = false;
+      runtime.healElapsedMs = 0;
+      runtime.lastDamageAtMs = 0;
+      runtime.stateEnteredAtMs = now;
+      runtime.repositionTarget = null;
+      runtime.repositionRoomId = null;
+      runtime.flankReached = false;
+      runtime.flankReadyAtMs = 0;
+      runtime.coverPoint = null;
+      runtime.fleeRoomId = null;
+      runtime.retreatUntilMs = 0;
+      runtime.lastRoamRoomId = null;
+      runtime.previousRoamRoomId = null;
+      runtime.roamTargetRoomId = null;
+      runtime.roamDwellUntilMs = 0;
+      runtime.radioCooldownUntilMs = 0;
+      runtime.assaultOrder = false;
+      runtime.assaultUntilMs = 0;
+      runtime.dropUntilMs = 0;
+      runtime.dropCooldownUntilMs = 0;
+      runtime.jumpCooldownUntilMs = 0;
+      runtime.enemy.setAiState('patrol');
     }
   }
 
@@ -445,6 +635,7 @@ export class EnemyAiSystem {
     this.fallbackSolids.length = 0;
 
     for (const runtime of this.runtimes) {
+      this.releaseDropThrough(runtime);
       this.cancelBossTelegraph(runtime);
       this.combat.unregister(runtime.enemy.id);
       runtime.enemy.destroy();
@@ -510,8 +701,10 @@ export class EnemyAiSystem {
   }
 
   private createRuntime(enemy: Enemy): EnemyRuntime {
+    const now = this.scene.time.now;
     const runtime: EnemyRuntime = {
       enemy,
+      profile: profileForArchetype(enemy.archetype.id),
       state: 'patrol',
       alertRemainingMs: 0,
       heardNoise: false,
@@ -519,8 +712,9 @@ export class EnemyAiSystem {
       lastKnownTarget: null,
       target: null,
       patrolDirection: enemy.spawn.facing,
-      burst: createBurstState(this.scene.time.now, enemy.archetype.burst),
+      burst: createBurstState(now, enemy.archetype.burst),
       rng: this.createRng(enemy.deathInfo.seed, SHOT_RNG_SALT),
+      roamRng: this.createRng(enemy.deathInfo.seed, ROAM_RNG_SALT),
       baseWeaponDefId: baseWeaponDefIdFor(enemy.archetype),
       loot: createLootInventory(0, null),
       upgradedWeaponDefId: null,
@@ -531,9 +725,70 @@ export class EnemyAiSystem {
       bossTelegraph: null,
       bossCooldownUntilMs: 0,
       bossEngaged: false,
+      roomId: this.cachedNav
+        ? roomIdAtPoint(this.cachedNav, { x: enemy.x, y: enemy.y })
+        : null,
+      lastHp: enemy.hp,
+      healUsed: false,
+      healElapsedMs: 0,
+      lastDamageAtMs: 0,
+      stateEnteredAtMs: now,
+      repositionTarget: null,
+      repositionRoomId: null,
+      flankReached: false,
+      flankReadyAtMs: 0,
+      coverPoint: null,
+      fleeRoomId: null,
+      retreatUntilMs: 0,
+      lastRoamRoomId: null,
+      previousRoamRoomId: null,
+      roamTargetRoomId: null,
+      roamDwellUntilMs: 0,
+      radioCooldownUntilMs: 0,
+      assaultOrder: false,
+      assaultUntilMs: 0,
+      dropPlatform: null,
+      dropUntilMs: 0,
+      dropCooldownUntilMs: 0,
+      jumpCooldownUntilMs: 0,
     };
     this.resetLootRuntime(runtime);
     return runtime;
+  }
+
+  /**
+   * Cache do índice de navegação e das plataformas one-way. Reconstrói só
+   * quando a referência do layout ou o registro da cena muda.
+   */
+  private refreshNavigation(): SectorNavigation | null {
+    const layout = this.getLayout?.() ?? null;
+    if (layout !== this.cachedLayout) {
+      this.cachedLayout = layout;
+      this.cachedNav = layout ? buildSectorNavigation(layout) : null;
+      this.layoutPlatforms = layout
+        ? navigablePlatformsFromLayout(layout).filter((platform) => platform.oneWay)
+        : [];
+    }
+    const oneWay = getOneWayPlatforms(this.scene);
+    if (oneWay !== this.cachedOneWayPlatforms) {
+      this.cachedOneWayPlatforms = oneWay;
+      if (oneWay.length > 0) {
+        const mapped: NavigablePlatform[] = [];
+        for (const platform of oneWay) {
+          mapped.push({
+            left: platform.bounds.left,
+            right: platform.bounds.right,
+            top: platform.bounds.top,
+            bottom: platform.bounds.bottom,
+            oneWay: true,
+          });
+        }
+        this.navigablePlatforms = mapped;
+      } else {
+        this.navigablePlatforms = this.layoutPlatforms;
+      }
+    }
+    return this.cachedNav;
   }
 
   private resetLootRuntime(runtime: EnemyRuntime): void {
@@ -592,9 +847,23 @@ export class EnemyAiSystem {
     now: number,
     delta: number,
     lanternOrigin: Vec2 | null,
+    nav: SectorNavigation | null,
   ): void {
     const enemy = runtime.enemy;
     const tuning = this.getTuning(runtime);
+    const profile = runtime.profile;
+
+    this.releaseExpiredDropThrough(runtime, now);
+    this.updateRuntimeRoom(runtime, nav);
+    const damage = detectDamageEvent(
+      runtime.lastHp,
+      enemy.hp,
+      enemy.maxHp,
+      profile,
+    );
+    if (damage.damaged) {
+      runtime.lastDamageAtMs = now;
+    }
 
     // v0.4/D2: a lanterna é VISÃO do jogador sobre o inimigo, não ruído.
     // Um inimigo hostil iluminado entra em alerta e investiga a origem da luz.
@@ -628,86 +897,241 @@ export class EnemyAiSystem {
     // Em combate o inimigo gira para o alvo; fora dele, o cone é a frente da
     // patrulha ou a direção do ruído investigado.
     const visible = selectTarget(observer, candidates, {
-      ignoreCone: runtime.state === 'combat',
+      ignoreCone: COMBAT_TRACKING_STATES.has(runtime.state),
       isHostile: (source, target) => this.factionSystem.isHostile(source, target),
     });
+    const visibleDistance =
+      visible !== null
+        ? Math.hypot(enemy.eye.x - visible.center.x, enemy.eye.y - visible.center.y)
+        : Number.POSITIVE_INFINITY;
+    const threatened =
+      visible !== null && visibleDistance <= profile.threatenDistancePx;
+    const safeToHeal =
+      !threatened &&
+      (visible === null || visibleDistance >= profile.healSafeDistancePx) &&
+      now - runtime.lastDamageAtMs >= HEAL_SAFE_AFTER_DAMAGE_MS;
+    const reloading = burstIsReloading(runtime.burst, now);
+    const assaultOrder =
+      runtime.assaultOrder && visible === null && now < runtime.assaultUntilMs;
+    const stateElapsedMs = Math.max(0, now - runtime.stateEnteredAtMs);
+    const aimDeg = this.getLanternAimDeg?.();
+    const behindTarget =
+      visible !== null &&
+      typeof aimDeg === 'number' &&
+      Number.isFinite(aimDeg) &&
+      isBehindTarget(enemy.eye, visible.center, aimDeg, 110);
+    const canFlank =
+      profile.flanks && this.canFlank(runtime, visible?.center ?? runtime.alertPoint);
+    const flankReached =
+      runtime.state === 'reposition_flank' &&
+      runtime.repositionTarget !== null &&
+      Math.hypot(
+        runtime.repositionTarget.x - enemy.x,
+        runtime.repositionTarget.y - enemy.y,
+      ) <= FLANK_REACHED_DISTANCE_PX;
+    if (flankReached) {
+      runtime.flankReached = true;
+    }
 
     const previousState = runtime.state;
-    const transition = stepAiState({
-      state: runtime.state,
+    const transition = stepTacticalAi({
+      state: runtime.state as TacticalAiState,
       alive: enemy.isAlive(),
+      profile,
       hasVisibleTarget: visible !== null,
       heardNoise: runtime.heardNoise,
       sawLantern,
       alertRemainingMs: runtime.alertRemainingMs,
       alertDurationMs: tuning.alertDurationMs,
       deltaMs: delta,
+      stateElapsedMs,
+      hp: enemy.hp,
+      maxHp: enemy.maxHp,
+      healUsed: runtime.healUsed,
+      healElapsedMs: runtime.healElapsedMs,
+      tookDamage: damage.damaged,
+      tookHeavyDamage: damage.heavy,
+      reloading,
+      threatened,
+      safeToHeal,
+      canFlank,
+      flankReadyAtMs: runtime.flankReadyAtMs,
+      nowMs: now,
+      navAvailable: nav !== null,
+      roomId: runtime.roomId,
+      vaultRoomId: nav?.vaultRoomId ?? null,
+      behindTarget,
+      assaultOrder,
+      assaultRemainingMs: Math.max(0, runtime.assaultUntilMs - now),
+      flankReached: runtime.flankReached || flankReached,
     });
 
-    if (sawLantern && transition.state === 'alert' && !runtime.heardNoise && lanternOrigin) {
-      // Reutiliza o objeto quando possível: nenhuma alocação por frame.
-      this.setAlertPoint(runtime, lanternOrigin.x, lanternOrigin.y);
+    const heardNoiseThisTick = runtime.heardNoise;
+    if (
+      sawLantern &&
+      transition.state === 'investigate' &&
+      !heardNoiseThisTick &&
+      lanternOrigin
+    ) {
+      if (profile.stealthAmbush) {
+        const ambush = stalkerAmbushPoint(
+          { x: lanternOrigin.x, y: lanternOrigin.y },
+          typeof aimDeg === 'number' && Number.isFinite(aimDeg)
+            ? aimDeg
+            : this.lanternCone.angleDeg,
+          96,
+        );
+        this.setAlertPoint(runtime, ambush.x, ambush.y);
+      } else {
+        // Reutiliza o objeto quando possível: nenhuma alocação por frame.
+        this.setAlertPoint(runtime, lanternOrigin.x, lanternOrigin.y);
+      }
     }
     runtime.heardNoise = false;
 
     if (transition.lostTarget) {
       const lastKnown = runtime.target?.center ?? runtime.lastKnownTarget;
       if (lastKnown) {
-        runtime.alertPoint = { x: lastKnown.x, y: lastKnown.y };
+        this.setAlertPoint(runtime, lastKnown.x, lastKnown.y);
       }
       runtime.target = null;
     }
 
-    if (transition.state === 'combat' && visible) {
-      runtime.target = visible;
-      runtime.lastKnownTarget = { x: visible.center.x, y: visible.center.y };
-      runtime.alertPoint = { x: visible.center.x, y: visible.center.y };
-    } else if (transition.state !== 'combat') {
-      runtime.target = null;
+    let nextState: TacticalAiState = transition.state;
+    if (nextState === 'reposition_flank' && previousState !== 'reposition_flank') {
+      const anchor = visible?.center ?? runtime.alertPoint ?? runtime.lastKnownTarget;
+      if (!this.beginFlank(runtime, anchor, nav, now)) {
+        nextState = 'engage';
+      }
     }
 
-    if (transition.state === 'patrol') {
-      runtime.alertPoint = null;
-      runtime.lastKnownTarget = null;
+    if (transition.startHeal) {
+      runtime.healUsed = true;
+      runtime.healElapsedMs = 0;
+    } else if (transition.finishHeal) {
+      const amount = healAmountFor(enemy.maxHp, profile);
+      if (amount > 0) {
+        enemy.heal(amount);
+      }
+      runtime.healElapsedMs = 0;
+    } else if (transition.cancelHeal) {
+      runtime.healElapsedMs = 0;
+    } else if (nextState === 'heal' && previousState === 'heal') {
+      runtime.healElapsedMs += delta;
     }
 
-    if (transition.state !== previousState) {
-      if (transition.state === 'combat') {
+    if (nextState !== previousState) {
+      runtime.stateEnteredAtMs = now;
+      if (nextState === 'engage') {
         runtime.burst = createBurstState(
           now,
           enemyWeaponStats(runtime.upgradedWeaponDefId)?.burst ??
             enemy.archetype.burst,
         );
       }
-      if (transition.state !== 'combat') {
-        this.cancelBossTelegraph(runtime);
+      if (previousState === 'reposition_flank') {
+        runtime.flankReadyAtMs = now + profile.flankCooldownMs;
       }
-      enemy.setAiState(transition.state);
+      if (nextState === 'retreat_cover') {
+        const threatPoint =
+          visible?.center ?? runtime.alertPoint ?? runtime.lastKnownTarget;
+        this.beginRetreat(runtime, threatPoint, nav, now);
+      }
+      if (nextState === 'roam') {
+        runtime.roamTargetRoomId = null;
+        runtime.roamDwellUntilMs = now;
+      }
+      if (nextState !== 'engage' && nextState !== 'reposition_flank') {
+        this.cancelBossTelegraph(runtime);
+        runtime.assaultOrder = false;
+      }
+      if (nextState !== 'retreat_cover') {
+        runtime.coverPoint = null;
+        runtime.fleeRoomId = null;
+      }
+      enemy.setAiState(nextState);
     }
 
-    runtime.state = transition.state;
+    runtime.state = nextState;
     runtime.alertRemainingMs = transition.alertRemainingMs;
+
+    const tracksTarget = COMBAT_TRACKING_STATES.has(nextState);
+    if (visible && tracksTarget) {
+      runtime.target = visible;
+      const center = visible.center;
+      runtime.lastKnownTarget = this.setPoint(
+        runtime.lastKnownTarget,
+        center.x,
+        center.y,
+      );
+      this.setAlertPoint(runtime, center.x, center.y);
+      if (nextState === 'engage' || nextState === 'reposition_flank') {
+        runtime.assaultOrder = false;
+      }
+    } else if (!tracksTarget) {
+      runtime.target = null;
+    }
+
+    if (nextState === 'patrol' || nextState === 'roam') {
+      runtime.alertPoint = null;
+      runtime.lastKnownTarget = null;
+    }
+
     if (enemy.archetype.behavior === 'boss') {
-      if (runtime.state !== 'patrol' || enemy.hp < enemy.maxHp) {
+      if ((nextState !== 'patrol' && nextState !== 'roam') || enemy.hp < enemy.maxHp) {
         runtime.bossEngaged = true;
       }
     }
 
-    if (runtime.state === 'patrol') {
-      this.patrolOrLoot(runtime, tuning, now, delta);
-    } else if (runtime.state === 'alert') {
-      this.investigate(runtime, tuning, reaction.speedFactor);
-    } else if (runtime.state === 'combat') {
-      this.combatStep(runtime, tuning, now, delta, reaction.speedFactor);
+    if (nextState === 'engage' || nextState === 'investigate') {
+      this.maybeEmitRadio(
+        runtime,
+        nextState,
+        now,
+        tuning,
+        runtime.alertPoint ?? runtime.lastKnownTarget,
+        nav,
+      );
     }
 
+    switch (nextState) {
+      case 'roam':
+        this.patrolOrLoot(runtime, tuning, now, delta, () =>
+          this.roamStep(runtime, tuning, now, nav),
+        );
+        break;
+      case 'patrol':
+        this.patrolOrLoot(runtime, tuning, now, delta, () =>
+          this.patrol(runtime, nav),
+        );
+        break;
+      case 'investigate':
+        this.investigate(runtime, tuning, reaction.speedFactor, now, nav);
+        break;
+      case 'engage':
+        this.combatStep(runtime, tuning, now, delta, reaction.speedFactor, nav);
+        break;
+      case 'reposition_flank':
+        this.flankStep(runtime, tuning, now, reaction.speedFactor, nav);
+        break;
+      case 'retreat_cover':
+        this.retreatStep(runtime, tuning, now, reaction.speedFactor, nav);
+        break;
+      case 'heal':
+        enemy.arcadeBody.setVelocityX(0);
+        break;
+      default:
+        break;
+    }
+
+    runtime.lastHp = enemy.hp;
     enemy.updateVisual(delta);
   }
 
   private resolveFacingDeg(runtime: EnemyRuntime): number {
     const enemy = runtime.enemy;
 
-    if (runtime.state === 'combat' && runtime.target) {
+    if (COMBAT_TRACKING_STATES.has(runtime.state) && runtime.target) {
       return aimAngleDeg(enemy.eye, runtime.target.center);
     }
 
@@ -718,7 +1142,7 @@ export class EnemyAiSystem {
     return runtime.patrolDirection === 1 ? 0 : 180;
   }
 
-  private patrol(runtime: EnemyRuntime): void {
+  private patrol(runtime: EnemyRuntime, nav: SectorNavigation | null = null): void {
     const enemy = runtime.enemy;
     const probe = probePatrolTerrain(
       { x: enemy.x, y: enemy.y },
@@ -726,13 +1150,24 @@ export class EnemyAiSystem {
       this.solids,
       { halfWidth: ENEMY_PHYSICS.width / 2 },
     );
+    let bounds = {
+      minX: enemy.spawn.patrolMinX,
+      maxX: enemy.spawn.patrolMaxX,
+    };
+    if (nav && nav.vaultRoomId !== null && runtime.roomId === nav.vaultRoomId) {
+      const room = sectorRoomById(nav, runtime.roomId);
+      if (room) {
+        const margin = ENEMY_PHYSICS.width / 2 + 12;
+        bounds = {
+          minX: room.bounds.x + margin,
+          maxX: room.bounds.x + room.bounds.width - margin,
+        };
+      }
+    }
     const direction = resolvePatrolDirection(
       runtime.patrolDirection,
       enemy.x,
-      {
-        minX: enemy.spawn.patrolMinX,
-        maxX: enemy.spawn.patrolMaxX,
-      },
+      bounds,
       probe,
     );
 
@@ -745,7 +1180,7 @@ export class EnemyAiSystem {
   }
 
   /**
-   * WP2.2: patrulha + looting autônomo fora de combate. Facções humanas
+   * WP2.2: patrulha/roam + looting autônomo fora de combate. Facções humanas
    * (scavenger/corporate) investigam containers e pickups próximos, fazem
    * dwell e coletam respeitando a capacidade; mutantes e o chefe não saqueiam.
    */
@@ -754,6 +1189,7 @@ export class EnemyAiSystem {
     tuning: EnemyAiTuning,
     now: number,
     delta: number,
+    fallback: () => void,
   ): void {
     const enemy = runtime.enemy;
     const world = this.lootWorld;
@@ -766,13 +1202,13 @@ export class EnemyAiSystem {
     if (!canLoot || !world) {
       runtime.lootTargetId = null;
       runtime.lootDwellMs = 0;
-      this.patrol(runtime);
+      fallback();
       return;
     }
 
     if (runtime.lootTargetId === null) {
       if (now < runtime.lootCooldownUntilMs) {
-        this.patrol(runtime);
+        fallback();
         return;
       }
       const sources = world.getSources();
@@ -784,7 +1220,7 @@ export class EnemyAiSystem {
         },
       );
       if (!chosen) {
-        this.patrol(runtime);
+        fallback();
         return;
       }
       runtime.lootTargetId = chosen.id;
@@ -799,7 +1235,7 @@ export class EnemyAiSystem {
     if (!source) {
       runtime.lootTargetId = null;
       runtime.lootDwellMs = 0;
-      this.patrol(runtime);
+      fallback();
       return;
     }
 
@@ -923,10 +1359,730 @@ export class EnemyAiSystem {
     return !probe.wallAhead && probe.groundAhead;
   }
 
+  /* ---------------------------------------------------------------------- */
+  /* WP4.10 — navegação tática, cobertura, cura, rádio e flanco              */
+  /* ---------------------------------------------------------------------- */
+
+  private updateRuntimeRoom(
+    runtime: EnemyRuntime,
+    nav: SectorNavigation | null,
+  ): void {
+    if (!nav) {
+      runtime.roomId = null;
+      return;
+    }
+    const roomId = roomIdAtPoint(nav, {
+      x: runtime.enemy.x,
+      y: runtime.enemy.y,
+    });
+    if (roomId !== null) {
+      runtime.roomId = roomId;
+    }
+  }
+
+  private isGrounded(runtime: EnemyRuntime): boolean {
+    const body = runtime.enemy.arcadeBody;
+    return body.blocked.down || body.touching.down;
+  }
+
+  private enemyFeetY(runtime: EnemyRuntime): number {
+    const enemy = runtime.enemy;
+    const bottom = enemy.arcadeBody.bottom;
+    return Number.isFinite(bottom) ? bottom : enemy.y;
+  }
+
+  private releaseDropThrough(runtime: EnemyRuntime): void {
+    if (!runtime.dropPlatform) {
+      return;
+    }
+    runtime.dropPlatform.setTopCollision(true);
+    runtime.dropPlatform = null;
+    runtime.dropUntilMs = 0;
+  }
+
+  private releaseExpiredDropThrough(runtime: EnemyRuntime, now: number): void {
+    if (runtime.dropPlatform && now >= runtime.dropUntilMs) {
+      this.releaseDropThrough(runtime);
+    }
+  }
+
+  private canFlank(runtime: EnemyRuntime, targetPoint: Vec2 | null): boolean {
+    const nav = this.cachedNav;
+    if (nav && runtime.roomId) {
+      const room = nav.roomById.get(runtime.roomId);
+      if (room && room.neighbors.length > 0) {
+        return true;
+      }
+    }
+    if (!runtime.profile.verticalTraversal || this.navigablePlatforms.length === 0) {
+      return false;
+    }
+    const enemy = runtime.enemy;
+    for (const platform of this.navigablePlatforms) {
+      if (!platform.oneWay) {
+        continue;
+      }
+      const vertical = Math.abs(platform.top - enemy.y);
+      if (vertical < 24) {
+        continue;
+      }
+      if (platform.top < enemy.y && enemy.y - platform.top > TACTICAL_JUMP.maxHeightPx) {
+        continue;
+      }
+      if (
+        platform.right < enemy.x - TACTICAL_JUMP.horizontalReachPx ||
+        platform.left > enemy.x + TACTICAL_JUMP.horizontalReachPx
+      ) {
+        continue;
+      }
+      if (
+        targetPoint &&
+        Math.abs(platform.top - targetPoint.y) > 240 &&
+        vertical > 96
+      ) {
+        continue;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  private tryJump(
+    runtime: EnemyRuntime,
+    target: Vec2,
+    direction: Facing,
+    wallAhead: boolean,
+    now: number,
+  ): JumpPlan | null {
+    if (!runtime.profile.verticalTraversal) {
+      return null;
+    }
+    if (now < runtime.jumpCooldownUntilMs) {
+      return null;
+    }
+    if (this.navigablePlatforms.length === 0 || !this.isGrounded(runtime)) {
+      return null;
+    }
+    const enemy = runtime.enemy;
+    const plan = planJumpToPlatform({
+      feet: { x: enemy.x, y: enemy.y },
+      grounded: true,
+      bodyHalfWidth: ENEMY_PHYSICS.width / 2,
+      target,
+      direction,
+      wallAhead,
+      platforms: this.navigablePlatforms,
+    });
+    if (!plan.shouldJump) {
+      return null;
+    }
+    enemy.arcadeBody.setVelocityY(plan.velocityY);
+    runtime.jumpCooldownUntilMs = now + TACTICAL_JUMP.jumpCooldownMs;
+    return plan;
+  }
+
+  private tryDropThrough(
+    runtime: EnemyRuntime,
+    target: Vec2,
+    now: number,
+  ): boolean {
+    if (!runtime.profile.verticalTraversal) {
+      return false;
+    }
+    if (runtime.dropPlatform || now < runtime.dropCooldownUntilMs) {
+      return false;
+    }
+    if (!this.isGrounded(runtime)) {
+      return false;
+    }
+    const scenePlatforms = getOneWayPlatforms(this.scene);
+    if (scenePlatforms.length === 0) {
+      return false;
+    }
+    const enemy = runtime.enemy;
+    const feetY = this.enemyFeetY(runtime);
+    const plan = planDropThrough({
+      feet: { x: enemy.x, y: feetY },
+      bodyHalfWidth: ENEMY_PHYSICS.width / 2,
+      grounded: true,
+      target,
+      platforms: this.navigablePlatforms,
+    });
+    if (!plan.shouldDrop) {
+      return false;
+    }
+    const platform = findPlatformUnderFeet(
+      scenePlatforms,
+      enemy.x,
+      feetY,
+      ENEMY_PHYSICS.width / 2,
+      6,
+    );
+    if (!platform) {
+      return false;
+    }
+    if (runtime.dropPlatform && runtime.dropPlatform !== platform) {
+      this.releaseDropThrough(runtime);
+    }
+    runtime.dropPlatform = platform;
+    runtime.dropUntilMs = now + DROP_THROUGH_MS;
+    runtime.dropCooldownUntilMs = now + TACTICAL_JUMP.dropCooldownMs;
+    platform.setTopCollision(false);
+    enemy.arcadeBody.setVelocityY(plan.velocityY);
+    return true;
+  }
+
+  /**
+   * Move em direção a um ponto usando sonda de terreno + pulo em plataforma
+   * one-way + drop-through. `target.y` é normalizado como centro de corpo
+   * (mesmo referencial de `AiTargetCandidate.center`).
+   */
+  private moveToward(
+    runtime: EnemyRuntime,
+    target: Vec2,
+    speed: number,
+    now: number,
+    options: {
+      readonly stopDistancePx?: number;
+      readonly allowJump?: boolean;
+      readonly allowDrop?: boolean;
+    } = {},
+  ): void {
+    const enemy = runtime.enemy;
+    const body = enemy.arcadeBody;
+    if (!Number.isFinite(target.x) || !Number.isFinite(target.y)) {
+      body.setVelocityX(0);
+      return;
+    }
+    const halfHeight = ENEMY_PHYSICS.height / 2;
+    const targetFeetY = target.y + halfHeight;
+    const dx = target.x - enemy.x;
+    const dy = targetFeetY - enemy.y;
+    const stop = Math.max(0, options.stopDistancePx ?? 0);
+    if (Math.abs(dx) <= stop && Math.abs(dy) <= 50) {
+      body.setVelocityX(0);
+      return;
+    }
+    const direction: Facing =
+      Math.abs(dx) > 2 ? (dx > 0 ? 1 : -1) : enemy.facing;
+    const grounded = this.isGrounded(runtime);
+    const allowJump =
+      options.allowJump !== false && runtime.profile.verticalTraversal;
+    const allowDrop =
+      options.allowDrop !== false && runtime.profile.verticalTraversal;
+
+    if (allowDrop && grounded && dy > TACTICAL_JUMP.dropBelowDeltaPx) {
+      const planTarget: Vec2 = { x: target.x, y: targetFeetY };
+      if (this.tryDropThrough(runtime, planTarget, now)) {
+        enemy.setFacing(direction);
+        if (Math.abs(dx) > 4) {
+          body.setVelocityX(direction * speed * 0.5);
+        }
+        return;
+      }
+    }
+
+    const directionForProbe: Facing =
+      Math.abs(dx) > 2 ? direction : enemy.facing;
+    const probe = probePatrolTerrain(
+      { x: enemy.x, y: enemy.y },
+      directionForProbe,
+      this.solids,
+      { halfWidth: ENEMY_PHYSICS.width / 2 },
+    );
+
+    if (allowJump && grounded && (probe.wallAhead || dy < -24)) {
+      const planTarget: Vec2 = { x: target.x, y: targetFeetY };
+      const plan = this.tryJump(
+        runtime,
+        planTarget,
+        directionForProbe,
+        probe.wallAhead || dy < -24,
+        now,
+      );
+      if (plan) {
+        const jumpDir: Facing =
+          plan.horizontalDirection !== 0
+            ? plan.horizontalDirection
+            : Math.abs(dx) > 4
+              ? direction
+              : enemy.facing;
+        enemy.setFacing(jumpDir);
+        enemy.setAimAngle(jumpDir === 1 ? 0 : 180);
+        body.setVelocityX(Math.abs(dx) > 4 ? jumpDir * speed * 0.9 : 0);
+        return;
+      }
+    }
+
+    if (probe.wallAhead || !probe.groundAhead) {
+      // Perseguição vertical: deixar cair da borda quando o alvo está abaixo.
+      if (!probe.groundAhead && !probe.wallAhead && dy > 16) {
+        enemy.setFacing(direction);
+        body.setVelocityX(direction * speed);
+        return;
+      }
+      body.setVelocityX(0);
+      return;
+    }
+
+    enemy.setFacing(direction);
+    body.setVelocityX(direction * speed);
+  }
+
+  private patrolWithinRoom(
+    runtime: EnemyRuntime,
+    room: { readonly bounds: SectorRoom['bounds'] },
+  ): void {
+    const enemy = runtime.enemy;
+    const probe = probePatrolTerrain(
+      { x: enemy.x, y: enemy.y },
+      runtime.patrolDirection,
+      this.solids,
+      { halfWidth: ENEMY_PHYSICS.width / 2 },
+    );
+    const margin = ENEMY_PHYSICS.width / 2 + 12;
+    const direction = resolvePatrolDirection(
+      runtime.patrolDirection,
+      enemy.x,
+      {
+        minX: room.bounds.x + margin,
+        maxX: room.bounds.x + room.bounds.width - margin,
+      },
+      probe,
+    );
+    runtime.patrolDirection = direction;
+    enemy.setFacing(direction);
+    enemy.setAimAngle(direction === 1 ? 0 : 180);
+    enemy.arcadeBody.setVelocityX(
+      direction * enemy.archetype.speed * 0.8 * this.aggression(),
+    );
+  }
+
+  private roamStep(
+    runtime: EnemyRuntime,
+    tuning: EnemyAiTuning,
+    now: number,
+    nav: SectorNavigation | null,
+  ): void {
+    if (!nav || !runtime.roomId) {
+      this.patrol(runtime, nav);
+      return;
+    }
+    const enemy = runtime.enemy;
+    const currentRoomId =
+      roomIdAtPoint(nav, { x: enemy.x, y: enemy.y }) ?? runtime.roomId;
+    if (currentRoomId !== runtime.roomId) {
+      runtime.roomId = currentRoomId;
+    }
+    const room = nav.roomById.get(currentRoomId);
+    if (!room) {
+      this.patrol(runtime, nav);
+      return;
+    }
+
+    if (runtime.roamTargetRoomId === currentRoomId) {
+      runtime.roamTargetRoomId = null;
+      runtime.roamDwellUntilMs = now + runtime.profile.roamDwellMs;
+    }
+
+    if (runtime.roamTargetRoomId && runtime.roamTargetRoomId !== currentRoomId) {
+      const point = roomTransitionPoint(
+        nav,
+        currentRoomId,
+        runtime.roamTargetRoomId,
+        { x: enemy.x, y: enemy.y },
+      );
+      if (point) {
+        const speed =
+          enemy.archetype.speed *
+          tuning.alertSpeedFactor *
+          0.85 *
+          this.aggression();
+        this.moveToward(runtime, point, speed, now, {
+          stopDistancePx: 6,
+          allowJump: true,
+          allowDrop: true,
+        });
+        return;
+      }
+      runtime.roamTargetRoomId = null;
+    }
+
+    if (now < runtime.roamDwellUntilMs) {
+      this.patrolWithinRoom(runtime, room);
+      return;
+    }
+
+    const memory: string[] = [];
+    if (runtime.lastRoamRoomId) {
+      memory.push(runtime.lastRoamRoomId);
+    }
+    if (runtime.previousRoamRoomId) {
+      memory.push(runtime.previousRoamRoomId);
+    }
+    const next = pickRoamRoom(nav, currentRoomId, runtime.roamRng, {
+      recentRoomIds: memory,
+      avoidVault: true,
+    });
+    if (!next) {
+      this.patrol(runtime, nav);
+      return;
+    }
+    runtime.previousRoamRoomId = runtime.lastRoamRoomId;
+    runtime.lastRoamRoomId = currentRoomId;
+    runtime.roamTargetRoomId = next;
+    const point = roomTransitionPoint(nav, currentRoomId, next, {
+      x: enemy.x,
+      y: enemy.y,
+    });
+    if (point) {
+      const speed =
+        enemy.archetype.speed *
+        tuning.alertSpeedFactor *
+        0.85 *
+        this.aggression();
+      this.moveToward(runtime, point, speed, now, {
+        stopDistancePx: 6,
+        allowJump: true,
+        allowDrop: true,
+      });
+    } else {
+      enemy.arcadeBody.setVelocityX(0);
+    }
+  }
+
+  private beginFlank(
+    runtime: EnemyRuntime,
+    anchor: Vec2 | null,
+    nav: SectorNavigation | null,
+    now: number,
+  ): boolean {
+    const enemy = runtime.enemy;
+    if (!anchor || !Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)) {
+      return false;
+    }
+    const recent: string[] = [];
+    if (runtime.lastRoamRoomId) {
+      recent.push(runtime.lastRoamRoomId);
+    }
+    if (runtime.previousRoamRoomId) {
+      recent.push(runtime.previousRoamRoomId);
+    }
+    const plan = planFlank({
+      self: { x: enemy.x, y: enemy.y },
+      target: anchor,
+      facing: enemy.facing,
+      nav,
+      currentRoomId: runtime.roomId,
+      platforms: this.navigablePlatforms,
+      bodyHalfWidth: ENEMY_PHYSICS.width / 2,
+      rng: runtime.roamRng,
+      recentRoomIds: recent,
+      maxJumpHeightPx: TACTICAL_JUMP.maxHeightPx,
+    });
+    if (!plan) {
+      return false;
+    }
+    runtime.repositionTarget = {
+      x: plan.targetPoint.x,
+      y: plan.targetPoint.y,
+    };
+    runtime.repositionRoomId = plan.roomId;
+    runtime.flankReached = false;
+    runtime.flankReadyAtMs = now + runtime.profile.flankCooldownMs;
+    return true;
+  }
+
+  private flankStep(
+    runtime: EnemyRuntime,
+    tuning: EnemyAiTuning,
+    now: number,
+    speedFactor: number,
+    _nav: SectorNavigation | null,
+  ): void {
+    const enemy = runtime.enemy;
+    const target = runtime.repositionTarget;
+    if (!target) {
+      enemy.arcadeBody.setVelocityX(0);
+      runtime.flankReached = true;
+      return;
+    }
+    if (runtime.target && runtime.target.alive) {
+      enemy.setAimTarget(runtime.target.center);
+    } else if (runtime.alertPoint) {
+      enemy.setAimTarget(runtime.alertPoint);
+    }
+    const distance = Math.hypot(target.x - enemy.x, target.y - enemy.y);
+    if (distance <= FLANK_REACHED_DISTANCE_PX) {
+      runtime.flankReached = true;
+      enemy.arcadeBody.setVelocityX(0);
+      return;
+    }
+    const speed =
+      enemy.archetype.speed *
+      tuning.approachSpeedFactor *
+      1.05 *
+      speedFactor *
+      this.aggression();
+    this.moveToward(runtime, target, speed, now, {
+      allowJump: runtime.profile.verticalTraversal,
+      allowDrop: runtime.profile.verticalTraversal,
+    });
+  }
+
+  private preferredEscortRooms(runtime: EnemyRuntime): Set<string> {
+    const result = new Set<string>();
+    const enemy = runtime.enemy;
+    for (const other of this.runtimes) {
+      if (other === runtime || !other.enemy.isAlive()) {
+        continue;
+      }
+      if (other.enemy.faction !== enemy.faction) {
+        continue;
+      }
+      if (
+        other.enemy.archetype.id !== 'corporate' &&
+        other.enemy.archetype.id !== 'heavy'
+      ) {
+        continue;
+      }
+      if (other.roomId) {
+        result.add(other.roomId);
+      }
+    }
+    return result;
+  }
+
+  private beginRetreat(
+    runtime: EnemyRuntime,
+    threat: Vec2 | null,
+    nav: SectorNavigation | null,
+    now: number,
+  ): void {
+    const enemy = runtime.enemy;
+    const profile = runtime.profile;
+    const threatFinite =
+      threat !== null && Number.isFinite(threat.x) && Number.isFinite(threat.y);
+    const threatPoint = threatFinite ? threat : null;
+    const room =
+      nav && runtime.roomId ? sectorRoomById(nav, runtime.roomId) : null;
+    runtime.coverPoint = findCoverPoint({
+      self: { x: enemy.x, y: enemy.y },
+      threat: threatPoint,
+      room,
+      bodyHalfWidth: ENEMY_PHYSICS.width / 2,
+      bodyHeight: ENEMY_PHYSICS.height,
+    });
+    runtime.retreatUntilMs = now + profile.retreatDurationMs;
+
+    if (profile.fleeToAllies && nav && runtime.roomId) {
+      const prefer = this.preferredEscortRooms(runtime);
+      const recent: string[] = [];
+      if (runtime.lastRoamRoomId) {
+        recent.push(runtime.lastRoamRoomId);
+      }
+      if (runtime.previousRoamRoomId) {
+        recent.push(runtime.previousRoamRoomId);
+      }
+      runtime.fleeRoomId =
+        pickFleeRoom(nav, runtime.roomId, threatPoint, {
+          recentRoomIds: recent,
+          preferRoomIds: prefer,
+        }) ??
+        pickFleeRoom(nav, runtime.roomId, threatPoint, {
+          preferRoomIds: prefer,
+        });
+    } else {
+      runtime.fleeRoomId = null;
+    }
+  }
+
+  private retreatStep(
+    runtime: EnemyRuntime,
+    tuning: EnemyAiTuning,
+    now: number,
+    speedFactor: number,
+    nav: SectorNavigation | null,
+  ): void {
+    const enemy = runtime.enemy;
+    const profile = runtime.profile;
+    const threat =
+      runtime.target?.center ?? runtime.alertPoint ?? runtime.lastKnownTarget;
+    const threatPoint =
+      threat && Number.isFinite(threat.x) && Number.isFinite(threat.y)
+        ? threat
+        : null;
+
+    if (profile.fleeToAllies && nav && runtime.roomId) {
+      if (runtime.roomId === runtime.fleeRoomId) {
+        const prefer = this.preferredEscortRooms(runtime);
+        runtime.fleeRoomId = pickFleeRoom(nav, runtime.roomId, threatPoint, {
+          preferRoomIds: prefer,
+        });
+      }
+      if (runtime.fleeRoomId && runtime.fleeRoomId !== runtime.roomId) {
+        const point = roomTransitionPoint(
+          nav,
+          runtime.roomId,
+          runtime.fleeRoomId,
+          { x: enemy.x, y: enemy.y },
+        );
+        if (point) {
+          const speed =
+            enemy.archetype.speed *
+            1.15 *
+            speedFactor *
+            this.aggression();
+          this.moveToward(runtime, point, speed, now, {
+            stopDistancePx: 8,
+            allowJump: profile.verticalTraversal,
+            allowDrop: profile.verticalTraversal,
+          });
+          if (threatPoint) {
+            enemy.setAimTarget(threatPoint);
+          }
+          return;
+        }
+      }
+    }
+
+    if (runtime.coverPoint) {
+      const speed =
+        enemy.archetype.speed *
+        tuning.approachSpeedFactor *
+        0.95 *
+        speedFactor *
+        this.aggression();
+      this.moveToward(runtime, runtime.coverPoint, speed, now, {
+        stopDistancePx: 14,
+        allowJump: profile.verticalTraversal,
+        allowDrop: profile.verticalTraversal,
+      });
+      if (threatPoint) {
+        enemy.setAimTarget(threatPoint);
+      }
+      return;
+    }
+
+    if (threatPoint) {
+      const direction = enemy.x >= threatPoint.x ? 1 : -1;
+      const away: Vec2 = {
+        x: enemy.x + direction * 120,
+        y: enemy.y - ENEMY_PHYSICS.height / 2,
+      };
+      const speed =
+        enemy.archetype.speed *
+        1.05 *
+        speedFactor *
+        this.aggression();
+      this.moveToward(runtime, away, speed, now, {
+        allowJump: profile.verticalTraversal,
+        allowDrop: profile.verticalTraversal,
+      });
+      enemy.setAimTarget(threatPoint);
+      return;
+    }
+
+    enemy.arcadeBody.setVelocityX(0);
+  }
+
+  private maybeEmitRadio(
+    runtime: EnemyRuntime,
+    state: TacticalAiState,
+    now: number,
+    tuning: EnemyAiTuning,
+    sourcePoint: Vec2 | null,
+    nav: SectorNavigation | null,
+  ): void {
+    if (!nav || !runtime.profile.radioEnabled) {
+      return;
+    }
+    if (now < runtime.radioCooldownUntilMs) {
+      return;
+    }
+    const enemy = runtime.enemy;
+    const decision: RadioDecision | null = resolveRadioAlert({
+      enemyId: enemy.id,
+      faction: enemy.faction,
+      profile: runtime.profile,
+      state,
+      roomId: runtime.roomId,
+      x: enemy.x,
+      y: enemy.y,
+      sourcePoint,
+      nav,
+      nowMs: now,
+      cooldownUntilMs: runtime.radioCooldownUntilMs,
+      alertDurationMs: tuning.alertDurationMs,
+    });
+    if (!decision) {
+      return;
+    }
+    runtime.radioCooldownUntilMs = decision.cooldownUntilMs;
+    const event = decision.event;
+    this.onRadioAlert?.(event);
+
+    const targetRooms = new Set(decision.targetRoomIds);
+    for (const ally of this.runtimes) {
+      if (ally === runtime || !ally.enemy.isAlive()) {
+        continue;
+      }
+      if (ally.enemy.faction !== enemy.faction) {
+        continue;
+      }
+      if (this.factionSystem.isHostile(enemy.faction, ally.enemy.faction)) {
+        continue;
+      }
+      const allyRoom =
+        ally.roomId ??
+        roomIdAtPoint(nav, { x: ally.enemy.x, y: ally.enemy.y });
+      if (!allyRoom || !targetRooms.has(allyRoom)) {
+        continue;
+      }
+      // Throttle em cascata: quem foi chamado por rádio não retransmite no
+      // mesmo instante (evita spam em cadeia entre salas adjacentes).
+      ally.radioCooldownUntilMs = Math.max(
+        ally.radioCooldownUntilMs,
+        now + ally.profile.radioCooldownMs,
+      );
+      if (
+        ally.state === 'engage' ||
+        ally.state === 'reposition_flank' ||
+        ally.state === 'dead'
+      ) {
+        this.setAlertPoint(ally, event.sourceX, event.sourceY);
+        ally.lastKnownTarget = this.setPoint(
+          ally.lastKnownTarget,
+          event.sourceX,
+          event.sourceY,
+        );
+        if (ally.state !== 'dead') {
+          ally.alertRemainingMs = decision.alertDurationMs;
+        }
+        continue;
+      }
+      ally.healElapsedMs = 0;
+      ally.state = 'investigate';
+      ally.stateEnteredAtMs = now;
+      ally.target = null;
+      ally.alertRemainingMs = decision.alertDurationMs;
+      this.setAlertPoint(ally, event.sourceX, event.sourceY);
+      ally.lastKnownTarget = this.setPoint(
+        ally.lastKnownTarget,
+        event.sourceX,
+        event.sourceY,
+      );
+      ally.assaultOrder = false;
+      ally.enemy.setAiState('investigate');
+    }
+  }
+
   private investigate(
     runtime: EnemyRuntime,
     tuning: EnemyAiTuning,
-    speedFactor = 1,
+    speedFactor: number,
+    now: number,
+    nav: SectorNavigation | null,
   ): void {
     const enemy = runtime.enemy;
     const point = runtime.alertPoint;
@@ -938,33 +2094,48 @@ export class EnemyAiSystem {
 
     enemy.setAimTarget(point);
 
-    const dx = point.x - enemy.x;
-    if (Math.abs(dx) <= tuning.stopDistancePx) {
+    let targetX = point.x;
+    let targetY = point.y;
+    if (nav && runtime.roomId) {
+      const pointRoom = roomIdAtPoint(nav, point);
+      if (pointRoom && pointRoom !== runtime.roomId) {
+        const next = nextRoomToward(nav, runtime.roomId, pointRoom);
+        if (next) {
+          const transition = roomTransitionPoint(
+            nav,
+            runtime.roomId,
+            next,
+            { x: enemy.x, y: enemy.y },
+          );
+          if (transition) {
+            targetX = transition.x;
+            targetY = transition.y;
+          }
+        }
+      }
+    }
+
+    const dx = targetX - enemy.x;
+    const dy = targetY - enemy.y;
+    if (Math.abs(dx) <= tuning.stopDistancePx && Math.abs(dy) <= 40) {
       enemy.arcadeBody.setVelocityX(0);
       return;
     }
 
-    const direction: Facing = dx > 0 ? 1 : -1;
-    const probe = probePatrolTerrain(
-      { x: enemy.x, y: enemy.y },
-      direction,
-      this.solids,
-      { halfWidth: ENEMY_PHYSICS.width / 2 },
-    );
-
-    if (probe.wallAhead || !probe.groundAhead) {
-      enemy.arcadeBody.setVelocityX(0);
-      return;
-    }
-
-    enemy.setFacing(direction);
-    enemy.arcadeBody.setVelocityX(
-      direction *
-        enemy.archetype.speed *
-        tuning.alertSpeedFactor *
-        speedFactor *
-        this.aggression(),
-    );
+    const speed =
+      enemy.archetype.speed *
+      tuning.alertSpeedFactor *
+      speedFactor *
+      this.aggression();
+    const destination: Vec2 =
+      targetX === point.x && targetY === point.y
+        ? point
+        : { x: targetX, y: targetY };
+    this.moveToward(runtime, destination, speed, now, {
+      stopDistancePx: tuning.stopDistancePx,
+      allowJump: runtime.profile.verticalTraversal,
+      allowDrop: runtime.profile.verticalTraversal,
+    });
   }
 
   private combatStep(
@@ -973,12 +2144,58 @@ export class EnemyAiSystem {
     now: number,
     delta: number,
     speedFactor: number,
+    nav: SectorNavigation | null,
   ): void {
     void delta;
     const enemy = runtime.enemy;
     const target = runtime.target;
+    const profile = runtime.profile;
 
     if (!target || !target.alive) {
+      const objective = runtime.alertPoint ?? runtime.lastKnownTarget;
+      if (
+        runtime.assaultOrder &&
+        objective &&
+        now < runtime.assaultUntilMs &&
+        (runtime.state as TacticalAiState) === 'engage'
+      ) {
+        let destination: Vec2 = objective;
+        if (nav && runtime.roomId) {
+          const objRoom = roomIdAtPoint(nav, objective);
+          if (objRoom && objRoom !== runtime.roomId) {
+            const next = nextRoomToward(nav, runtime.roomId, objRoom);
+            if (next) {
+              const transition = roomTransitionPoint(
+                nav,
+                runtime.roomId,
+                next,
+                { x: enemy.x, y: enemy.y },
+              );
+              if (transition) {
+                destination = transition;
+              }
+            }
+          }
+        }
+        if (
+          Math.hypot(destination.x - enemy.x, destination.y - enemy.y) <= 40
+        ) {
+          enemy.arcadeBody.setVelocityX(0);
+          runtime.assaultOrder = false;
+          return;
+        }
+        enemy.setAimTarget(objective);
+        const speed =
+          enemy.archetype.speed *
+          tuning.approachSpeedFactor *
+          speedFactor *
+          this.aggression();
+        this.moveToward(runtime, destination, speed, now, {
+          allowJump: profile.verticalTraversal,
+          allowDrop: profile.verticalTraversal,
+        });
+        return;
+      }
       enemy.arcadeBody.setVelocityX(0);
       this.cancelBossTelegraph(runtime);
       return;
@@ -1006,29 +2223,47 @@ export class EnemyAiSystem {
       enemy.eye.y - center.y,
     );
     const inFireRange = distance <= enemy.archetype.fireRange;
+    const speed =
+      enemy.archetype.speed *
+      tuning.approachSpeedFactor *
+      this.aggression();
 
-    if (inFireRange) {
+    if (profile.personality === 'corporate') {
+      const tactic = corporateTacticFor({
+        nowMs: now,
+        distancePx: distance,
+        fireRangePx: enemy.archetype.fireRange,
+        reloading: false,
+      });
+      const shouldAdvance =
+        !inFireRange ||
+        (tactic === 'advance' && distance > enemy.archetype.fireRange * 0.45);
+      if (shouldAdvance) {
+        this.moveToward(runtime, center, speed, now, {
+          allowJump: profile.verticalTraversal,
+          allowDrop: profile.verticalTraversal,
+        });
+      } else {
+        enemy.arcadeBody.setVelocityX(0);
+      }
+    } else if (profile.personality === 'heavy') {
+      // Âncora: avança firme pressionando a linha de tiro.
+      const shouldAdvance = distance > enemy.archetype.fireRange * 0.6;
+      if (shouldAdvance) {
+        this.moveToward(runtime, center, speed, now, {
+          allowJump: false,
+          allowDrop: false,
+        });
+      } else {
+        enemy.arcadeBody.setVelocityX(0);
+      }
+    } else if (inFireRange) {
       enemy.arcadeBody.setVelocityX(0);
     } else {
-      const direction: Facing = center.x >= enemy.x ? 1 : -1;
-      const probe = probePatrolTerrain(
-        { x: enemy.x, y: enemy.y },
-        direction,
-        this.solids,
-        { halfWidth: ENEMY_PHYSICS.width / 2 },
-      );
-
-      if (probe.wallAhead || !probe.groundAhead) {
-        enemy.arcadeBody.setVelocityX(0);
-      } else {
-        enemy.setFacing(direction);
-        enemy.arcadeBody.setVelocityX(
-          direction *
-            enemy.archetype.speed *
-            tuning.approachSpeedFactor *
-            this.aggression(),
-        );
-      }
+      this.moveToward(runtime, center, speed, now, {
+        allowJump: profile.verticalTraversal,
+        allowDrop: profile.verticalTraversal,
+      });
     }
 
     if (inFireRange) {
@@ -1080,32 +2315,26 @@ export class EnemyAiSystem {
       return;
     }
 
-    if (distance <= melee.rangePx) {
+    if (distance <= melee.rangePx && Math.abs(center.y - enemy.y) <= 72) {
       enemy.arcadeBody.setVelocityX(0);
       return;
     }
 
-    const probe = probePatrolTerrain(
-      { x: enemy.x, y: enemy.y },
-      direction,
-      this.solids,
-      { halfWidth: ENEMY_PHYSICS.width / 2 },
-    );
-    if (probe.wallAhead || !probe.groundAhead) {
-      enemy.arcadeBody.setVelocityX(0);
-      return;
-    }
-
-    enemy.setFacing(direction);
     const charge = meleeApproachSpeedFactor(melee, distance);
-    enemy.arcadeBody.setVelocityX(
-      direction *
-        enemy.archetype.speed *
-        tuning.approachSpeedFactor *
-        charge *
-        speedFactor *
-        this.aggression(),
-    );
+    const profile = runtime.profile;
+    const speed =
+      enemy.archetype.speed *
+      tuning.approachSpeedFactor *
+      charge *
+      speedFactor *
+      this.aggression();
+    this.moveToward(runtime, center, speed, now, {
+      allowJump: profile.verticalTraversal,
+      allowDrop: profile.verticalTraversal,
+    });
+    if (enemy.arcadeBody.velocity.x === 0) {
+      enemy.setFacing(direction);
+    }
   }
 
   /** WP2.2: pesquisador recua quando pressionado e atira em autodefesa. */
@@ -1129,50 +2358,34 @@ export class EnemyAiSystem {
     const distance = Math.hypot(enemy.eye.x - center.x, enemy.eye.y - center.y);
     const hpRatio = enemy.maxHp > 0 ? enemy.hp / enemy.maxHp : 0;
     const fleeing = researcherShouldFlee(hpRatio, horizontal);
+    const profile = runtime.profile;
 
     if (fleeing) {
       const direction = researcherFleeDirection(center.x, enemy.x, enemy.facing);
-      const probe = probePatrolTerrain(
-        { x: enemy.x, y: enemy.y },
-        direction,
-        this.solids,
-        { halfWidth: ENEMY_PHYSICS.width / 2 },
-      );
-      if (!probe.wallAhead && probe.groundAhead) {
-        enemy.setFacing(direction);
-        enemy.arcadeBody.setVelocityX(
-          direction *
-            enemy.archetype.speed *
-            1.1 *
-            speedFactor *
-            this.aggression(),
-        );
-      } else {
-        enemy.arcadeBody.setVelocityX(0);
-        enemy.setFacing(dx >= 0 ? 1 : -1);
-      }
+      const away: Vec2 = {
+        x: enemy.x + direction * 120,
+        y: enemy.y - ENEMY_PHYSICS.height / 2,
+      };
+      const speed =
+        enemy.archetype.speed * 1.1 * speedFactor * this.aggression();
+      this.moveToward(runtime, away, speed, now, {
+        stopDistancePx: 24,
+        allowJump: profile.verticalTraversal,
+        allowDrop: profile.verticalTraversal,
+      });
+      enemy.setFacing(center.x >= enemy.x ? 1 : -1);
     } else if (distance <= enemy.archetype.fireRange) {
       enemy.arcadeBody.setVelocityX(0);
     } else {
-      const direction: Facing = dx >= 0 ? 1 : -1;
-      const probe = probePatrolTerrain(
-        { x: enemy.x, y: enemy.y },
-        direction,
-        this.solids,
-        { halfWidth: ENEMY_PHYSICS.width / 2 },
-      );
-      if (probe.wallAhead || !probe.groundAhead) {
-        enemy.arcadeBody.setVelocityX(0);
-      } else {
-        enemy.setFacing(direction);
-        enemy.arcadeBody.setVelocityX(
-          direction *
-            enemy.archetype.speed *
-            tuning.approachSpeedFactor *
-            speedFactor *
-            this.aggression(),
-        );
-      }
+      const speed =
+        enemy.archetype.speed *
+        tuning.approachSpeedFactor *
+        speedFactor *
+        this.aggression();
+      this.moveToward(runtime, center, speed, now, {
+        allowJump: profile.verticalTraversal,
+        allowDrop: profile.verticalTraversal,
+      });
     }
 
     if (distance <= enemy.archetype.fireRange) {
@@ -1307,7 +2520,9 @@ export class EnemyAiSystem {
       maxHp: enemy.maxHp,
       phase: phase.phase,
       enraged: phase.enraged,
-      engaged: runtime.bossEngaged || runtime.state !== 'patrol',
+      engaged:
+        runtime.bossEngaged ||
+        (runtime.state !== 'patrol' && runtime.state !== 'roam'),
       telegraphing: runtime.bossTelegraph !== null,
     };
   }
@@ -1369,6 +2584,15 @@ export class EnemyAiSystem {
     }
   }
 
+  private setPoint(point: Vec2 | null, x: number, y: number): Vec2 {
+    if (point) {
+      point.x = x;
+      point.y = y;
+      return point;
+    }
+    return { x, y };
+  }
+
   private handleNoise(noise: {
     x: number;
     y: number;
@@ -1405,8 +2629,12 @@ export class EnemyAiSystem {
         continue;
       }
 
-      // Já em combate, não rebaixa a FSM por um ruído.
-      if (runtime.state === 'combat') {
+      // Já em combate/manobra, não rebaixa a FSM por um ruído.
+      if (
+        runtime.state === 'combat' ||
+        runtime.state === 'engage' ||
+        runtime.state === 'reposition_flank'
+      ) {
         continue;
       }
 

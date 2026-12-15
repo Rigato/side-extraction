@@ -77,6 +77,7 @@ import {
   type DangerPhase,
 } from '../../shared/dangerPhase';
 import { alarmPulseAlpha } from '../../shared/extractionAlarm';
+import { silentTriggerPulseAlpha } from '../../shared/silentExtractionMath';
 import { raycastDistance, type FogBlocker } from './FogOfWarSystem';
 
 /** Ponto emissivo simples; a cena decide o que representa cada id. */
@@ -115,6 +116,11 @@ export interface LightingSystemOptions {
    * intensidade do `alpha` (fase). Sem provider, nada muda.
    */
   readonly getAlarmPoints?: () => readonly LightingPoint[];
+  /**
+   * WP4.11: pulso luminoso discreto dos gatilhos secretos da extração
+   * silenciosa. Baixo alpha/raio para dar pista sem afetar contraste/FoW.
+   */
+  readonly getSilentTriggerPoints?: () => readonly LightingPoint[];
   /** Pontos de névoa rasteira (piso de salas/poços). */
   readonly getWispPoints?: () => readonly LightingPoint[];
   /**
@@ -299,6 +305,7 @@ export class LightingSystem {
   private terminals: readonly LightingPoint[] = EMPTY_POINTS;
   private readers: readonly LightingPoint[] = EMPTY_POINTS;
   private alarms: readonly LightingPoint[] = EMPTY_POINTS;
+  private silentTriggers: readonly LightingPoint[] = EMPTY_POINTS;
   private wisps: readonly LightingPoint[] = EMPTY_POINTS;
   private fires: readonly LightingPoint[] = EMPTY_POINTS;
   private anomalies: readonly LightingPoint[] = EMPTY_POINTS;
@@ -501,6 +508,8 @@ export class LightingSystem {
     this.terminals = this.options.getTerminalPoints?.() ?? EMPTY_POINTS;
     this.readers = this.options.getReaderPoints?.() ?? EMPTY_POINTS;
     this.alarms = this.options.getAlarmPoints?.() ?? EMPTY_POINTS;
+    this.silentTriggers =
+      this.options.getSilentTriggerPoints?.() ?? EMPTY_POINTS;
     this.wisps = this.options.getWispPoints?.() ?? EMPTY_POINTS;
     this.fires = this.options.getFirePoints?.() ?? EMPTY_POINTS;
     this.anomalies = this.options.getAnomalyPoints?.() ?? EMPTY_POINTS;
@@ -669,6 +678,7 @@ export class LightingSystem {
     this.terminals = EMPTY_POINTS;
     this.readers = EMPTY_POINTS;
     this.alarms = EMPTY_POINTS;
+    this.silentTriggers = EMPTY_POINTS;
     this.wisps = EMPTY_POINTS;
     this.fires = EMPTY_POINTS;
     this.anomalies = EMPTY_POINTS;
@@ -1116,6 +1126,22 @@ export class LightingSystem {
       );
     }
 
+    // WP4.11: pulso discreto e lento do gatilho secreto (pista sutil no escuro).
+    const triggerPulse = silentTriggerPulseAlpha(this.clockMs);
+    for (const trigger of this.silentTriggers) {
+      const alpha = clamp01(trigger.alpha ?? 1);
+      if (alpha <= 0) {
+        continue;
+      }
+      stamp(
+        trigger.x,
+        trigger.y,
+        LIGHTING_TUNING.silentTriggerLightRadiusPx,
+        LIGHTING_TUNING.silentTriggerHoleAlpha * alpha * triggerPulse,
+        140,
+      );
+    }
+
     // WP0.3: fogo abre a escuridão com pulso âmbar vindo do FireHazardSystem.
     for (const fire of this.fires) {
       const alpha = clamp01(fire.alpha ?? 1);
@@ -1369,6 +1395,7 @@ export class LightingSystem {
 
     // WP1.1: bloom do alarme de extração, pulsando na cadência da sirene.
     const alarmPulse = alarmPulseAlpha(this.clockMs);
+    const triggerPulse = silentTriggerPulseAlpha(this.clockMs);
     for (const alarm of this.alarms) {
       const tint = alarm.color ?? EMISSIVE_COLORS.amber;
       const alpha = (alarm.alpha ?? 1) * alarmPulse;
@@ -1389,6 +1416,33 @@ export class LightingSystem {
       }
       graphics.fillStyle(tint, 0.9 * alpha);
       graphics.fillCircle(alarm.x, alarm.y - 8, 4);
+    }
+
+    // WP4.11: glow baixo do gatilho secreto; confirmado fica quase apagado.
+    for (const trigger of this.silentTriggers) {
+      const alpha = clamp01(trigger.alpha ?? 1);
+      if (alpha <= 0) {
+        continue;
+      }
+      const tint = trigger.color ?? LIGHTING_TUNING.silentTriggerTint;
+      const strength = alpha * triggerPulse;
+      glow(
+        trigger.x,
+        trigger.y,
+        LIGHTING_TUNING.silentTriggerGlowRadiusPx,
+        tint,
+        LIGHTING_TUNING.silentTriggerGlowAlpha * strength,
+      );
+      if (!hasGlow) {
+        graphics.fillStyle(tint, 0.12 * strength);
+        graphics.fillCircle(
+          trigger.x,
+          trigger.y,
+          LIGHTING_TUNING.silentTriggerGlowRadiusPx,
+        );
+      }
+      graphics.fillStyle(tint, 0.6 * strength);
+      graphics.fillCircle(trigger.x, trigger.y, 2);
     }
 
     // WP0.3: bloom âmbar dos focos de fogo, acima da escuridão (ADD).

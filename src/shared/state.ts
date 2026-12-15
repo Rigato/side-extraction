@@ -11,6 +11,10 @@ import type {
   ExtractionPhase,
   ExtractionVariant,
 } from './extractionAlarm';
+import type {
+  SilentExtractionLockState,
+  SilentTriggerKind,
+} from './silentExtractionMath';
 import type { BaseWings, PreRaidBuff } from './baseExpansion';
 import type { ArenaHudState } from './arenaMath';
 import type { Progression } from './skills';
@@ -222,6 +226,12 @@ export interface RunExtractionState {
   readonly progress: number;
   readonly hostileWarning: boolean;
   readonly reinforcementWave: number;
+  /** WP4.11: estado de trava da extração silenciosa (`silent`); opcional. */
+  readonly lockState?: SilentExtractionLockState | null;
+  /** WP4.11: dica atmosférica da condição sorteada na raid; opcional. */
+  readonly hint?: string | null;
+  /** WP4.11: tipo do gatilho secreto; opcional para snapshots legados. */
+  readonly triggerKind?: SilentTriggerKind | null;
 }
 
 /**

@@ -41,10 +41,24 @@ import {
   EXTRACTION_ALARM_CONFIG,
   type ExtractionAlarmConfig,
 } from '../../shared/extractionAlarm';
+import {
+  REINFORCEMENT_MIN_DISTANCE_PX,
+  connectionDirectionForExtraction,
+  directionForSpawnIndex,
+  inferDirectionBetween,
+  isPointInViewport,
+  isSpawnOccludedFromPlayer,
+  normalizeDirections,
+  reinforcementDistancePx,
+  type ReinforcementViewport,
+} from '../../shared/reinforcementPlacementMath';
+import type { VisionRect } from '../../shared/visibilityMath';
 import { mulberry32, pickWeighted, randomInt } from '../../shared/rng';
 import type {
+  DoorSide,
   SectorContainer,
   SectorEnemySpawn,
+  SectorExtractionPoint,
   SectorLayout,
   SectorRoom,
   SectorSolid,
@@ -908,6 +922,457 @@ function distanceSquared(
   return dx * dx + dy * dy;
 }
 
+/** Contexto opcional (WP4.11) para spawns fora da câmera/LoS e multidirecionais. */
+export interface ExtractionReinforcementContext {
+  /** Posição atual do jogador (centro do corpo) em px de mundo. */
+  readonly player?: { readonly x: number; readonly y: number };
+  /** Viewport efetivo da câmera em coordenadas de mundo. */
+  readonly viewport?: ReinforcementViewport;
+  /** Mesmos blockers opacos usados por luz/FoW/IA. */
+  readonly visionBlockers?: readonly VisionRect[];
+  /** Distância mínima recomendada do jogador (default 650 px). */
+  readonly minDistancePx?: number;
+}
+
+interface ReinforcementSpotCandidate {
+  readonly roomId: string;
+  readonly x: number;
+  readonly y: number;
+  readonly patrolMinX: number;
+  readonly patrolMaxX: number;
+  readonly direction: DoorSide;
+  readonly isNeighbor: boolean;
+  readonly distance: number;
+  readonly outsideViewport: boolean;
+  readonly hidden: boolean;
+  readonly key: string;
+}
+
+function compareBinary(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function spotCandidatesInRoom(
+  room: SectorRoom,
+  origin: { x: number; y: number },
+  player: { x: number; y: number },
+  viewport: ReinforcementViewport | null,
+  blockers: readonly VisionRect[],
+  neighborDirections: ReadonlyMap<string, DoorSide>,
+): ReinforcementSpotCandidate[] {
+  const roomCenter = roomCenterOf(room);
+  const neighborDirection = neighborDirections.get(room.id);
+  const direction =
+    neighborDirection ??
+    inferDirectionBetween(
+      { x: origin.x, y: origin.y },
+      { x: roomCenter.x, y: roomCenter.y },
+    );
+  const isNeighbor = neighborDirections.has(room.id);
+  const spots: ReinforcementSpotCandidate[] = [];
+  const seen = new Set<string>();
+
+  for (const solid of wanderSolidsOf(room)) {
+    const minX = solid.x + REINFORCEMENT_EDGE_MARGIN_PX;
+    const maxX = solid.x + solid.width - REINFORCEMENT_EDGE_MARGIN_PX;
+    const patrolMinX = Math.min(minX, maxX);
+    const patrolMaxX = Math.max(minX, maxX);
+    const xs: number[] = [];
+    if (patrolMaxX <= patrolMinX) {
+      xs.push(Math.round(solid.x + solid.width / 2));
+    } else {
+      const start = Math.ceil(patrolMinX);
+      const end = Math.floor(patrolMaxX);
+      if (start <= end) {
+        for (let value = start; value <= end; value += 48) {
+          xs.push(value);
+        }
+        if (!xs.includes(end)) {
+          xs.push(end);
+        }
+      } else {
+        xs.push((patrolMinX + patrolMaxX) / 2);
+      }
+    }
+    for (const x of xs) {
+      const y = solid.y;
+      const key = `${room.id}:${x}:${y}`;
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      const outsideViewport = !isPointInViewport(x, y, viewport);
+      const hidden =
+        blockers.length > 0 && isSpawnOccludedFromPlayer(player, blockers, x, y);
+      spots.push({
+        roomId: room.id,
+        x,
+        y,
+        patrolMinX,
+        patrolMaxX,
+        direction,
+        isNeighbor,
+        distance: reinforcementDistancePx(player.x, player.y, x, y),
+        outsideViewport,
+        hidden,
+        key,
+      });
+    }
+  }
+
+  return spots;
+}
+
+function collectNeighborDirections(
+  layout: SectorLayout,
+  point: SectorExtractionPoint,
+  originRoom: SectorRoom | null,
+  origin: { x: number; y: number },
+): Map<string, DoorSide> {
+  const directions = new Map<string, DoorSide>();
+  const roomIds = roomIdsOf(layout);
+  const add = (roomId: string, direction: DoorSide): void => {
+    if (!roomIds.has(roomId) || directions.has(roomId)) {
+      return;
+    }
+    directions.set(roomId, direction);
+  };
+
+  const extractionRoomId = point.roomId;
+  for (const connection of layout.connections ?? []) {
+    if (
+      connection.fromRoomId !== extractionRoomId &&
+      connection.toRoomId !== extractionRoomId
+    ) {
+      continue;
+    }
+    const direction = connectionDirectionForExtraction(
+      connection,
+      extractionRoomId,
+    );
+    if (!direction) {
+      continue;
+    }
+    if (connection.fromRoomId === extractionRoomId) {
+      add(connection.toRoomId, direction);
+    }
+    if (connection.toRoomId === extractionRoomId) {
+      add(connection.fromRoomId, direction);
+    }
+    if (connection.stitchRoomId) {
+      add(connection.stitchRoomId, direction);
+    }
+  }
+
+  const adjacentIds = new Set<string>([
+    ...(point.adjacentRoomIds ?? []),
+    ...(originRoom?.adjacentRoomIds ?? []),
+  ]);
+  for (const neighborId of adjacentIds) {
+    if (directions.has(neighborId)) {
+      continue;
+    }
+    const neighbor = layout.rooms.find((room) => room.id === neighborId);
+    if (!neighbor) {
+      continue;
+    }
+    const center = roomCenterOf(neighbor);
+    add(neighborId, inferDirectionBetween(origin, center));
+  }
+  return directions;
+}
+
+function compareCandidateByDistance(
+  a: ReinforcementSpotCandidate,
+  b: ReinforcementSpotCandidate,
+): number {
+  return (
+    b.distance - a.distance ||
+    Number(b.isNeighbor) - Number(a.isNeighbor) ||
+    compareBinary(a.roomId, b.roomId) ||
+    a.x - b.x ||
+    a.y - b.y
+  );
+}
+
+function compareCandidateStrict(
+  a: ReinforcementSpotCandidate,
+  b: ReinforcementSpotCandidate,
+): number {
+  return (
+    Number(b.isNeighbor) - Number(a.isNeighbor) ||
+    b.distance - a.distance ||
+    compareBinary(a.roomId, b.roomId) ||
+    a.x - b.x ||
+    a.y - b.y
+  );
+}
+
+/**
+ * WP4.11: reforços fora da câmera/LoS e distribuídos pelas direções de
+ * entrada da topologia. Puro/determinístico para o mesmo layout+onda+contexto.
+ */
+function deriveContextualExtractionReinforcements(
+  layout: SectorLayout,
+  point: SectorExtractionPoint,
+  waveIndex: number,
+  size: number,
+  context: ExtractionReinforcementContext,
+  rng: () => number,
+): EnemySpawnConfig[] {
+  const originRoom =
+    layout.rooms.find((room) => room.id === point.roomId) ?? null;
+  const origin = originRoom
+    ? roomCenterOf(originRoom)
+    : { x: point.x, y: point.y };
+  const player =
+    context.player &&
+    Number.isFinite(context.player.x) &&
+    Number.isFinite(context.player.y)
+      ? { x: context.player.x, y: context.player.y }
+      : { x: point.x, y: point.y };
+  const viewport =
+    context.viewport &&
+    Number.isFinite(context.viewport.x) &&
+    Number.isFinite(context.viewport.y) &&
+    Number.isFinite(context.viewport.width) &&
+    Number.isFinite(context.viewport.height)
+      ? context.viewport
+      : null;
+  const blockers = (context.visionBlockers ?? []).filter(
+    (blocker) =>
+      Number.isFinite(blocker.x) &&
+      Number.isFinite(blocker.y) &&
+      Number.isFinite(blocker.width) &&
+      Number.isFinite(blocker.height),
+  );
+  const minDistancePx =
+    typeof context.minDistancePx === 'number' &&
+    Number.isFinite(context.minDistancePx)
+      ? Math.max(0, context.minDistancePx)
+      : REINFORCEMENT_MIN_DISTANCE_PX;
+
+  const neighborDirections = collectNeighborDirections(
+    layout,
+    point,
+    originRoom,
+    origin,
+  );
+  const topologyDirections = normalizeDirections(point.entryDirections).filter(
+    (direction) => (point.entryDirections ?? []).includes(direction),
+  );
+  const directions =
+    topologyDirections.length > 0
+      ? topologyDirections
+      : normalizeDirections([...new Set(neighborDirections.values())]);
+
+  const exclusions = new Set<string>([point.roomId]);
+  const spawnRoom = layout.rooms.find((room) => room.kind === 'spawn');
+  if (spawnRoom) {
+    exclusions.add(spawnRoom.id);
+  }
+  exclusions.add(layout.vaultRoomId);
+
+  const candidates: ReinforcementSpotCandidate[] = [];
+  const originCandidates: ReinforcementSpotCandidate[] = [];
+  for (const room of layout.rooms) {
+    if (room.kind === 'spawn' || room.kind === 'vault') {
+      continue;
+    }
+    const spots = spotCandidatesInRoom(
+      room,
+      origin,
+      player,
+      viewport,
+      blockers,
+      neighborDirections,
+    );
+    if (room.id === point.roomId || exclusions.has(room.id)) {
+      originCandidates.push(...spots);
+    } else {
+      candidates.push(...spots);
+    }
+  }
+
+  const allCandidates =
+    candidates.length > 0 ? candidates : originCandidates;
+  if (allCandidates.length === 0) {
+    return [];
+  }
+
+  const losRequired = blockers.length > 0;
+  const isStrict = (candidate: ReinforcementSpotCandidate): boolean =>
+    candidate.outsideViewport &&
+    (!losRequired || candidate.hidden) &&
+    candidate.distance >= minDistancePx;
+  const isOutsideAndHidden = (candidate: ReinforcementSpotCandidate): boolean =>
+    candidate.outsideViewport && (!losRequired || candidate.hidden);
+
+  const used = new Set<string>();
+  const spawns: EnemySpawnConfig[] = [];
+
+  for (let index = 0; index < size; index += 1) {
+    const desiredDirection = directionForSpawnIndex(
+      directions,
+      index,
+      waveIndex,
+    );
+
+    const pick = (
+      predicate: (candidate: ReinforcementSpotCandidate) => boolean,
+      comparator: (
+        a: ReinforcementSpotCandidate,
+        b: ReinforcementSpotCandidate,
+      ) => number,
+      allowUsed: boolean,
+    ): ReinforcementSpotCandidate | null => {
+      const pool = allCandidates
+        .filter(predicate)
+        .filter((candidate) => allowUsed || !used.has(candidate.key))
+        .sort(comparator);
+      return pool[0] ?? null;
+    };
+
+    let chosen: ReinforcementSpotCandidate | null = null;
+    const byDirection = (candidate: ReinforcementSpotCandidate): boolean =>
+      desiredDirection === null || candidate.direction === desiredDirection;
+
+    // 1. Estrito na direção sorteada (preferindo salas conectadas).
+    chosen = pick(
+      (candidate) => byDirection(candidate) && isStrict(candidate),
+      compareCandidateStrict,
+      false,
+    );
+    // 2. Estrito em qualquer direção (se a direção pedida não tem candidato).
+    chosen ??= pick(isStrict, compareCandidateStrict, false);
+    // 3. Fora da câmera e fora da LoS, relaxando só a distância mínima.
+    chosen ??= pick(
+      (candidate) => byDirection(candidate) && isOutsideAndHidden(candidate),
+      compareCandidateByDistance,
+      false,
+    );
+    chosen ??= pick(
+      isOutsideAndHidden,
+      compareCandidateByDistance,
+      false,
+    );
+    // 4. Setor compacto: fora da câmera, priorizando a sala mais distante.
+    chosen ??= pick(
+      (candidate) => byDirection(candidate) && candidate.outsideViewport,
+      compareCandidateByDistance,
+      false,
+    );
+    chosen ??= pick(
+      (candidate) => candidate.outsideViewport,
+      compareCandidateByDistance,
+      false,
+    );
+    // 5. Último recurso: mais distante possível (nunca fica sem spawn).
+    chosen ??= pick(
+      byDirection,
+      compareCandidateByDistance,
+      false,
+    );
+    chosen ??= pick(() => true, compareCandidateByDistance, false);
+    // Reuso só quando a sala não tem pontos livres suficientes.
+    if (!chosen) {
+      chosen =
+        pick(
+          (candidate) => byDirection(candidate) && isStrict(candidate),
+          compareCandidateStrict,
+          true,
+        ) ??
+        pick(isStrict, compareCandidateStrict, true) ??
+        pick(() => true, compareCandidateByDistance, true);
+    }
+    if (!chosen) {
+      continue;
+    }
+    used.add(chosen.key);
+
+    const archetypeId: EnemyArchetypeId = pickPatrolArchetype(
+      rng,
+      biomeOf(layout),
+    );
+    const facing: Facing = point.x >= chosen.x ? 1 : -1;
+    const id = `enemy-extract-${seedFromId(point.id).toString(36)}-${waveIndex}-${index}`;
+    spawns.push({
+      id,
+      archetypeId,
+      x: chosen.x,
+      y: chosen.y,
+      facing,
+      patrolMinX: chosen.patrolMinX,
+      patrolMaxX: chosen.patrolMaxX,
+      deathSeed: seedFromId(id),
+    });
+  }
+
+  return spawns;
+}
+/**
+ * Reforços de uma onda de alarme de extração (WP1.1 + WP4.11).
+ *
+ * Determinística por `(layout.seed, ponto, onda)` e, com contexto, também
+ * estável para o mesmo `(player, viewport, blockers, minDistancePx)`. Sem o
+ * 5º parâmetro mantém o comportamento legado (compatível com chamadas/testes
+ * antigos); com contexto seleciona salas conectadas/vizinhas fora do viewport
+ * e da linha de visão, com distância mínima recomendada de 650 px e
+ * distribuição pelas `entryDirections` da topologia.
+ */
+export function deriveExtractionReinforcements(
+  layout: SectorLayout,
+  extractionPointId: string,
+  wave: number,
+  config: ExtractionAlarmConfig = EXTRACTION_ALARM_CONFIG,
+  context?: ExtractionReinforcementContext,
+): EnemySpawnConfig[] {
+  if (!context) {
+    return deriveLegacyExtractionReinforcements(
+      layout,
+      extractionPointId,
+      wave,
+      config,
+    );
+  }
+
+  const point = layout.extractionPoints.find(
+    (candidate) => candidate.id === extractionPointId,
+  );
+  if (!point) {
+    return [];
+  }
+  const waveSizes = config.waveSizes;
+  if (waveSizes.length === 0) {
+    return [];
+  }
+  const rawIndex = Number.isFinite(wave) ? Math.trunc(wave) - 1 : 0;
+  const waveIndex = Math.min(
+    Math.max(0, rawIndex),
+    waveSizes.length - 1,
+  );
+  const size = Math.max(0, Math.trunc(waveSizes[waveIndex] ?? 0));
+  if (size === 0) {
+    return [];
+  }
+
+  const seed =
+    (layout.seed ^
+      EXTRACTION_REINFORCEMENT_RNG_SALT ^
+      seedFromId(point.id) ^
+      Math.imul(waveIndex + 1, 0x9e3779b9)) >>>
+    0;
+  const rng = mulberry32(seed);
+  return deriveContextualExtractionReinforcements(
+    layout,
+    point,
+    waveIndex,
+    size,
+    context,
+    rng,
+  );
+}
+
 /**
  * Reforços de uma onda de alarme de extração (WP1.1).
  *
@@ -928,11 +1393,11 @@ function distanceSquared(
  * dos spawns fixos (`enemy-<sala>-<i>`) e das patrulhas errantes
  * (`enemy-wander-...`).
  */
-export function deriveExtractionReinforcements(
+function deriveLegacyExtractionReinforcements(
   layout: SectorLayout,
   extractionPointId: string,
   wave: number,
-  config: ExtractionAlarmConfig = EXTRACTION_ALARM_CONFIG,
+  config: ExtractionAlarmConfig,
 ): EnemySpawnConfig[] {
   const point = layout.extractionPoints.find(
     (candidate) => candidate.id === extractionPointId,

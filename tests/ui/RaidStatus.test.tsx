@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { gameBus } from '../../src/shared/gameBus';
 import type { RunState } from '../../src/shared/state';
 import { RaidStatus } from '../../src/ui/hud/RaidStatus';
 
@@ -187,5 +188,109 @@ describe('RaidStatus — extração sob pressão (WP1.1)', () => {
 
     expect(screen.queryByRole('group', { name: /Extração por sinalizador/ })).toBeNull();
     expect(screen.getByText(/EXTR/)).toBeTruthy();
+  });
+});
+
+describe('RaidStatus — WP4.11 extração ruidosa vs silenciosa', () => {
+  it('identifica explicitamente a extração ruidosa no HUD', () => {
+    render(
+      <RaidStatus
+        run={makeRun({
+          extractionChannelMs: 12_000,
+          extraction: {
+            id: 'extraction-north-0',
+            variant: 'alarm',
+            phase: 'alarm',
+            heldMs: 6_000,
+            totalMs: 18_000,
+            remainingMs: 12_000,
+            progress: 1 / 3,
+            hostileWarning: true,
+            reinforcementWave: 0,
+          },
+        })}
+      />,
+    );
+
+    const group = screen.getByRole('group', {
+      name: /Extração por sinalizador: SINALIZADOR ATIVO/,
+    });
+    expect(group.textContent).toContain('EXTRAÇÃO RUIDOSA [ALARME · DEFESA]');
+  });
+
+  it('mostra EXTRAÇÃO SILENCIOSA [TRANCADA] e a dica da condição sorteada', () => {
+    gameBus.publishSilentExtraction({
+      extractionId: 'extraction-far-1',
+      kind: 'hacker',
+      lockState: 'locked',
+      hint: 'ACESSO CRIPTOGRAFADO — PROCURE TERMINAL CLANDESTINO',
+    });
+    render(<RaidStatus run={makeRun()} />);
+
+    const group = screen.getByRole('group', {
+      name: 'Extração silenciosa: EXTRAÇÃO SILENCIOSA [TRANCADA]',
+    });
+    expect(group.textContent).toContain('EXTRAÇÃO SILENCIOSA [TRANCADA]');
+    expect(group.textContent).toContain('TRAVADA');
+    expect(group.textContent).toContain(
+      'ACESSO CRIPTOGRAFADO — PROCURE TERMINAL CLANDESTINO',
+    );
+  });
+
+  it('troca para EXTRAÇÃO SILENCIOSA [LIBERADA] e esconde a dica', () => {
+    gameBus.publishSilentExtraction({
+      extractionId: 'extraction-far-1',
+      kind: 'override',
+      lockState: 'ready',
+      hint: 'TRAVA DE SEGURANÇA — REQUER OVERRIDE',
+    });
+    render(<RaidStatus run={makeRun()} />);
+
+    const group = screen.getByRole('group', {
+      name: 'Extração silenciosa: EXTRAÇÃO SILENCIOSA [LIBERADA]',
+    });
+    expect(group.textContent).toContain('EXTRAÇÃO SILENCIOSA [LIBERADA]');
+    expect(group.textContent).toContain('PRONTA');
+    expect(group.textContent).not.toContain('REQUER OVERRIDE');
+  });
+
+  it('exibe o status silencioso junto do canal de 3 s sem banner de alarme', () => {
+    gameBus.publishSilentExtraction({
+      extractionId: 'extraction-far-1',
+      kind: 'lever',
+      lockState: 'ready',
+      hint: 'CIRCUITO SEM ENERGIA — BUSQUE O DISJUNTOR',
+    });
+    render(
+      <RaidStatus
+        run={makeRun({
+          extractionChannelMs: 1_500,
+          extraction: {
+            id: 'extraction-far-1',
+            variant: 'silent',
+            phase: 'boarding',
+            heldMs: 1_500,
+            totalMs: 3_000,
+            remainingMs: 1_500,
+            progress: 0.5,
+            hostileWarning: false,
+            reinforcementWave: 0,
+            lockState: 'ready',
+            hint: 'CIRCUITO SEM ENERGIA — BUSQUE O DISJUNTOR',
+            triggerKind: 'lever',
+          },
+        })}
+      />,
+    );
+
+    expect(screen.getByText(/EXTRAINDO/)).toBeTruthy();
+    expect(
+      screen.getByRole('group', {
+        name: 'Extração silenciosa: EXTRAÇÃO SILENCIOSA [LIBERADA]',
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole('group', { name: /Extração por sinalizador/ }),
+    ).toBeNull();
   });
 });

@@ -22,6 +22,7 @@ import {
   normalizeDangerPhase,
 } from '../../shared/dangerPhase';
 import type { Facing, Vec2 } from '../../shared/state';
+import type { TacticalAiState } from './tacticalAiMath';
 import {
   isPointVisible,
   LANTERN_CONE_HALF_ANGLE_DEG,
@@ -30,7 +31,38 @@ import {
   type VisionRect,
 } from '../../shared/visibilityMath';
 
-export type EnemyAiState = 'patrol' | 'alert' | 'combat' | 'dead';
+export { tacticalToLegacyState } from './tacticalAiMath';
+
+/**
+ * Estados legados da FSM v0.3 (`patrol`/`alert`/`combat`/`dead`) mais os
+ * estados táticos do WP4.10 (`roam`/`investigate`/`engage`/
+ * `reposition_flank`/`retreat_cover`/`heal`). `stepAiState` continua emitindo
+ * somente os legados; o `EnemyAiSystem` usa a FSM tática e o visual mapeia
+ * ambos.
+ */
+export type EnemyAiState = LegacyAiState | TacticalAiState;
+
+type LegacyAiState = 'patrol' | 'alert' | 'combat' | 'dead';
+
+/** Normaliza qualquer estado para o vocabulário legado do visual/HUD. */
+export function toLegacyEnemyAiState(state: EnemyAiState): LegacyAiState {
+  switch (state) {
+    case 'investigate':
+      return 'alert';
+    case 'engage':
+    case 'reposition_flank':
+    case 'retreat_cover':
+    case 'heal':
+      return 'combat';
+    case 'patrol':
+    case 'roam':
+      return 'patrol';
+    case 'alert':
+    case 'combat':
+    case 'dead':
+      return state;
+  }
+}
 
 export type PatrolDirection = -1 | 1;
 
