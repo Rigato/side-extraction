@@ -40,6 +40,12 @@ describe('itemWeight', () => {
     expect(itemWeight(makeInstance('fixture_ammo', 30), FIXTURE_DEFS)).toBeCloseTo(0.3, 10);
   });
 
+  it('P4.7: a Multitool pesa 0,45 kg e é não empilhável na carga', () => {
+    expect(ITEM_DEFS.item_multitool?.weightKg).toBe(0.45);
+    expect(itemWeight(makeInstance('item_multitool'), ITEM_DEFS)).toBeCloseTo(0.45, 10);
+    expect(ITEM_DEFS.item_multitool?.stackMax).toBe(1);
+  });
+
   it('lança para defId desconhecido em vez de esconder corrupção', () => {
     const unknown: ItemInstance = {
       instanceId: 'unknown-1',

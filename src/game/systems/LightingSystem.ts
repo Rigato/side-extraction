@@ -17,7 +17,11 @@
  * - luminárias de teto usam `light_fixture_cone` + `light_glow_soft` com
  *   flicker determinístico; visores usam `light_visor_glow` tingido por facção;
  * - vinheta, névoa rasteira e poeira são pools leves; a poeira fica ABAIXO da
- *   escuridão para só brilhar quando atravessa um facho de luz.
+ *   escuridão para só brilhar quando atravessa um facho de luz;
+ * - WP4.2: `ambientVisibility` (0..100) ajusta SOMENTE o piso de escuridão e
+ *   a lavagem ambiente; cone/feixes/halos/visores mantêm o contraste. O valor
+ *   vem de `settingsStore` (ou de `getAmbientVisibility`) e é relido a cada
+ *   `update()`, sem recriar RTs/cena.
  *
  * Toda textura `light_*`/`fx_*` tem fallback seguro em `Graphics`: se o PNG
  * faltar, o sistema degrada sem lançar exceção.
@@ -41,7 +45,13 @@
  * ```
  */
 import Phaser from 'phaser';
+import {
+  AMBIENT_VISIBILITY_DEFAULT,
+  ambientLightFactor,
+  clampAmbientVisibility,
+} from '../../shared/ambientLightingMath';
 import { gameBus } from '../../shared/gameBus';
+import { settingsStore } from '../../shared/settings';
 import type { Vec2 } from '../../shared/state';
 import {
   computeVisibilityConeRays,
@@ -55,13 +65,13 @@ import {
   EMISSIVE_COLORS,
   LIGHT_ATMOSPHERE_ASSET_KEYS,
   LIGHTING_TUNING,
+  effectiveDarknessAlpha,
   fixtureFlicker,
   hashLightId,
   visorColorForFaction,
   type VisorFaction,
 } from './lightingTuning';
 import {
-  emergencyDarknessAlpha,
   emergencyPulseAlpha,
   normalizeDangerPhase,
   type DangerPhase,
@@ -137,6 +147,12 @@ export interface LightingSystemOptions {
    * para o sistema reagir a flicker/emergência sem conhecer o relógio.
    */
   readonly getDangerPhase?: () => DangerPhase;
+  /**
+   * WP4.2: visibilidade ambiente (0..100, padrão 40). Default = valor global
+   * persistido em `settingsStore`. Lido a cada `update()`, então mudanças em
+   * runtime (slider de Configurações) aplicam-se SEM recriar a cena.
+   */
+  readonly getAmbientVisibility?: () => number;
 }
 
 interface Flash {
@@ -200,6 +216,7 @@ export class LightingSystem {
   private readonly rtHeight: number;
   private readonly viewScale: number;
   private readonly subscribeBus: boolean;
+  private readonly getAmbientVisibility: () => number;
 
   private darknessRT: Phaser.GameObjects.RenderTexture | null = null;
   /**
@@ -267,6 +284,8 @@ export class LightingSystem {
    */
   private clockMs = 0;
   private dangerPhase: DangerPhase = 1;
+  /** WP4.2: visibilidade ambiente já clampada, relida a cada frame. */
+  private ambientVisibility: number = AMBIENT_VISIBILITY_DEFAULT;
   /** Cursor compartilhado entre luminárias e emissivos (pool ADD). */
   private glowCursor = 0;
   private lastX = Number.NaN;
@@ -298,6 +317,9 @@ export class LightingSystem {
     this.rtWidth = Math.max(1, Math.ceil(this.width * LIGHTING_TUNING.rtScale));
     this.rtHeight = Math.max(1, Math.ceil(this.height * LIGHTING_TUNING.rtScale));
     this.subscribeBus = options.subscribeBus ?? true;
+    this.getAmbientVisibility =
+      options.getAmbientVisibility ??
+      (() => settingsStore.getSnapshot().ambientVisibility);
   }
 
   /** Cria os objetos uma única vez; seguro chamar de novo após restart. */
@@ -456,6 +478,9 @@ export class LightingSystem {
     this.clockMs += delta;
     this.pulseMs = (this.pulseMs + delta) % LIGHTING_TUNING.emissivePulseMs;
     this.dangerPhase = normalizeDangerPhase(this.options.getDangerPhase?.() ?? 1);
+    // WP4.2: provider (default settingsStore) relido TODO frame — o slider de
+    // Configurações altera o piso de escuridão sem recriar a cena/RenderTextures.
+    this.ambientVisibility = clampAmbientVisibility(this.getAmbientVisibility());
 
     for (const flash of this.flashes) {
       if (!flash.active) {
@@ -512,7 +537,7 @@ export class LightingSystem {
     darkness.clear();
     darkness.fill(
       LIGHTING_TUNING.darknessColor,
-      emergencyDarknessAlpha(LIGHTING_TUNING.darknessAlpha, this.dangerPhase),
+      effectiveDarknessAlpha(this.ambientVisibility, this.dangerPhase),
     );
     this.renderCone(origin, aimDeg);
     this.renderHoles(origin);
@@ -1514,7 +1539,12 @@ export class LightingSystem {
     if (!origin) {
       return;
     }
-    tint.fillStyle(EMISSIVE_COLORS.cold, LIGHTING_TUNING.ambientTintAlpha);
+    // WP4.2: SÓ a lavagem ambiente acompanha o slider (0.7×..1.3×); os alfas
+    // de cone/feixe/halo/visor permanecem os do tuning original.
+    tint.fillStyle(
+      EMISSIVE_COLORS.cold,
+      LIGHTING_TUNING.ambientTintAlpha * ambientLightFactor(this.ambientVisibility),
+    );
     tint.fillCircle(
       origin.x,
       origin.y,

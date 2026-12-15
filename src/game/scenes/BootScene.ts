@@ -54,8 +54,9 @@ export function randomRaidSeed(): number {
  * - publica catálogo/status e inicia a cena do modo atual.
  *
  * v0.3 (WP7): a rota é resolvida de `window.location.search` uma única vez
- * neste `create`; `/` (e `?raid=1`) inicia a `RaidScene` com a seed da URL ou
- * uma seed aleatória por boot. `?test=1` e `?lab=1` seguem como antes.
+ * neste `create`. WP4.1: o boot padrão (`/`, sem query de QA) inicia a
+ * `MenuScene` (Menu Principal com 3 slots); `?raid=1`/`?seed=N`/`?biome=`
+ * continuam iniciando a `RaidScene`, e `?test=1`/`?lab=1` seguem como antes.
  */
 export class BootScene extends Phaser.Scene {
   private readonly failedKeys = new Set<string>();
@@ -130,7 +131,8 @@ export class BootScene extends Phaser.Scene {
       return;
     }
 
-    // `?base=1` (WP3.1), `?lab=1` e `?test=1` seguem o mapa canônico.
+    // WP4.1: `menu` → MenuScene; `?base=1` (WP3.1), `?lab=1` e `?test=1`
+    // seguem o mapa canônico.
     this.scene.start(sceneKeyForMode(mode));
   }
 

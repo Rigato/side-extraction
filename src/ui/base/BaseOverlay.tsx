@@ -245,6 +245,19 @@ export function BaseOverlay({
             </TerminalBadge>
           </>
         }
+        actions={
+          <button
+            type="button"
+            onClick={() => {
+              emitUiClick(0.5);
+              gameBus.emit('cmd:goToMenu', undefined);
+            }}
+            title="Voltar ao Menu Principal para trocar de slot de save."
+            className="border border-line/80 px-2 py-1 text-[9px] tracking-[0.16em] text-muted/70 transition-colors hover:border-amber/60 hover:text-amber"
+          >
+            MENU PRINCIPAL
+          </button>
+        }
         className="h-auto max-h-[92dvh] w-fit max-w-[min(96vw,84rem)]"
         bodyClassName="p-2"
         onKeyDown={handleKeyDown}
@@ -549,7 +562,9 @@ export function BaseOverlay({
               cellSize={size}
               stashAvailable
               allowUse={false}
-              allowDisassemble={false}
+              allowDisassemble
+              allowFastMove
+              disassemblyMode="base"
               allowRepair
             />
           ) : tab === 'craft' ? (

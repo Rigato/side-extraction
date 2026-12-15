@@ -89,10 +89,19 @@ export interface ItemDetailsProps {
   /** `false` esconde o descarte (item equipado não está em grade). */
   discardable?: boolean;
   /**
-   * WP1.3: mostra DESMONTAR para itens da Mochila. O chamador já filtra
-   * categoria/equipamento; o backend valida de novo antes de consumir.
+   * WP1.3/WP4.7: mostra DESMONTAR para itens da Mochila (campo) ou também da
+   * Stash (Base). O chamador já filtra categoria/equipamento; o backend valida
+   * de novo antes de consumir.
    */
   disassemble?: boolean;
+  /** Campo (Multitool) ou Base (grátis, +20%). Padrão: `field`. */
+  disassembleMode?: 'field' | 'base';
+  /** Grade de origem enviada no comando; padrão é `container`. */
+  disassembleSource?: 'backpack' | 'stash';
+  /** Sem Multitool utilizável em campo: botão desabilitado com aviso. */
+  disassembleDisabled?: boolean;
+  /** Aviso/estado da ferramenta ou o bônus da Base. */
+  disassembleDetail?: string | null;
   /** Prévia do rendimento da desmontagem (ex.: `2× Sucata`). */
   disassemblyLabel?: string | null;
   /**
@@ -475,6 +484,10 @@ export function ItemDetails({
   onUnequipEquipment,
   discardable = container !== null,
   disassemble = false,
+  disassembleMode = 'field',
+  disassembleSource,
+  disassembleDisabled = false,
+  disassembleDetail = null,
   disassemblyLabel = null,
   safeStore = null,
   onStoreInSafe,
@@ -903,19 +916,27 @@ export function ItemDetails({
             </div>
           )}
 
-          {disassemble && item && container === 'backpack' && (
-            <div className="border-t border-line pt-2">
-              <p className="text-[8px] tracking-[0.18em] text-muted">
-                DESMONTAGEM // CAMPO
-              </p>
-              <DisassembleAction
-                className="mt-1"
-                instanceId={item.instance.instanceId}
-                itemLabel={name}
-                yieldLabel={disassemblyLabel}
-              />
-            </div>
-          )}
+          {disassemble &&
+            item &&
+            (disassembleMode === 'base' || container === 'backpack') && (
+              <div className="border-t border-line pt-2">
+                <p className="text-[8px] tracking-[0.18em] text-muted">
+                  {disassembleMode === 'base'
+                    ? 'DESMONTAGEM // BASE · +20%'
+                    : 'DESMONTAGEM // CAMPO'}
+                </p>
+                <DisassembleAction
+                  className="mt-1"
+                  instanceId={item.instance.instanceId}
+                  itemLabel={name}
+                  yieldLabel={disassemblyLabel}
+                  source={disassembleSource}
+                  mode={disassembleMode}
+                  disabled={disassembleDisabled}
+                  detail={disassembleDetail}
+                />
+              </div>
+            )}
 
           {discardable && (
             <div className="border-t border-line pt-2">

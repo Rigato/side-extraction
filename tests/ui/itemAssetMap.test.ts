@@ -36,9 +36,9 @@ function catalogAsset(key: string): CatalogAsset {
 }
 
 describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
-  it('mapeia os 39 defIds canônicos, sem sobra nem falta', () => {
-    expect(defIds).toHaveLength(39);
-    expect(mapped).toHaveLength(39);
+  it('mapeia os 40 defIds canônicos, sem sobra nem falta', () => {
+    expect(defIds).toHaveLength(40);
+    expect(mapped).toHaveLength(40);
     expect(new Set(mapped.map((entry) => entry.defId))).toEqual(new Set(defIds));
   });
 
@@ -62,11 +62,20 @@ describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
       key: 'icon_arena_pass',
       path: 'assets/ui/icons/icon_arena_pass.png',
     });
+
+    // WP4.7: a Multitool tática usa a chave P4 publicada no catálogo.
+    const multitool = itemAssetEntry('item_multitool');
+    expect(multitool).toMatchObject({
+      defId: 'item_multitool',
+      key: 'icon_multitool',
+      path: 'assets/ui/icons/icon_multitool.png',
+    });
+    expect(catalogAsset('icon_multitool').available).toBe(true);
   });
 
-  it('as 25 entradas de ui/icons são HD 3× de 96×96 e os itens de arma/mods existem', () => {
+  it('as 26 entradas de ui/icons são HD 3× de 96×96 e os itens de arma/mods existem', () => {
     const icons = mapped.filter((entry) => entry.path.startsWith('assets/ui/icons/'));
-    expect(icons).toHaveLength(25);
+    expect(icons).toHaveLength(26);
 
     for (const entry of icons) {
       if (entry.key === 'icon_arena_pass' && !catalog.assets[entry.key]) {

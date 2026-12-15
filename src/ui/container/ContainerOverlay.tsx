@@ -56,6 +56,7 @@ import {
   dropPreviewFor,
   dropRejectionMessage,
   parseDropGridId,
+  planFastContainerMove,
   resolveContainerDrop,
   targetZoneFor,
   thinWeightView,
@@ -198,6 +199,8 @@ export function ContainerOverlay({
   const [hover, setHover] = useState<HoverState | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);
   const rejectionId = useRef(0);
+  /** Suprime o clique de seleção que segue um fast-move (mesmo gesto). */
+  const fastMoveAtRef = useRef(0);
   const dialogRef = useFocusTrap<HTMLElement>(true, { initialFocus: 'container' });
   const autoCellSize = useResponsiveCellSize();
   const size =
@@ -241,6 +244,51 @@ export function ContainerOverlay({
       backpackMaxWeightKg: transferMaxWeightKg,
       defs,
     });
+  };
+
+  /** WP4.6: consome o clique de seleção gerado pelo mesmo gesto do fast-move. */
+  const consumeFastMoveClick = (): boolean => {
+    const elapsed = Date.now() - fastMoveAtRef.current;
+    if (elapsed >= 0 && elapsed < 400) {
+      fastMoveAtRef.current = 0;
+      return true;
+    }
+    return false;
+  };
+
+  /**
+   * WP4.6: `Ctrl/Cmd + Clique` move a pilha inteira na direção natural da
+   * grade (Caixa → Mochila ou Mochila → Caixa). O comando vai SEM coordenadas:
+   * o backend consolida pilhas empilháveis primeiro e usa `autoPlace` para o
+   * restante, revalidando espaço/peso com toast próprio em caso de falha.
+   */
+  const handleFastMove = (source: ContainerZone, instanceId: string) => {
+    if (!state || !inventory) {
+      reject('Mochila indisponível: aguardando o inventário.');
+      return;
+    }
+
+    const direction = containerDirectionFor(source);
+    const plan = planFastContainerMove({
+      direction,
+      instanceId,
+      container: state.grid,
+      backpack: inventory.backpack,
+      backpackWeightKg: gridWeightKg(inventory.backpack, defs),
+      beltWeightKg: inventory.belt ? gridWeightKg(inventory.belt.grid, defs) : 0,
+      backpackMaxWeightKg: transferMaxWeightKg,
+      defs,
+    });
+
+    if (plan.kind === 'invalid' || (plan.kind === 'auto' && plan.reason)) {
+      reject(dropRejectionMessage(plan.reason));
+      return;
+    }
+
+    fastMoveAtRef.current = Date.now();
+    setSelectedId(instanceId);
+    containerCommands.moveContainerItem(direction, instanceId);
+    emitUiSfx('ui_drop', 0.72);
   };
 
   const handleDrop = (session: DragSession<ContainerDragMeta>) => {
@@ -414,6 +462,13 @@ export function ContainerOverlay({
       return;
     }
 
+    // WP4.6: Ctrl/Cmd não inicia arraste — é fast-move imediato.
+    if (event.ctrlKey || event.metaKey) {
+      event.preventDefault();
+      handleFastMove(source, item.instance.instanceId);
+      return;
+    }
+
     const def = resolveItemDef(defs, item.instance.defId);
     const footprint = itemFootprint(def);
     const rect = event.currentTarget.getBoundingClientRect();
@@ -444,7 +499,7 @@ export function ContainerOverlay({
   };
 
   const handleSelectItem = (item: GridItem) => {
-    if (pointerDrag.consumeClickSuppression()) {
+    if (pointerDrag.consumeClickSuppression() || consumeFastMoveClick()) {
       return;
     }
     emitUiClick(0.55);
@@ -591,7 +646,7 @@ export function ContainerOverlay({
             defs={defs}
             cellSize={size}
             label="CAIXA"
-            hint={`ARRASTE PARA A MOCHILA · LIMITE ${transferMaxWeightKg} KG`}
+            hint={`ARRASTE OU CTRL+CLIQUE PARA A MOCHILA · LIMITE ${transferMaxWeightKg} KG`}
             selectedInstanceId={selectedId}
             draggingInstanceId={
               dragSession?.meta.source === 'container'
@@ -623,7 +678,7 @@ export function ContainerOverlay({
               defs={defs}
               cellSize={size}
               label="MOCHILA"
-              hint="ARRASTE PARA A CAIXA · SOLTE EM CÉLULA OCUPADA PARA TROCAR"
+              hint="ARRASTE OU CTRL+CLIQUE PARA A CAIXA · SOLTE EM CÉLULA OCUPADA PARA TROCAR"
               selectedInstanceId={selectedId}
               draggingInstanceId={
                 dragSession?.meta.source === 'backpack'

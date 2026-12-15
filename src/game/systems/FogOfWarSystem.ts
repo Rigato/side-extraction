@@ -12,10 +12,22 @@
  * origem/ângulo mudam o suficiente). Nada de `Math.random`; a ordem dos arrays
  * de entrada é preservada e nenhum resultado depende do tempo de frame.
  *
+ * WP4.2: `ambientVisibility` (global, `settingsStore`, 0..100, padrão 40) é
+ * aplicado de forma sutil SOMENTE ao raio da percepção próxima 360° (fator
+ * 0.95..1.05, neutro em 40). Decisão documentada: o cone da lanterna e os
+ * raycasts de blockers ficam idênticos aos da renderização — ajustar a
+ * geometria do cone aqui faria o "visto" divergir do "iluminado".
+ *
  * A Onda 3 instancia na RaidScene, chama `setBlockers`/`setTargets` no create e
  * `update(delta, origem, mira)` no loop; `shutdown()` no SHUTDOWN/DESTROY.
  */
+import {
+  AMBIENT_VISIBILITY_DEFAULT,
+  ambientFogRangeScale,
+  clampAmbientVisibility,
+} from '../../shared/ambientLightingMath';
 import { solidTileKind, type SectorSolid, type SectorVaultDoor } from '../../shared/sector';
+import { settingsStore } from '../../shared/settings';
 import type { Vec2 } from '../../shared/state';
 import {
   angleDeltaDeg,
@@ -56,6 +68,12 @@ export interface FogOfWarOptions {
   readonly rangePx?: number;
   /** Percepção próxima 360° com LOS livre (default 115 px). */
   readonly nearRadiusPx?: number;
+  /**
+   * WP4.2: visibilidade ambiente global (0..100). Default = `settingsStore`.
+   * Afeta SOMENTE a percepção próxima (fator 0.95..1.05); cone/blockers/
+   * lógica de visibilidade ficam intactos.
+   */
+  readonly getAmbientVisibility?: () => number;
 }
 
 /** Cone mutável reaproveitado (evita alocação por frame). */
@@ -108,7 +126,10 @@ export class FogOfWarSystem {
   private readonly moveEpsilonPx: number;
   private readonly aimEpsilonDeg: number;
   private readonly nearRadiusPx: number;
+  private readonly getAmbientVisibility: () => number;
   private readonly cone: MutableCone;
+  /** WP4.2: visibilidade ambiente já clampada (relida a cada `update`). */
+  private ambientVisibility: number = AMBIENT_VISIBILITY_DEFAULT;
 
   private blockers: readonly FogBlocker[] = [];
   private targets: readonly FogTarget[] = [];
@@ -138,6 +159,9 @@ export class FogOfWarSystem {
       0,
       options.nearRadiusPx ?? FOG_TUNING.nearRadiusPx,
     );
+    this.getAmbientVisibility =
+      options.getAmbientVisibility ??
+      (() => settingsStore.getSnapshot().ambientVisibility);
     this.cone = {
       angleDeg: 0,
       halfAngleDeg: options.halfAngleDeg ?? FOG_TUNING.halfAngleDeg,
@@ -172,6 +196,14 @@ export class FogOfWarSystem {
       return;
     }
 
+    // WP4.2: o slider global muda a percepção próxima em runtime sem recriar
+    // o sistema; mark dirty para aplicar no mesmo frame da mudança.
+    const ambientVisibility = clampAmbientVisibility(this.getAmbientVisibility());
+    if (ambientVisibility !== this.ambientVisibility) {
+      this.ambientVisibility = ambientVisibility;
+      this.dirty = true;
+    }
+
     this.elapsedMs += sanitizeMs(deltaMs);
 
     const moved =
@@ -187,6 +219,15 @@ export class FogOfWarSystem {
     }
 
     this.recompute(origin, aimDeg);
+  }
+
+  /**
+   * WP4.2: raio efetivo da percepção próxima 360° após o ajuste de visibilidade
+   * ambiente. No padrão (40) é exatamente `nearRadiusPx` (fator 1).
+   * O cone da lanterna e os blockers NÃO são alterados.
+   */
+  getEffectiveNearRadius(): number {
+    return this.nearRadiusPx * ambientFogRangeScale(this.ambientVisibility);
   }
 
   /** `true` quando o alvo está visível no último recompute. */
@@ -237,6 +278,7 @@ export class FogOfWarSystem {
     this.cone.angleDeg = aimDeg;
 
     this.nextIds.clear();
+    const nearRadius = this.getEffectiveNearRadius();
     for (const target of this.targets) {
       if (target.isActive?.() === false) {
         continue;
@@ -249,11 +291,12 @@ export class FogOfWarSystem {
       );
       // Percepção próxima 360°: alvos colados (inclusive atrás do operador)
       // seguem visíveis desde que a parede não corte a LOS. Resolve o ponto
-      // cego de combate sem abrir visão através de paredes.
+      // cego de combate sem abrir visão através de paredes. WP4.2 modula SÓ
+      // este raio (±5%) — cone, raycast e alvos fora dele permanecem iguais.
       const near =
         !inCone &&
-        this.nearRadiusPx > 0 &&
-        isPointInNearRadius(origin, target, this.nearRadiusPx, this.blockers);
+        nearRadius > 0 &&
+        isPointInNearRadius(origin, target, nearRadius, this.blockers);
 
       if (inCone || near) {
         this.nextIds.add(target.id);

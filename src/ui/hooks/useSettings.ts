@@ -56,6 +56,15 @@ export function useSettingsSnapshot(): SettingsSnapshot {
   );
 }
 
+/**
+ * WP4.2 — brilho/penumbra ambiente global (0..100, padrão 40).
+ * Deriva do mesmo snapshot imutável; mudanças em runtime (inclusive vindas da
+ * UI) propagam para todos os overlays montados sem recriar cenas.
+ */
+export function useAmbientVisibility(): number {
+  return useSettingsSnapshot().ambientVisibility;
+}
+
 const subscribeInput = (onStoreChange: () => void) =>
   gameBus.on('input:state', onStoreChange);
 const getInputState = (): InputUiState => gameBus.getInputState();

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
+import { formatDisassemblyYield } from '../../shared/crafting';
 import {
-  disassemblyYield,
-  formatDisassemblyYield,
-} from '../../shared/crafting';
+  baseDisassemblyYield,
+  fieldDisassemblyAvailability,
+} from '../../shared/disassemblyMath';
 import {
   REPAIR_SCRAP_ITEM_ID,
   getRepairCosts,
@@ -87,11 +88,18 @@ export interface InventoryWorkspaceProps {
    */
   allowUse?: boolean;
   /**
-   * WP1.3: habilita DESMONTAR no painel de detalhes. O Abrigo passa `false`
-   * porque a desmontagem é uma ação de campo; o backend valida a origem
-   * (sempre Mochila) e itens equipados de qualquer forma.
+   * Habilita DESMONTAR no painel de detalhes. No Abrigo (`disassemblyMode=
+   * 'base'`) vale para Mochila E Stash; em campo vale só para a Mochila e
+   * exige Multitool com carga.
    */
   allowDisassemble?: boolean;
+  /**
+   * WP4.6: habilita o fast-move de Ctrl/Cmd+Clique entre Stash ↔ Mochila
+   * (e Cinto → Stash). Só o Abrigo liga; o TAB em raid permanece inerte.
+   */
+  allowFastMove?: boolean;
+  /** WP4.7: modo da desmontagem. Padrão `field` (TAB em incursão). */
+  disassemblyMode?: 'field' | 'base';
   /**
    * WP2.1: habilita REPARAR no painel de detalhes. Só o Abrigo liga — o
    * backend também exige fora de raid e stash destravada.
@@ -222,6 +230,8 @@ export function InventoryWorkspace({
   stashAvailable: stashAvailableOverride,
   allowUse = true,
   allowDisassemble = true,
+  allowFastMove = false,
+  disassemblyMode = 'field',
   allowRepair = false,
   className,
 }: InventoryWorkspaceProps) {
@@ -264,6 +274,8 @@ export function InventoryWorkspace({
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);
   const rejectionId = useRef(0);
+  /** Suprime o clique de seleção que segue um fast-move (mesmo gesto). */
+  const fastMoveAtRef = useRef(0);
 
   const reject = (message: string) => {
     rejectionId.current += 1;
@@ -672,19 +684,61 @@ export function InventoryWorkspace({
   };
 
   /**
-   * WP1.3: só a Mochila oferece desmontagem — stash/cinto e equipados ficam
-   * de fora. `disassemblyYield` devolve `null` para categorias não conversíveis
-   * (munição, consumíveis, explosivos e loot, incluindo o cartão-chave).
+   * WP4.7: desmontagem diferenciada. Em campo (TAB) só a Mochila é elegível e
+   * a prévia usa `fieldDisassemblyAvailability` — sem ferramenta com carga o
+   * botão aparece desabilitado com `REQUER MULTITOOL`. Na Base as grades
+   * Mochila e Stash são elegíveis, não há custo de ferramenta e a prévia já
+   * traz o +20% de `baseDisassemblyYield`. Categorias não conversíveis
+   * (munição, consumíveis, explosivos e loot) continuam fora.
    */
-  const disassembleYield =
-    allowDisassemble && resolved?.kind === 'container' && resolved.container === 'backpack'
-      ? disassemblyYield(
-          resolved.item.defId,
-          resolved.item.quantity,
-          ITEM_DEFS,
-          skillModifiers(state.progression?.allocated).disassemblyScrapBonus,
-        )
-      : null;
+  const scrapBonus = skillModifiers(state.progression?.allocated).disassemblyScrapBonus;
+  const disassembly = (() => {
+    if (!allowDisassemble || resolved?.kind !== 'container') {
+      return null;
+    }
+
+    if (disassemblyMode === 'base') {
+      if (resolved.container !== 'backpack' && resolved.container !== 'stash') {
+        return null;
+      }
+      const yieldResult = baseDisassemblyYield(
+        resolved.item.defId,
+        resolved.item.quantity,
+        { scrapBonus },
+      );
+      if (!yieldResult) {
+        return null;
+      }
+      return {
+        yield: yieldResult,
+        disabled: false,
+        detail: 'BASE · +20% · SEM CUSTO DE MULTITOOL',
+        source: resolved.container,
+      };
+    }
+
+    if (resolved.container !== 'backpack') {
+      return null;
+    }
+    const availability = fieldDisassemblyAvailability(
+      resolved.item,
+      { backpack: state.backpack, belt: beltGrid, safeGrid },
+      { scrapBonus },
+    );
+    if (!availability.disassemblable) {
+      return null;
+    }
+    return {
+      yield: availability.yield,
+      disabled: availability.requiresMultitool,
+      detail: availability.requiresMultitool
+        ? availability.label
+        : `${availability.charges} CARGA(S) · MULTITOOL PRONTA`,
+      source: 'backpack' as const,
+    };
+  })();
+
+  const disassembleYield = disassembly?.yield ?? null;
 
   /** Mod em mãos resolvido no snapshot atual (some ao acoplar/descartar). */
   const heldMod = (() => {
@@ -734,7 +788,7 @@ export function InventoryWorkspace({
   /* ---------------------------------------------------------------------- */
 
   const handleSelectItem = (item: GridItem) => {
-    if (pointerDrag.consumeClickSuppression()) {
+    if (pointerDrag.consumeClickSuppression() || consumeFastMoveClick()) {
       return;
     }
     emitUiClick(0.55);
@@ -770,12 +824,54 @@ export function InventoryWorkspace({
     setSelection({ kind: 'weapon', index: activeWeaponSlot });
   };
 
+  /** WP4.6: consome o clique de seleção gerado pelo mesmo gesto do fast-move. */
+  const consumeFastMoveClick = (): boolean => {
+    const elapsed = Date.now() - fastMoveAtRef.current;
+    if (elapsed >= 0 && elapsed < 400) {
+      fastMoveAtRef.current = 0;
+      return true;
+    }
+    return false;
+  };
+
+  /**
+   * WP4.6: Ctrl/Cmd+Clique no Abrigo move a pilha inteira na direção natural
+   * (Stash → Mochila, Mochila → Stash, Cinto → Stash). O comando vai SEM
+   * coordenadas: `InventorySystem.moveItem` consolida pilhas empilháveis
+   * primeiro e usa `autoPlace` para o restante, revalidando peso/espaço.
+   * No TAB (`allowFastMove=false`) o gesto não faz nada.
+   */
+  const handleFastMove = (source: ContainerId, instanceId: string) => {
+    if (!allowFastMove) {
+      return;
+    }
+
+    const target: ContainerId =
+      source === 'stash' ? 'backpack' : source === 'belt' ? 'stash' : 'stash';
+    if (!stashAvailable && (source === 'stash' || target === 'stash')) {
+      reject('Essa grade não está acessível agora.');
+      return;
+    }
+
+    fastMoveAtRef.current = Date.now();
+    setSelection({ kind: 'container', instanceId });
+    inventoryCommands.moveItem(source, target, instanceId);
+    emitUiSfx('ui_drop', 0.7);
+  };
+
   const handleItemPointerDown = (
     item: GridItem,
     source: ContainerId,
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => {
     if (event.button !== 0) {
+      return;
+    }
+
+    // WP4.6: Ctrl/Cmd nunca inicia arraste; no Abrigo vira fast-move.
+    if (event.ctrlKey || event.metaKey) {
+      event.preventDefault();
+      handleFastMove(source, item.instance.instanceId);
       return;
     }
 
@@ -1200,7 +1296,11 @@ export function InventoryWorkspace({
               }
             }}
             discardable={selectedContainer !== null}
-            disassemble={disassembleYield !== null}
+            disassemble={disassembly !== null}
+            disassembleMode={disassemblyMode}
+            disassembleSource={disassembly?.source}
+            disassembleDisabled={disassembly?.disabled ?? false}
+            disassembleDetail={disassembly?.detail ?? null}
             disassemblyLabel={
               disassembleYield ? formatDisassemblyYield(disassembleYield) : null
             }

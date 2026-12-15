@@ -24,6 +24,7 @@
  * corpos one-way usados pelo drop-through.
  */
 import {
+  PLATFORM_THICKNESS_PX,
   canDropThrough,
   canPassFromBelow,
   collidesVertically,
@@ -37,8 +38,12 @@ export const PLAYER_PHYSICS = {
   crouchHeight: 34,
 } as const;
 
-/** Altura da faixa visual do bloco plataforma, alinhada ao topo da célula. */
-export const PLATFORM_VISUAL_HEIGHT = 12;
+/**
+ * Altura da faixa visual do bloco plataforma, alinhada ao topo da célula.
+ * Alias de `PLATFORM_THICKNESS_PX` (constante canônica em `shared/platformMath`)
+ * para manter o nome histórico usado pela montagem e pelos testes.
+ */
+export const PLATFORM_VISUAL_HEIGHT = PLATFORM_THICKNESS_PX;
 
 /**
  * Janela em que a face superior da plataforma fica desligada para o

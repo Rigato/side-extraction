@@ -17,6 +17,13 @@ import type { Interactable } from '../systems/InteractionSystem';
 export const LOOT_PICKUP_DEPTH = 3;
 export const LOOT_PICKUP_RADIUS = 7;
 
+/**
+ * P4/WP4.4: o container é posicionado na face superior do piso (`floorTopY`).
+ * Sprites de catálogo já têm pivot na base (`pivot.y === height`); o losango
+ * de fallback é deslocado para que sua ponta inferior encoste em `y = 0`.
+ */
+export const LOOT_PICKUP_FALLBACK_BASE_Y = -LOOT_PICKUP_RADIUS;
+
 /** Cor do losango por categoria de item (fallback sem PNG). */
 export const LOOT_CATEGORY_COLORS: Readonly<Record<ItemCategory, number>> = {
   weapon: 0xd9a441,
@@ -97,12 +104,12 @@ export class LootPickup implements Interactable {
     const spriteKey = lootSpriteKey(this.defId);
     const entry = spriteKey ? options.catalog?.assets[spriteKey] : undefined;
 
-    // Sombra curta no chão em ambos os caminhos.
+    // Sombra curta no chão em ambos os caminhos, sem ultrapassar a superfície.
     const shadow = scene.add.graphics();
     shadow.fillStyle(0x000000, 0.3);
-    shadow.fillEllipse(0, 1, 22, 6);
+    shadow.fillEllipse(0, -2, 22, 4);
     shadow.lineStyle(1, color, 0.32);
-    shadow.strokeEllipse(0, 0, 24, 7);
+    shadow.strokeEllipse(0, -2, 24, 4);
     this.visual.add(shadow);
 
     if (entry && spriteKey && scene.textures.exists(spriteKey)) {
@@ -128,32 +135,34 @@ export class LootPickup implements Interactable {
       return;
     }
 
-    // Fallback geométrico: losango com halo escuro por categoria.
+    // Fallback geométrico: losango com halo escuro por categoria. A ponta
+    // inferior fica em `LOOT_PICKUP_FALLBACK_BASE_Y + radius === 0`, apoiada.
     const graphics = scene.add.graphics();
+    const baseY = LOOT_PICKUP_FALLBACK_BASE_Y;
     const diamond = [
-      { x: 0, y: -LOOT_PICKUP_RADIUS },
-      { x: LOOT_PICKUP_RADIUS, y: 0 },
-      { x: 0, y: LOOT_PICKUP_RADIUS },
-      { x: -LOOT_PICKUP_RADIUS, y: 0 },
+      { x: 0, y: baseY - LOOT_PICKUP_RADIUS },
+      { x: LOOT_PICKUP_RADIUS, y: baseY },
+      { x: 0, y: baseY + LOOT_PICKUP_RADIUS },
+      { x: -LOOT_PICKUP_RADIUS, y: baseY },
     ];
 
     graphics.fillStyle(0x0b100e, 0.92);
-    graphics.fillCircle(0, 0, LOOT_PICKUP_RADIUS + 5);
+    graphics.fillCircle(0, baseY, LOOT_PICKUP_RADIUS + 5);
     graphics.lineStyle(1, color, 0.45);
-    graphics.strokeCircle(0, 0, LOOT_PICKUP_RADIUS + 5);
+    graphics.strokeCircle(0, baseY, LOOT_PICKUP_RADIUS + 5);
 
     graphics.fillStyle(color, 1);
     graphics.fillPoints(diamond, true);
     graphics.lineStyle(1, 0x0b100e, 0.9);
     graphics.strokePoints(diamond, true);
     graphics.fillStyle(0xffffff, 0.55);
-    graphics.fillCircle(-2, -3, 1.2);
+    graphics.fillCircle(-2, baseY - 3, 1.2);
 
     this.visual.add(graphics);
 
     if (this.quantity > 1) {
       const label = scene.add
-        .text(0, -18, `×${this.quantity}`, {
+        .text(0, baseY - 11, `×${this.quantity}`, {
           fontFamily: 'monospace',
           fontSize: '8px',
           color: '#e8e1c8',

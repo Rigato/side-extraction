@@ -8,7 +8,10 @@ import { gameBus } from '../../src/shared/gameBus';
 import { InventoryOverlay } from '../../src/ui/inventory/InventoryOverlay';
 import { fixedNow, makeGrid, makeItem, makeSave } from './helpers';
 
-function setup(overrides: Parameters<typeof makeSave>[0] = {}) {
+function setup(
+  overrides: Parameters<typeof makeSave>[0] = {},
+  options: { raid?: boolean } = {},
+) {
   const toasts: ToastPayload[] = [];
   gameBus.on('ui:toast', (payload) => {
     toasts.push(payload);
@@ -20,6 +23,11 @@ function setup(overrides: Parameters<typeof makeSave>[0] = {}) {
     saveSink: null,
     now: fixedNow,
   });
+  // O backend decide o modo: incursão = stash travada + run ativa.
+  if (options.raid) {
+    system.setStashAvailable(false);
+    system.setRaidWasActive(true);
+  }
 
   return { system, toasts };
 }
@@ -356,27 +364,39 @@ describe('InventoryWorkspace — ORDENAR (WP0.2)', () => {
 describe('InventoryWorkspace — desmontagem em campo (WP1.3)', () => {
   it('DESMONTAR da mochila converte a pistola em sucata após 2 cliques', async () => {
     const user = userEvent.setup();
-    const { system } = setup({
-      backpack: makeGrid(8, 6, [
-        { instance: makeItem('bag-pistol', 'weapon_pistol'), x: 0, y: 0 },
-      ]),
-    });
+    const { system } = setup(
+      {
+        backpack: makeGrid(8, 6, [
+          { instance: makeItem('bag-pistol', 'weapon_pistol'), x: 0, y: 0 },
+          // WP4.7: campo exige Multitool com carga na própria mochila.
+          { instance: makeItem('bag-multitool', 'item_multitool'), x: 4, y: 0 },
+        ]),
+      },
+      { raid: true },
+    );
     render(<InventoryOverlay />);
 
     await user.click(cardIn(/^MOCHILA,/, /^Pistola 9mm, ARMA/));
     await user.click(
       screen.getByRole('button', { name: 'Desmontar Pistola 9mm da mochila' }),
     );
-    expect(system.getBackpack().items).toHaveLength(1);
+    expect(system.getBackpack().items).toHaveLength(2);
 
     await user.click(
       screen.getByRole('button', { name: 'Confirmar desmontagem de Pistola 9mm' }),
     );
 
-    expect(system.getBackpack().items).toHaveLength(2);
+    expect(system.getBackpack().items).toHaveLength(3);
     expect(
-      system.getBackpack().items.every((entry) => entry.instance.defId === 'loot_scrap'),
-    ).toBe(true);
+      system
+        .getBackpack()
+        .items.filter((entry) => entry.instance.defId === 'loot_scrap'),
+    ).toHaveLength(2);
+    // A Multitool permanece, agora com 2 das 3 cargas.
+    expect(
+      system.getBackpack().items.find((entry) => entry.instance.defId === 'item_multitool')
+        ?.instance.durability,
+    ).toBe(2);
   });
 
   it('desmonta 2 armaduras leves iguais via 2 cliques cada na mesma run', async () => {
@@ -411,9 +431,14 @@ describe('InventoryWorkspace — desmontagem em campo (WP1.3)', () => {
       x: 0,
       y: 0,
     });
-    const { system } = setup({
-      backpack: makeGrid(8, 6, items),
+    // A ferramenta ocupa a célula extra reservada em (2,0); o rendimento de
+    // campo (2 sucatas + 1 eletrônico 1×2) cabe nas 4 células liberadas.
+    items.push({
+      instance: makeItem('ui-multitool', 'item_multitool'),
+      x: 2,
+      y: 0,
     });
+    const { system } = setup({ backpack: makeGrid(8, 6, items) }, { raid: true });
     render(<InventoryOverlay />);
     const bag = () => screen.getByRole('group', { name: /^MOCHILA/ });
     const armorCards = () =>

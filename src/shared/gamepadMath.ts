@@ -29,6 +29,7 @@
  *   Start abre inventário; Select abre configurações; D-pad/LB-RB navegam
  *   menus principais quando há overlay/modal aberto.
  */
+import { AMBIENT_VISIBILITY_DEFAULT } from './ambientLightingMath';
 import type { AudioChannelSettings } from './audio';
 
 export type InputKind = 'keyboard' | 'gamepad';
@@ -829,15 +830,25 @@ export interface GamePreferences {
   readonly deadzone: number;
   readonly aimSensitivity: number;
   readonly promptMode: PromptMode;
+  /**
+   * WP4.2 — brilho/penumbra ambiente (0..100, padrão 40). Opcional aqui por
+   * compatibilidade com consumidores legados que constroem `GamePreferences`
+   * só com input/UI; o `SettingsStore` SEMPRE materializa o valor (40 quando
+   * ausente/inválido). Global, independente dos slots de save.
+   */
+  readonly ambientVisibility?: number;
 }
 
 export const DEFAULT_GAME_PREFERENCES: GamePreferences = {
   deadzone: GAMEPAD_DEADZONE_DEFAULT,
   aimSensitivity: AIM_SENSITIVITY_DEFAULT,
   promptMode: 'auto',
+  ambientVisibility: AMBIENT_VISIBILITY_DEFAULT,
 };
 
 export interface SettingsSnapshot extends GamePreferences {
+  /** WP4.2: sempre presente no snapshot do store (clamp 0..100). */
+  readonly ambientVisibility: number;
   /** Espelho sincronizado do `audio:state`; fonte persistida = `audio:v1`. */
   readonly audio: AudioChannelSettings;
 }

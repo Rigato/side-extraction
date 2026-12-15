@@ -42,7 +42,8 @@ describe('LOOT_TABLES', () => {
     expectWeights(LOOT_TABLES.common_crate, [
       ['ammo_9mm', 26],
       ['ammo_556', 8],
-      ['loot_scrap', 24],
+      ['loot_scrap', 21],
+      ['item_multitool', 3],
       ['loot_medsupplies', 14],
       ['item_medkit', 8],
       ['mod_compensator', 4],
@@ -55,7 +56,8 @@ describe('LOOT_TABLES', () => {
   it('rare_crate: 3 rolagens e pesos P2.1 somando 100', () => {
     expect(LOOT_TABLES.rare_crate.rolls).toBe(3);
     expectWeights(LOOT_TABLES.rare_crate, [
-      ['loot_electronics', 22],
+      ['loot_electronics', 17],
+      ['item_multitool', 5],
       ['ammo_12g', 10],
       ['ammo_556', 8],
       ['ammo_762', 6],
@@ -69,6 +71,20 @@ describe('LOOT_TABLES', () => {
       ['equip_body_armor_light', 5],
       ['equip_belt_t2', 4],
     ]);
+  });
+
+  it('P4.7: a Multitool aparece no caixote comum (sucata) e no case técnico', () => {
+    const common = LOOT_TABLES.common_crate.entries.find(
+      (item) => item.defId === 'item_multitool',
+    );
+    const rare = LOOT_TABLES.rare_crate.entries.find(
+      (item) => item.defId === 'item_multitool',
+    );
+
+    expect(common).toMatchObject({ min: 1, max: 1, weight: 3 });
+    expect(rare).toMatchObject({ min: 1, max: 1, weight: 5 });
+    // Raridade progressiva: a tabela técnica/eletrônicos rende mais que a comum.
+    expect(rare!.weight).toBeGreaterThan(common!.weight);
   });
 
   it('scavenger_loot: 1 rolagem e pesos P2.1 somando 100', () => {

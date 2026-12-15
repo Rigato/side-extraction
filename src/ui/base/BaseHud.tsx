@@ -154,6 +154,17 @@ export function BaseHud() {
         >
           {presentation.label('settings')} CONFIG
         </button>
+        <button
+          type="button"
+          onClick={() => {
+            emitUiClick(0.5);
+            gameBus.emit('cmd:goToMenu', undefined);
+          }}
+          title="Voltar ao Menu Principal para trocar de slot de save."
+          className={`${HUD_ACTION} border-line/70 text-muted/70 hover:border-amber/60 hover:text-amber`}
+        >
+          MENU PRINCIPAL
+        </button>
       </div>
 
       {baseScene.prompt && (

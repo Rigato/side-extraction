@@ -6,6 +6,9 @@ import {
   serializeAudioSettings,
 } from '../src/shared/audio';
 import {
+  AMBIENT_VISIBILITY_DEFAULT,
+  AMBIENT_VISIBILITY_MAX,
+  AMBIENT_VISIBILITY_MIN,
   AIM_SENSITIVITY_MAX,
   AIM_SENSITIVITY_MIN,
   DEFAULT_GAME_PREFERENCES,
@@ -13,6 +16,7 @@ import {
   GAMEPAD_DEADZONE_MIN,
   SETTINGS_STORAGE_KEY,
   SettingsStore,
+  clampAmbientVisibility,
   normalizeAudioSettings,
   normalizePreferences,
   parseSettings,
@@ -40,11 +44,15 @@ describe('settings — defaults, clamp, parse e serialize', () => {
       deadzone: 0.18,
       aimSensitivity: 1,
       promptMode: 'auto',
+      ambientVisibility: 40,
     });
     expect(GAMEPAD_DEADZONE_MIN).toBe(0.05);
     expect(GAMEPAD_DEADZONE_MAX).toBe(0.4);
     expect(AIM_SENSITIVITY_MIN).toBe(0.3);
     expect(AIM_SENSITIVITY_MAX).toBe(2);
+    expect(AMBIENT_VISIBILITY_MIN).toBe(0);
+    expect(AMBIENT_VISIBILITY_MAX).toBe(100);
+    expect(AMBIENT_VISIBILITY_DEFAULT).toBe(40);
   });
 
   it('parse defensivo de entradas inválidas cai nos defaults', () => {
@@ -78,6 +86,7 @@ describe('settings — defaults, clamp, parse e serialize', () => {
       deadzone: GAMEPAD_DEADZONE_MIN,
       aimSensitivity: AIM_SENSITIVITY_MAX,
       promptMode: 'gamepad',
+      ambientVisibility: 40,
     });
 
     expect(
@@ -93,6 +102,7 @@ describe('settings — defaults, clamp, parse e serialize', () => {
       deadzone: GAMEPAD_DEADZONE_MAX,
       aimSensitivity: AIM_SENSITIVITY_MIN,
       promptMode: 'auto',
+      ambientVisibility: 40,
     });
 
     expect(
@@ -106,6 +116,7 @@ describe('settings — defaults, clamp, parse e serialize', () => {
       deadzone: 0.18,
       aimSensitivity: 1,
       promptMode: 'keyboard',
+      ambientVisibility: 40,
     });
   });
 
@@ -123,6 +134,7 @@ describe('settings — defaults, clamp, parse e serialize', () => {
       deadzone: 0.25,
       aimSensitivity: 1.5,
       promptMode: 'gamepad',
+      ambientVisibility: 40,
     });
 
     expect(
@@ -138,6 +150,7 @@ describe('settings — defaults, clamp, parse e serialize', () => {
       deadzone: 0.3,
       aimSensitivity: 0.8,
       promptMode: 'keyboard',
+      ambientVisibility: 40,
     });
   });
 
@@ -146,6 +159,7 @@ describe('settings — defaults, clamp, parse e serialize', () => {
       deadzone: 2,
       aimSensitivity: 0.01,
       promptMode: 'gamepad',
+      ambientVisibility: 40,
     });
     const parsedJson = JSON.parse(stored) as Record<string, unknown>;
     expect(parsedJson).toEqual({
@@ -153,6 +167,7 @@ describe('settings — defaults, clamp, parse e serialize', () => {
       deadzone: 0.4,
       aimSensitivity: 0.3,
       promptMode: 'gamepad',
+      ambientVisibility: 40,
     });
     expect(stored).not.toContain('sfx');
     expect(stored).not.toContain('muted');
@@ -160,12 +175,14 @@ describe('settings — defaults, clamp, parse e serialize', () => {
       deadzone: 0.4,
       aimSensitivity: 0.3,
       promptMode: 'gamepad',
+      ambientVisibility: 40,
     });
 
     const prefs = {
       deadzone: 0.27,
       aimSensitivity: 1.35,
       promptMode: 'keyboard' as const,
+      ambientVisibility: 40,
     };
     expect(parseSettings(serializeSettings(prefs))).toEqual(prefs);
   });
@@ -207,6 +224,7 @@ describe('SettingsStore — persistência e sincronização com áudio', () => {
       deadzone: 0.25,
       aimSensitivity: 1.5,
       promptMode: 'gamepad',
+      ambientVisibility: 40,
     });
 
     const reloaded = new SettingsStore({ storage });
@@ -214,6 +232,7 @@ describe('SettingsStore — persistência e sincronização com áudio', () => {
       deadzone: 0.25,
       aimSensitivity: 1.5,
       promptMode: 'gamepad',
+      ambientVisibility: 40,
     });
 
     store.setDeadzone(99);
@@ -278,6 +297,7 @@ describe('SettingsStore — persistência e sincronização com áudio', () => {
       deadzone: 0.3,
       aimSensitivity: 1,
       promptMode: 'auto',
+      ambientVisibility: 40,
     });
 
     // Preferências não apagam o áudio espelhado.
@@ -303,5 +323,126 @@ describe('SettingsStore — persistência e sincronização com áudio', () => {
       initialAudio: { muted: true, sfx: 0.3, ambience: 0.4 },
     });
     expect(custom.getAudio()).toEqual({ muted: true, sfx: 0.3, ambience: 0.4 });
+  });
+});
+
+describe('WP4.2 — ambientVisibility global (0..100, padrão 40)', () => {
+  it('normaliza com clamp e defaults individuais tolerantes', () => {
+    expect(clampAmbientVisibility(-20)).toBe(0);
+    expect(clampAmbientVisibility(140)).toBe(100);
+    expect(clampAmbientVisibility(73)).toBe(73);
+    for (const invalid of [Number.NaN, Number.POSITIVE_INFINITY, '40', null, undefined]) {
+      expect(clampAmbientVisibility(invalid)).toBe(40);
+    }
+
+    expect(
+      normalizePreferences({
+        deadzone: 0.2,
+        aimSensitivity: 1.1,
+        promptMode: 'gamepad',
+        ambientVisibility: -5,
+      }),
+    ).toEqual({
+      deadzone: 0.2,
+      aimSensitivity: 1.1,
+      promptMode: 'gamepad',
+      ambientVisibility: 0,
+    });
+    expect(normalizePreferences({ ambientVisibility: 999 }).ambientVisibility).toBe(100);
+  });
+
+  it('saves antigos, versões desconhecidas e lixo de áudio caem no 40', () => {
+    // Formato v1 anterior ao WP4.2: sem o campo.
+    expect(parseSettings('{"v":1,"deadzone":0.3,"promptMode":"keyboard"}')).toEqual({
+      deadzone: 0.3,
+      aimSensitivity: 1,
+      promptMode: 'keyboard',
+      ambientVisibility: 40,
+    });
+    // Versão futura/desconhecida e formato aninhado legado: leitura tolerante.
+    expect(parseSettings('{"v":99,"gamepad":{"deadzone":0.25},"sfx":0.2}')).toEqual({
+      deadzone: 0.25,
+      aimSensitivity: 1,
+      promptMode: 'auto',
+      ambientVisibility: 40,
+    });
+    expect(parseSettings('{"ambientVisibility":"claro"}').ambientVisibility).toBe(40);
+  });
+
+  it('serialize é aditivo na MESMA chave e faz roundtrip com o slider', () => {
+    const raw = serializeSettings({
+      deadzone: 0.18,
+      aimSensitivity: 1,
+      promptMode: 'auto',
+      ambientVisibility: 0,
+    });
+    const json = JSON.parse(raw) as Record<string, unknown>;
+    expect(json).toEqual({
+      v: 1,
+      deadzone: 0.18,
+      aimSensitivity: 1,
+      promptMode: 'auto',
+      ambientVisibility: 0,
+    });
+    expect(
+      parseSettings(
+        serializeSettings({ ...DEFAULT_GAME_PREFERENCES, ambientVisibility: 100 }),
+      ),
+    ).toEqual({
+      deadzone: 0.18,
+      aimSensitivity: 1,
+      promptMode: 'auto',
+      ambientVisibility: 100,
+    });
+  });
+
+  it('setAmbientVisibility persiste, notifica, clampa e é independente dos saves', () => {
+    const storage = new MemoryStorage();
+    const saveKey = 'side-extraction:save:slot-1';
+    const saveRaw = JSON.stringify({ credits: 500, slot: 1 });
+    storage.values.set(saveKey, saveRaw);
+    storage.values.set(
+      AUDIO_STORAGE_KEY,
+      serializeAudioSettings({ muted: true, sfx: 0.4, ambience: 0.3 }),
+    );
+
+    const store = new SettingsStore({ storage });
+    const notifications: number[] = [];
+    const unsubscribe = store.subscribe(() => notifications.push(1));
+    expect(store.getSnapshot().ambientVisibility).toBe(40);
+
+    store.setAmbientVisibility(72);
+    expect(store.getPreferences().ambientVisibility).toBe(72);
+    expect(store.getSnapshot().ambientVisibility).toBe(72);
+    expect(notifications).toHaveLength(1);
+    expect(parseSettings(storage.getItem(SETTINGS_STORAGE_KEY))).toEqual({
+      deadzone: 0.18,
+      aimSensitivity: 1,
+      promptMode: 'auto',
+      ambientVisibility: 72,
+    });
+
+    // Mesmo valor não notifica; inválidos clampam.
+    store.setAmbientVisibility(72);
+    expect(notifications).toHaveLength(1);
+    store.setAmbientVisibility(500);
+    expect(store.getPreferences().ambientVisibility).toBe(100);
+    store.setAmbientVisibility(-1);
+    expect(store.getPreferences().ambientVisibility).toBe(0);
+
+    // Global: sobrevive a reload e NÃO toca em save slots nem em audio:v1.
+    const reloaded = new SettingsStore({ storage });
+    expect(reloaded.getPreferences().ambientVisibility).toBe(0);
+    expect(storage.values.get(saveKey)).toBe(saveRaw);
+    expect(parseAudioSettings(storage.getItem(AUDIO_STORAGE_KEY))).toEqual({
+      muted: true,
+      sfx: 0.4,
+      ambience: 0.3,
+    });
+
+    store.resetPreferences();
+    expect(store.getPreferences()).toEqual(DEFAULT_GAME_PREFERENCES);
+    expect(store.getPreferences().ambientVisibility).toBe(40);
+    unsubscribe();
   });
 });

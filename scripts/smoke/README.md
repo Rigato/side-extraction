@@ -28,12 +28,17 @@ Para depuração do próprio smoke, `SMOKE_SKIP_BUILD=1 npm run smoke:run` reusa
 
 | Etapa | Verificação |
 | :-- | :-- |
-| a | `/`: canvas Phaser visível, HUD `OPERATOR`, telemetria da raid, relógio avançando, stash travada |
-| b | screenshots de QA: raid inicial, após `G` (granada ou toast de sem granada), após `S` (crouch/drop-through), resultado, abrigo com stash, nova raid; extras: abandono e seed 42 |
-| c | `SIMULAR MORTE` → resultado → `IR PARA A BASE` → abrigo → `ENTRAR NA INCURSÃO` → nova raid ativa — sem `page.reload()` (marcador no `window` sobrevive) |
+| 0 | `/` (boot padrão WP4.1): dialog `Menu Principal`, título `SIDE EXTRACTION` e os 3 cards `SLOT 1..3` |
+| a | `/?raid=1`: canvas Phaser visível, HUD `OPERATOR`, telemetria da raid, relógio avançando, stash travada |
+| b | screenshots de QA: raid inicial, após `G` (granada ou toast de sem granada), após `S` (crouch/drop-through), resultado, abrigo com stash, nova raid; extras: menu, abandono e seed 42 |
+| c | `SIMULAR MORTE` → resultado → `IR PARA A BASE` → HUD `STASH & LOADOUT` abre o Abrigo → `ENTRAR NA INCURSÃO` → nova raid ativa — sem `page.reload()` (marcador no `window` sobrevive) |
 | d | `page.reload()` em raid → toast `INCURSÃO INTERROMPIDA — MOCHILA E CINTO PADRÃO RESTAURADOS` |
-| e | `/?seed=42` ×2 → telemetria mostra `SEED 0x0000002A` nas duas cargas |
+| e | `/?raid=1&seed=42` ×2 → telemetria mostra `SEED 0x0000002A` nas duas cargas |
 | f | zero `console.error` / `pageerror` em todo o percurso |
+
+> O `/` sem query abre o Menu Principal; as rotas de QA/depuração (`?raid=1`,
+> `?test=1`, `?lab=1`, `?base=1`, `?arena=1`, `?seed=42`, `?biome=`) continuam
+> indo direto à cena correspondente. O smoke usa `?raid=1` para o ciclo de run.
 
 A telemetria atual não expõe bounds/hash do setor; o smoke compara a seed
 exibida e registra contagem de inimigos/catálogo apenas como informação.
@@ -42,6 +47,7 @@ exibida e registra contagem de inimigos/catálogo apenas como informação.
 
 `scripts/smoke/artifacts/*.png` (ignorado pelo git):
 
+- `00-main-menu.png`
 - `01-raid-initial.png`
 - `02-after-g.png`
 - `03-after-s.png`
@@ -59,16 +65,17 @@ Caso o download do Chromium ou o `vite preview` estejam bloqueados, o checklist
 manual do `docs/handoff v0.4.md` §5 continua sendo o procedimento oficial:
 
 ```bash
-npm ci && npm run dev        # / (raid), /?test=1, /?lab=1
+npm ci && npm run dev        # / (Menu Principal), /?raid=1, /?test=1, /?lab=1
 npm run typecheck            # 0 erros
 npm run test:run             # 968 testes / 48 arquivos (baseline do handoff)
 npm run build                # passa; aviso de chunk conhecido
 npm run preview              # serve as 3 rotas
 ```
 
-**Checklist rápido (raid):** `/` monta setor + HUD (seed/relógio); TAB sem stash,
+**Checklist rápido (raid):** `/` abre o Menu Principal (3 slots); `/?raid=1`
+monta setor + HUD (seed/relógio); TAB sem stash,
 faixa de equipamento, cinto 1×1; equipar colete → dano de inimigo ~25% menor;
 caixa com drag bidirecional e swap; morte → "MOCHILA E CINTO EXTRAVIADOS",
 equipamentos preservados; abrigo → stash destravada, EQUIPAMENTO BÁSICO,
-ENTRAR NA INCURSÃO; `/?seed=42` ×2 idêntico; reload mid-raid → toast + kit;
+ENTRAR NA INCURSÃO; `/?raid=1&seed=42` ×2 idêntico; reload mid-raid → toast + kit;
 `/?test=1` stash livre + respawn; `/?lab=1` intacto; console 0 erros; 0 PNGs.

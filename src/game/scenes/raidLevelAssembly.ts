@@ -34,8 +34,11 @@ import {
   type BiomeTileKeys,
 } from '../../shared/biomes';
 import {
+  PLATFORM_THICKNESS_PX,
   PLATFORM_TILE,
   isPlatformTile,
+  raycastBoundsForTile,
+  type RaycastSolidBounds,
 } from '../../shared/platformMath';
 import {
   solidTileKind,
@@ -266,6 +269,45 @@ export function planLevelAssembly(layout: SectorLayout): PlannedLevel {
   };
 }
 
+/**
+ * P4/WP4.5: AABBs derivadas para raycast do grapple e varredura de projéteis.
+ *
+ * Puramente derivado de `layout.solids`, na MESMA ordem: plataformas (`metal`)
+ * viram lajes de `PLATFORM_THICKNESS_PX` alinhadas ao topo; todos os outros
+ * sólidos mantêm a geometria original. A face superior é idêntica à de
+ * `solids` — só a face inferior da plataforma sobe para a laje visual.
+ */
+export function planRaycastSolids(
+  layout: SectorLayout,
+): readonly RaycastSolidBounds[] {
+  return layout.solids.map((solid) =>
+    raycastBoundsForTile(
+      solid.x,
+      solid.y,
+      solid.width,
+      solid.height,
+      solidTileKind(solid),
+    ),
+  );
+}
+
+/**
+ * Remove do array derivado as referências que saíram de `solids` (barricadas
+ * destruídas, porta do cofre aberta). As lajes finas tem identidade própria e
+ * permanecem intactas; só as referências compartilhadas são espelhadas.
+ */
+export function removeRaycastSolidRefs(
+  raycastSolids: RaycastSolidBounds[],
+  removed: readonly object[],
+): void {
+  for (const rect of removed) {
+    const index = raycastSolids.indexOf(rect as RaycastSolidBounds);
+    if (index >= 0) {
+      raycastSolids.splice(index, 1);
+    }
+  }
+}
+
 /** Resultado de `assembleLevel` para a cena. */
 export interface AssembledLevel {
   /** TileSprites com corpo estático, na ordem de `layout.solids`. */
@@ -279,6 +321,17 @@ export interface AssembledLevel {
    * na face superior do corpo Arcade, não neste array.
    */
   readonly solids: Phaser.Geom.Rectangle[];
+  /**
+   * P4/WP4.5: AABBs derivadas para o raycast do `GrappleSystem` e a varredura
+   * do `ProjectileSystem`. `metal` vira laje fina de `PLATFORM_THICKNESS_PX`
+   * alinhada ao topo; os demais sólidos REUTILIZAM o mesmo retângulo de
+   * `solids` (idêntidade preservada para remoção de frágeis/porta).
+   *
+   * A cena deve ligar ESTE array ao grapple/projéteis (o integrador recebe o
+   * trecho exato no relatório); `solids` continua cheio para locomoção/IA/
+   * containers e não sofre alteração de geometria.
+   */
+  readonly raycastSolids: RaycastSolidBounds[];
   /**
    * Plataformas one-way registradas para a cena (via `playerPhysics`), com a
    * AABB cheia e o acesso à face superior do corpo. A Onda 3 não precisa
@@ -444,6 +497,7 @@ export function assembleLevel(
   const plan = planLevelAssembly(layout);
   const platformObjects: Phaser.GameObjects.TileSprite[] = [];
   const solids: Phaser.Geom.Rectangle[] = [];
+  const raycastSolids: RaycastSolidBounds[] = [];
   const oneWayPlatforms: OneWayPlatform[] = [];
   const fragileMarkers: Phaser.GameObjects.Graphics[] = [];
   const fragileMarkerBySolid = new Map<
@@ -508,6 +562,19 @@ export function assembleLevel(
     // criada pelo Phaser; com origem (0,0) é exatamente o AABB do sólido.
     const bounds = sprite.getBounds();
     solids.push(bounds);
+    // WP4.5: grapple/projétil enxergam a laje fina; o array de locomoção/IA
+    // mantém a AABB cheia. Fora da plataforma, reutilizamos o MESMO objeto.
+    raycastSolids.push(
+      tile.oneWay
+        ? raycastBoundsForTile(
+            tile.x,
+            tile.y,
+            tile.width,
+            tile.height,
+            tile.kind,
+          )
+        : bounds,
+    );
   }
 
   registerOneWayPlatforms(scene, oneWayPlatforms);
@@ -520,6 +587,7 @@ export function assembleLevel(
     platformObjects,
     platformEndcaps,
     solids,
+    raycastSolids,
     oneWayPlatforms,
     fragileMarkers,
     fragileMarkerBySolid,
@@ -530,4 +598,9 @@ export function assembleLevel(
   };
 }
 
-export { PLATFORM_TILE, PLATFORM_VISUAL_HEIGHT };
+export {
+  PLATFORM_THICKNESS_PX,
+  PLATFORM_TILE,
+  PLATFORM_VISUAL_HEIGHT,
+  type RaycastSolidBounds,
+};

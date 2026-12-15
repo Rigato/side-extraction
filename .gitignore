@@ -10,3 +10,5 @@ coverage/
 .env.*
 !.env.example
 scripts/smoke/artifacts/
+__pycache__/
+*.pyc

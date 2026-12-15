@@ -35,8 +35,15 @@ import { isBiomeId, type BiomeId } from '../../shared/biomes';
 import { resolvePromptKind, transformPrompt } from '../../shared/gamepadMath';
 import { settingsStore } from '../../shared/settings';
 import { gameBus } from '../../shared/gameBus';
-import type { SaveData, SaveV3 } from '../../shared/persistence';
+import type { SaveData, SaveSlotId, SaveV3 } from '../../shared/persistence';
 import { applyAbandonedRun } from '../../shared/raid';
+import {
+  clearActiveSlot,
+  createSlotSave,
+  getActiveSlot,
+  resolveSlotStorage,
+  setActiveSlot,
+} from '../../shared/saveSlots';
 import { sceneForCommand, SceneKeys } from '../../shared/routes';
 import type { UiMode } from '../../shared/state';
 import { getGameBootContext } from '../assets/bootstrap';
@@ -54,6 +61,13 @@ const COLORS = {
   mutedText: '#a48a64',
   rustText: '#d97a4a',
 } as const;
+
+/** Dados de `scene.start` vindos do Menu Principal (WP4.1). */
+export interface BaseSceneInit {
+  readonly slot?: SaveSlotId;
+  /** `true` = NOVO SAVE: substitui o conteúdo do slot pelo perfil padrão. */
+  readonly fresh?: boolean;
+}
 
 const DEFAULT_BASE_SEED = 42;
 
@@ -107,9 +121,22 @@ export class BaseScene extends Phaser.Scene {
   private lastPromptDisplay: string | null = null;
   private wingsKey = '';
   private gamepad: GamepadSystem | null = null;
+  private activeSlot: SaveSlotId | null = null;
+  private freshSlot = false;
 
   constructor() {
     super({ key: SceneKeys.Base });
+  }
+
+  init(payload: BaseSceneInit = {}): void {
+    this.activeSlot =
+      payload.slot !== undefined && payload.slot !== null
+        ? payload.slot
+        : getActiveSlot();
+    this.freshSlot = payload.fresh === true;
+    if (this.activeSlot) {
+      setActiveSlot(this.activeSlot);
+    }
   }
 
   create(): void {
@@ -136,7 +163,14 @@ export class BaseScene extends Phaser.Scene {
     this.createTerrain();
 
     // Save/Inventário do abrigo (mesma política de abandono do boot da raid).
-    this.saveSystem = new SaveSystem({ bus: gameBus });
+    // WP4.1: o slot escolhido no menu isola principal/backup/corrompido; sem
+    // slot (rotas de QA) o save legado de chave única continua valendo.
+    this.saveSystem = new SaveSystem({ bus: gameBus, slot: this.activeSlot });
+    if (this.freshSlot && this.activeSlot) {
+      createSlotSave(resolveSlotStorage(), this.activeSlot);
+      this.freshSlot = false;
+    }
+    gameBus.publishActiveSlot(this.activeSlot);
     let initialSave = this.saveSystem.load();
     if (initialSave.raidWasActive === true) {
       const recovered = applyAbandonedRun(
@@ -705,7 +739,17 @@ export class BaseScene extends Phaser.Scene {
         this.scene.start(sceneForCommand('cmd:startRun'), {
           seed,
           ...(biome !== undefined ? { biome } : {}),
+          ...(this.activeSlot !== null ? { slot: this.activeSlot } : {}),
         });
+      }),
+      gameBus.on('cmd:goToMenu', () => {
+        // Devolve ao Menu Principal para trocar de slot. O flush garante que
+        // qualquer mutação pendente do Abrigo já esteja no artefato do slot.
+        this.inventory.saveNow();
+        this.saveSystem.flush();
+        clearActiveSlot();
+        gameBus.publishActiveSlot(null);
+        this.scene.start(SceneKeys.Menu);
       }),
       gameBus.on('arena:entered', (payload) => {
         const seed =

@@ -14,6 +14,7 @@ import { formatCredits } from '../../shared/economy';
 import { emitUiClick } from '../audio/uiSfx';
 import { inventoryCommands } from '../hooks/useInventory';
 import type { InventoryUiState } from '../../shared/state';
+import { NpcPortrait } from './NpcPortrait';
 
 const FOCUS_RING =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus';
@@ -203,10 +204,19 @@ export function ExpansionPanel({ state, className }: ExpansionPanelProps) {
               : 'border-line/60 bg-void/30'
           }`}
         >
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="text-[10px] font-semibold tracking-[0.16em] text-ink">
-              ESPECIALISTA EM DRONES // COFRE SEGURO
-            </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              {/* WP3: retrato do tratador de pets / especialista em drones. */}
+              <NpcPortrait
+                portraitKey="ui_portrait_pet_handler"
+                alt="Retrato da especialista em drones"
+                width={34}
+                height={40}
+              />
+              <h3 className="text-[10px] font-semibold tracking-[0.16em] text-ink">
+                ESPECIALISTA EM DRONES // COFRE SEGURO
+              </h3>
+            </div>
             <span className="text-[9px] tracking-[0.14em] text-cyan">
               COFRE {safeWidth}×{safeHeight} → 3×2 (6 CÉLULAS)
             </span>

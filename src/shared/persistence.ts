@@ -87,6 +87,42 @@ export const SAVE_STORAGE_KEY = 'side-extraction:save:v1';
 export const SAVE_BACKUP_KEY = 'side-extraction:save:v1:backup';
 export const SAVE_CORRUPT_KEY = 'side-extraction:save:v1:corrupt';
 
+/* -------------------------------------------------------------------------- */
+/* WP4.1 — 3 slots de save independentes                                      */
+/* -------------------------------------------------------------------------- */
+
+/** Slots canônicos do Menu Principal. A chave legada permanece como `null`. */
+export const SAVE_SLOT_IDS = ['slot-1', 'slot-2', 'slot-3'] as const;
+export type SaveSlotId = (typeof SAVE_SLOT_IDS)[number];
+
+export interface SaveKeys {
+  readonly main: string;
+  readonly backup: string;
+  readonly corrupt: string;
+}
+
+/** As três chaves físicas de cada slot. `null` = save legado de chave única. */
+export function saveKeysForSlot(slot: SaveSlotId | null | undefined): SaveKeys {
+  if (slot === null || slot === undefined) {
+    return {
+      main: SAVE_STORAGE_KEY,
+      backup: SAVE_BACKUP_KEY,
+      corrupt: SAVE_CORRUPT_KEY,
+    };
+  }
+
+  const prefix = `${SAVE_STORAGE_KEY}:${slot}`;
+  return {
+    main: prefix,
+    backup: `${prefix}:backup`,
+    corrupt: `${prefix}:corrupt`,
+  };
+}
+
+export function isSaveSlotId(value: unknown): value is SaveSlotId {
+  return typeof value === 'string' && (SAVE_SLOT_IDS as readonly string[]).includes(value);
+}
+
 export interface SerializedGridItem {
   readonly instance: ItemInstance;
   readonly x: number;

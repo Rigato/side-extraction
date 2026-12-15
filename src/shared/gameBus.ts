@@ -9,6 +9,7 @@ import {
   type ArenaEndedPayload,
   type ArenaHudState,
 } from './arenaMath';
+import type { SaveSlotId } from './persistence';
 import type { XpGainedSummary } from './skills';
 import type {
   ContainerUiState,
@@ -47,6 +48,7 @@ export class GameBus {
   private lastArenaEnded: ArenaEndedPayload | null = null;
   private lastSettingsOpen = false;
   private lastInputState: InputUiState = NEUTRAL_INPUT_UI_STATE;
+  private lastActiveSlot: SaveSlotId | null = null;
 
   on<K extends keyof GameEventMap & string>(
     event: K,
@@ -97,6 +99,7 @@ export class GameBus {
     this.lastArenaEnded = null;
     this.lastSettingsOpen = false;
     this.lastInputState = NEUTRAL_INPUT_UI_STATE;
+    this.lastActiveSlot = null;
   }
 
   publishState(state: GameState): void {
@@ -242,6 +245,16 @@ export class GameBus {
 
   getInputState(): InputUiState {
     return this.lastInputState;
+  }
+
+  /** WP4.1: publica/retém o slot ativo para o Menu Principal/HUD da Base. */
+  publishActiveSlot(slot: SaveSlotId | null): void {
+    this.lastActiveSlot = slot;
+    this.bus.emit('ui:activeSlot', { slot });
+  }
+
+  getActiveSlot(): SaveSlotId | null {
+    return this.lastActiveSlot;
   }
 
   getInventory(): InventoryUiState | null {

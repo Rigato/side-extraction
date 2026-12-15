@@ -390,6 +390,18 @@ export function resolveContainerDrop(input: ContainerDropInput): ContainerDropPl
 }
 
 /**
+ * WP4.6: plano do `Ctrl/Cmd + Clique` (fast-move). Sem coordenadas, o backend
+ * consolida pilhas do mesmo `defId` primeiro e só depois usa `autoPlace` para
+ * o restante — exatamente o contrato de `moveOrSwapBetweenGrids`. `reason`
+ * sinaliza destino cheio/peso excedido para o toast/rejeição local.
+ */
+export function planFastContainerMove(
+  input: Omit<ContainerDropInput, 'pointerCell' | 'grabOffset'>,
+): ContainerDropPlan {
+  return resolveContainerDrop({ ...input, pointerCell: null, grabOffset: { x: 0, y: 0 } });
+}
+
+/**
  * Payload final do comando. `auto` (e `invalid` sem célula) sai **sem** `x`/`y`
  * para o backend usar `autoPlace`; `move`/`swap` levam as coordenadas do canto.
  */

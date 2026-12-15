@@ -76,13 +76,18 @@ import {
 import {
   addCraftOutput,
   applyConsumptionSteps,
-  disassemblyOutputs,
   formatDisassemblyYield,
   planCraft,
-  planDisassembly,
   type CraftFailure,
-  type DisassemblyPlan,
 } from '../../shared/crafting';
+import {
+  MULTITOOL_REQUIRED_LABEL,
+  planBaseDisassembly,
+  planFieldDisassembly,
+  type BaseDisassemblyPlan,
+  type FieldDisassemblyPlan,
+  type MultitoolGrids,
+} from '../../shared/disassemblyMath';
 import {
   LOW_DURABILITY_RATIO,
   REPAIR_SCRAP_ITEM_ID,
@@ -568,7 +573,7 @@ export class InventorySystem implements InventoryPort {
         this.craftItem(payload.recipeId);
       }),
       this.bus.on('cmd:disassembleItem', (payload) => {
-        this.disassembleItem(payload.instanceId);
+        this.disassembleItem(payload.instanceId, payload.source);
       }),
       this.bus.on('cmd:repairItem', (payload) => {
         this.repairItem(payload.instanceId, payload.payment);
@@ -2926,16 +2931,27 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * DESMONTAR em campo: só itens da Mochila; armas/equipamentos equipados e
-   * itens não desmontáveis são recusados. O resultado (sucata/eletrônicos) é
-   * entregue na própria Mochila; se não couber, NADA é removido.
+   * DESMONTAGEM DIFERENCIADA (WP4.7).
+   *
+   * O modo é decidido AQUI, no backend: com stash destravada e fora de raid
+   * (`BaseScene`) a operação é gratuita, rende +20% e entrega os materiais na
+   * MESMA grade de origem (Mochila ou Stash). Durante a incursão/arena a stash
+   * está travada, exige-se uma Multitool com carga em Mochila/Cinto/cofre do
+   * Pet, consome-se 1 carga (a ferramenta quebra na última) e o rendimento é
+   * o base de campo entregue na Mochila.
+   *
+   * Toda a regra vem dos planos puros de `disassemblyMath`; aqui só são
+   * feitos os guardas de posse/equipamento, o commit atômico das grades
+   * resultantes, a geração de IDs únicos e os toasts.
    */
-  disassembleItem(instanceId: string): boolean {
-    const entry = findItem(this.backpack, instanceId);
-    if (!entry) {
-      this.toast('warning', 'Só é possível desmontar itens da mochila.');
-      return false;
-    }
+  disassembleItem(instanceId: string, source?: 'backpack' | 'stash'): boolean {
+    const fromBase = this.stashAvailable && !this.raidWasActive;
+    const origin: 'backpack' | 'stash' =
+      source === 'stash' || source === 'backpack'
+        ? source
+        : findItem(this.backpack, instanceId)
+          ? 'backpack'
+          : 'stash';
 
     if (
       this.findEquippedWeaponSlot(instanceId) !== null ||
@@ -2945,46 +2961,144 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
-    const name = getItemDef(entry.instance.defId)?.name ?? entry.instance.defId;
-    const sim = cloneGrid(this.backpack);
-    const plan = planDisassembly(entry.instance, sim, {
+    const options = {
+      scrapBonus: this.getSkillModifiers().disassemblyScrapBonus,
       beltWeightKg: this.beltWeightKg(),
       maxWeightKg: this.getMaxCarryLimitKg(),
-      scrapBonus: this.getSkillModifiers().disassemblyScrapBonus,
-    });
+    };
 
-    if (!plan.ok || !plan.yield) {
-      this.disassemblyFailureToast(plan);
+    if (fromBase) {
+      const grid = origin === 'stash' ? this.stash : this.backpack;
+      const entry = findItem(grid, instanceId);
+      if (!entry) {
+        this.toast('warning', 'Item não encontrado na mochila nem na stash.');
+        return false;
+      }
+
+      const name = getItemDef(entry.instance.defId)?.name ?? entry.instance.defId;
+      const plan = planBaseDisassembly(
+        entry.instance,
+        { target: origin, grid },
+        options,
+      );
+      if (!plan.ok || !plan.yield || !plan.grid) {
+        this.baseDisassemblyFailureToast(plan, origin);
+        return false;
+      }
+
+      this.remapPlannedOutputIds(plan.grid);
+      if (origin === 'stash') {
+        this.stash = plan.grid;
+      } else {
+        this.backpack = plan.grid;
+      }
+      this.commit(origin === 'backpack', true);
+      this.toast(
+        'success',
+        `Desmontado na Base (+20%): ${name} → ${formatDisassemblyYield(plan.yield)} · ${
+          origin === 'stash' ? 'stash' : 'mochila'
+        }.`,
+      );
+      return true;
+    }
+
+    // Campo/raid: a origem é sempre a Mochila; a stash está travada.
+    if (origin !== 'backpack') {
+      this.toast('warning', 'Só é possível desmontar itens da mochila durante a incursão.');
+      return false;
+    }
+    const entry = findItem(this.backpack, instanceId);
+    if (!entry) {
+      this.toast('warning', 'Só é possível desmontar itens da mochila.');
       return false;
     }
 
-    removeItem(sim, instanceId);
-    // Mesma ordem do `planDisassembly`: itens maiores (1×2) primeiro para o
-    // resultado caber na área liberada sem fragmentação.
-    const outputs = disassemblyOutputs(plan.yield);
-    for (const output of outputs) {
-      if (!addCraftOutput(sim, output, () => this.createInstanceId())) {
-        this.toast('error', 'Falha ao entregar o resultado da desmontagem.');
-        return false;
-      }
+    const name = getItemDef(entry.instance.defId)?.name ?? entry.instance.defId;
+    const grids = {
+      backpack: this.backpack,
+      belt: this.beltGrid,
+      safeGrid: this.safeGrid,
+    };
+    const plan = planFieldDisassembly(entry.instance, grids, options);
+    if (!plan.ok || !plan.grids || !plan.yield) {
+      this.fieldDisassemblyFailureToast(plan);
+      return false;
     }
 
-    this.backpack = sim;
+    const tool = plan.tool;
+    const broken = tool ? !this.gridHasInstance(plan.grids, tool.instanceId) : false;
+    this.remapPlannedOutputIds(plan.grids.backpack);
+
+    this.backpack = plan.grids.backpack;
+    if (this.beltGrid) {
+      this.beltGrid = plan.grids.belt;
+    }
+    this.safeGrid = plan.grids.safeGrid ?? this.safeGrid;
     this.commit(true, true);
-    this.toast(
-      'success',
-      `Desmontado: ${name} → ${formatDisassemblyYield(plan.yield)}.`,
-    );
+
+    if (broken) {
+      this.toast(
+        'warning',
+        'Multitool quebrada: cargas esgotadas. Leve outra para desmontar em campo.',
+      );
+    }
+    this.toast('success', `Desmontado: ${name} → ${formatDisassemblyYield(plan.yield)}.`);
     return true;
   }
 
-  private disassemblyFailureToast(plan: DisassemblyPlan): void {
+  /** IDs dos planos puros são determinísticos; o backend garante unicidade. */
+  private remapPlannedOutputIds(grid: InventoryGrid): void {
+    for (const entry of grid.items) {
+      const instanceId = entry.instance.instanceId;
+      if (
+        instanceId.startsWith('field-disassemble-') ||
+        instanceId.startsWith('base-disassemble-')
+      ) {
+        entry.instance.instanceId = this.createInstanceId();
+      }
+    }
+  }
+
+  private gridHasInstance(grids: MultitoolGrids, instanceId: string): boolean {
+    return (
+      findItem(grids.backpack, instanceId) !== undefined ||
+      (grids.belt !== null && findItem(grids.belt, instanceId) !== undefined) ||
+      (grids.safeGrid !== null && findItem(grids.safeGrid, instanceId) !== undefined)
+    );
+  }
+
+  private baseDisassemblyFailureToast(
+    plan: BaseDisassemblyPlan,
+    origin: 'backpack' | 'stash',
+  ): void {
     if (plan.reason === 'not-disassemblable') {
       this.toast('warning', 'Este item não pode ser desmontado.');
     } else if (plan.reason === 'overweight') {
       this.toast('warning', this.weightLimitMessage());
+    } else if (plan.reason === 'no-space') {
+      this.toast(
+        'warning',
+        `Sem espaço na ${origin === 'stash' ? 'stash' : 'mochila'} para o resultado da desmontagem.`,
+      );
     } else {
+      this.toast('warning', 'Item não encontrado na grade de origem.');
+    }
+  }
+
+  private fieldDisassemblyFailureToast(plan: FieldDisassemblyPlan): void {
+    if (plan.reason === 'requires-multitool') {
+      this.toast(
+        'warning',
+        `${MULTITOOL_REQUIRED_LABEL}: desmontagem em campo exige uma Multitool com carga na Mochila, Cinto ou Cofre do Pet.`,
+      );
+    } else if (plan.reason === 'not-disassemblable') {
+      this.toast('warning', 'Este item não pode ser desmontado.');
+    } else if (plan.reason === 'overweight') {
+      this.toast('warning', this.weightLimitMessage());
+    } else if (plan.reason === 'no-space') {
       this.toast('warning', 'Sem espaço na mochila para o resultado da desmontagem.');
+    } else {
+      this.toast('warning', 'Item não encontrado na mochila.');
     }
   }
 

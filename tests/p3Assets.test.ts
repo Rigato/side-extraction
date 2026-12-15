@@ -1,12 +1,11 @@
 /**
  * Auditoria forward-compatible das 24 chaves P3 (WP3.1–WP3.4).
  *
- * O catálogo real hoje tem 160 entradas (151 HD 3× + 9 texturas 1×) e as 24
- * chaves P3 AINDA não estão publicadas: cada chave é auditada no ramo em que
- * realmente está — `PRESENTE` valida o contrato HD (available/density/dims/
- * pivot/path/PNG físico) e `AUSENTE` valida o fallback geométrico/UI sem
- * `it.skip`. Quando o fluxo de arte publicar o lote (total 184), o mesmo teste
- * passa a exercitar o ramo `PRESENTE` para as 24 chaves sem editar este arquivo.
+ * O lote P3 já foi publicado: com o lote P4 o catálogo real tem 198 entradas
+ * (189 HD 3× + 9 texturas 1×). As 24 chaves P3 são auditadas no ramo `PRESENTE`
+ * (available/density/dims/pivot/path/PNG físico); o ramo `AUSENTE` permanece
+ * disponível para o caso de um checkout parcial, sem `it.skip`. A disponibilidade
+ * das 14 chaves P4 também é conferida aqui (contrato em `p4Contract.ts`).
  *
  * Nenhuma arte é alterada: somente leitura de `public/assets/asset_catalog.json`.
  */
@@ -35,12 +34,16 @@ import { CATALOG_ICON_KEYS } from '../src/ui/components/CraftIcons';
 import { ITEM_ASSET_MAP } from '../src/ui/inventory/itemAssetMap';
 import type { AssetCatalog, AssetEntry } from '../src/shared/assets';
 import {
+  EXPECTED_CATALOG_HD3,
+  EXPECTED_CATALOG_LEGACY_1X,
+  EXPECTED_CATALOG_TOTAL,
   P3_KEYS,
   P3_SCENE_KEYS,
   P3_UI_KEYS,
   p3SyntheticCatalog,
   type ExpectedP3,
 } from './p3Contract';
+import { P4_KEYS } from './p4Contract';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const RAW: unknown = JSON.parse(
@@ -195,7 +198,7 @@ function fakeSceneWithAdd(frames: Map<string, FakeFrame>) {
 }
 
 describe('P3 — invariante do catálogo real e contrato das 24 chaves', () => {
-  it('validateCatalog OK: total = density 3 + density 1/undefined (>=160; HD3 >=151; 1× = 9)', () => {
+  it('validateCatalog OK: 198 entradas = 189 HD 3× + 9 legadas 1×, todas available', () => {
     const entries = Object.values(catalog.assets);
     const total = entries.length;
     const hd3 = entries.filter((entry) => entry.pixelDensity === 3).length;
@@ -203,10 +206,10 @@ describe('P3 — invariante do catálogo real e contrato das 24 chaves', () => {
       (entry) => entry.pixelDensity === undefined || entry.pixelDensity === 1,
     ).length;
 
+    expect(total).toBe(EXPECTED_CATALOG_TOTAL);
+    expect(hd3).toBe(EXPECTED_CATALOG_HD3);
+    expect(legacy).toBe(EXPECTED_CATALOG_LEGACY_1X);
     expect(total).toBe(hd3 + legacy);
-    expect(total).toBeGreaterThanOrEqual(160);
-    expect(hd3).toBeGreaterThanOrEqual(151);
-    expect(legacy).toBe(9);
     for (const entry of entries) {
       expect(
         entry.pixelDensity === undefined ||
@@ -218,11 +221,16 @@ describe('P3 — invariante do catálogo real e contrato das 24 chaves', () => {
     }
   });
 
-  it('total >= 184 exige as 24 chaves publicadas; abaixo disso declara o ramo ausente', () => {
+  it('as 24 chaves P3 e as 14 chaves P4 estão publicadas com available:true', () => {
     const total = Object.keys(catalog.assets).length;
+    expect(total).toBe(EXPECTED_CATALOG_TOTAL);
     expect(P3_KEYS).toHaveLength(24);
     expect(new Set(P3_KEYS.map((expected) => expected.key)).size).toBe(24);
     expect(PRESENT.length + ABSENT.length).toBe(24);
+    expect(P4_KEYS).toHaveLength(14);
+    for (const expected of P4_KEYS) {
+      expect(catalog.assets[expected.key]?.available, expected.key).toBe(true);
+    }
 
     if (total >= 184) {
       expect(PRESENT, 'catálogo com 184+ entradas deve conter as 24 chaves P3').toHaveLength(24);
@@ -230,9 +238,8 @@ describe('P3 — invariante do catálogo real e contrato das 24 chaves', () => {
         expect(catalog.assets[expected.key]?.available, expected.key).toBe(true);
       }
     } else {
-      expect(total).toBeGreaterThanOrEqual(160);
       expect(PRESENT.length).toBeLessThan(24);
-      // Ramo que rodou hoje: cada chave ausente tem fallback declarado.
+      // Checkout parcial: cada chave ausente tem fallback declarado.
       for (const expected of ABSENT) {
         expect(expected.fallback, expected.key).toBeTruthy();
       }

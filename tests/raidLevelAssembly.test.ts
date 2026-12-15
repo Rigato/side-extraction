@@ -17,12 +17,15 @@ import {
   FRAGILE_TILE_TINT,
   FRAGILE_TEXTURE_KEY,
   PLATFORM_ENDCAP_KEYS,
+  PLATFORM_THICKNESS_PX,
   TILE_SIZE,
   TILE_TEXTURE_KEYS,
   TILE_VARIANT_KEYS,
   assembleLevel,
   planLevelAssembly,
   planPlatformEndcaps,
+  planRaycastSolids,
+  removeRaycastSolidRefs,
 } from '../src/game/scenes/raidLevelAssembly';
 import {
   RAID_BACKDROP_HEIGHT,
@@ -43,6 +46,8 @@ import {
   type BiomeId,
 } from '../src/shared/biomes';
 import { buildSector } from '../src/shared/procgen/sectorBuilder';
+import { isPlatformTile } from '../src/shared/platformMath';
+import { solidTileKind } from '../src/shared/sector';
 import type { SectorLayout, SectorSolid, SectorTile } from '../src/shared/sector';
 
 type SceneLike = Parameters<typeof assembleLevel>[0];
@@ -828,6 +833,100 @@ describe('assembleLevel — bloco plataforma e barricada frágil (D1/D4)', () =>
     expect(result.fragileMarkerBySolid.size).toBe(0);
     expect(fake.graphics).toHaveLength(0);
     expect(result.oneWayPlatforms).toHaveLength(0);
+  });
+});
+
+describe('P4/WP4.5 — AABBs derivadas para grapple/projétil', () => {
+  const LAYOUT = layoutFixture([
+    { x: 0, y: 432, width: 960, height: 48, tile: 'floor' },
+    { x: 480, y: 240, width: 240, height: 48, tile: 'metal' },
+    { x: 96, y: 240, width: 96, height: 96, tile: 'wall', kind: 'fragile' },
+  ]);
+
+  it('plana lajes finas alinhadas ao topo e preserva os demais sólidos', () => {
+    expect(PLATFORM_THICKNESS_PX).toBe(12);
+    const solids = planRaycastSolids(LAYOUT);
+
+    expect(solids).toHaveLength(LAYOUT.solids.length);
+    expect(solids[0]).toMatchObject({
+      x: 0,
+      y: 432,
+      width: 960,
+      height: 48,
+      top: 432,
+      bottom: 480,
+    });
+    expect(solids[1]).toEqual({
+      x: 480,
+      y: 240,
+      width: 240,
+      height: 12,
+      left: 480,
+      right: 720,
+      top: 240,
+      bottom: 252,
+    });
+    expect(solids[2]).toMatchObject({ height: 96, top: 240, bottom: 336 });
+  });
+
+  it('mantém o topo idêntico ao de solids em todos os tiles do setor real', () => {
+    for (const seed of SEEDS) {
+      const layout = buildSector(seed);
+      const raycast = planRaycastSolids(layout);
+      expect(raycast).toHaveLength(layout.solids.length);
+
+      layout.solids.forEach((solid, index) => {
+        const thin = raycast[index];
+        expect(thin).toBeDefined();
+        expect(thin?.top).toBe(solid.y);
+        expect(thin?.x).toBe(solid.x);
+        expect(thin?.width).toBe(solid.width);
+        expect(thin?.height).toBe(
+          isPlatformTile(solidTileKind(solid))
+            ? Math.min(solid.height, PLATFORM_THICKNESS_PX)
+            : solid.height,
+        );
+      });
+    }
+  });
+
+  it('assembleLevel mantém solids cheio e expõe raycastSolids fino', () => {
+    const fake = createFakeScene();
+    const result = assembleLevel(fake.scene, LAYOUT, fakeCatalog());
+
+    // Locomoção/IA/containers continuam lendo a AABB cheia (48 px de altura).
+    expect(result.solids[1]).toMatchObject({
+      x: 480,
+      y: 240,
+      width: 240,
+      height: 48,
+    });
+    // Raycast/grapple/projétil enxergam a laje de 12 px.
+    expect(result.raycastSolids).toHaveLength(LAYOUT.solids.length);
+    expect(result.raycastSolids[1]).toEqual({
+      x: 480,
+      y: 240,
+      width: 240,
+      height: 12,
+      left: 480,
+      right: 720,
+      top: 240,
+      bottom: 252,
+    });
+    // Fora da plataforma, reutiliza o MESMO objeto de `solids`.
+    expect(result.raycastSolids[0]).toBe(result.solids[0]);
+    expect(result.raycastSolids[2]).toBe(result.solids[2]);
+  });
+
+  it('removeRaycastSolidRefs espelha remoções sem apagar lajes finas', () => {
+    const fake = createFakeScene();
+    const result = assembleLevel(fake.scene, LAYOUT, fakeCatalog());
+    const thin = result.raycastSolids[1];
+
+    removeRaycastSolidRefs(result.raycastSolids, [result.solids[2]!]);
+    expect(result.raycastSolids).toHaveLength(2);
+    expect(result.raycastSolids[1]).toBe(thin);
+    expect(result.solids).toHaveLength(3);
   });
 });
 

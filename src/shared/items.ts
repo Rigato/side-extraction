@@ -184,6 +184,18 @@ export const KEYCARD_ITEM_ID = 'item_keycard' as const;
 export const ARENA_PASS_ITEM_ID = 'item_arena_pass' as const;
 
 /**
+ * WP4.7: ID canônico da Multitool Tática.
+ *
+ * Ferramenta de 3 cargas (`maxDurability: 3`) usada para desmontar itens em
+ * campo. A durabilidade **atual** vive em `ItemInstance.durability`, seguindo o
+ * schema aditivo do save v4 — uma instância recém-criada (sem o campo) já tem 3
+ * cargas via `getItemDurability`. Categoria `consumable`: não é desmontável
+ * (a tabela de desmontagem cobre só weapon/mod/equipment), aceita o cofre do
+ * Pet e não entra no atalho "vender todo o loot".
+ */
+export const MULTITOOL_ITEM_ID = 'item_multitool' as const;
+
+/**
  * Grade do cinto básico: uma linha de 3 células 1×1.
  *
  * O cinto é montado como grade por `slots` (WP1); a constante documenta a
@@ -413,6 +425,19 @@ const ITEM_DEFINITIONS = {
     stackMax: 5,
     value: 350,
     assetKey: 'icon_arena_pass',
+  },
+  item_multitool: {
+    id: MULTITOOL_ITEM_ID,
+    name: 'Multitool Tática',
+    description:
+      'Ferramenta de campo com 3 cargas: desmonta itens durante a raid. Na Base a desmontagem é gratuita e rende +20%.',
+    category: 'consumable',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.45,
+    stackMax: 1,
+    value: 150,
+    maxDurability: 3,
+    assetKey: 'icon_multitool',
   },
   equip_body_armor_basic: {
     id: 'equip_body_armor_basic',

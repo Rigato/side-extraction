@@ -25,6 +25,7 @@ import {
   swingInput,
   wheelRopeLength,
   type PendulumState,
+  type SolidBounds,
   type SweptBox,
 } from './grappleMath';
 import { isGrappleAllowed } from './WeightSystem';
@@ -61,7 +62,11 @@ export class GrappleSystem {
 
   private readonly scene: Phaser.Scene;
   private readonly player: Player;
-  private readonly solids: readonly Phaser.Geom.Rectangle[];
+  /**
+   * Sólidos de raycast. aceita tanto `Phaser.Geom.Rectangle` quanto as AABBs
+   * derivadas de `raidLevelAssembly.raycastSolids` (plataformas finas).
+   */
+  private readonly solids: readonly SolidBounds[];
   private readonly gravity: number;
   private readonly keyE: Phaser.Input.Keyboard.Key;
   private readonly keyA: Phaser.Input.Keyboard.Key;
@@ -93,7 +98,7 @@ export class GrappleSystem {
   constructor(
     scene: Phaser.Scene,
     player: Player,
-    solids: readonly Phaser.Geom.Rectangle[],
+    solids: readonly SolidBounds[],
     catalog?: AssetCatalog,
   ) {
     this.scene = scene;
@@ -344,11 +349,11 @@ export class GrappleSystem {
     }
 
     const origin = this.player.rig.getHandWorldPoint();
-    // v0.4/D1: o raycast é direcional, mas não filtra a face atingida. Como
-    // `assembleLevel` mantém a AABB CHEIA do tile `metal` em `solids` (a laje
-    // fina é só visual e a one-way age no corpo Arcade), a aproximação por
-    // baixo também produz âncora — `canGrappleAnchor('metal')` é true no
-    // contrato `platformMath`. Nada aqui depende da direção de aproximação.
+    // P4/WP4.5: o raycast é direcional e usa `raycastSolids` da montagem —
+    // plataformas vêm como laje fina de 12 px alinhada ao topo, então a
+    // aproximação por baixo ancora exatamente na face inferior VISUAL.
+    // `canGrappleAnchor('metal')` continua true no contrato `platformMath`;
+    // o array cheio de `solids` permanece só para locomoção/IA/containers.
     const maxRange = this.effectiveMaxRange();
     const hit = raycastInDirection(
       origin,

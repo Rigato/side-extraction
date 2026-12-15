@@ -7,6 +7,7 @@ interface LoadingScreenProps {
 }
 
 const MODE_LABEL: Record<GameMode, string> = {
+  menu: 'MENU',
   raid: 'RAID',
   test: 'TEST',
   lab: 'LAB',

@@ -1,9 +1,10 @@
 import { DEFAULT_BIOME, isBiomeId, type BiomeId } from './biomes';
 
-export type GameMode = 'test' | 'lab' | 'raid' | 'base' | 'arena';
+export type GameMode = 'menu' | 'test' | 'lab' | 'raid' | 'base' | 'arena';
 
 export const SceneKeys = {
   Boot: 'BootScene',
+  Menu: 'MenuScene',
   TestRoom: 'TestRoomScene',
   Lab: 'LabScene',
   Raid: 'RaidScene',
@@ -14,11 +15,12 @@ export const SceneKeys = {
 export type SceneKey = (typeof SceneKeys)[keyof typeof SceneKeys];
 
 /**
- * Resolve o modo a partir de `window.location.search`.
- * Sem react-router: `/` abre a raid (default); `?test=1` abre a sala de teste;
- * `?lab=1` abre o Asset Lab; `?base=1` abre a Base 2D (WP3.1); `?arena=1`
- * abre a Arena de Sobrevivência direto para QA (WP3.3); `?raid=1` é aceito
- * como alias do default. Precedência: lab > arena > base > test > raid.
+ * Resolve o modo a partir de `window.location.search`. Sem react-router:
+ * - WP4.1: `/` (sem query de jogo) abre o **Menu Principal** com 3 slots;
+ * - rotas de QA/depuração continuam diretas: `?test=1`, `?lab=1`, `?base=1`,
+ *   `?arena=1`, `?raid=1`, `?seed=N` e `?biome=` abrem a raid/Base/Sala de
+ *   Teste como antes (contrato de smoke e telemetria preservado);
+ * - precedência: lab > arena > base > test > raid > menu.
  */
 export function resolveMode(search: string): GameMode {
   const params = new URLSearchParams(search);
@@ -39,12 +41,23 @@ export function resolveMode(search: string): GameMode {
     return 'test';
   }
 
-  return 'raid';
+  // Rotas explícitas de raid/QA não passam pelo Menu Principal.
+  if (
+    params.get('raid') === '1' ||
+    params.has('seed') ||
+    params.has('biome')
+  ) {
+    return 'raid';
+  }
+
+  return 'menu';
 }
 
 /** Cena inicial de cada modo de boot/rota (testável sem Phaser). */
 export function sceneKeyForMode(mode: GameMode): SceneKey {
   switch (mode) {
+    case 'menu':
+      return SceneKeys.Menu;
     case 'lab':
       return SceneKeys.Lab;
     case 'test':

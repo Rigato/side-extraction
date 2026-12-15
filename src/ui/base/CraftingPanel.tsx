@@ -28,6 +28,7 @@ import {
 } from '../components/CraftIcons';
 import { ItemIcon } from '../components/ItemIcon';
 import { resolveItemDef, type ItemDefLookup } from '../inventory/inventoryViewMath';
+import { NpcPortrait } from './NpcPortrait';
 
 const FOCUS_RING =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus';
@@ -87,6 +88,13 @@ export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
       className={`min-w-0 ${className ?? ''}`}
     >
       <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+        {/* WP3: retrato do Mecânico lido do catálogo (SVG quando ausente). */}
+        <NpcPortrait
+          portraitKey="ui_portrait_mechanic"
+          alt="Retrato do mecânico"
+          width={34}
+          height={40}
+        />
         <CatalogIcon
           iconKey={CATALOG_ICON_KEYS.workbench}
           alt="Bancada de trabalho"

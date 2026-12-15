@@ -7,7 +7,12 @@
  * playtest (GDD §5, paleta 70/25/5).
  */
 import {
+  ambientDarknessAlpha,
+  ambientLightFactor,
+} from '../../shared/ambientLightingMath';
+import {
   DANGER_PHASE_TUNING,
+  emergencyDarknessAlpha,
   normalizeDangerPhase,
   type DangerPhase,
 } from '../../shared/dangerPhase';
@@ -15,6 +20,10 @@ import {
   LANTERN_CONE_HALF_ANGLE_DEG,
   LANTERN_CONE_RANGE_PX,
 } from '../../shared/visibilityMath';
+
+// WP4.2: funções puras de mapeamento reexportadas aqui para os sistemas de
+// iluminação/FoW consumirem a mesma fonte de tuning.
+export { ambientDarknessAlpha, ambientLightFactor };
 
 /** Emissivos funcionais (GDD §5): âmbar/vermelho/ciano/frio. */
 export const EMISSIVE_COLORS = {
@@ -119,7 +128,11 @@ export function fixtureFlicker(
 export const LIGHTING_TUNING = {
   /** Cor do overlay de escuridão (esverdeado muito escuro). */
   darknessColor: 0x050a08,
-  /** Opacidade base: o mundo ainda é vagamente legível fora do cone. */
+  /**
+   * Opacidade base LEGADA da v0.4 (mantida para compatibilidade de testes e
+   * tuning). Desde o WP4.2 o runtime usa `effectiveDarknessAlpha`, que mapeia
+   * `ambientVisibility`: 0%→0.96, 40%→0.88, 100%→0.74.
+   */
   darknessAlpha: 0.89,
 
   /** RenderTextures de luz em 1/2 resolução do viewport (4× menos fill-rate). */
@@ -275,6 +288,21 @@ export const LIGHTING_TUNING = {
   /** Período visual do pulso (somente cosmético; não afeta gameplay). */
   emissivePulseMs: 900,
 } as const;
+
+/**
+ * WP4.2 — opacidade efetiva do overlay de escuridão.
+ *
+ * O piso vem de `ambientDarknessAlpha(ambientVisibility)`; a fase de perigo
+ * pode reforçá-lo via `emergencyDarknessAlpha` (saturando em 1). Cone, feixes,
+ * halos e visores NÃO passam por aqui — o contraste do núcleo iluminado fica
+ * preservado em qualquer ajuste do slider.
+ */
+export function effectiveDarknessAlpha(
+  ambientVisibility: unknown,
+  phase: DangerPhase = 1,
+): number {
+  return emergencyDarknessAlpha(ambientDarknessAlpha(ambientVisibility), phase);
+}
 
 /** Tuning do Fog of War (mesmo cone da lanterna, recompute orçamentado). */
 export const FOG_TUNING = {

@@ -31,8 +31,9 @@ import {
   type ItemInstance,
 } from '../../shared/items';
 import type { Damageable } from '../../shared/ports';
-import type { SaveData, SaveV3 } from '../../shared/persistence';
+import type { SaveData, SaveSlotId, SaveV3 } from '../../shared/persistence';
 import { createDefaultBackpack } from '../../shared/persistence';
+import { areAnomaliesEnabled } from '../../shared/features';
 import {
   MAX_TICK_DELTA_MS,
   applyAbandonedRun,
@@ -44,6 +45,7 @@ import {
   normalizeDangerPhase,
   type DangerPhase,
 } from '../../shared/dangerPhase';
+import { getActiveSlot } from '../../shared/saveSlots';
 import { EXTRACTION_ALARM_CONFIG } from '../../shared/extractionAlarm';
 import { circleIntersectsRect } from '../../shared/explosionMath';
 import {
@@ -150,6 +152,8 @@ import {
   planLevelAssembly,
   type AssembledLevel,
   type PlannedLevel,
+  type RaycastSolidBounds,
+  removeRaycastSolidRefs,
 } from './raidLevelAssembly';
 import { GAMEPLAY_CAMERA_ZOOM } from './cameraTuning';
 import { createRaidBackdrop } from './raidBackdrop';
@@ -168,6 +172,8 @@ export interface RaidSceneInit {
   readonly seed?: number;
   /** WP2.3/C1b: bioma pedido por `cmd:startRun`/boot (`?biome=`). */
   readonly biome?: BiomeId | string;
+  /** WP4.1: slot do Menu Principal; ausente ⇒ save legado/QA. */
+  readonly slot?: SaveSlotId;
 }
 
 /** Spawns/containers derivados do layout pelo plug de população (WP6/WP7). */
@@ -348,6 +354,8 @@ export class RaidScene extends Phaser.Scene {
   private pet: PetFollower | null = null;
 
   private saveSystem!: SaveSystem;
+  /** WP4.1: slot ativo herdado do Abrigo (`null` = save legado/QA). */
+  private activeSlot: SaveSlotId | null = null;
   private inventory!: InventorySystem;
   private combat!: CombatSystem;
   private projectiles!: ProjectileSystem;
@@ -463,6 +471,8 @@ export class RaidScene extends Phaser.Scene {
   private uiPausedAt: number | null = null;
 
   private solids: Phaser.Geom.Rectangle[] = [];
+  /** WP4.5: AABBs finas para grapple/projétil; `solids` segue cheio. */
+  private raycastSolids: RaycastSolidBounds[] = [];
   /**
    * Sólidos que a IA enxerga (sonda de patrulha e corpos de colisão): o
    * terreno do setor SEM os containers (que nunca entram em `solids` também).
@@ -482,12 +492,14 @@ export class RaidScene extends Phaser.Scene {
   init(data: RaidSceneInit = {}): void {
     this.runSeed = normalizeSeed(data.seed);
     this.requestedBiome = data.biome;
+    this.activeSlot = data.slot ?? getActiveSlot() ?? null;
   }
 
   create(): void {
     const { data } = getGameBootContext(this);
     this.catalog = data.catalog;
     this.solids = [];
+    this.raycastSolids = [];
     this.aiSolids = [];
     this.platformObjects = [];
     this.containers = [];
@@ -566,6 +578,9 @@ export class RaidScene extends Phaser.Scene {
     const level = assembleLevel(this, this.layout, this.catalog);
     this.platformObjects = level.platformObjects;
     this.solids = level.solids;
+    // WP4.5: referência estável — GrappleSystem/ProjectileSystem leem este
+    // array; mutamos com push/splice (nunca reatribuímos) ao longo da run.
+    this.raycastSolids = level.raycastSolids;
     this.aiSolids = [...level.solids];
 
     this.player = new Player(this, this.catalog, level.spawn.x, level.spawn.y);
@@ -594,7 +609,12 @@ export class RaidScene extends Phaser.Scene {
 
     this.setupCamera();
 
-    this.grapple = new GrappleSystem(this, this.player, this.solids, this.catalog);
+    this.grapple = new GrappleSystem(
+      this,
+      this.player,
+      this.raycastSolids,
+      this.catalog,
+    );
 
     this.locomotion = new LocomotionSystem(this, this.player, {
       solids: this.solids,
@@ -620,7 +640,7 @@ export class RaidScene extends Phaser.Scene {
 
     this.aim = new AimSystem(this, this.player);
 
-    this.saveSystem = new SaveSystem({ bus: gameBus });
+    this.saveSystem = new SaveSystem({ bus: gameBus, slot: this.activeSlot });
     let initialSave = this.saveSystem.load();
 
     // Política D14: reload no meio de uma raid = run abandonada. A mochila
@@ -726,7 +746,7 @@ export class RaidScene extends Phaser.Scene {
     this.combat.register(this.player);
 
     this.projectiles = new ProjectileSystem(this, {
-      getSolids: () => this.solids,
+      getSolids: () => this.raycastSolids,
       getTargets: () => this.getProjectileTargets(),
       onTargetHit: (hit) => {
         // WP0.3: barril explosivo absorve o projétil de qualquer facção.
@@ -848,6 +868,8 @@ export class RaidScene extends Phaser.Scene {
       inventory: this.inventory,
       interaction: this.interaction,
       catalog: this.catalog,
+      // WP4.4: usa os sólidos REAIS do setor para assentar os drops no piso.
+      getSolids: () => this.layout.solids,
     });
 
     // v0.4/D5: a porta é um alvo de `E` como os containers/pickups.
@@ -1283,7 +1305,11 @@ export class RaidScene extends Phaser.Scene {
     // equipamento equipados no Abrigo estejam no storage antes de o novo
     // `create` reler o save.
     this.inventory.saveNow();
-    this.scene.restart({ seed, ...(biome !== undefined ? { biome } : {}) });
+    this.scene.restart({
+      seed,
+      ...(biome !== undefined ? { biome } : {}),
+      ...(this.activeSlot !== null ? { slot: this.activeSlot } : {}),
+    });
   }
 
   /**
@@ -1891,6 +1917,7 @@ export class RaidScene extends Phaser.Scene {
     const rect = new Phaser.Geom.Rectangle(door.x, door.y, door.width, door.height);
     this.vaultDoorRect = rect;
     this.solids.push(rect);
+    this.raycastSolids.push(rect);
     // A IA también precisa enxergar a porta como obstáculo (sonda de patrulha).
     this.aiSolids.push(rect);
   }
@@ -2188,6 +2215,13 @@ export class RaidScene extends Phaser.Scene {
   /* ------------------------------------------------------------------------ */
 
   private createAnomalies(): void {
+    // WP4.3: flag desligada ⇒ nenhuma zona/view/dano/áudio/luz de anomalia
+    // nas raids normais. O sistema e seus testes permanecem intactos;
+    // `?anomalies=1` religa exatamente este caminho.
+    if (!areAnomaliesEnabled()) {
+      return;
+    }
+
     this.anomalies = new AnomalySystem({
       getActors: () => this.getAliveActors(),
       targetDamageMultiplier: (target: Damageable) =>
@@ -2743,6 +2777,9 @@ export class RaidScene extends Phaser.Scene {
       return false;
     }
     this.destroyedFragileIndexes.add(entry.index);
+    // WP4.5: espelha a remoção da referência no array de raycast, sem
+    // reatribuí-lo (Grapple/Projectile mantêm a referência).
+    removeRaycastSolidRefs(this.raycastSolids, [entry.rect]);
     return true;
   }
 
@@ -2988,7 +3025,7 @@ export class RaidScene extends Phaser.Scene {
     }
     this.vaultDoorOpen = true;
     if (this.vaultDoorRect) {
-      for (const list of [this.solids, this.aiSolids]) {
+      for (const list of [this.solids, this.raycastSolids, this.aiSolids]) {
         const index = list.indexOf(this.vaultDoorRect);
         if (index >= 0) {
           list.splice(index, 1);

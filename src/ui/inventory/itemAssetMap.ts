@@ -106,6 +106,11 @@ export const ITEM_ASSET_MAP: Readonly<Record<string, ItemAssetEntry>> = {
     key: 'icon_arena_pass',
     path: 'assets/ui/icons/icon_arena_pass.png',
   },
+  item_multitool: {
+    defId: 'item_multitool',
+    key: 'icon_multitool',
+    path: 'assets/ui/icons/icon_multitool.png',
+  },
   equip_body_armor_basic: {
     defId: 'equip_body_armor_basic',
     key: 'icon_body_armor',

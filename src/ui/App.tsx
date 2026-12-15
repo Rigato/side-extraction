@@ -15,8 +15,10 @@ import { InventoryOverlay } from './inventory/InventoryOverlay';
 import { SkillTreeOverlay } from './skills/SkillTreeOverlay';
 import { closeSkillTree, useSkillTreeOpen } from './skills/useSkillTree';
 import { useArenaState } from './hooks/useArena';
+import { useActiveSlot } from './hooks/useActiveSlot';
 import { useBaseScene } from './hooks/useBaseScene';
 import { useUiMode } from './hooks/useUiMode';
+import { MainMenuOverlay } from './menu/MainMenuOverlay';
 import { useGamepadMenuNav } from './hooks/useGamepadMenuNav';
 import {
   closeSettings,
@@ -28,6 +30,7 @@ import { SettingsOverlay } from './settings/SettingsOverlay';
 export function App() {
   const [mode] = useState<GameMode>(() => resolveMode(window.location.search));
   const uiMode = useUiMode();
+  const activeSlot = useActiveSlot();
   const baseScene = useBaseScene();
   const arena = useArenaState();
   const skillTreeOpen = useSkillTreeOpen();
@@ -60,7 +63,9 @@ export function App() {
     <main className="relative h-dvh w-full overflow-hidden bg-void text-ink">
       <PhaserCanvas mode={mode} />
       <div className="pointer-events-none absolute inset-0 z-10">
-        {mode === 'lab' ? (
+        {mode === 'menu' && activeSlot === null ? (
+          <MainMenuOverlay />
+        ) : mode === 'lab' ? (
           <AssetLabOverlay />
         ) : arena.active ? (
           <>

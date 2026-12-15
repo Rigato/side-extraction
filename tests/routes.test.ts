@@ -10,12 +10,18 @@ import {
 } from '../src/shared/routes';
 
 describe('resolveMode', () => {
-  it('abre a raid sem query string (default da v0.3)', () => {
-    expect(resolveMode('')).toBe('raid');
+  it('WP4.1: abre o Menu Principal sem query string (boot padrão)', () => {
+    expect(resolveMode('')).toBe('menu');
+    expect(sceneKeyForMode('menu')).toBe('MenuScene');
   });
 
   it('abre a raid com ?raid=1', () => {
     expect(resolveMode('?raid=1')).toBe('raid');
+  });
+
+  it('mantém ?seed / ?biome como rotas diretas de raid (smoke/QA)', () => {
+    expect(resolveMode('?seed=42')).toBe('raid');
+    expect(resolveMode('?biome=mall')).toBe('raid');
   });
 
   it('abre a sala de teste com ?test=1', () => {
@@ -35,29 +41,28 @@ describe('resolveMode', () => {
     expect(resolveMode('?lab=1&test=1')).toBe('lab');
   });
 
-  it('ignora valores diferentes de 1', () => {
-    expect(resolveMode('?lab=0')).toBe('raid');
-    expect(resolveMode('?lab=true')).toBe('raid');
-    expect(resolveMode('?lab=')).toBe('raid');
-    expect(resolveMode('?lab')).toBe('raid');
-    expect(resolveMode('?test=0')).toBe('raid');
-    expect(resolveMode('?test=true')).toBe('raid');
-    expect(resolveMode('?test=')).toBe('raid');
-    expect(resolveMode('?test')).toBe('raid');
+  it('ignora valores diferentes de 1 (cai no menu padrão)', () => {
+    expect(resolveMode('?lab=0')).toBe('menu');
+    expect(resolveMode('?lab=true')).toBe('menu');
+    expect(resolveMode('?lab=')).toBe('menu');
+    expect(resolveMode('?lab')).toBe('menu');
+    expect(resolveMode('?test=0')).toBe('menu');
+    expect(resolveMode('?test=true')).toBe('menu');
+    expect(resolveMode('?test=')).toBe('menu');
+    expect(resolveMode('?test')).toBe('menu');
   });
 
-  it('abre a raid para query strings sem lab/test', () => {
-    expect(resolveMode('?foo=bar')).toBe('raid');
-    expect(resolveMode('?seed=42')).toBe('raid');
+  it('abre o menu para query strings sem função de rota', () => {
+    expect(resolveMode('?foo=bar')).toBe('menu');
   });
 
   it('abre a Base 2D com ?base=1 (WP3.1) e ignora valores diferentes de 1', () => {
     expect(resolveMode('?base=1')).toBe('base');
     expect(resolveMode('?base=1&foo=bar')).toBe('base');
-    expect(resolveMode('?base=0')).toBe('raid');
-    expect(resolveMode('?base=true')).toBe('raid');
-    expect(resolveMode('?base=')).toBe('raid');
-    expect(resolveMode('?base')).toBe('raid');
+    expect(resolveMode('?base=0')).toBe('menu');
+    expect(resolveMode('?base=true')).toBe('menu');
+    expect(resolveMode('?base=')).toBe('menu');
+    expect(resolveMode('?base')).toBe('menu');
     // Precedência: lab > base > test > raid.
     expect(resolveMode('?lab=1&base=1&test=1')).toBe('lab');
     expect(resolveMode('?base=1&test=1')).toBe('base');
@@ -66,8 +71,8 @@ describe('resolveMode', () => {
   it('abre a Arena direto com ?arena=1 (WP3.3) com precedência lab > arena > base', () => {
     expect(resolveMode('?arena=1')).toBe('arena');
     expect(resolveMode('?arena=1&seed=7')).toBe('arena');
-    expect(resolveMode('?arena=0')).toBe('raid');
-    expect(resolveMode('?arena=true')).toBe('raid');
+    expect(resolveMode('?arena=0')).toBe('menu');
+    expect(resolveMode('?arena=true')).toBe('menu');
     expect(resolveMode('?arena=1&base=1&test=1')).toBe('arena');
     expect(resolveMode('?lab=1&arena=1')).toBe('lab');
     expect(sceneKeyForMode('arena')).toBe('ArenaScene');
@@ -124,9 +129,9 @@ describe('isBiomeUnlockBypass (WP2.3)', () => {
 });
 
 describe('SceneKeys', () => {
-  it('define chaves únicas para as seis cenas (inclui BaseScene e ArenaScene)', () => {
+  it('define chaves únicas para as sete cenas (inclui MenuScene, Base e Arena)', () => {
     const values = Object.values(SceneKeys);
-    expect(values).toHaveLength(6);
+    expect(values).toHaveLength(7);
     expect(new Set(values).size).toBe(values.length);
     expect(SceneKeys.Raid).toBe('RaidScene');
     expect(SceneKeys.Base).toBe('BaseScene');

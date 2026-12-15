@@ -61,12 +61,14 @@ export function getGameBootContext(scene: Phaser.Scene): GameBootContext {
 
   const rawMode = scene.registry.get(REGISTRY_KEYS.mode);
   const mode: GameMode =
+    rawMode === 'menu' ||
     rawMode === 'lab' ||
     rawMode === 'test' ||
     rawMode === 'raid' ||
-    rawMode === 'base'
+    rawMode === 'base' ||
+    rawMode === 'arena'
       ? rawMode
-      : 'test';
+      : 'menu';
 
   return { mode, data };
 }

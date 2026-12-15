@@ -8,6 +8,9 @@
  * saída non-zero. Screenshots de QA visual ficam em `scripts/smoke/artifacts/`
  * (fora do git).
  *
+ * WP4.1: o boot padrão `/` agora abre o Menu Principal. O ciclo de raid usa a
+ * rota explícita `?raid=1` (que continua indo direto à RaidScene, sem menu).
+ *
  * Uso: npm run smoke:run
  * Variáveis opcionais: SMOKE_PORT (padrão 4179), SMOKE_SKIP_BUILD=1 (depuração).
  */
@@ -23,6 +26,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const ARTIFACTS = path.join(ROOT, 'scripts', 'smoke', 'artifacts');
 const PORT = Number(process.env.SMOKE_PORT ?? '4179');
 const BASE = `http://127.0.0.1:${PORT}`;
+/** `/` = Menu Principal (WP4.1); `?raid=1` = RaidScene direta, sem menu. */
+const MENU_URL = `${BASE}/`;
+const RAID_URL = `${BASE}/?raid=1`;
 const STEP_TIMEOUT_MS = 30_000;
 const SKIP_BUILD = process.env.SMOKE_SKIP_BUILD === '1';
 const SEED_42_HEX = '0x0000002A';
@@ -272,9 +278,33 @@ async function main() {
   page.setDefaultTimeout(12_000);
   attachConsoleCollectors(page);
 
-  // a) Boot da raid.
+  // 0) WP4.1: o boot padrão (sem query) agora abre o Menu Principal.
+  await step('0 — boot padrão abre o Menu Principal (3 slots)', async () => {
+    await page.goto(MENU_URL, {
+      waitUntil: 'domcontentloaded',
+      timeout: 20_000,
+    });
+    await page
+      .getByRole('dialog', { name: 'Menu Principal' })
+      .waitFor({ state: 'visible', timeout: 15_000 });
+    assert.equal(
+      await page.getByRole('heading', { name: 'SIDE EXTRACTION' }).count(),
+      1,
+      'título SIDE EXTRACTION ausente no Menu Principal',
+    );
+    for (const slot of [1, 2, 3]) {
+      assert.equal(
+        await page.getByRole('heading', { name: `SLOT ${slot}` }).count(),
+        1,
+        `card SLOT ${slot} ausente no Menu Principal`,
+      );
+    }
+    await shot('00-main-menu.png');
+  });
+
+  // a) Boot da raid pela rota explícita ?raid=1 (o "/" agora é o Menu Principal).
   await step('a — boot da raid (canvas, HUD, relógio, stash travada)', async () => {
-    await page.goto(`${BASE}/`, {
+    await page.goto(RAID_URL, {
       waitUntil: 'domcontentloaded',
       timeout: 20_000,
     });
@@ -353,6 +383,11 @@ async function main() {
 
   await step('c2 — resultado → abrigo com stash destravada', async () => {
     await page.getByRole('button', { name: 'IR PARA A BASE' }).click();
+    // A BaseScene entra em uiMode 'game': o Abrigo abre pelo atalho do HUD
+    // (`STASH & LOADOUT`), não automaticamente no boot da cena.
+    const stashShortcut = page.getByRole('button', { name: /STASH & LOADOUT/ });
+    await stashShortcut.waitFor({ state: 'visible', timeout: 15_000 });
+    await stashShortcut.click();
     await page
       .getByRole('dialog', { name: 'Abrigo' })
       .waitFor({ state: 'visible', timeout: 15_000 });
@@ -402,10 +437,10 @@ async function main() {
   });
 
   // e) Determinismo: mesma seed na telemetria em duas cargas frias.
-  await step('e — determinismo /?seed=42 carregado duas vezes', async () => {
+  await step('e — determinismo /?raid=1&seed=42 carregado duas vezes', async () => {
     const observed = [];
     for (let index = 0; index < 2; index += 1) {
-      await page.goto(`${BASE}/?seed=42`, {
+      await page.goto(`${BASE}/?raid=1&seed=42`, {
         waitUntil: 'domcontentloaded',
         timeout: 20_000,
       });
@@ -427,7 +462,7 @@ async function main() {
     assert.equal(
       observed[0].seed,
       observed[1].seed,
-      'seed divergiu entre as duas cargas de /?seed=42',
+      'seed divergiu entre as duas cargas de /?raid=1&seed=42',
     );
     log(
       `seed 42: ${JSON.stringify(observed)} — telemetria não expõe bounds/hash do setor`,

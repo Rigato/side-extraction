@@ -14,17 +14,24 @@ import {
   LIGHT_ATMOSPHERE_ASSET_KEYS,
   LIGHTING_TUNING,
   alarmColorForProgress,
+  effectiveDarknessAlpha,
   fixtureFlicker,
   hashLightId,
   mixColor,
   visorColorForFaction,
 } from '../src/game/systems/lightingTuning';
 import {
+  ambientDarknessAlpha,
+  ambientFogRangeScale,
+  ambientLightFactor,
+} from '../src/shared/ambientLightingMath';
+import {
   DANGER_PHASE_TUNING,
   emergencyDarknessAlpha,
   emergencyPulseAlpha,
   type DangerPhase,
 } from '../src/shared/dangerPhase';
+import { settingsStore } from '../src/shared/settings';
 import {
   EXTRACTION_ALARM_CONFIG,
   alarmPulseAlpha,
@@ -471,5 +478,115 @@ describe('WP2.3/C2 — provider de hazards de bioma na iluminação', () => {
       getBlockers: () => [],
     };
     expect(legacy.getBiomeHazardPoints).toBeUndefined();
+  });
+});
+
+describe('WP4.2 — piso de escuridão x visibilidade ambiente', () => {
+  it('passa EXATAMENTE pelos três pontos do tuning (0 / 40 / 100)', () => {
+    expect(ambientDarknessAlpha(0)).toBe(0.96);
+    expect(ambientDarknessAlpha(40)).toBe(0.88);
+    expect(ambientDarknessAlpha(100)).toBe(0.74);
+    // Ausência/inválido cai no default documentado (40 → 0.88).
+    expect(ambientDarknessAlpha(undefined)).toBe(0.88);
+    expect(ambientDarknessAlpha(Number.NaN)).toBe(0.88);
+    expect(ambientDarknessAlpha(-30)).toBe(0.96);
+    expect(ambientDarknessAlpha(400)).toBe(0.74);
+  });
+
+  it('é contínua, sem saltos, e monotonicamente decrescente', () => {
+    let previous = Number.POSITIVE_INFINITY;
+    for (let visibility = 0; visibility <= 100; visibility += 0.5) {
+      const alpha = ambientDarknessAlpha(visibility);
+      expect(alpha).toBeGreaterThanOrEqual(0.74 - 1e-12);
+      expect(alpha).toBeLessThanOrEqual(0.96 + 1e-12);
+      expect(alpha).toBeLessThanOrEqual(previous + 1e-12);
+      if (Number.isFinite(previous)) {
+        expect(previous - alpha).toBeLessThan(0.01);
+      }
+      previous = alpha;
+    }
+    // Derivada suave nos nós (smoothstep): sem quebra de penumbra ao cruzar 40.
+    expect(ambientDarknessAlpha(39.5) - ambientDarknessAlpha(40)).toBeLessThan(
+      0.001,
+    );
+    expect(ambientDarknessAlpha(40.5) - ambientDarknessAlpha(40)).toBeGreaterThan(
+      -0.001,
+    );
+  });
+
+  it('a emergência da fase 3 só reforça o piso (nunca clareia nem estoura 1)', () => {
+    for (const visibility of [0, 40, 100]) {
+      expect(effectiveDarknessAlpha(visibility, 1)).toBe(
+        ambientDarknessAlpha(visibility),
+      );
+      expect(effectiveDarknessAlpha(visibility, 3)).toBeGreaterThanOrEqual(
+        effectiveDarknessAlpha(visibility, 1),
+      );
+      expect(effectiveDarknessAlpha(visibility, 3)).toBeLessThanOrEqual(1);
+    }
+    expect(emergencyDarknessAlpha(0.96, 3)).toBe(1);
+  });
+
+  it('preserva o contraste: cone, feixe, halo e visor NÃO são renormalizados', () => {
+    // Valores canônicos congelados da v0.4/v2 — o slider altera só o piso.
+    expect(LIGHTING_TUNING.coneCoreAlpha).toBe(0.92);
+    expect(LIGHTING_TUNING.coneEdgeAlpha).toBe(0.72);
+    expect(LIGHTING_TUNING.beamAlpha).toBe(0.22);
+    expect(LIGHTING_TUNING.beamTextureAlpha).toBe(0.65);
+    expect(LIGHTING_TUNING.lanternHaloAlpha).toBe(0.88);
+    expect(LIGHTING_TUNING.visorGlowAlpha).toBe(0.86);
+    expect(LIGHTING_TUNING.fixtureLightAlpha).toBe(0.52);
+    // A luz ambiente mínima é discreta e neutra no padrão.
+    expect(ambientLightFactor(40)).toBe(1);
+    expect(ambientLightFactor(0)).toBe(0.7);
+    expect(ambientLightFactor(100)).toBe(1.3);
+    expect(LIGHTING_TUNING.ambientTintAlpha).toBe(0.06);
+    // O FoW acompanha com a mesma curva sutil (0.95 / 1 / 1.05).
+    expect(ambientFogRangeScale(0)).toBe(0.95);
+    expect(ambientFogRangeScale(40)).toBe(1);
+    expect(ambientFogRangeScale(100)).toBe(1.05);
+  });
+
+  it('o provider padrão do sistema é o valor global persistido em settingsStore', () => {
+    const options: LightingSystemOptions = {
+      getOrigin: () => ({ x: 0, y: 0 }),
+      getAimAngleDeg: () => 0,
+      getBlockers: () => [],
+    };
+    // Cenários legados seguem válidos sem o novo provider.
+    expect(options.getAmbientVisibility).toBeUndefined();
+
+    expect(settingsStore.getSnapshot().ambientVisibility).toBe(40);
+    expect(ambientDarknessAlpha(settingsStore.getSnapshot().ambientVisibility)).toBe(
+      0.88,
+    );
+
+    // Mudança em runtime (o slider chama setAmbientVisibility) é vista pelo
+    // LightingSystem na próxima chamada de update(), sem recriar a cena.
+    settingsStore.setAmbientVisibility(0);
+    expect(ambientDarknessAlpha(settingsStore.getSnapshot().ambientVisibility)).toBe(
+      0.96,
+    );
+    settingsStore.setAmbientVisibility(100);
+    expect(ambientDarknessAlpha(settingsStore.getSnapshot().ambientVisibility)).toBe(
+      0.74,
+    );
+
+    // Provider injetado (testes/depuração) tem precedência sobre a store.
+    let visibility = 12;
+    const injected: LightingSystemOptions = {
+      ...options,
+      getAmbientVisibility: () => visibility,
+    };
+    expect(ambientDarknessAlpha(injected.getAmbientVisibility?.() ?? 40)).toBe(
+      ambientDarknessAlpha(12),
+    );
+    visibility = 87;
+    expect(ambientDarknessAlpha(injected.getAmbientVisibility?.() ?? 40)).toBe(
+      ambientDarknessAlpha(87),
+    );
+
+    settingsStore.resetPreferences();
+    expect(settingsStore.getSnapshot().ambientVisibility).toBe(40);
   });
 });

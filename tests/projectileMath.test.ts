@@ -9,6 +9,10 @@ import {
 } from '../src/game/entities/Projectile';
 import type Phaser from 'phaser';
 import {
+  PLATFORM_THICKNESS_PX,
+  raycastBoundsForTile,
+} from '../src/shared/platformMath';
+import {
   canProjectileHit,
   makeProjectileTarget,
   ProjectileSystem,
@@ -427,5 +431,43 @@ describe('WP2.1 — projétil explosivo do lança-granadas (40mm)', () => {
     expect(hits).toEqual([{ targetId: 'enemy', penetration: 0.8 }]);
     expect(explosions).toEqual([]);
     system.destroy();
+  });
+});
+
+describe('projéteis e a laje fina da passarela (P4/WP4.5)', () => {
+  const FULL: RectLike = { x: 480, y: 240, width: 240, height: 48 };
+  const THIN = raycastBoundsForTile(480, 240, 240, 48, 'metal');
+
+  it('passa livre por baixo da laje (y entre topo+12 e fundo do tile)', () => {
+    expect(PLATFORM_THICKNESS_PX).toBe(12);
+    expect(THIN.height).toBe(12);
+
+    // Tiro horizontal a 20 px abaixo do topo: dentro do tile cheio, mas
+    // abaixo da laje visual de 12 px ⇒ não colide.
+    const from = { x: 400, y: 260 };
+    const to = { x: 800, y: 260 };
+
+    expect(sweepProjectile(from, to, [FULL], []).hit).toBe('solid');
+    expect(sweepProjectile(from, to, [THIN], []).hit).toBeNull();
+  });
+
+  it('ainda acerta a laje vinda de baixo e o topo permanece inalterado', () => {
+    const fromBelow = sweepProjectile(
+      { x: 600, y: 320 },
+      { x: 600, y: 200 },
+      [THIN],
+      [],
+    );
+    expect(fromBelow.hit).toBe('solid');
+    expect(fromBelow.y).toBeCloseTo(252);
+
+    const fromAbove = sweepProjectile(
+      { x: 600, y: 200 },
+      { x: 600, y: 320 },
+      [THIN],
+      [],
+    );
+    expect(fromAbove.hit).toBe('solid');
+    expect(fromAbove.y).toBeCloseTo(240);
   });
 });

@@ -24,6 +24,7 @@ import {
   ARENA_PASS_ITEM_ID,
   ITEM_DEFS,
   KEYCARD_ITEM_ID,
+  MULTITOOL_ITEM_ID,
   getItemDef,
 } from './items';
 import type {
@@ -155,7 +156,8 @@ function offer(defId: ItemId, quantity: number): TraderOffer {
 /**
  * Catálogo do comerciante: 15 ofertas da v0.1 + 18 do P2.1 (4 armas, 3
  * calibres, 2 coronhas, 3 armaduras de tier, 2 cintos, 2 mochilas e 2
- * capacetes/máscara) + 1 do WP3.3 (Passe da Arena, 350 CR). 34 ofertas.
+ * capacetes/máscara) + 1 do WP3.3 (Passe da Arena, 350 CR) + 1 do WP4.7
+ * (Multitool Tática, 150 CR). 35 ofertas.
  *
  * Preço = `def.value × quantidade × TRADER_PRICE_MULTIPLIER` (1,0). A
  * progressão de preço vem do `value` crescente dos itens (armadura pesada,
@@ -197,6 +199,9 @@ export const TRADER_OFFERS: readonly TraderOffer[] = [
   offer('equip_gas_mask', 1),
   // WP3.3: ingresso da Arena de Sobrevivência (alto valor, 350 CR).
   offer('item_arena_pass', 1),
+  // WP4.7: Multitool Tática (150 CR) — ferramenta de 3 cargas para desmontar
+  // itens em campo; na Base a desmontagem é gratuita com +20%.
+  offer(MULTITOOL_ITEM_ID, 1),
 ];
 
 /** Busca uma oferta por ID; `undefined` para IDs desconhecidos. */

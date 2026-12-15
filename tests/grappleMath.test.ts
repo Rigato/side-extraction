@@ -25,7 +25,12 @@ import {
   type PendulumStepOptions,
   type SolidBounds,
 } from '../src/game/systems/grappleMath';
-import { PLATFORM_TILE, canGrappleAnchor } from '../src/shared/platformMath';
+import {
+  PLATFORM_THICKNESS_PX,
+  PLATFORM_TILE,
+  canGrappleAnchor,
+  raycastBoundsForTile,
+} from '../src/shared/platformMath';
 
 const WALL_FAR: SolidBounds = { left: 80, right: 90, top: -10, bottom: 10 };
 const WALL_NEAR: SolidBounds = { left: 40, right: 60, top: -10, bottom: 10 };
@@ -723,6 +728,49 @@ describe('grapple no bloco plataforma (D1)', () => {
         [PLATFORM],
       ),
     ).toBeNull();
+  });
+});
+
+describe('grapple na laje fina da passarela (P4/WP4.5)', () => {
+  const THIN_PLATFORM = raycastBoundsForTile(480, 240, 240, 48, 'metal');
+
+  it('ancora exatamente na face inferior visual (topo + 12 px)', () => {
+    expect(PLATFORM_THICKNESS_PX).toBe(12);
+    expect(THIN_PLATFORM.height).toBe(12);
+    expect(THIN_PLATFORM.top).toBe(240);
+    expect(THIN_PLATFORM.bottom).toBe(252);
+
+    // Mão abaixo da laje, mira para cima: a âncora é a face de baixo da laje,
+    // não o fundo do tile cheio (288).
+    const fromBelow = raycastInDirection(
+      { x: 600, y: 400 },
+      { x: 600, y: 100 },
+      GRAPPLE.maxRange,
+      [THIN_PLATFORM],
+    );
+    expect(fromBelow).not.toBeNull();
+    expect(fromBelow?.y).toBeCloseTo(252);
+    expect(fromBelow?.distance).toBeCloseTo(148);
+
+    // De cima, a superfície de caminhada não muda (y = 240).
+    const fromAbove = raycastInDirection(
+      { x: 600, y: 100 },
+      { x: 600, y: 400 },
+      GRAPPLE.maxRange,
+      [THIN_PLATFORM],
+    );
+    expect(fromAbove?.y).toBeCloseTo(240);
+  });
+
+  it('o espaço livre abaixo da laje não produz âncora', () => {
+    // Região y=288..400 estava dentro do AABB cheio; agora é vazia.
+    // `raycastSolids` usa exatamente o segmento (sem extensão até maxRange).
+    const hit = raycastSolids(
+      { x: 600, y: 400 },
+      { x: 600, y: 288 },
+      [THIN_PLATFORM],
+    );
+    expect(hit).toBeNull();
   });
 });
 

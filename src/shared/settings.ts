@@ -2,9 +2,11 @@
  * WP3.4 — Configurações persistentes do jogo (preferências + áudio).
  *
  * Contrato de persistência (duas chaves versionadas, sem fontes divergentes):
- * - `side-extraction:settings:v1` (este módulo): APENAS preferências de
- *   input/UI (`deadzone`, `aimSensitivity`, `promptMode`). O store é dono da
- *   escrita dessa chave.
+ * - `side-extraction:settings:v1` (este módulo): preferências de input/UI
+ *   (`deadzone`, `aimSensitivity`, `promptMode`) e, desde o WP4.2, o campo
+ *   aditivo `ambientVisibility` (0..100, padrão 40, GLOBAL — não vive nos
+ *   slots de save). O store é dono da escrita dessa chave; saves antigos sem
+ *   o campo são lidos em modo tolerante.
  * - `side-extraction:audio:v1` (`src/shared/audio.ts` + `AudioSystem`): FONTE
  *   ÚNICA de volumes `sfx`/`ambience` e `muted`. O `AudioSystem` escreve e
  *   publica `audio:state`; este store apenas ESPELHA o áudio em memória
@@ -16,6 +18,12 @@
  * é acessado por uma porta injetável (default `localStorage` quando existe,
  * `null` em Node/SSR sem quebrar).
  */
+import {
+  AMBIENT_VISIBILITY_DEFAULT,
+  AMBIENT_VISIBILITY_MAX,
+  AMBIENT_VISIBILITY_MIN,
+  clampAmbientVisibility,
+} from './ambientLightingMath';
 import {
   AUDIO_STORAGE_KEY,
   DEFAULT_AUDIO_SETTINGS,
@@ -45,6 +53,12 @@ export const SETTINGS_STORAGE_KEY = 'side-extraction:settings:v1';
 export const SETTINGS_SCHEMA_VERSION = 1;
 
 export {
+  AMBIENT_VISIBILITY_DEFAULT,
+  AMBIENT_VISIBILITY_MAX,
+  AMBIENT_VISIBILITY_MIN,
+  clampAmbientVisibility,
+};
+export {
   AIM_SENSITIVITY_DEFAULT,
   AIM_SENSITIVITY_MAX,
   AIM_SENSITIVITY_MIN,
@@ -54,8 +68,20 @@ export {
   GAMEPAD_DEADZONE_MIN,
 };
 
-/** Compatibilidade de nomenclatura com testes/consumidores. */
-export const DEFAULT_SETTINGS: GamePreferences = DEFAULT_GAME_PREFERENCES;
+/**
+ * Preferências materializadas pelo store: `ambientVisibility` é SEMPRE um
+ * número válido aqui (a interface `GamePreferences` mantém o campo opcional
+ * para não quebrar consumidores legados que só leem input/UI).
+ */
+export type StoredGamePreferences = GamePreferences & {
+  readonly ambientVisibility: number;
+};
+
+/** Defaults canônicos do store (inclui o padrão 40 do WP4.2). */
+export const DEFAULT_SETTINGS: StoredGamePreferences = {
+  ...DEFAULT_GAME_PREFERENCES,
+  ambientVisibility: AMBIENT_VISIBILITY_DEFAULT,
+};
 
 export interface SettingsStoragePort {
   getItem(key: string): string | null;
@@ -81,9 +107,9 @@ function defaultStorage(): SettingsStoragePort | null {
  * válidas. Campos inválidos caem no default individual; números são clampados
  * nas faixas documentadas.
  */
-export function normalizePreferences(value: unknown): GamePreferences {
+export function normalizePreferences(value: unknown): StoredGamePreferences {
   if (typeof value !== 'object' || value === null) {
-    return DEFAULT_GAME_PREFERENCES;
+    return DEFAULT_SETTINGS;
   }
 
   const record = value as Record<string, unknown>;
@@ -99,21 +125,27 @@ export function normalizePreferences(value: unknown): GamePreferences {
     nested?.['aimSensitivity'] ??
     nested?.['sensitivity'];
   const rawPromptMode = record['promptMode'] ?? nested?.['promptMode'];
+  // WP4.2: campo aditivo — saves v1 antigos (sem ele) caem no padrão 40.
+  const rawAmbient = record['ambientVisibility'] ?? nested?.['ambientVisibility'];
 
   return {
     deadzone:
       typeof rawDeadzone === 'number' && Number.isFinite(rawDeadzone)
         ? clampDeadzone(rawDeadzone)
-        : DEFAULT_GAME_PREFERENCES.deadzone,
+        : DEFAULT_SETTINGS.deadzone,
     aimSensitivity:
       typeof rawSensitivity === 'number' && Number.isFinite(rawSensitivity)
         ? clampAimSensitivity(rawSensitivity)
-        : DEFAULT_GAME_PREFERENCES.aimSensitivity,
+        : DEFAULT_SETTINGS.aimSensitivity,
     promptMode: normalizePromptMode(rawPromptMode),
+    ambientVisibility: clampAmbientVisibility(rawAmbient),
   };
 }
 
-/** Serializa no formato versionado `{ v: 1, deadzone, aimSensitivity, promptMode }`. */
+/**
+ * Serializa no formato versionado
+ * `{ v: 1, deadzone, aimSensitivity, promptMode, ambientVisibility }`.
+ */
 export function serializeSettings(preferences: GamePreferences): string {
   const safe = normalizePreferences(preferences);
   return JSON.stringify({
@@ -121,6 +153,7 @@ export function serializeSettings(preferences: GamePreferences): string {
     deadzone: safe.deadzone,
     aimSensitivity: safe.aimSensitivity,
     promptMode: safe.promptMode,
+    ambientVisibility: safe.ambientVisibility,
   });
 }
 
@@ -131,20 +164,20 @@ export function serializeSettings(preferences: GamePreferences): string {
  */
 export function parseSettings(
   raw: string | null | undefined,
-): GamePreferences {
+): StoredGamePreferences {
   if (typeof raw !== 'string' || raw.length === 0) {
-    return DEFAULT_GAME_PREFERENCES;
+    return DEFAULT_SETTINGS;
   }
 
   let value: unknown;
   try {
     value = JSON.parse(raw) as unknown;
   } catch {
-    return DEFAULT_GAME_PREFERENCES;
+    return DEFAULT_SETTINGS;
   }
 
   if (typeof value !== 'object' || value === null) {
-    return DEFAULT_GAME_PREFERENCES;
+    return DEFAULT_SETTINGS;
   }
 
   const record = value as Record<string, unknown>;
@@ -182,11 +215,15 @@ function audioEqual(a: AudioChannelSettings, b: AudioChannelSettings): boolean {
   return a.muted === b.muted && a.sfx === b.sfx && a.ambience === b.ambience;
 }
 
-function prefsEqual(a: GamePreferences, b: GamePreferences): boolean {
+function prefsEqual(
+  a: StoredGamePreferences,
+  b: StoredGamePreferences,
+): boolean {
   return (
     a.deadzone === b.deadzone &&
     a.aimSensitivity === b.aimSensitivity &&
-    a.promptMode === b.promptMode
+    a.promptMode === b.promptMode &&
+    a.ambientVisibility === b.ambientVisibility
   );
 }
 
@@ -210,7 +247,7 @@ export interface SettingsStoreOptions {
  */
 export class SettingsStore {
   private readonly storage: SettingsStoragePort | null;
-  private preferences: GamePreferences;
+  private preferences: StoredGamePreferences;
   private audio: AudioChannelSettings;
   private snapshot: SettingsSnapshot;
   private readonly listeners = new Set<SettingsListener>();
@@ -219,7 +256,7 @@ export class SettingsStore {
     this.storage =
       options.storage === undefined ? defaultStorage() : options.storage;
 
-    let storedPreferences = DEFAULT_GAME_PREFERENCES;
+    let storedPreferences = DEFAULT_SETTINGS;
     let storedAudio = DEFAULT_AUDIO_SETTINGS;
     try {
       storedPreferences = parseSettings(
@@ -229,7 +266,7 @@ export class SettingsStore {
         this.storage ? this.storage.getItem(AUDIO_STORAGE_KEY) : null,
       );
     } catch {
-      storedPreferences = DEFAULT_GAME_PREFERENCES;
+      storedPreferences = DEFAULT_SETTINGS;
       storedAudio = DEFAULT_AUDIO_SETTINGS;
     }
 
@@ -249,7 +286,7 @@ export class SettingsStore {
     return this.snapshot;
   }
 
-  getPreferences(): GamePreferences {
+  getPreferences(): StoredGamePreferences {
     return this.preferences;
   }
 
@@ -258,8 +295,10 @@ export class SettingsStore {
   }
 
   /** Aplica um patch de preferências com clamp, persiste e notifica. */
-  updatePreferences(patch: Partial<GamePreferences>): GamePreferences {
-    const next: GamePreferences = {
+  updatePreferences(
+    patch: Partial<StoredGamePreferences>,
+  ): StoredGamePreferences {
+    const next: StoredGamePreferences = {
       deadzone:
         patch.deadzone === undefined
           ? this.preferences.deadzone
@@ -272,6 +311,10 @@ export class SettingsStore {
         patch.promptMode === undefined
           ? this.preferences.promptMode
           : normalizePromptMode(patch.promptMode),
+      ambientVisibility:
+        patch.ambientVisibility === undefined
+          ? this.preferences.ambientVisibility
+          : clampAmbientVisibility(patch.ambientVisibility),
     };
 
     if (prefsEqual(next, this.preferences)) {
@@ -285,21 +328,26 @@ export class SettingsStore {
     return next;
   }
 
-  setDeadzone(value: number): GamePreferences {
+  setDeadzone(value: number): StoredGamePreferences {
     return this.updatePreferences({ deadzone: value });
   }
 
-  setAimSensitivity(value: number): GamePreferences {
+  setAimSensitivity(value: number): StoredGamePreferences {
     return this.updatePreferences({ aimSensitivity: value });
   }
 
-  setPromptMode(value: unknown): GamePreferences {
+  setPromptMode(value: unknown): StoredGamePreferences {
     return this.updatePreferences({ promptMode: normalizePromptMode(value) });
   }
 
+  /** WP4.2: brilho/penumbra ambiente (0..100, clamp, persistência imediata). */
+  setAmbientVisibility(value: number): StoredGamePreferences {
+    return this.updatePreferences({ ambientVisibility: value });
+  }
+
   /** Restaura preferências padrão (não toca no áudio/`audio:v1`). */
-  resetPreferences(): GamePreferences {
-    return this.updatePreferences(DEFAULT_GAME_PREFERENCES);
+  resetPreferences(): StoredGamePreferences {
+    return this.updatePreferences(DEFAULT_SETTINGS);
   }
 
   /**
@@ -321,11 +369,12 @@ export class SettingsStore {
       deadzone: this.preferences.deadzone,
       aimSensitivity: this.preferences.aimSensitivity,
       promptMode: this.preferences.promptMode,
+      ambientVisibility: this.preferences.ambientVisibility,
       audio: this.audio,
     };
   }
 
-  private persistPreferences(preferences: GamePreferences): void {
+  private persistPreferences(preferences: StoredGamePreferences): void {
     if (!this.storage) {
       return;
     }

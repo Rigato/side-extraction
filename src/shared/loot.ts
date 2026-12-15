@@ -1,7 +1,7 @@
 /**
  * Contratos de loot. WP0 congela os tipos; tabelas e rolagem são do WP3.
  */
-import { getItemDef, type ItemId } from './items';
+import { MULTITOOL_ITEM_ID, getItemDef, type ItemId } from './items';
 import { pickWeighted, randomInt, type Rng } from './rng';
 
 export interface LootEntry {
@@ -56,7 +56,9 @@ function entry(defId: ItemId, min: number, max: number, weight: number): LootEnt
 export const LOOT_TABLES: Readonly<Record<LootTableId, LootTable>> = {
   /**
    * Tier comum (P2.1): munição 5.56 em baixa chance, coronha leve, mochila
-   * compacta e cinto básico. Pesos somam 100; nada de tier alto aqui.
+   * compacta e cinto básico. WP4.7: a Multitool aparece aqui como "sucata
+   * útil" (3%) — o caixote comum é a fonte mais acessível da ferramenta.
+   * Pesos somam 100; nada de tier alto aqui.
    */
   common_crate: {
     id: 'common_crate',
@@ -64,7 +66,8 @@ export const LOOT_TABLES: Readonly<Record<LootTableId, LootTable>> = {
     entries: [
       entry('ammo_9mm', 12, 24, 26),
       entry('ammo_556', 4, 8, 8),
-      entry('loot_scrap', 1, 2, 24),
+      entry('loot_scrap', 1, 2, 21),
+      entry(MULTITOOL_ITEM_ID, 1, 1, 3),
       entry('loot_medsupplies', 1, 1, 14),
       entry('item_medkit', 1, 1, 8),
       entry('mod_compensator', 1, 1, 4),
@@ -75,13 +78,17 @@ export const LOOT_TABLES: Readonly<Record<LootTableId, LootTable>> = {
   },
   /**
    * Tier raro (P2.1): calibres 5.56/7.62, carabina rara, coronha pesada,
-   * armadura leve, cinto T2 e os itens básicos. Pesos somam 100.
+   * armadura leve, cinto T2 e os itens básicos. WP4.7: a Multitool entra com
+   * 5% nesta tabela — ela concentra eletrônicos e funciona como o "case
+   * técnico" até o WP4.9 introduzir `prop_crate_tech` com tabela própria.
+   * Pesos somam 100.
    */
   rare_crate: {
     id: 'rare_crate',
     rolls: 3,
     entries: [
-      entry('loot_electronics', 1, 1, 22),
+      entry('loot_electronics', 1, 1, 17),
+      entry(MULTITOOL_ITEM_ID, 1, 1, 5),
       entry('ammo_12g', 4, 8, 10),
       entry('ammo_556', 6, 12, 8),
       entry('ammo_762', 4, 8, 6),

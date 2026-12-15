@@ -29,6 +29,7 @@ const EXPECTED_IDS = [
   'item_grenade',
   'item_keycard',
   'item_medkit',
+  'item_multitool',
   'loot_electronics',
   'loot_medsupplies',
   'loot_scrap',
@@ -49,7 +50,7 @@ const EXPECTED_IDS = [
 ] as const;
 
 describe('ITEM_DEFS', () => {
-  it('contém exatamente os 39 itens (29 do P2.0 + 9 P2.1 + Passe da Arena P3.3)', () => {
+  it('contém exatamente os 40 itens (29 do P2.0 + 9 P2.1 + Passe P3.3 + Multitool P4.7)', () => {
     expect(Object.keys(ITEM_DEFS).sort()).toEqual([...EXPECTED_IDS]);
   });
 
@@ -63,6 +64,27 @@ describe('ITEM_DEFS', () => {
       assetKey: 'icon_arena_pass',
     });
     expect(requireItemDef('item_arena_pass').description).toContain('Arena');
+  });
+
+  it('P4.7: define a Multitool Tática 1×1, 0,45 kg, sem pilha e com 3 cargas', () => {
+    const tool = requireItemDef('item_multitool');
+
+    expect(tool).toMatchObject({
+      id: 'item_multitool',
+      name: 'Multitool Tática',
+      category: 'consumable',
+      grid: { w: 1, h: 1 },
+      weightKg: 0.45,
+      stackMax: 1,
+      maxDurability: 3,
+      assetKey: 'icon_multitool',
+    });
+    expect(tool.description).toContain('3 cargas');
+    expect(isStackable(tool)).toBe(false);
+    // O schema não inventa campo `durability` na def: a carga atual é de
+    // ItemInstance.durabilidade; ausente = cheia (3) via getItemDurability.
+    expect(tool.equipment).toBeUndefined();
+    expect(tool.ammoType).toBeUndefined();
   });
 
   it('mantém id, grade, peso, pilha e valor consistentes em todas as defs', () => {

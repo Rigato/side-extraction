@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { validateCatalog } from '../../src/game/assets/catalogValidator';
+import type { AssetCatalog, CatalogReport } from '../../src/shared/assets';
 import {
   DEFAULT_AUDIO_SETTINGS,
   type AudioBusId,
@@ -22,7 +26,33 @@ import {
   toggleSettings,
   useSettingsOpen,
 } from '../../src/ui/hooks/useSettings';
-import { SettingsOverlay } from '../../src/ui/settings/SettingsOverlay';
+import {
+  BRIGHTNESS_ICON_KEY,
+  SettingsOverlay,
+} from '../../src/ui/settings/SettingsOverlay';
+
+const realCatalog = validateCatalog(
+  JSON.parse(
+    readFileSync(join(process.cwd(), 'public/assets/asset_catalog.json'), 'utf8'),
+  ),
+);
+
+function publishBrightness(available = true): void {
+  const entry = realCatalog.assets[BRIGHTNESS_ICON_KEY];
+  if (!entry) {
+    throw new Error(`asset ausente no catálogo: ${BRIGHTNESS_ICON_KEY}`);
+  }
+  const assets: AssetCatalog['assets'] = {
+    [BRIGHTNESS_ICON_KEY]: { ...entry, available },
+  };
+  const catalog: AssetCatalog = {
+    version: realCatalog.version,
+    grid: realCatalog.grid,
+    assets,
+  };
+  const report: CatalogReport = { catalog, fallbackKeys: [], failedKeys: [] };
+  gameBus.publishCatalog(report);
+}
 
 function SettingsHost() {
   const open = useSettingsOpen();
@@ -80,6 +110,7 @@ describe('SettingsOverlay — abertura, foco e fechamento', () => {
     expect(screen.getByRole('dialog', { name: 'Configurações' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Áudio' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Gamepad' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Iluminação' })).toBeTruthy();
     expect(
       screen.getByRole('region', { name: 'Indicador de gamepad' }),
     ).toBeTruthy();
@@ -171,12 +202,14 @@ describe('SettingsOverlay — preferências de gamepad persistem em tempo real',
       deadzone: 0.25,
       aimSensitivity: 1.5,
       promptMode: 'gamepad',
+      ambientVisibility: 40,
     });
     const stored = parseSettings(localStorage.getItem(SETTINGS_STORAGE_KEY));
     expect(stored).toEqual({
       deadzone: 0.25,
       aimSensitivity: 1.5,
       promptMode: 'gamepad',
+      ambientVisibility: 40,
     });
     expect(
       (screen.getByRole('radio', { name: 'Gamepad' }) as HTMLElement).getAttribute(
@@ -280,5 +313,70 @@ describe('SettingsOverlay — Hard Reset em 2 cliques', () => {
       screen.getByRole('button', { name: 'APLICAR E FECHAR' }),
     );
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SettingsOverlay — WP4.2 brilho/penumbra ambiente', () => {
+  it('slider 0..100 mostra o valor atual, hint e persiste em tempo real', () => {
+    render(<SettingsOverlay />);
+
+    const slider = screen.getByLabelText(
+      'Brilho/penumbra ambiente',
+    ) as HTMLInputElement;
+    expect(slider.type).toBe('range');
+    expect(slider.min).toBe('0');
+    expect(slider.max).toBe('100');
+    expect(slider.step).toBe('1');
+    expect(slider.value).toBe('40');
+    expect(document.body.textContent).toContain('40%');
+    expect(document.body.textContent).toContain('0% = escuridão profunda');
+    expect(document.body.textContent).toContain('40% = penumbra equilibrada');
+    expect(document.body.textContent).toContain('100% = mais legível');
+    expect(document.body.textContent).toContain(SETTINGS_STORAGE_KEY);
+
+    fireEvent.change(slider, { target: { value: '0' } });
+    expect(settingsStore.getSnapshot().ambientVisibility).toBe(0);
+    expect(screen.getByLabelText('Brilho/penumbra ambiente')).toHaveProperty(
+      'value',
+      '0',
+    );
+    expect(document.body.textContent).toContain('0%');
+
+    fireEvent.change(screen.getByLabelText('Brilho/penumbra ambiente'), {
+      target: { value: '100' },
+    });
+    expect(settingsStore.getSnapshot().ambientVisibility).toBe(100);
+    const stored = parseSettings(localStorage.getItem(SETTINGS_STORAGE_KEY));
+    expect(stored.ambientVisibility).toBe(100);
+    expect(document.body.textContent).toContain('100%');
+  });
+
+  it('usa icon_brightness do catálogo e cai no SVG quando o PNG não está publicado', () => {
+    publishBrightness(true);
+    const { rerender } = render(<SettingsOverlay />);
+    const image = screen.getByRole('img', { name: 'Brilho ambiente' });
+    expect(image.tagName).toBe('IMG');
+    expect(image.getAttribute('src')).toContain(
+      'assets/ui/icons/icon_brightness.png',
+    );
+
+    publishBrightness(false);
+    rerender(<SettingsOverlay />);
+    const glyph = screen.getByRole('img', { name: 'Brilho ambiente' });
+    expect(glyph.tagName).toBe('svg');
+    expect(glyph.getAttribute('viewBox')).toBe('0 0 32 32');
+  });
+
+  it('funciona em qualquer tela: sem estado de save/raid publicado no bus', () => {
+    // O setup limpa o GameBus antes de cada teste; o overlay lê somente as
+    // stores globais (settings/áudio/input), nunca uma cena Phaser.
+    render(<SettingsOverlay />);
+    expect(screen.getByRole('dialog', { name: 'Configurações' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Iluminação' })).toBeTruthy();
+    expect(gameBus.getInputState().connected).toBe(false);
+    fireEvent.change(screen.getByLabelText('Brilho/penumbra ambiente'), {
+      target: { value: '65' },
+    });
+    expect(settingsStore.getPreferences().ambientVisibility).toBe(65);
   });
 });

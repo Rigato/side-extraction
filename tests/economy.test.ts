@@ -107,11 +107,11 @@ describe('economia — constantes e taxas', () => {
 });
 
 describe('economia — catálogo do comerciante', () => {
-  it('tem as 34 ofertas (15 v0.1 + 18 P2.1 + Passe da Arena P3.3) com IDs únicos e defs conhecidos', () => {
+  it('tem as 35 ofertas (15 v0.1 + 18 P2.1 + Passe P3.3 + Multitool P4.7) com IDs únicos e defs conhecidos', () => {
     const ids = TRADER_OFFERS.map((offer) => offer.offerId);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(TRADER_OFFERS).toHaveLength(34);
-    expect(new Set(TRADER_OFFERS.map((offer) => offer.defId)).size).toBe(34);
+    expect(TRADER_OFFERS).toHaveLength(35);
+    expect(new Set(TRADER_OFFERS.map((offer) => offer.defId)).size).toBe(35);
 
     for (const offer of TRADER_OFFERS) {
       expect(getItemDef(offer.defId)).toBeDefined();
@@ -158,10 +158,17 @@ describe('economia — catálogo do comerciante', () => {
       'equip_helmet_tactical',
       'equip_gas_mask',
       'item_arena_pass',
+      'item_multitool',
     ]) {
       expect(defs).toContain(defId);
     }
     expect(getTraderOffer('offer_item_arena_pass')?.price).toBe(350);
+    expect(getTraderOffer('offer_item_multitool')).toMatchObject({
+      offerId: 'offer_item_multitool',
+      defId: 'item_multitool',
+      quantity: 1,
+      price: 150,
+    });
     expect(getTraderOffer('offer_inexistente')).toBeUndefined();
     for (const offer of TRADER_OFFERS) {
       expect(offer.offerId).toBe(`offer_${offer.defId}`);

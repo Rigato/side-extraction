@@ -13,9 +13,12 @@ import { describe, expect, it } from 'vitest';
 import { validateCatalog } from '../../src/game/assets/catalogValidator';
 import type { AssetCatalog } from '../../src/shared/assets';
 import { gameBus } from '../../src/shared/gameBus';
+import { CraftingPanel } from '../../src/ui/base/CraftingPanel';
+import { ExpansionPanel } from '../../src/ui/base/ExpansionPanel';
 import { NpcPortrait } from '../../src/ui/base/NpcPortrait';
 import { CatalogIcon } from '../../src/ui/components/CraftIcons';
 import { ItemIcon } from '../../src/ui/components/ItemIcon';
+import { makeInventoryState } from './helpers';
 import {
   P3_KEYS,
   catalogWithoutP3,
@@ -83,6 +86,47 @@ describe('P3 UI — retratos (ui_portrait_*)', () => {
       );
     }
     present.forEach((renderResult) => renderResult.unmount());
+  });
+});
+
+describe('P3 UI — consumidores em produção dos retratos', () => {
+  it('BANCADA e CONSTRUÇÃO exibem mechanic/pet_handler do catálogo publicado', () => {
+    publish(REAL);
+    const bench = render(<CraftingPanel state={makeInventoryState()} />);
+    const expansion = render(<ExpansionPanel state={makeInventoryState()} />);
+
+    for (const [alt, key] of [
+      ['Retrato do mecânico', 'ui_portrait_mechanic'],
+      ['Retrato da especialista em drones', 'ui_portrait_pet_handler'],
+    ] as const) {
+      const image = screen.getByRole('img', { name: alt }) as HTMLImageElement;
+      expect(image.tagName.toLowerCase(), key).toBe('img');
+      expect(image.getAttribute('src'), key).toContain(REAL.assets[key]!.path);
+      // Dimensões lógicas do catálogo — nunca o frame físico 3× (288×336).
+      expect(image.getAttribute('width'), key).toBe('96');
+      expect(image.getAttribute('height'), key).toBe('112');
+    }
+
+    bench.unmount();
+    expansion.unmount();
+  });
+
+  it('sem as chaves P3 os mesmos painéis caem na silhueta SVG', () => {
+    publish(WITHOUT_P3);
+    const bench = render(<CraftingPanel state={makeInventoryState()} />);
+    const expansion = render(<ExpansionPanel state={makeInventoryState()} />);
+
+    for (const alt of [
+      'Retrato do mecânico',
+      'Retrato da especialista em drones',
+    ]) {
+      expect(screen.getByRole('img', { name: alt }).tagName.toLowerCase(), alt).toBe(
+        'svg',
+      );
+    }
+
+    bench.unmount();
+    expansion.unmount();
   });
 });
 

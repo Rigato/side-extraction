@@ -18,7 +18,7 @@ describe('ItemIcon — arte HD 3× com fallback seguro', () => {
     expect(img?.getAttribute('draggable')).toBe('false');
   });
 
-  it('cobre todos os 39 itens mapeados com uma imagem', () => {
+  it('cobre todos os 40 itens mapeados com uma imagem', () => {
     for (const entry of Object.values(ITEM_ASSET_MAP)) {
       const { container, unmount } = render(<ItemIcon defId={entry.defId} />);
       expect(

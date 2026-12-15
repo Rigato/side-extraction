@@ -12,6 +12,7 @@ import { getEnemyArchetype } from '../../shared/combat';
 import type { GameEventMap, ToastPayload } from '../../shared/events';
 import { gameBus } from '../../shared/gameBus';
 import { getItemDef } from '../../shared/items';
+import { resolveDropPosition } from '../../shared/lootDropMath';
 import {
   getLootTable,
   rollLootTable,
@@ -20,13 +21,15 @@ import {
 } from '../../shared/loot';
 import type { InventoryPort } from '../../shared/ports';
 import { mulberry32 } from '../../shared/rng';
+import type { SectorSolid } from '../../shared/sector';
 import { LootPickup } from '../entities/LootPickup';
 import type { InteractionSystem } from './InteractionSystem';
 
 /**
- * `enemy:died` publica o centro do corpo (CombatSystem usa `target.center`);
- * o corpo do inimigo tem 78 px, então descer 36 px deixa o pickup ~3 px acima
- * dos pés sem exigir que o LootSystem importe constantes do Enemy.
+ * Offset LEGADO usado apenas quando não há sólidos configurados ou nenhuma
+ * superfície no alcance: `enemy:died` publica o centro do corpo (78 px), então
+ * descer 36 px deixa o pickup ~3 px acima dos pés. Com terreno informado, o
+ * WP4.4 usa `resolveDropPosition` e o pickup pousa exatamente em `floorTopY`.
  */
 export const LOOT_PICKUP_SPAWN_OFFSET_Y = 36;
 
@@ -40,6 +43,13 @@ export interface LootSystemOptions {
   readonly onToast?: (payload: ToastPayload) => void;
   /** Catálogo para os sprites de chão (`loot_*`). */
   readonly catalog?: AssetCatalog;
+  /**
+   * P4/WP4.4: sólidos do setor para assentar o drop na face superior exata.
+   * Provider com `this.layout.solids` na RaidScene. Ausente ⇒ comportamento
+   * legado (`LOOT_PICKUP_SPAWN_OFFSET_Y`), mantendo compatibilidade com a
+   * TestRoomScene e com testes que não montam terreno.
+   */
+  readonly getSolids?: () => readonly SectorSolid[];
 }
 
 function isLootTableId(id: string): id is LootTableId {
@@ -80,6 +90,7 @@ export class LootSystem {
   private readonly interaction: InteractionSystem;
   private readonly onToast: (payload: ToastPayload) => void;
   private readonly catalog: AssetCatalog | undefined;
+  private readonly getSolids: () => readonly SectorSolid[];
   private readonly pickups = new Map<string, LootPickup>();
   private readonly unsubscribe: () => void;
 
@@ -91,6 +102,7 @@ export class LootSystem {
     this.inventory = options.inventory;
     this.interaction = options.interaction;
     this.catalog = options.catalog;
+    this.getSolids = options.getSolids ?? (() => []);
     this.onToast =
       options.onToast ??
       ((payload: ToastPayload): void => {
@@ -209,15 +221,17 @@ export class LootSystem {
     );
     const rolls: LootRoll[] = [...tableRolls, ...extra];
     const middle = (rolls.length - 1) / 2;
+    const solids = this.getSolids();
     rolls.forEach((roll, index) => {
       const offsetX = (index - middle) * LOOT_PICKUP_SPREAD_X;
-      const offsetY = LOOT_PICKUP_SPAWN_OFFSET_Y + (index % 2) * 4;
-      this.spawnPickup(
-        roll,
-        payload.x + offsetX,
-        payload.y + offsetY,
-        payload.seed,
-      );
+      // WP4.4: `offsetY` não é somado — o snap usa `floorTopY` exato. O offset
+      // legado só vale como fallback quando não há terreno sob o inimigo.
+      const legacyY = payload.y + LOOT_PICKUP_SPAWN_OFFSET_Y + (index % 2) * 4;
+      const drop = resolveDropPosition(payload.x, payload.y, solids, {
+        offsetX,
+        fallbackY: legacyY,
+      });
+      this.spawnPickup(roll, drop.x, drop.y, payload.seed);
     });
   }
 

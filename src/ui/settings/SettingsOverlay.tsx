@@ -6,6 +6,11 @@
  *   aplica, persiste em `audio:v1` e republica `audio:state`.
  * - Gamepad: deadzone/sensibilidade e modo de prompts persistem no
  *   `settingsStore` (`side-extraction:settings:v1`) em tempo real.
+ * - WP4.2: brilho/penumbra ambiente (`ambientVisibility`, 0..100, padrão 40)
+ *   na MESMA chave de settings, global e independente dos slots de save. O
+ *   slider usa `icon_brightness` via `CatalogIcon`, com fallback SVG próprio
+ *   quando o PNG não estiver publicado. O efeito é lido pelo LightingSystem e
+ *   pelo FogOfWarSystem em runtime, sem recriar a cena.
  * - Indicador de mapeamento: controle conectado, layout detectado, botões
  *   ativos e resumo dos bindings.
  * - Hard Reset: reutiliza `HardResetAction` (confirmação armada em 2 cliques)
@@ -23,12 +28,14 @@ import {
   type PromptMode,
 } from '../../shared/gamepadMath';
 import { gameBus } from '../../shared/gameBus';
-import { settingsStore } from '../../shared/settings';
+import { settingsStore, SETTINGS_STORAGE_KEY } from '../../shared/settings';
 import { emitUiClick } from '../audio/uiSfx';
+import { CatalogIcon } from '../components/CraftIcons';
 import { TerminalBadge, TerminalFrame } from '../components/TerminalFrame';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import {
   closeSettings,
+  useAmbientVisibility,
   useAudioSettings,
   useInputState,
   useSettingsSnapshot,
@@ -46,6 +53,35 @@ const PROMPT_MODE_LABEL: Readonly<Record<PromptMode, string>> = {
   keyboard: 'Teclado',
   gamepad: 'Gamepad',
 };
+
+/** Chave canônica do `asset_catalog.json` (WP4, `ui/icons`, 32×32 lógicos). */
+export const BRIGHTNESS_ICON_KEY = 'icon_brightness';
+
+/**
+ * Fallback obrigatório: ícone técnico de lâmpada/raios no chassi Noir
+ * Industrial. Nunca há string de caminho solta — `CatalogIcon` lê `path` e
+ * dimensões do catálogo publicado no GameBus.
+ */
+export function BrightnessGlyph({ className }: { className?: string }) {
+  return (
+    <svg
+      role="img"
+      aria-label="Brilho ambiente"
+      viewBox="0 0 32 32"
+      width="100%"
+      height="100%"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="square"
+      className={`text-amber/85 ${className ?? ''}`}
+    >
+      <circle cx="16" cy="16" r="6" />
+      <path d="M16 2v5M16 25v5M2 16h5M25 16h5" />
+      <path d="M6 6l3.5 3.5M22.5 22.5 26 26M26 6l-3.5 3.5M9.5 22.5 6 26" />
+    </svg>
+  );
+}
 
 const MAPPING_ROWS: ReadonlyArray<readonly [PromptAction, string]> = [
   ['jump', 'PULAR / SOLTAR HOOK'],
@@ -126,11 +162,13 @@ export interface SettingsOverlayProps {
 export function SettingsOverlay({ onClose, className }: SettingsOverlayProps) {
   const dialogRef = useFocusTrap<HTMLElement>();
   const snapshot = useSettingsSnapshot();
+  const ambientVisibility = useAmbientVisibility();
   const audio = useAudioSettings();
   const input = useInputState();
   const close = onClose ?? closeSettings;
   const preset = input.preset;
   const layoutLabel = preset === 'playstation' ? 'PLAYSTATION' : 'XBOX';
+  const ambientValue = Math.round(ambientVisibility);
 
   // Mantém o espelho de áudio do SettingsStore alinhado ao mixer.
   useEffect(() => {
@@ -170,7 +208,7 @@ export function SettingsOverlay({ onClose, className }: SettingsOverlayProps) {
         ariaLabel="Configurações"
         accent="cyan"
         eyebrow="SIDE EXTRACTION // CONFIGURAÇÕES"
-        title="CONFIGURAÇÕES // INPUT, ÁUDIO E SISTEMA"
+        title="CONFIGURAÇÕES // INPUT, ÁUDIO, ILUMINAÇÃO E SISTEMA"
         subtitle="PREFERÊNCIAS PERSISTIDAS · APLICAÇÃO EM TEMPO REAL"
         badges={
           <>
@@ -347,6 +385,44 @@ export function SettingsOverlay({ onClose, className }: SettingsOverlayProps) {
                 AUTO alterna entre teclas e glyphs conforme o último input.
               </p>
             </div>
+          </section>
+
+          <section aria-label="Iluminação" className={SECTION}>
+            <header className="mb-2 flex items-center justify-between gap-2 border-b border-line/60 pb-1.5">
+              <div className="flex items-center gap-2">
+                <CatalogIcon
+                  iconKey={BRIGHTNESS_ICON_KEY}
+                  alt="Brilho ambiente"
+                  width={18}
+                  height={18}
+                  fallback={<BrightnessGlyph />}
+                />
+                <p className="text-[10px] tracking-[0.2em] text-amber">
+                  BRILHO / PENUMBRA AMBIENTE
+                </p>
+              </div>
+              <span className="border border-cyan/50 bg-cyan/10 px-1.5 py-0.5 text-[8px] tracking-[0.14em] text-cyan">
+                GLOBAL
+              </span>
+            </header>
+            <SliderRow
+              id="settings-ambient-visibility"
+              label="VISIBILIDADE AMBIENTE"
+              valueText={`${ambientValue}%`}
+              min={0}
+              max={100}
+              step={1}
+              value={ambientValue}
+              ariaLabel="Brilho/penumbra ambiente"
+              onChange={(value) => settingsStore.setAmbientVisibility(value)}
+              hint="0% = escuridão profunda · 40% = penumbra equilibrada (padrão) · 100% = mais legível em monitores escuros."
+            />
+            <p className="mt-2 text-[8px] leading-relaxed tracking-[0.06em] text-muted/80">
+              Ajusta apenas o piso de escuridão/luz ambiente; lanterna, visores,
+              feixes e FoW mantêm o contraste. Persiste em{' '}
+              <code>{SETTINGS_STORAGE_KEY}</code>, independente dos 3 saves —
+              vale para Menu, Base e raid.
+            </p>
           </section>
 
           <section

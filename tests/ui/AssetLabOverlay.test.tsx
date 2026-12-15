@@ -17,6 +17,7 @@ import {
   P3_KEYS,
   p3SyntheticCatalog,
 } from '../p3Contract';
+import { P4_KEYS } from '../p4Contract';
 
 const catalog = validateCatalog(
   JSON.parse(
@@ -171,6 +172,22 @@ describe('Asset Lab — cards das 7 chaves P1', () => {
       expect(
         screen.getByTitle(`${key} — ${entry.width}×${entry.height}`),
         `card do Lab para ${key}`,
+      ).toBeDefined();
+    }
+  });
+
+  it('mostra cards das 14 chaves P4 publicadas (HD 3×) com dimensão lógica legível', () => {
+    expect(P4_KEYS).toHaveLength(14);
+    publishRealCatalog();
+    render(<AssetLabOverlay />);
+
+    for (const expected of P4_KEYS) {
+      const entry = catalog.assets[expected.key]!;
+      expect(entry, `entrada ausente: ${expected.key}`).toBeDefined();
+      expect(entry.pixelDensity, expected.key).toBe(3);
+      expect(
+        screen.getByTitle(`${entry.key} — ${entry.width}×${entry.height}`),
+        `card do Lab para ${expected.key}`,
       ).toBeDefined();
     }
   });

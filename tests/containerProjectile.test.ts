@@ -117,16 +117,23 @@ describe('cenas não tratam caixas como sólidos de projétil', () => {
       const source = stripComments(sceneSource(scene.path));
       const callbacks = [
         ...source.matchAll(/getSolids\s*:\s*\(\)\s*=>\s*this\.(\w+)/g),
-      ].map((match) => match[1]);
+      ].map((match) => match[1] ?? '');
 
       expect(callbacks.length).toBeGreaterThan(0);
-      expect(new Set(callbacks)).toEqual(new Set(['solids']));
-      // A lista de terreno não pode ganhar bounds de container em outro ponto.
-      const solids = [...source.matchAll(/this\.solids\.push\s*\(([^)]*)\)/g)].map(
-        (match) => match[1] ?? '',
-      );
-      for (const pushed of solids) {
-        expect(pushed).not.toMatch(/container|bounds/);
+      // WP4.4/4.5: além de `solids`, o raycast de projéteis usa `raycastSolids`
+      // (AABBs finos das plataformas) e o assentamento de drops usa
+      // `layout.solids`. Todas são listas de terreno — nunca bounds de caixa.
+      const terrainGetters = new Set(['solids', 'raycastSolids', 'layout']);
+      for (const callback of callbacks) {
+        expect(terrainGetters.has(callback), `getter inesperado: ${callback}`).toBe(true);
+        expect(callback).not.toMatch(/container|bounds/i);
+      }
+      // As listas de terreno não podem ganhar bounds de container em outro ponto.
+      const pushed = [
+        ...source.matchAll(/this\.(?:solids|raycastSolids)\.push\s*\(([^)]*)\)/g),
+      ].map((match) => match[1] ?? '');
+      for (const value of pushed) {
+        expect(value).not.toMatch(/container|bounds/i);
       }
     });
   }

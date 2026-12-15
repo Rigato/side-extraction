@@ -1442,7 +1442,8 @@ describe('InventorySystem — Bancada e desmontagem (WP1.3)', () => {
     expect(countStash(system, 'ammo_9mm')).toBe(150);
 
     bus.emit('cmd:disassembleItem', { instanceId: 'cmd-pistol' });
-    expect(countBackpack(system, 'loot_scrap')).toBe(2);
+    // Abrigo: rendimento base de campo +20% (2 → 3 sucatas).
+    expect(countBackpack(system, 'loot_scrap')).toBe(3);
     expect(findEntry(system.getBackpack(), 'weapon_pistol')).toBeUndefined();
   });
 
@@ -1457,7 +1458,7 @@ describe('InventorySystem — Bancada e desmontagem (WP1.3)', () => {
     expect(toasts.at(-1)?.message).toContain('abrigo');
   });
 
-  it('desmontagem feliz: pistola vira 2× sucata na mochila', () => {
+  it('desmontagem feliz na Base: pistola vira 3× sucata (+20%) na mochila', () => {
     const bus = new GameBus();
     const toasts = captureToasts(bus);
     const { system } = makeSystem({
@@ -1472,9 +1473,10 @@ describe('InventorySystem — Bancada e desmontagem (WP1.3)', () => {
     });
 
     expect(system.disassembleItem('bp-pistol')).toBe(true);
-    expect(countBackpack(system, 'loot_scrap')).toBe(2);
+    expect(countBackpack(system, 'loot_scrap')).toBe(3);
     expect(findEntry(system.getBackpack(), 'weapon_pistol')).toBeUndefined();
     expect(toasts.at(-1)).toMatchObject({ tone: 'success' });
+    expect(toasts.at(-1)?.message).toContain('+20%');
   });
 
   it('desmontagem sem espaço é recusada e o item é preservado', () => {
@@ -1502,7 +1504,7 @@ describe('InventorySystem — Bancada e desmontagem (WP1.3)', () => {
     expect(toasts.at(-1)?.message).toContain('Sem espaço');
   });
 
-  it('desmontagem recusa stash, cinto e itens equipados', () => {
+  it('Base desmonta da stash; itens equipados continuam recusados', () => {
     const bus = new GameBus();
     const toasts = captureToasts(bus);
     const base = createDefaultSave({ now: () => new Date('2026-12-10T12:00:00.000Z') });
@@ -1524,8 +1526,10 @@ describe('InventorySystem — Bancada e desmontagem (WP1.3)', () => {
       }),
     });
 
-    expect(system.disassembleItem(stashId(system, 'weapon_pistol'))).toBe(false);
-    expect(toasts.at(-1)?.message).toContain('mochila');
+    // WP4.7: na Base a Stash também é origem válida (+20%, tudo nela mesma).
+    expect(system.disassembleItem(stashId(system, 'weapon_pistol'), 'stash')).toBe(true);
+    expect(countStash(system, 'loot_scrap')).toBeGreaterThan(0);
+    expect(findEntry(system.getStash(), 'weapon_pistol')).toBeUndefined();
 
     expect(system.disassembleItem('bp-armor')).toBe(false);
     expect(toasts.at(-1)?.message).toContain('equipados');
@@ -1540,8 +1544,9 @@ describe('InventorySystem — Bancada e desmontagem (WP1.3)', () => {
       '4,0', '5,0', '4,1', '5,1',
       // Armadura 2 (segunda) em (0,0).
       '0,0', '1,0', '0,1', '1,1',
-      // Célula livre extra em (2,0), anterior à armadura 1 na varredura.
-      '2,0',
+      // Colunas 2 e 3 livres: o +20% da Base rende 3 sucatas 1×1 e 2
+      // eletrônicos 1×2 (7 células) por armadura, contra 4 no campo.
+      ...Array.from({ length: 6 }, (_, y) => [`2,${y}`, `3,${y}`]).flat(),
     ]);
     const items: GridItemLike[] = [];
     let card = 0;
@@ -1571,8 +1576,8 @@ describe('InventorySystem — Bancada e desmontagem (WP1.3)', () => {
     expect(system.disassembleItem('armor-second')).toBe(true);
     expect(toasts.at(-1)).toMatchObject({ tone: 'success' });
     expect(findEntry(system.getBackpack(), 'equip_body_armor_light')).toBeUndefined();
-    expect(countBackpack(system, 'loot_scrap')).toBe(4);
-    expect(countBackpack(system, 'loot_electronics')).toBe(2);
+    expect(countBackpack(system, 'loot_scrap')).toBe(6);
+    expect(countBackpack(system, 'loot_electronics')).toBe(4);
   });
 
   it('desmontagem recusa munição/consumíveis (resultado vazio)', () => {
@@ -2457,7 +2462,8 @@ describe('InventorySystem — Progressão RPG (WP3.2)', () => {
       }),
     }).system;
     expect(disassemble.disassembleItem('d-pistol')).toBe(true);
-    expect(countBackpack(disassemble, 'loot_scrap')).toBe(3);
+    // +20% da Base (2 → 3) somado ao bônus fixo do talento = 4.
+    expect(countBackpack(disassemble, 'loot_scrap')).toBe(4);
 
     const repair = makeSystem({
       initialSave: saveWithProgression(progress, {

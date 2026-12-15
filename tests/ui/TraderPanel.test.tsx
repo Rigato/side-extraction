@@ -221,7 +221,7 @@ describe('TraderPanel — catálogo P2.1 (tiers e capacetes)', () => {
     ]) {
       expect(screen.getByText(name), name).toBeTruthy();
     }
-    expect(screen.getByText('34 OFERTAS')).toBeTruthy();
+    expect(screen.getByText('35 OFERTAS')).toBeTruthy();
     expect(screen.getByText('420 CR')).toBeTruthy();
     expect(screen.getByText('190 CR')).toBeTruthy();
   });

@@ -24,6 +24,7 @@ import type {
 import type { ContainerId, EquipmentSlotId, EquipSlot } from './items';
 import type { LootRoll } from './loot';
 import type { RunEndCause, RunOutcome, RunStats } from './raid';
+import type { SaveSlotId } from './persistence';
 import type { XpGainedSummary } from './skills';
 import type {
   ContainerUiState,
@@ -136,10 +137,13 @@ export interface GameEventMap {
    */
   'cmd:craftItem': { recipeId: CraftRecipeId };
   /**
-   * WP1.3: desmontar em campo. O backend só aceita instâncias da Mochila,
-   * nunca itens equipados, e recusa se o resultado não couber (item preservado).
+   * Desmontar um item (WP1.3 + WP4.7). `instanceId` é obrigatório e basta para
+   * os chamadores antigos; `source` é opcional e informa a grade de origem
+   * (`backpack`/`stash`) quando a UI sabe qual item foi selecionado. O backend
+   * detecta o modo (campo com Multitool vs. Abrigo gratuito +20%) por conta
+   * própria, nunca confiando apenas na UI.
    */
-  'cmd:disassembleItem': { instanceId: string };
+  'cmd:disassembleItem': { instanceId: string; source?: 'backpack' | 'stash' };
   /**
    * WP2.1: reparar arma/armadura/capacete no Abrigo (fora de raid, stash
    * destravada) pagando com créditos ou sucata (Stash + Mochila, sem cinto).
@@ -289,6 +293,15 @@ export interface GameEventMap {
   'input:state': InputUiState;
   /** WP3.4: abertura/fechamento do `SettingsOverlay` (retido no GameBus). */
   'ui:settings': { open: boolean };
+  /**
+   * WP4.1: Menu Principal → Phaser. Seleciona um slot (3 independentes) e
+   * entra SEMPRE na Base. `fresh` força um save novo no slot escolhido.
+   */
+  'cmd:selectSlot': { slot: SaveSlotId; fresh?: boolean };
+  /** WP4.1: Abrigo → Menu Principal (trocar de slot/devolver ao menu). */
+  'cmd:goToMenu': undefined;
+  /** WP4.1: slot ativo da sessão, retido no GameBus para a UI. */
+  'ui:activeSlot': { slot: SaveSlotId | null };
   /**
    * WP3.4: navegação de menus emitida pelo `GamepadSystem` somente quando há
    * overlay/modal aberto (D-pad/LB-RB/A-B). A UI interpreta foco/abas/fechar.

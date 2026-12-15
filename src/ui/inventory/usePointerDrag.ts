@@ -97,7 +97,9 @@ export function usePointerDrag<T>(
       meta: T,
       grabOffset: GrabOffset,
     ) => {
-      if (event.button !== 0 || internalRef.current) {
+      // WP4.6: Ctrl/Cmd+Clique é fast-move, nunca início de arraste. Mesmo que
+      // o chamador esqueça de filtrar, o hook barra o gesto modificado aqui.
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || internalRef.current) {
         return;
       }
 

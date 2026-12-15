@@ -10,13 +10,16 @@ import { GameBus, gameBus } from '../../shared/gameBus';
 import {
   SAVE_BACKUP_KEY,
   SAVE_CORRUPT_KEY,
+  SAVE_SLOT_IDS,
   SAVE_STORAGE_KEY,
   SAVE_VERSION,
   createDefaultSave,
   parseSave,
+  saveKeysForSlot,
   serializeSave,
 } from '../../shared/persistence';
-import type { SaveData } from '../../shared/persistence';
+import type { SaveData, SaveSlotId } from '../../shared/persistence';
+import { getActiveSlot } from '../../shared/saveSlots';
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -42,6 +45,11 @@ export interface SaveSystemOptions {
   readonly debounceMs?: number;
   /** Relógio injetável para o `savedAt`. */
   readonly now?: () => Date;
+  /**
+   * WP4.1: slot isolado (`slot-1..3`). Ausente/`null` mantém as chaves
+   * legadas de chave única — contrato preservado para testes e smoke.
+   */
+  readonly slot?: SaveSlotId | null;
 }
 
 const DEFAULT_DEBOUNCE_MS = 250;
@@ -88,6 +96,8 @@ function collectHardResetKeys(storage: StorageLike): Set<string> {
     SAVE_STORAGE_KEY,
     SAVE_BACKUP_KEY,
     SAVE_CORRUPT_KEY,
+    // WP4.1: o HARD RESET global também alcança os 3 slots isolados.
+    ...SAVE_SLOT_IDS.flatMap((slot) => Object.values(saveKeysForSlot(slot))),
     ...HARD_RESET_AUXILIARY_KEYS,
   ]);
   const enumerable = storage as EnumerableStorageLike;
@@ -144,6 +154,8 @@ export class SaveSystem implements SaveSink {
   private readonly bus: GameBus;
   private readonly debounceMs: number;
   private readonly now: () => Date;
+  /** Chaves físicas do slot ativo (ou as legadas, quando `slot` é `null`). */
+  private readonly keys: ReturnType<typeof saveKeysForSlot>;
 
   private pending: SaveData | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -153,6 +165,11 @@ export class SaveSystem implements SaveSink {
     this.bus = options.bus ?? gameBus;
     this.debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
     this.now = options.now ?? ((): Date => new Date());
+    // `slot` ausente herda o slot ativo da sessão (WP4.1). Com `slot: null`
+    // explícito o chamador força o save legado — é o padrão dos testes e das
+    // rotas de QA/sem menu.
+    const resolvedSlot = options.slot === undefined ? getActiveSlot() : options.slot;
+    this.keys = saveKeysForSlot(resolvedSlot);
   }
 
   /**
@@ -166,7 +183,7 @@ export class SaveSystem implements SaveSink {
 
     let raw: string | null;
     try {
-      raw = this.storage.getItem(SAVE_STORAGE_KEY);
+      raw = this.storage.getItem(this.keys.main);
     } catch {
       const recovered = this.loadBackup();
       if (recovered) {
@@ -304,7 +321,7 @@ export class SaveSystem implements SaveSink {
 
     let raw: string | null;
     try {
-      raw = this.storage.getItem(SAVE_BACKUP_KEY);
+      raw = this.storage.getItem(this.keys.backup);
     } catch {
       return null;
     }
@@ -322,7 +339,7 @@ export class SaveSystem implements SaveSink {
       // Backup já na versão atual é republicado byte a byte; v1/v2 são migrados.
       const payload =
         this.readSaveVersion(raw) === SAVE_VERSION ? raw : serializeSave(parsed.save);
-      this.storage.setItem(SAVE_STORAGE_KEY, payload);
+      this.storage.setItem(this.keys.main, payload);
     } catch {
       // Recuperar em memória ainda é melhor que defaults; a próxima gravação
       // tenta restaurar a chave principal novamente.
@@ -365,7 +382,7 @@ export class SaveSystem implements SaveSink {
     }
 
     try {
-      this.storage.setItem(SAVE_STORAGE_KEY, serializeSave(save));
+      this.storage.setItem(this.keys.main, serializeSave(save));
     } catch {
       // melhor manter o save antigo válido do que perder a sessão por uma falha
       // transitória de escrita; a próxima gravação normal persiste v3.
@@ -388,11 +405,11 @@ export class SaveSystem implements SaveSink {
     const serialized = serializeSave(payload);
 
     try {
-      const current = this.storage.getItem(SAVE_STORAGE_KEY);
+      const current = this.storage.getItem(this.keys.main);
       if (current !== null && parseSave(current).ok) {
-        this.storage.setItem(SAVE_BACKUP_KEY, current);
+        this.storage.setItem(this.keys.backup, current);
       }
-      this.storage.setItem(SAVE_STORAGE_KEY, serialized);
+      this.storage.setItem(this.keys.main, serialized);
       return true;
     } catch {
       this.toast('error', 'Falha ao gravar o save.');
@@ -406,8 +423,8 @@ export class SaveSystem implements SaveSink {
     }
 
     try {
-      this.storage.setItem(SAVE_CORRUPT_KEY, raw);
-      this.storage.removeItem(SAVE_STORAGE_KEY);
+      this.storage.setItem(this.keys.corrupt, raw);
+      this.storage.removeItem(this.keys.main);
     } catch {
       // Sem storage gravável não há recuperação possível; defaults seguem.
     }

@@ -5,6 +5,7 @@ import { ArenaScene } from './scenes/ArenaScene';
 import { BaseScene } from './scenes/BaseScene';
 import { BootScene } from './scenes/BootScene';
 import { LabScene } from './scenes/LabScene';
+import { MenuScene } from './scenes/MenuScene';
 import { RaidScene } from './scenes/RaidScene';
 import { TestRoomScene } from './scenes/TestRoomScene';
 
@@ -43,7 +44,7 @@ export function createGameConfig(
       antialias: true,
       roundPixels: false,
     },
-    scene: [BootScene, TestRoomScene, LabScene, RaidScene, BaseScene, ArenaScene],
+    scene: [BootScene, MenuScene, TestRoomScene, LabScene, RaidScene, BaseScene, ArenaScene],
     callbacks: {
       preBoot: (game) => {
         game.registry.set(REGISTRY_KEYS.mode, mode);

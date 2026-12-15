@@ -1,4 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import {
+  ambientDarknessAlpha,
+  ambientFogRangeScale,
+} from '../src/shared/ambientLightingMath';
 import type { SectorSolid } from '../src/shared/sector';
 import {
   EMISSIVE_COLORS,
@@ -228,5 +232,95 @@ describe('FogOfWarSystem', () => {
     fog.update(16, { x: 0, y: 0 }, 0);
     expect(fog.isVisible('enemy')).toBe(false);
     expect(fog.getVisibleIds()).toEqual([]);
+  });
+});
+
+/**
+ * WP4.2 — decisão de design do FoW documentada aqui:
+ *
+ * O brilho ambiente é aplicado SOMENTE ao raio da percepção próxima 360°
+ * (`nearRadiusPx * 0.95..1.05`, neutro em 40%). Não mexemos no cone da
+ * lanterna (mesmo `halfAngleDeg`/`rangePx` do LightingSystem), nos raycasts de
+ * blockers nem na regra de transição de `setVisible`. Assim o que o jogo
+ * "vê" continua exatamente igual ao que a renderização ilumina; ajustar a
+ * geometria do cone aqui faria a poça de luz e a visibilidade divergirem.
+ */
+describe('WP4.2 — FoW acompanha a visibilidade ambiente de forma sutil', () => {
+  it('curva contínua e monotonicamente crescente nos pontos 0 / 40 / 100', () => {
+    expect(ambientFogRangeScale(0)).toBe(0.95);
+    expect(ambientFogRangeScale(40)).toBe(1);
+    expect(ambientFogRangeScale(100)).toBe(1.05);
+    expect(ambientFogRangeScale(Number.NaN)).toBe(1);
+
+    let previous = Number.NEGATIVE_INFINITY;
+    for (let visibility = 0; visibility <= 100; visibility += 0.5) {
+      const scale = ambientFogRangeScale(visibility);
+      expect(scale).toBeGreaterThanOrEqual(previous - 1e-12);
+      expect(scale).toBeGreaterThanOrEqual(0.95 - 1e-12);
+      expect(scale).toBeLessThanOrEqual(1.05 + 1e-12);
+      previous = scale;
+    }
+
+    // Mesma direção suave do piso de escuridão (mais visibilidade ⇒ menos
+    // escuridão e um pouco mais de percepção), sem compartilhar a geometria.
+    expect(ambientDarknessAlpha(100)).toBeLessThan(ambientDarknessAlpha(0));
+  });
+
+  it('modula só a percepção próxima; cone/blockers/isPointLit intactos', () => {
+    function fogAt(visibility: number): FogOfWarSystem {
+      const fog = new FogOfWarSystem({
+        getAmbientVisibility: () => visibility,
+      });
+      fog.setTargets([
+        target('nearEdge', -112, 0),
+        target('farEdge', -118, 0),
+      ]);
+      fog.update(16, { x: 0, y: 0 }, 0);
+      return fog;
+    }
+
+    const dark = fogAt(0);
+    expect(dark.getEffectiveNearRadius()).toBeCloseTo(109.25, 6);
+    expect(dark.isVisible('nearEdge')).toBe(false);
+    expect(dark.isVisible('farEdge')).toBe(false);
+
+    const normal = fogAt(40);
+    expect(normal.getEffectiveNearRadius()).toBe(115);
+    expect(normal.isVisible('nearEdge')).toBe(true);
+    expect(normal.isVisible('farEdge')).toBe(false);
+
+    const bright = fogAt(100);
+    expect(bright.getEffectiveNearRadius()).toBeCloseTo(120.75, 6);
+    expect(bright.isVisible('nearEdge')).toBe(true);
+    expect(bright.isVisible('farEdge')).toBe(true);
+
+    // O cone é o mesmo em qualquer ajuste: alvo à frente continua visível e
+    // um blocker opaco continua escondendo o que está atrás dele.
+    for (const fog of [dark, normal, bright]) {
+      expect(fog.isPointLit({ x: 100, y: 0 }, { x: 0, y: 0 }, 0)).toBe(true);
+      fog.setBlockers([wall]);
+      expect(fog.isPointLit({ x: 200, y: 0 }, { x: 0, y: 0 }, 0)).toBe(false);
+    }
+  });
+
+  it('reage ao slider em runtime sem recriar o sistema', () => {
+    let visibility = 40;
+    const fog = new FogOfWarSystem({
+      recomputeIntervalMs: 1000,
+      getAmbientVisibility: () => visibility,
+    });
+    fog.setTargets([target('behind', -118, 0)]);
+    fog.update(16, { x: 0, y: 0 }, 0);
+    expect(fog.isVisible('behind')).toBe(false);
+
+    visibility = 100;
+    // Mesmo dentro do orçamento de 1 s, a mudança do global marca dirty.
+    fog.update(0, { x: 0, y: 0 }, 0);
+    expect(fog.getEffectiveNearRadius()).toBeCloseTo(120.75, 6);
+    expect(fog.isVisible('behind')).toBe(true);
+
+    visibility = 0;
+    fog.update(0, { x: 0, y: 0 }, 0);
+    expect(fog.isVisible('behind')).toBe(false);
   });
 });
