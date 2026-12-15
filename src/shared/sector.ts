@@ -10,6 +10,7 @@ export type { BiomeId } from './biomes';
 import type { EnemyArchetypeId } from './combat';
 import type { ItemId } from './items';
 import type { LootTableId } from './loot';
+import type { LootCrateProfileId } from './lootCrateProfile';
 
 /**
  * Tipos de sólido reconhecidos pelo render/motor v0.3.
@@ -105,20 +106,101 @@ export type RoomKind =
   | 'extraction'
   | 'vault';
 
+/** Lado real de uma porta. Topo/base cobrem poços/escotilhas verticais. */
+export type DoorSide = 'left' | 'right' | 'top' | 'bottom';
+
+/**
+ * Porta de uma sala no contrato público. Os campos novos (P4-B) são opcionais
+ * para manter fixtures antigas (`{x,y,width,height}`) válidas; layouts gerados
+ * sempre os preenchem.
+ */
+export interface SectorDoorway {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Lado físico da abertura (left/right/top/bottom). */
+  side?: DoorSide;
+  /** Nível acima do piso em tiles (0 = piso/teto/escotilha). */
+  levelTiles?: number;
+  /** Coluna inicial em tiles para portas top/bottom (2 tiles de largura). */
+  columnTiles?: number;
+}
+
+/** Metadado de nicho/superfície especial deixado pelos templates (P4-B). */
+export type SectorRoomFeatureKind =
+  | 'niche'
+  | 'cover'
+  | 'bridge'
+  | 'hazard_basin'
+  | 'hatch'
+  | 'container_anchor';
+
+export interface SectorRoomFeature {
+  kind: SectorRoomFeatureKind;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface SectorRoom {
   id: string;
   kind: RoomKind;
+  /** Template de origem (opcional em fixtures legadas). */
+  templateId?: string;
   /** Caixa da sala em px, alinhada ao tile. */
   bounds: { x: number; y: number; width: number; height: number };
   solids: SectorSolid[];
-  doorways: { x: number; y: number; width: number; height: number }[];
+  doorways: SectorDoorway[];
+  /** Salas principais alcançáveis por portas (grafo contraído). */
+  adjacentRoomIds?: string[];
+  /** Ids das conexões (`SectorConnection.id`) que tocam esta sala. */
+  connectionIds?: string[];
+  /** Nichos/pontes/coberturas expostos pelos templates para P4.9/P4-C. */
+  features?: SectorRoomFeature[];
 }
+
+/** Variantes arquitetônicas das câmaras de extração (P4-B). */
+export type ExtractionTopology = 'open_passage' | 'well' | 'sublevel';
 
 export interface SectorExtractionPoint {
   id: string;
   roomId: string;
   x: number;
   y: number;
+  /** Topologia sorteada deterministicamente por (seed, bioma). */
+  topology?: ExtractionTopology;
+  /** Direções reais de entrada (portas) da câmara. */
+  entryDirections?: DoorSide[];
+  /** Salas principais ligadas à câmara (para P4-C). */
+  adjacentRoomIds?: string[];
+  /** Ids das conexões que chegam/saem da câmara. */
+  connectionIds?: string[];
+}
+
+/** Aresta de topologia do setor entre duas salas principais. */
+export interface SectorConnection {
+  id: string;
+  /** Id da aresta lógica do grafo de salas (`edge-*`). */
+  edgeId: string;
+  fromRoomId: string;
+  toRoomId: string;
+  /** Sala de costura que materializa a ligação, quando houver. */
+  stitchRoomId: string | null;
+  kind: 'floor' | 'vertical' | 'upper';
+  fromSide: DoorSide;
+  toSide: DoorSide;
+  fromLevelTiles: number;
+  toLevelTiles: number;
+  /** `true` quando a aresta participa de pelo menos um ciclo real. */
+  cycle: boolean;
+}
+
+export interface SectorCycleInfo {
+  /** Posto do ciclo (arestas - salas + 1) do grafo principal. */
+  count: number;
+  connectionIds: string[];
 }
 
 export interface SectorEnemySpawn {
@@ -146,6 +228,18 @@ export interface SectorContainer {
    * escreve `guaranteed: 'item_keycard'` — sem caso especial no save.
    */
   guaranteed?: ItemId;
+  /**
+   * WP4.9: perfil temático (`common|military|medical|tech`) dos caixotes
+   * ordinários. Ausente nos containers especiais (`vault_crate`,
+   * `keycard_crate`), cujos títulos/tabelas seguem o contrato legado.
+   */
+  profileId?: LootCrateProfileId;
+  /**
+   * WP4.9: chave do catálogo para o render catalog-driven do caixote
+   * temático (`prop_crate*`). Ausente nos containers especiais (o render cai
+   * no caixote padrão do perfil comum).
+   */
+  textureKey?: string;
 }
 
 export interface SectorLayout {
@@ -170,4 +264,8 @@ export interface SectorLayout {
    * continuarem válidos; a Onda 3 emite exatamente uma por setor.
    */
   vaultDoor?: SectorVaultDoor;
+  /** P4-B: conexões principais (incluindo arestas de ciclo). */
+  connections?: SectorConnection[];
+  /** P4-B: resumo do posto de ciclo do setor. */
+  cycles?: SectorCycleInfo;
 }

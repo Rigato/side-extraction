@@ -1,49 +1,30 @@
 /**
- * Templates de sala do gerador procedural da v0.3 (WP1).
+ * Templates de sala do gerador procedural (v0.3 → P4-B/WP4.8).
  *
  * Tudo aqui é declarativo e expresso em **tiles** (48 px). A conversão para px
  * acontece no `sectorBuilder`, que também posiciona as salas no mundo. Nenhuma
  * dependência de Phaser/React: este módulo roda em Node (Vitest).
  *
- * ## Calibração de pulo (assunção documentada)
+ * ## P4-B (Dead Cells)
  *
- * O código real de locomoção fica em `src/game/systems/LocomotionSystem.ts`
- * (`jumpVelocity = -1050`, `gravity = 2200`) e `WeightSystem.ts`
- * (`jumpMultiplier` 1,0 / 0,92 / 0,78 / 0,65 por faixa de peso), que
- * `src/shared/**` não pode importar. Derivando a partir desses valores:
+ * A tabela cresceu de 9 para 24 templates irregulares. Além das portas
+ * laterais, templates grade podem abrir **escotilhas top/bottom** de 2 tiles:
+ * a sala inferior ganha uma escada de plataformas `metal` até o teto e a sala
+ * superior tem o piso recortado. Isso permite empilhar módulos sem depender de
+ * grappling hook e viabiliza grafos com ciclos reais (rotas altas/baixas).
  *
- * - altura máxima do pulo = v² / (2g) ⇒ 250 px solto, **~212 px** na faixa
- *   nominal (0,92) e **~152 px** na faixa pesada (0,78, limite de 48 kg).
- * - alcance horizontal ≈ 280–340 px em queda no mesmo nível, bem menos ao
- *   subir.
- *
- * O plano da v0.3 assume "pulo alcança ~4 tiles de altura e ~7 tiles de
- * distância". Para garantir que a rota obrigatória nunca exija peso leve,
- * adotamos um envelope conservador de **1 nível de escada a cada 3 tiles**
- * (`LADDER_STEP_TILES = 3`, 144 px de subida — abaixo dos 152 px da faixa
- * pesada) e vãos horizontais de no máximo **2 tiles** (`SAFE_GAP_PX = 96`)
- * entre plataformas da mesma escada. A subida de 144 px deixa 8 px de margem
- * na faixa pesada; por isso as escadas são sempre alinhadas ao grid de 3 tiles
- * e não há degraus intermediários de 2 tiles (que deixariam apenas 48 px de
- * espaço para a cabeça do operador de 78 px).
- *
- * ## Portas
- *
- * O contrato `SectorRoom.doorways` não carrega o nível da porta: o nível é
- * reconstruído pela validação a partir do piso (`doorway.y + height` vs
- * `bounds.y + height - TILE`). As portas **de piso** são laterais
- * (esquerda/direita) e ligam a sala aos corredores de costura. Salas altas
- * (salão/passarela) aceitam ainda uma **porta elevada** na mesma lateral, com
- * patamar e escada interna — é a "porta em duas alturas" do plano §5.2 e a
- * ligação usada pelo ramo opcional do cofre. Salas empilhadas são ligadas por
- * um corredor-poço lateral (ver `instantiateStitch`): o poço tem portas nos dois
- * níveis e escada, o que elimina buracos de piso/teto, quedas de mão única e
- * falta de altura livre sob o teto. `corridor_v`/`shaft_deep` continuam sendo
- * as salas verticais (com escada metal interna); o poço de costura é quem faz o
- * papel de "portas topo + base" do plano.
+ * Toda a geometria interna é gerada por funções determinísticas com o RNG da
+ * sala (`instantiateRoom(..., rng)`): pilares, passarelas, mezaninos, pontes,
+ * nichos e coberturas variam por seed, bioma e portas recebidas.
  */
 import type { BiomeId } from '../biomes';
-import type { RoomKind, SectorSolid, SectorTile } from '../sector';
+import type {
+  DoorSide,
+  RoomKind,
+  SectorRoomFeatureKind,
+  SectorSolid,
+  SectorTile,
+} from '../sector';
 import { randomInt, type Rng } from '../rng';
 
 /* -------------------------------------------------------------------------- */
@@ -102,9 +83,12 @@ export const JUMP_CALIBRATION = {
 /* Lados, templates e densidades                                              */
 /* -------------------------------------------------------------------------- */
 
-export type Side = 'left' | 'right';
+export type Side = DoorSide;
+export type LateralSide = 'left' | 'right';
+export type VerticalSide = 'top' | 'bottom';
 
 export type RoomTemplateId =
+  // Legado (mantido para compatibilidade de saves/testes).
   | 'spawn_room'
   | 'corridor_h'
   | 'corridor_v'
@@ -113,7 +97,23 @@ export type RoomTemplateId =
   | 'walkway_split'
   | 'extraction_chamber'
   | 'vault_room'
-  | 'shop_room';
+  | 'shop_room'
+  // P4-B — 15 templates irregulares.
+  | 'atrium_stacked'
+  | 'atrium_grand'
+  | 'shaft_multi'
+  | 'corridor_broken'
+  | 'corridor_pillars'
+  | 'ambush_l'
+  | 'ambush_u'
+  | 'mezzanine_hatch'
+  | 'bridge_hazard'
+  | 'niche_vaults'
+  | 'gallery_split'
+  | 'hall_columns'
+  | 'extraction_open'
+  | 'extraction_well'
+  | 'extraction_sublevel';
 
 export interface DimensionRange {
   readonly min: number;
@@ -132,20 +132,28 @@ export interface RoomTemplate {
   readonly widthTiles: DimensionRange;
   /** Altura em tiles, inclusiva. */
   readonly heightTiles: DimensionRange;
-  /** Lados que aceitam porta de piso (1 porta por lado). */
-  readonly floorDoorSides: readonly Side[];
-  /** Lados que aceitam uma porta elevada (varanda/plataforma). */
-  readonly upperDoorSides: readonly Side[];
-  /** Níveis válidos para porta elevada, em tiles acima do piso (múltiplos de 3). */
+  /** Lados laterais que aceitam porta de piso (1 porta por lado). */
+  readonly floorDoorSides: readonly LateralSide[];
+  /** Lados que aceitam uma porta lateral elevada (varanda/plataforma). */
+  readonly upperDoorSides: readonly LateralSide[];
+  /** Níveis válidos para porta lateral elevada, em tiles acima do piso. */
   readonly upperDoorLevels: DimensionRange;
+  /** Lados top/bottom que aceitam escotilhas verticais (2 tiles de largura). */
+  readonly verticalDoorSides: readonly VerticalSide[];
+  /** Pode hospedar folha opcional/cofre pela porta lateral elevada. */
+  readonly hostCandidate: boolean;
   /** Contagem de inimigos sorteada por sala (plano §5.6). */
   readonly enemyCount: readonly WeightedCount[];
   /** Quantidade de caixas comuns que a sala comporta. */
   readonly commonCrates: DimensionRange;
+  /** Marcação descritiva para ferramentas/level design. */
+  readonly tags: readonly string[];
 }
 
-const BOTH_SIDES: readonly Side[] = ['left', 'right'];
-const NO_SIDES: readonly Side[] = [];
+const BOTH_SIDES: readonly LateralSide[] = ['left', 'right'];
+const NO_LATERAL: readonly LateralSide[] = [];
+const BOTH_VERTICAL: readonly VerticalSide[] = ['top', 'bottom'];
+const NO_VERTICAL: readonly VerticalSide[] = [];
 
 const NONE: readonly WeightedCount[] = [{ count: 0, weight: 1 }];
 const HALF: readonly WeightedCount[] = [
@@ -153,55 +161,70 @@ const HALF: readonly WeightedCount[] = [
   { count: 1, weight: 1 },
 ];
 const ONE: readonly WeightedCount[] = [{ count: 1, weight: 1 }];
-const TWO_OR_THREE: readonly WeightedCount[] = [
-  { count: 2, weight: 1 },
-  { count: 3, weight: 1 },
-];
 const ONE_OR_TWO: readonly WeightedCount[] = [
   { count: 1, weight: 1 },
   { count: 2, weight: 1 },
 ];
+const TWO_OR_THREE: readonly WeightedCount[] = [
+  { count: 2, weight: 1 },
+  { count: 3, weight: 1 },
+];
 const THREE: readonly WeightedCount[] = [{ count: 3, weight: 1 }];
 
+function template(entry: RoomTemplate): RoomTemplate {
+  return entry;
+}
+
 /**
- * Tabela da seção 5.2 do plano. As faixas de largura/altura são as aprovadas;
- * o builder usa a metade inferior delas para caber no teto de 5760×2880.
+ * Tabela base (industrial). Overrides por bioma ficam abaixo; industrial não
+ * usa overrides, preservando a identidade do Complexo Industrial.
  */
 export const ROOM_TEMPLATES: Readonly<Record<RoomTemplateId, RoomTemplate>> = {
-  spawn_room: {
+  /* ------------------------------- legado -------------------------------- */
+  spawn_room: template({
     id: 'spawn_room',
     kind: 'spawn',
     widthTiles: { min: 12, max: 12 },
-    heightTiles: { min: 8, max: 8 },
+    // Altura >= 11 garante que a sala empilhada acima fique a >= 480 px.
+    heightTiles: { min: 11, max: 12 },
     floorDoorSides: BOTH_SIDES,
-    upperDoorSides: NO_SIDES,
+    upperDoorSides: NO_LATERAL,
     upperDoorLevels: { min: 0, max: 0 },
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: false,
     enemyCount: NONE,
     commonCrates: { min: 0, max: 0 },
-  },
-  corridor_h: {
+    tags: ['spawn', 'safe', 'vertical'],
+  }),
+  corridor_h: template({
     id: 'corridor_h',
     kind: 'corridor',
     widthTiles: { min: 10, max: 16 },
     heightTiles: { min: 4, max: 4 },
     floorDoorSides: BOTH_SIDES,
-    upperDoorSides: NO_SIDES,
+    upperDoorSides: NO_LATERAL,
     upperDoorLevels: { min: 0, max: 0 },
-    enemyCount: HALF,
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: false,
+    enemyCount: NONE,
     commonCrates: { min: 0, max: 1 },
-  },
-  corridor_v: {
+    tags: ['corridor', 'flat', 'vertical'],
+  }),
+  corridor_v: template({
     id: 'corridor_v',
     kind: 'corridor',
-    widthTiles: { min: 4, max: 4 },
+    widthTiles: { min: 4, max: 6 },
     heightTiles: { min: 8, max: 12 },
     floorDoorSides: BOTH_SIDES,
-    upperDoorSides: NO_SIDES,
+    upperDoorSides: NO_LATERAL,
     upperDoorLevels: { min: 0, max: 0 },
-    enemyCount: HALF,
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: false,
+    enemyCount: NONE,
     commonCrates: { min: 0, max: 1 },
-  },
-  hall_tall: {
+    tags: ['corridor', 'shaft', 'vertical'],
+  }),
+  hall_tall: template({
     id: 'hall_tall',
     kind: 'hall',
     widthTiles: { min: 16, max: 26 },
@@ -209,21 +232,27 @@ export const ROOM_TEMPLATES: Readonly<Record<RoomTemplateId, RoomTemplate>> = {
     floorDoorSides: BOTH_SIDES,
     upperDoorSides: BOTH_SIDES,
     upperDoorLevels: { min: 3, max: 9 },
+    verticalDoorSides: NO_VERTICAL,
+    hostCandidate: true,
     enemyCount: TWO_OR_THREE,
     commonCrates: { min: 1, max: 2 },
-  },
-  shaft_deep: {
+    tags: ['hall', 'mezzanine', 'host'],
+  }),
+  shaft_deep: template({
     id: 'shaft_deep',
     kind: 'shaft',
-    widthTiles: { min: 6, max: 6 },
+    widthTiles: { min: 6, max: 8 },
     heightTiles: { min: 14, max: 18 },
     floorDoorSides: BOTH_SIDES,
-    upperDoorSides: NO_SIDES,
+    upperDoorSides: NO_LATERAL,
     upperDoorLevels: { min: 0, max: 0 },
-    enemyCount: HALF,
+    verticalDoorSides: NO_VERTICAL,
+    hostCandidate: false,
+    enemyCount: NONE,
     commonCrates: { min: 0, max: 0 },
-  },
-  walkway_split: {
+    tags: ['shaft', 'vertical'],
+  }),
+  walkway_split: template({
     id: 'walkway_split',
     kind: 'walkway',
     widthTiles: { min: 14, max: 20 },
@@ -231,37 +260,41 @@ export const ROOM_TEMPLATES: Readonly<Record<RoomTemplateId, RoomTemplate>> = {
     floorDoorSides: BOTH_SIDES,
     upperDoorSides: BOTH_SIDES,
     upperDoorLevels: { min: 3, max: 6 },
+    verticalDoorSides: NO_VERTICAL,
+    hostCandidate: true,
     enemyCount: ONE_OR_TWO,
     commonCrates: { min: 0, max: 0 },
-  },
-  extraction_chamber: {
+    tags: ['walkway', 'split', 'host'],
+  }),
+  extraction_chamber: template({
     id: 'extraction_chamber',
     kind: 'extraction',
-    widthTiles: { min: 10, max: 10 },
-    heightTiles: { min: 6, max: 6 },
+    widthTiles: { min: 10, max: 12 },
+    heightTiles: { min: 6, max: 8 },
     floorDoorSides: BOTH_SIDES,
-    upperDoorSides: NO_SIDES,
+    upperDoorSides: NO_LATERAL,
     upperDoorLevels: { min: 0, max: 0 },
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: false,
     enemyCount: ONE,
-    commonCrates: { min: 0, max: 0 },
-  },
-  vault_room: {
+    commonCrates: { min: 0, max: 1 },
+    tags: ['extraction', 'open_passage'],
+  }),
+  vault_room: template({
     id: 'vault_room',
     kind: 'vault',
-    widthTiles: { min: 12, max: 12 },
-    heightTiles: { min: 10, max: 10 },
+    widthTiles: { min: 12, max: 14 },
+    heightTiles: { min: 10, max: 12 },
     floorDoorSides: BOTH_SIDES,
-    upperDoorSides: NO_SIDES,
+    upperDoorSides: NO_LATERAL,
     upperDoorLevels: { min: 0, max: 0 },
+    verticalDoorSides: NO_VERTICAL,
+    hostCandidate: false,
     enemyCount: THREE,
     commonCrates: { min: 0, max: 0 },
-  },
-  /**
-   * Template de loja do Shopping Soterrado (WP2.3). Não é usado pelo bioma
-   * industrial; `kind: 'hall'` o mantém compatível com as regras de população,
-   * loot e contenção de patrulha já validadas para salões.
-   */
-  shop_room: {
+    tags: ['vault', 'leaf'],
+  }),
+  shop_room: template({
     id: 'shop_room',
     kind: 'hall',
     widthTiles: { min: 12, max: 18 },
@@ -269,24 +302,238 @@ export const ROOM_TEMPLATES: Readonly<Record<RoomTemplateId, RoomTemplate>> = {
     floorDoorSides: BOTH_SIDES,
     upperDoorSides: BOTH_SIDES,
     upperDoorLevels: { min: 3, max: 6 },
+    verticalDoorSides: NO_VERTICAL,
+    hostCandidate: true,
     enemyCount: ONE_OR_TWO,
     commonCrates: { min: 1, max: 2 },
-  },
+    tags: ['mall', 'shop', 'mezzanine', 'host'],
+  }),
+
+  /* ------------------------------ P4-B ----------------------------------- */
+  atrium_stacked: template({
+    id: 'atrium_stacked',
+    kind: 'hall',
+    widthTiles: { min: 14, max: 22 },
+    heightTiles: { min: 14, max: 18 },
+    floorDoorSides: BOTH_SIDES,
+    upperDoorSides: BOTH_SIDES,
+    upperDoorLevels: { min: 3, max: 12 },
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: true,
+    enemyCount: TWO_OR_THREE,
+    commonCrates: { min: 1, max: 2 },
+    tags: ['atrium', 'stacked_walkways', 'host', 'vertical'],
+  }),
+  atrium_grand: template({
+    id: 'atrium_grand',
+    kind: 'hall',
+    widthTiles: { min: 16, max: 26 },
+    heightTiles: { min: 16, max: 20 },
+    floorDoorSides: BOTH_SIDES,
+    upperDoorSides: BOTH_SIDES,
+    upperDoorLevels: { min: 3, max: 12 },
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: true,
+    enemyCount: TWO_OR_THREE,
+    commonCrates: { min: 1, max: 2 },
+    tags: ['atrium', 'grand', 'three_floors', 'host', 'vertical'],
+  }),
+  shaft_multi: template({
+    id: 'shaft_multi',
+    kind: 'shaft',
+    widthTiles: { min: 6, max: 10 },
+    heightTiles: { min: 14, max: 20 },
+    floorDoorSides: BOTH_SIDES,
+    upperDoorSides: NO_LATERAL,
+    upperDoorLevels: { min: 0, max: 0 },
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: false,
+    enemyCount: NONE,
+    commonCrates: { min: 0, max: 0 },
+    tags: ['shaft', 'multi_level', 'vertical'],
+  }),
+  corridor_broken: template({
+    id: 'corridor_broken',
+    kind: 'corridor',
+    widthTiles: { min: 12, max: 20 },
+    heightTiles: { min: 5, max: 8 },
+    floorDoorSides: BOTH_SIDES,
+    upperDoorSides: NO_LATERAL,
+    upperDoorLevels: { min: 0, max: 0 },
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: false,
+    enemyCount: NONE,
+    commonCrates: { min: 0, max: 1 },
+    tags: ['corridor', 'broken_floor', 'cover', 'vertical'],
+  }),
+  corridor_pillars: template({
+    id: 'corridor_pillars',
+    kind: 'corridor',
+    widthTiles: { min: 10, max: 18 },
+    heightTiles: { min: 5, max: 7 },
+    floorDoorSides: BOTH_SIDES,
+    upperDoorSides: NO_LATERAL,
+    upperDoorLevels: { min: 0, max: 0 },
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: false,
+    enemyCount: NONE,
+    commonCrates: { min: 0, max: 1 },
+    tags: ['corridor', 'pillars', 'cover', 'vertical'],
+  }),
+  ambush_l: template({
+    id: 'ambush_l',
+    kind: 'hall',
+    widthTiles: { min: 16, max: 24 },
+    heightTiles: { min: 10, max: 14 },
+    floorDoorSides: BOTH_SIDES,
+    upperDoorSides: BOTH_SIDES,
+    upperDoorLevels: { min: 3, max: 9 },
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: true,
+    enemyCount: TWO_OR_THREE,
+    commonCrates: { min: 1, max: 2 },
+    tags: ['ambush', 'L', 'cover', 'host', 'vertical'],
+  }),
+  ambush_u: template({
+    id: 'ambush_u',
+    kind: 'hall',
+    widthTiles: { min: 16, max: 24 },
+    heightTiles: { min: 10, max: 14 },
+    floorDoorSides: BOTH_SIDES,
+    upperDoorSides: BOTH_SIDES,
+    upperDoorLevels: { min: 3, max: 9 },
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: true,
+    enemyCount: TWO_OR_THREE,
+    commonCrates: { min: 1, max: 2 },
+    tags: ['ambush', 'U', 'cover', 'host', 'vertical'],
+  }),
+  mezzanine_hatch: template({
+    id: 'mezzanine_hatch',
+    kind: 'walkway',
+    widthTiles: { min: 12, max: 18 },
+    heightTiles: { min: 10, max: 12 },
+    floorDoorSides: BOTH_SIDES,
+    upperDoorSides: BOTH_SIDES,
+    upperDoorLevels: { min: 3, max: 9 },
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: true,
+    enemyCount: ONE_OR_TWO,
+    commonCrates: { min: 0, max: 0 },
+    tags: ['mezzanine', 'hatch', 'drop', 'host', 'vertical'],
+  }),
+  bridge_hazard: template({
+    id: 'bridge_hazard',
+    kind: 'walkway',
+    widthTiles: { min: 14, max: 22 },
+    heightTiles: { min: 10, max: 12 },
+    floorDoorSides: BOTH_SIDES,
+    upperDoorSides: BOTH_SIDES,
+    upperDoorLevels: { min: 3, max: 9 },
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: true,
+    enemyCount: ONE_OR_TWO,
+    commonCrates: { min: 0, max: 0 },
+    tags: ['bridge', 'hazard_basin', 'risk', 'host', 'vertical'],
+  }),
+  niche_vaults: template({
+    id: 'niche_vaults',
+    kind: 'walkway',
+    widthTiles: { min: 12, max: 18 },
+    heightTiles: { min: 10, max: 12 },
+    floorDoorSides: BOTH_SIDES,
+    upperDoorSides: BOTH_SIDES,
+    upperDoorLevels: { min: 3, max: 9 },
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: true,
+    enemyCount: ONE_OR_TWO,
+    commonCrates: { min: 0, max: 1 },
+    tags: ['niches', 'alcoves', 'secret', 'host', 'vertical'],
+  }),
+  gallery_split: template({
+    id: 'gallery_split',
+    kind: 'hall',
+    widthTiles: { min: 14, max: 20 },
+    heightTiles: { min: 10, max: 14 },
+    floorDoorSides: BOTH_SIDES,
+    upperDoorSides: BOTH_SIDES,
+    upperDoorLevels: { min: 3, max: 9 },
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: true,
+    enemyCount: TWO_OR_THREE,
+    commonCrates: { min: 1, max: 2 },
+    tags: ['gallery', 'split_levels', 'host', 'vertical'],
+  }),
+  hall_columns: template({
+    id: 'hall_columns',
+    kind: 'hall',
+    widthTiles: { min: 14, max: 22 },
+    heightTiles: { min: 10, max: 14 },
+    floorDoorSides: BOTH_SIDES,
+    upperDoorSides: BOTH_SIDES,
+    upperDoorLevels: { min: 3, max: 9 },
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: true,
+    enemyCount: TWO_OR_THREE,
+    commonCrates: { min: 1, max: 2 },
+    tags: ['hall', 'columns', 'cover', 'host', 'vertical'],
+  }),
+  extraction_open: template({
+    id: 'extraction_open',
+    kind: 'extraction',
+    widthTiles: { min: 10, max: 14 },
+    heightTiles: { min: 6, max: 8 },
+    floorDoorSides: BOTH_SIDES,
+    upperDoorSides: NO_LATERAL,
+    upperDoorLevels: { min: 0, max: 0 },
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: false,
+    enemyCount: ONE,
+    commonCrates: { min: 0, max: 1 },
+    tags: ['extraction', 'open_passage'],
+  }),
+  extraction_well: template({
+    id: 'extraction_well',
+    kind: 'extraction',
+    widthTiles: { min: 10, max: 14 },
+    heightTiles: { min: 10, max: 12 },
+    floorDoorSides: BOTH_SIDES,
+    upperDoorSides: NO_LATERAL,
+    upperDoorLevels: { min: 0, max: 0 },
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: false,
+    enemyCount: ONE,
+    commonCrates: { min: 0, max: 1 },
+    tags: ['extraction', 'well', 'skylight', 'vertical'],
+  }),
+  extraction_sublevel: template({
+    id: 'extraction_sublevel',
+    kind: 'extraction',
+    widthTiles: { min: 10, max: 14 },
+    heightTiles: { min: 8, max: 10 },
+    floorDoorSides: BOTH_SIDES,
+    upperDoorSides: NO_LATERAL,
+    upperDoorLevels: { min: 0, max: 0 },
+    verticalDoorSides: BOTH_VERTICAL,
+    hostCandidate: false,
+    enemyCount: ONE,
+    commonCrates: { min: 0, max: 1 },
+    tags: ['extraction', 'sublevel', 'vertical'],
+  }),
 };
 
 type TemplateOverride = Partial<Omit<RoomTemplate, 'id'>>;
 
 /**
- * Ajustes estruturais por bioma sobre a tabela base (industrial). O bioma
- * industrial não tem overrides e continua usando `ROOM_TEMPLATES` sem
- * alteração alguma.
+ * Ajustes estruturais por bioma. Industrial não tem overrides. Os biomas novos
+ * mantêm suas assinaturas (mall amplo, metro baixo/longo, labs compacto) e os
+ * templates P4-B são adaptados para caber nelas.
  */
 export const BIOME_ROOM_TEMPLATE_OVERRIDES: Readonly<
   Record<Exclude<BiomeId, 'industrial'>, Partial<Record<RoomTemplateId, TemplateOverride>>>
 > = {
   mall: {
-    // Salões amplos/altos com mezaninos; lojas e corredores de vitrine.
-    spawn_room: { widthTiles: { min: 14, max: 14 } },
+    spawn_room: { widthTiles: { min: 14, max: 14 }, heightTiles: { min: 11, max: 12 } },
     corridor_h: { widthTiles: { min: 12, max: 18 } },
     hall_tall: {
       widthTiles: { min: 20, max: 30 },
@@ -294,33 +541,74 @@ export const BIOME_ROOM_TEMPLATE_OVERRIDES: Readonly<
       upperDoorLevels: { min: 3, max: 12 },
     },
     walkway_split: { widthTiles: { min: 16, max: 24 } },
+    extraction_chamber: { widthTiles: { min: 12, max: 12 } },
+    vault_room: { widthTiles: { min: 12, max: 12 }, heightTiles: { min: 10, max: 12 } },
     shop_room: {
-      widthTiles: { min: 12, max: 18 },
+      widthTiles: { min: 20, max: 20 },
       heightTiles: { min: 10, max: 12 },
       upperDoorLevels: { min: 3, max: 6 },
     },
-    extraction_chamber: { widthTiles: { min: 12, max: 12 } },
-    vault_room: { widthTiles: { min: 14, max: 14 }, heightTiles: { min: 12, max: 12 } },
+    atrium_stacked: { widthTiles: { min: 10, max: 26 } },
+    atrium_grand: { widthTiles: { min: 12, max: 30 } },
+    corridor_broken: { widthTiles: { min: 10, max: 20 } },
+    corridor_pillars: { widthTiles: { min: 10, max: 20 } },
+    ambush_l: { widthTiles: { min: 10, max: 26 }, heightTiles: { min: 12, max: 16 } },
+    ambush_u: { widthTiles: { min: 10, max: 26 }, heightTiles: { min: 12, max: 16 } },
+    mezzanine_hatch: { widthTiles: { min: 10, max: 24 } },
+    bridge_hazard: { widthTiles: { min: 10, max: 26 } },
+    niche_vaults: { widthTiles: { min: 10, max: 22 } },
+    gallery_split: { widthTiles: { min: 10, max: 26 }, heightTiles: { min: 12, max: 16 } },
+    hall_columns: { widthTiles: { min: 10, max: 26 }, heightTiles: { min: 12, max: 16 } },
+    extraction_open: { widthTiles: { min: 10, max: 14 } },
+    extraction_well: { widthTiles: { min: 10, max: 14 } },
+    extraction_sublevel: { widthTiles: { min: 10, max: 14 } },
   },
   metro: {
-    // Corredores longos, salas lineares e pouca verticalidade.
-    spawn_room: { widthTiles: { min: 14, max: 14 }, heightTiles: { min: 6, max: 6 } },
-    corridor_h: { widthTiles: { min: 18, max: 28 } },
+    // Túneis longos e baixos; sem poços e com pouca verticalidade.
+    spawn_room: { widthTiles: { min: 12, max: 12 }, heightTiles: { min: 11, max: 12 } },
+    corridor_h: { widthTiles: { min: 14, max: 28 }, heightTiles: { min: 4, max: 4 } },
+    corridor_v: { widthTiles: { min: 4, max: 6 }, heightTiles: { min: 8, max: 12 } },
     hall_tall: {
       widthTiles: { min: 18, max: 28 },
       heightTiles: { min: 10, max: 12 },
       upperDoorLevels: { min: 3, max: 9 },
     },
-    walkway_split: { widthTiles: { min: 16, max: 24 } },
+    walkway_split: { widthTiles: { min: 16, max: 24 }, heightTiles: { min: 10, max: 10 } },
     extraction_chamber: { widthTiles: { min: 12, max: 12 } },
-    vault_room: { widthTiles: { min: 14, max: 14 } },
+    vault_room: { widthTiles: { min: 12, max: 12 }, heightTiles: { min: 10, max: 12 } },
+    corridor_broken: { widthTiles: { min: 14, max: 28 }, heightTiles: { min: 4, max: 4 } },
+    corridor_pillars: { widthTiles: { min: 14, max: 28 }, heightTiles: { min: 4, max: 4 } },
+    ambush_l: { widthTiles: { min: 12, max: 20 }, heightTiles: { min: 10, max: 12 } },
+    ambush_u: { widthTiles: { min: 12, max: 20 }, heightTiles: { min: 10, max: 12 } },
+    gallery_split: { widthTiles: { min: 12, max: 20 }, heightTiles: { min: 10, max: 12 } },
+    hall_columns: { widthTiles: { min: 12, max: 20 }, heightTiles: { min: 10, max: 12 } },
+    niche_vaults: { widthTiles: { min: 12, max: 20 }, heightTiles: { min: 10, max: 12 } },
+    extraction_open: { widthTiles: { min: 10, max: 14 }, heightTiles: { min: 6, max: 8 } },
+    extraction_well: { widthTiles: { min: 10, max: 14 }, heightTiles: { min: 10, max: 12 } },
+    extraction_sublevel: { widthTiles: { min: 10, max: 14 }, heightTiles: { min: 8, max: 10 } },
   },
   labs: {
-    // Módulos técnicos compactos e cofre maior; o grafo força mais salas/portas.
+    // Módulos técnicos compactos; teto de 16 tiles de largura.
+    spawn_room: { widthTiles: { min: 12, max: 12 }, heightTiles: { min: 11, max: 12 } },
     corridor_h: { widthTiles: { min: 8, max: 14 } },
-    hall_tall: { widthTiles: { min: 12, max: 18 }, heightTiles: { min: 10, max: 12 } },
+    hall_tall: { widthTiles: { min: 12, max: 16 }, heightTiles: { min: 10, max: 12 } },
     walkway_split: { widthTiles: { min: 12, max: 16 } },
-    vault_room: { widthTiles: { min: 14, max: 14 }, heightTiles: { min: 12, max: 12 } },
+    vault_room: { widthTiles: { min: 12, max: 14 }, heightTiles: { min: 10, max: 12 } },
+    atrium_stacked: { widthTiles: { min: 10, max: 16 }, heightTiles: { min: 12, max: 16 } },
+    atrium_grand: { widthTiles: { min: 12, max: 16 }, heightTiles: { min: 14, max: 16 } },
+    shaft_multi: { widthTiles: { min: 6, max: 10 }, heightTiles: { min: 14, max: 18 } },
+    corridor_broken: { widthTiles: { min: 10, max: 16 }, heightTiles: { min: 5, max: 8 } },
+    corridor_pillars: { widthTiles: { min: 8, max: 16 }, heightTiles: { min: 5, max: 7 } },
+    ambush_l: { widthTiles: { min: 10, max: 16 }, heightTiles: { min: 10, max: 14 } },
+    ambush_u: { widthTiles: { min: 10, max: 16 }, heightTiles: { min: 10, max: 14 } },
+    mezzanine_hatch: { widthTiles: { min: 10, max: 16 }, heightTiles: { min: 10, max: 12 } },
+    bridge_hazard: { widthTiles: { min: 10, max: 16 }, heightTiles: { min: 10, max: 12 } },
+    niche_vaults: { widthTiles: { min: 10, max: 16 }, heightTiles: { min: 10, max: 12 } },
+    gallery_split: { widthTiles: { min: 10, max: 16 }, heightTiles: { min: 10, max: 14 } },
+    hall_columns: { widthTiles: { min: 10, max: 16 }, heightTiles: { min: 10, max: 14 } },
+    extraction_open: { widthTiles: { min: 10, max: 14 } },
+    extraction_well: { widthTiles: { min: 10, max: 14 } },
+    extraction_sublevel: { widthTiles: { min: 10, max: 14 } },
   },
 };
 
@@ -355,23 +643,32 @@ export interface TileRect {
 
 export interface TileSolidSpec extends TileRect {
   readonly tile: SectorTile;
+  readonly kind?: 'fragile';
 }
 
 export interface RoomDoorSpec {
   readonly side: Side;
-  /** Nível da porta, em tiles acima do piso (0 = piso). */
+  /** Nível da porta, em tiles acima do piso (0 = piso/teto/escotilha). */
   readonly levelTiles: number;
+  /** Coluna inicial (tiles) para portas top/bottom de 2 tiles. */
+  readonly columnTiles?: number;
 }
 
 export interface InstantiatedDoorway {
   readonly side: Side;
   readonly levelTiles: number;
+  readonly columnTiles?: number;
   readonly rect: TileRect;
+}
+
+export interface RoomFeatureSpec extends TileRect {
+  readonly kind: SectorRoomFeatureKind;
 }
 
 export interface InstantiatedRoom {
   readonly solids: TileSolidSpec[];
   readonly doorways: InstantiatedDoorway[];
+  readonly features?: RoomFeatureSpec[];
 }
 
 export interface Surface {
@@ -455,12 +752,31 @@ function addSideWall(
   }
 }
 
-export function sideDoorwayRect(widthTiles: number, heightTiles: number, side: Side, levelTiles: number): TileRect {
+export function sideDoorwayRect(
+  widthTiles: number,
+  heightTiles: number,
+  side: LateralSide,
+  levelTiles: number,
+): TileRect {
   return {
     x: side === 'left' ? 0 : widthTiles - 1,
     y: heightTiles - 3 - levelTiles,
     width: 1,
     height: DOORWAY_TILES,
+  };
+}
+
+/** Abertura vertical de 2 tiles no teto (top) ou piso (bottom). */
+export function verticalDoorwayRect(
+  heightTiles: number,
+  side: VerticalSide,
+  columnTiles: number,
+): TileRect {
+  return {
+    x: columnTiles,
+    y: side === 'top' ? 0 : heightTiles - 1,
+    width: DOORWAY_TILES,
+    height: 1,
   };
 }
 
@@ -470,150 +786,13 @@ export function maxLadderLevel(heightTiles: number): number {
   return Math.floor(headroom / LADDER_STEP_TILES) * LADDER_STEP_TILES;
 }
 
-interface LadderOptions {
-  readonly heightTiles: number;
-  readonly widthTiles: number;
-  /** Nível máximo (múltiplo de 3). */
-  readonly topLevel: number;
-  /** Lado onde ficam as plataformas da escada. */
-  readonly side: Side;
-  /** Níveis que precisam de patamar largo (portas elevadas). */
-  readonly landingLevels: ReadonlySet<number>;
-  /** Largura máxima de um patamar. */
-  readonly landingMaxWidth: number;
-}
-
-function ladderX(
-  widthTiles: number,
-  side: Side,
-  rungWidth: number,
-  index: number,
-): number {
-  const outer = side === 'left' ? 1 : widthTiles - 1 - rungWidth;
-  const inner =
-    side === 'left'
-      ? Math.min(1 + rungWidth, widthTiles - 1 - rungWidth)
-      : Math.max(widthTiles - 1 - 2 * rungWidth, 1);
-
-  return index % 2 === 0 ? outer : inner;
-}
-
-function addLadder(solids: TileSolidSpec[], options: LadderOptions): void {
-  const { heightTiles, widthTiles, topLevel, side, landingLevels, landingMaxWidth } = options;
-
-  const levels = new Set<number>();
-  for (let level = LADDER_STEP_TILES; level < topLevel; level += LADDER_STEP_TILES) {
-    levels.add(level);
-  }
-  for (const level of landingLevels) {
-    if (level > 0) {
-      levels.add(level);
-    }
-  }
-  levels.add(topLevel);
-
-  const sorted = [...levels].filter((level) => level > 0).sort((a, b) => a - b);
-  const rungWidth = widthTiles >= 6 ? 2 : 1;
-  const landingWidth = Math.max(rungWidth, Math.min(landingMaxWidth, widthTiles - 2));
-  let index = 0;
-
-  for (const level of sorted) {
-    const row = heightTiles - 1 - level;
-    if (row < 1) {
-      continue;
-    }
-
-    if (landingLevels.has(level) || level === topLevel) {
-      const x = side === 'left' ? 1 : widthTiles - 1 - landingWidth;
-      pushSolid(solids, x, row, landingWidth, 1, 'metal');
-      index += 1;
-      continue;
-    }
-
-    // Plataformas estreitas (1–2 tiles) alternam entre a parede e o interior.
-    const x = ladderX(widthTiles, side, rungWidth, index);
-    pushSolid(solids, x, row, rungWidth, 1, 'metal');
-    index += 1;
-  }
-}
-
-interface MallMezzanineOptions {
-  readonly heightTiles: number;
-  readonly widthTiles: number;
-  readonly topLevel: number;
-  readonly side: Side;
-  readonly doorLevels: ReadonlySet<number>;
-}
-
-/**
- * Mezaninos do Shopping Soterrado: lajes largas (>= 60% do vão interno) a
- * cada 3 tiles, alternando de lado, com sobreposição horizontal suficiente
- * para a escada de pulo (144 px) entre andares consecutivos. Nos níveis de
- * porta elevada a laje fica no lado da porta, virando o patamar exigido pela
- * validação de navegabilidade.
- */
-function addMallMezzanines(solids: TileSolidSpec[], options: MallMezzanineOptions): void {
-  const { heightTiles, widthTiles, topLevel, side, doorLevels } = options;
-  const innerWidth = Math.max(1, widthTiles - 2);
-  const slabWidth = Math.min(innerWidth, Math.max(4, Math.floor(innerWidth * 0.6)));
-  const opposite: Side = side === 'left' ? 'right' : 'left';
-
-  for (let level = LADDER_STEP_TILES; level <= topLevel; level += LADDER_STEP_TILES) {
-    const row = heightTiles - 1 - level;
-    if (row < 1) {
-      continue;
-    }
-
-    const slabSide = doorLevels.has(level)
-      ? side
-      : Math.floor(level / LADDER_STEP_TILES) % 2 === 1
-        ? side
-        : opposite;
-    const x = slabSide === 'left' ? 1 : widthTiles - 1 - slabWidth;
-    pushSolid(solids, x, row, slabWidth, 1, 'metal');
-  }
-}
-
-function contentTopLevel(templateId: RoomTemplateId, heightTiles: number, biome: BiomeId): number {
-  const max = maxLadderLevel(heightTiles);
-
-  switch (templateId) {
-    case 'spawn_room':
-    case 'corridor_h':
-    case 'extraction_chamber':
-      return 0;
-    case 'corridor_v':
-    case 'shaft_deep':
-      return max;
-    case 'hall_tall':
-      return Math.min(biome === 'mall' ? 12 : 9, max);
-    case 'walkway_split':
-    case 'shop_room':
-      return Math.min(6, max);
-    case 'vault_room':
-      return Math.min(6, max);
-    default:
-      return 0;
-  }
-}
-
-function landingMaxWidthFor(templateId: RoomTemplateId): number {
-  switch (templateId) {
-    case 'walkway_split':
-      return 12;
-    case 'hall_tall':
-      return 8;
-    case 'vault_room':
-      return 7;
-    case 'shaft_deep':
-      return 4;
-    case 'corridor_v':
-      return 2;
-    case 'shop_room':
-      return 8;
-    default:
-      return 6;
-  }
+function rectsOverlap(a: TileRect, b: TileRect): boolean {
+  return (
+    a.x < b.x + b.width &&
+    b.x < a.x + a.width &&
+    a.y < b.y + b.height &&
+    b.y < a.y + a.height
+  );
 }
 
 function validateDimensions(template: RoomTemplate, widthTiles: number, heightTiles: number): void {
@@ -638,9 +817,43 @@ function validateDimensions(template: RoomTemplate, widthTiles: number, heightTi
   }
 }
 
-function validateDoors(template: RoomTemplate, doors: readonly RoomDoorSpec[]): void {
+function validateDoors(
+  template: RoomTemplate,
+  widthTiles: number,
+  heightTiles: number,
+  doors: readonly RoomDoorSpec[],
+): void {
   const seen = new Set<string>();
+  const verticalOpenings: Array<{ side: VerticalSide; start: number; end: number }> = [];
+
   for (const door of doors) {
+    if (door.side === 'top' || door.side === 'bottom') {
+      if (!template.verticalDoorSides.includes(door.side)) {
+        throw new Error(`Template "${template.id}": escotilha "${door.side}" não permitida.`);
+      }
+      if (door.levelTiles !== 0) {
+        throw new Error(`Template "${template.id}": escotilha vertical deve ficar no nível 0.`);
+      }
+      const column = door.columnTiles;
+      if (
+        column === undefined ||
+        !Number.isInteger(column) ||
+        column < 1 ||
+        column > widthTiles - 3
+      ) {
+        throw new Error(
+          `Template "${template.id}": coluna ${column ?? 'ausente'} inválida para escotilha (1..${widthTiles - 3}).`,
+        );
+      }
+      const start = column;
+      const end = column + DOORWAY_TILES;
+      if (verticalOpenings.some((entry) => entry.side === door.side && start < entry.end && entry.start < end)) {
+        throw new Error(`Template "${template.id}": escotilhas verticais sobrepostas.`);
+      }
+      verticalOpenings.push({ side: door.side, start, end });
+      continue;
+    }
+
     const key = `${door.side}:${door.levelTiles}`;
     if (seen.has(key)) {
       throw new Error(
@@ -670,6 +883,405 @@ function validateDoors(template: RoomTemplate, doors: readonly RoomDoorSpec[]): 
       );
     }
   }
+
+  for (const door of doors) {
+    if (door.levelTiles > heightTiles - 4) {
+      throw new Error(
+        `Template "${template.id}": porta no nível ${door.levelTiles} não cabe numa sala de ${heightTiles} tiles (máx ${heightTiles - 4}).`,
+      );
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Conteúdo interno determinístico (P4-B)                                     */
+/* -------------------------------------------------------------------------- */
+
+interface ContentContext {
+  readonly templateId: RoomTemplateId;
+  readonly widthTiles: number;
+  readonly heightTiles: number;
+  readonly biome: BiomeId;
+  readonly rng: Rng;
+  readonly solids: TileSolidSpec[];
+  readonly reserved: TileRect[];
+  readonly features: RoomFeatureSpec[];
+}
+
+function isFree(ctx: ContentContext, rect: TileRect): boolean {
+  if (
+    rect.x < 1 ||
+    rect.y < 1 ||
+    rect.x + rect.width > ctx.widthTiles - 1 ||
+    rect.y + rect.height > ctx.heightTiles - 1
+  ) {
+    return false;
+  }
+
+  for (const solid of ctx.solids) {
+    if (rectsOverlap(rect, solid)) {
+      return false;
+    }
+  }
+
+  for (const reserved of ctx.reserved) {
+    if (rectsOverlap(rect, reserved)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function place(ctx: ContentContext, rect: TileRect, tile: SectorTile): boolean {
+  if (!isFree(ctx, rect)) {
+    return false;
+  }
+  pushSolid(ctx.solids, rect.x, rect.y, rect.width, rect.height, tile);
+  return true;
+}
+
+function addFeature(ctx: ContentContext, kind: SectorRoomFeatureKind, rect: TileRect): void {
+  ctx.features.push({ kind, x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+}
+
+function addSideAccessLadder(
+  ctx: ContentContext,
+  door: RoomDoorSpec,
+): void {
+  if (door.side !== 'left' && door.side !== 'right') {
+    return;
+  }
+  const level = door.levelTiles;
+  if (level <= 0) {
+    return;
+  }
+  const floorRow = ctx.heightTiles - 1;
+  const landingWidth = Math.min(4, Math.max(2, ctx.widthTiles - 2));
+  const landingRow = floorRow - level;
+  if (landingRow < 1) {
+    return;
+  }
+  const landingX = door.side === 'left' ? 1 : ctx.widthTiles - 1 - landingWidth;
+  place(ctx, { x: landingX, y: landingRow, width: landingWidth, height: 1 }, 'metal');
+
+  for (let step = LADDER_STEP_TILES; step < level; step += LADDER_STEP_TILES) {
+    const row = floorRow - step;
+    if (row <= 1) {
+      continue;
+    }
+    const x = door.side === 'left' ? 1 : ctx.widthTiles - 3;
+    place(ctx, { x, y: row, width: 2, height: 1 }, 'metal');
+  }
+}
+
+function addTopDoorLadder(ctx: ContentContext, door: RoomDoorSpec): void {
+  if (door.side !== 'top') {
+    return;
+  }
+  const column = door.columnTiles;
+  if (column === undefined) {
+    return;
+  }
+  const floorRow = ctx.heightTiles - 1;
+  const pushLadder = (x: number, y: number): void => {
+    const rect = { x, y, width: DOORWAY_TILES, height: 1 };
+    if (
+      rect.x < 1 ||
+      rect.y < 1 ||
+      rect.x + rect.width > ctx.widthTiles - 1 ||
+      rect.y + rect.height > ctx.heightTiles - 1
+    ) {
+      return;
+    }
+    if (ctx.solids.some((solid) => rectsOverlap(rect, solid))) {
+      return;
+    }
+    pushSolid(ctx.solids, rect.x, rect.y, rect.width, rect.height, 'metal');
+  };
+
+  for (let row = floorRow - LADDER_STEP_TILES; row > 1; row -= LADDER_STEP_TILES) {
+    pushLadder(column, row);
+  }
+  pushLadder(column, 1);
+}
+
+function addCoverPillars(ctx: ContentContext, count: number, height = 2): void {
+  let placed = 0;
+  for (let attempt = 0; attempt < count * 8 && placed < count; attempt += 1) {
+    const width = 1;
+    const pillarHeight = Math.min(height, Math.max(1, ctx.heightTiles - 4));
+    const x = randomInt(1, Math.max(1, ctx.widthTiles - 2), ctx.rng);
+    const y = ctx.heightTiles - 1 - pillarHeight;
+    if (place(ctx, { x, y, width, height: pillarHeight }, 'wall')) {
+      addFeature(ctx, 'cover', { x, y, width, height: pillarHeight });
+      placed += 1;
+    }
+  }
+}
+
+function addMezzanineSlabs(
+  ctx: ContentContext,
+  topLevel: number,
+  widthRatio: number,
+  kind: SectorRoomFeatureKind = 'cover',
+): void {
+  const inner = Math.max(1, ctx.widthTiles - 2);
+  const baseSlabWidth = Math.max(2, Math.min(inner, Math.floor(inner * widthRatio)));
+  const levels: number[] = [];
+  for (let level = LADDER_STEP_TILES; level <= topLevel; level += LADDER_STEP_TILES) {
+    levels.push(level);
+  }
+  const startSide: LateralSide = ctx.rng() < 0.5 ? 'left' : 'right';
+
+  levels.forEach((level, index) => {
+    const row = ctx.heightTiles - 1 - level;
+    if (row < 1) {
+      return;
+    }
+    const slabWidth = Math.max(
+      2,
+      Math.min(inner, baseSlabWidth + randomInt(-1, 1, ctx.rng)),
+    );
+    const side: LateralSide =
+      (index % 2 === 0 ? startSide : startSide === 'left' ? 'right' : 'left');
+    const x = side === 'left' ? 1 : ctx.widthTiles - 1 - slabWidth;
+    const rect = { x, y: row, width: slabWidth, height: 1 };
+    if (place(ctx, rect, 'metal')) {
+      addFeature(ctx, kind, rect);
+      return;
+    }
+    const alternativeX = side === 'left' ? ctx.widthTiles - 1 - slabWidth : 1;
+    const alternative = { x: alternativeX, y: row, width: slabWidth, height: 1 };
+    if (place(ctx, alternative, 'metal')) {
+      addFeature(ctx, kind, alternative);
+    }
+  });
+}
+
+function addStaggeredLedges(ctx: ContentContext, topLevel: number): void {
+  const inner = Math.max(1, ctx.widthTiles - 2);
+  const width = Math.max(2, Math.min(4, Math.floor(inner * 0.7)));
+  let side: LateralSide = ctx.rng() < 0.5 ? 'left' : 'right';
+  for (let level = LADDER_STEP_TILES; level <= topLevel; level += LADDER_STEP_TILES) {
+    const row = ctx.heightTiles - 1 - level;
+    if (row < 1) {
+      continue;
+    }
+    const x = side === 'left' ? 1 : ctx.widthTiles - 1 - width;
+    const rect = { x, y: row, width, height: 1 };
+    if (place(ctx, rect, 'metal')) {
+      addFeature(ctx, 'cover', rect);
+    }
+    side = side === 'left' ? 'right' : 'left';
+  }
+}
+
+function addAmbushCover(ctx: ContentContext): void {
+  const vertical = ctx.rng() < 0.5;
+  const count = randomInt(3, 5, ctx.rng);
+  for (let index = 0; index < count; index += 1) {
+    const y = ctx.heightTiles - 2 - (vertical ? index % 2 : 0);
+    const xBase = 1 + Math.floor((ctx.widthTiles - 2) / (count + 1)) * (index + 1);
+    const x = Math.min(Math.max(1, xBase + (ctx.rng() < 0.5 ? -1 : 1)), ctx.widthTiles - 2);
+    const columnHeight = vertical ? Math.min(3, ctx.heightTiles - 3) : 1;
+    const rect = { x, y: ctx.heightTiles - 1 - columnHeight, width: 1, height: columnHeight };
+    if (place(ctx, rect, 'wall')) {
+      addFeature(ctx, 'cover', rect);
+    }
+  }
+}
+
+function addNicheAlcoves(ctx: ContentContext): void {
+  const side: LateralSide = ctx.rng() < 0.5 ? 'left' : 'right';
+  const x = side === 'left' ? 1 : ctx.widthTiles - 2;
+  const height = Math.max(2, Math.min(3, ctx.heightTiles - 3));
+  const rect = { x, y: ctx.heightTiles - 1 - height, width: 1, height };
+  if (place(ctx, rect, 'wall')) {
+    addFeature(ctx, 'niche', {
+      x: side === 'left' ? 1 : ctx.widthTiles - 3,
+      y: ctx.heightTiles - 2,
+      width: 2,
+      height: 1,
+    });
+  }
+  if (ctx.widthTiles >= 12) {
+    const otherX = side === 'left' ? ctx.widthTiles - 2 : 1;
+    const otherRect = { x: otherX, y: ctx.heightTiles - 1 - height, width: 1, height };
+    if (place(ctx, otherRect, 'wall')) {
+      addFeature(ctx, 'niche', {
+        x: side === 'left' ? ctx.widthTiles - 3 : 1,
+        y: ctx.heightTiles - 2,
+        width: 2,
+        height: 1,
+      });
+    }
+  }
+}
+
+function addBridgeRisk(ctx: ContentContext): void {
+  const inner = Math.max(1, ctx.widthTiles - 2);
+  const width = Math.max(4, Math.floor(inner * 0.62));
+  const x = 1 + Math.floor((inner - width) / 2);
+  const level = LADDER_STEP_TILES;
+  const row = ctx.heightTiles - 1 - level;
+  if (row >= 1) {
+    const bridge = { x, y: row, width, height: 1 };
+    if (place(ctx, bridge, 'metal')) {
+      addFeature(ctx, 'bridge', bridge);
+    }
+  }
+  addFeature(ctx, 'hazard_basin', {
+    x: Math.max(1, x - 1),
+    y: ctx.heightTiles - 1,
+    width: Math.min(ctx.widthTiles - 2, width + 2),
+    height: 1,
+  });
+}
+
+function addExtractionGeometry(ctx: ContentContext): void {
+  const center = Math.floor(ctx.widthTiles / 2);
+  // Mantém o piso central livre para o beacon; plataformas ficam nas bordas.
+  const sides: LateralSide[] = ['left', 'right'];
+  for (const side of sides) {
+    const width = Math.min(3, Math.max(2, Math.floor(ctx.widthTiles * 0.22)));
+    const x = side === 'left' ? 1 : ctx.widthTiles - 1 - width;
+    const topLevel = maxLadderLevel(ctx.heightTiles);
+    for (let level = LADDER_STEP_TILES; level <= topLevel; level += LADDER_STEP_TILES) {
+      const row = ctx.heightTiles - 1 - level;
+      if (row < 1) {
+        continue;
+      }
+      const rect = { x, y: row, width, height: 1 };
+      if (place(ctx, rect, 'metal')) {
+        addFeature(ctx, 'container_anchor', rect);
+      }
+    }
+  }
+
+  // Cobertura baixa longe do centro do beacon.
+  for (const side of sides) {
+    const x = side === 'left' ? 1 : ctx.widthTiles - 2;
+    if (Math.abs(x - center) <= 2) {
+      continue;
+    }
+    const height = Math.min(2, ctx.heightTiles - 3);
+    if (height > 0) {
+      const rect = { x, y: ctx.heightTiles - 1 - height, width: 1, height };
+      if (place(ctx, rect, 'wall')) {
+        addFeature(ctx, 'cover', rect);
+      }
+    }
+  }
+}
+
+function addMicroLedge(ctx: ContentContext): void {
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const width = randomInt(2, 3, ctx.rng);
+    const row = randomInt(2, Math.max(2, ctx.heightTiles - 3), ctx.rng);
+    const side: LateralSide = ctx.rng() < 0.5 ? 'left' : 'right';
+    const x = side === 'left' ? 1 : ctx.widthTiles - 1 - width;
+    const rect = { x, y: row, width, height: 1 };
+    if (place(ctx, rect, 'metal')) {
+      addFeature(ctx, 'cover', rect);
+      return;
+    }
+  }
+}
+
+function generateTemplateContent(ctx: ContentContext): void {
+  const topLevel = maxLadderLevel(ctx.heightTiles);
+  const metro = ctx.biome === 'metro';
+
+  switch (ctx.templateId) {
+    case 'spawn_room':
+      // Sala de spawn limpa; uma laje auxiliar alta não bloqueia o piso central.
+      if (ctx.rng() < 0.5) {
+        addMicroLedge(ctx);
+      }
+      return;
+    case 'corridor_h':
+    case 'corridor_v':
+      if (ctx.rng() < 0.6) {
+        addMicroLedge(ctx);
+      }
+      return;
+    case 'shaft_deep':
+    case 'shaft_multi':
+      addStaggeredLedges(ctx, Math.min(topLevel, 12));
+      return;
+    case 'corridor_broken': {
+      const ledges = Math.min(2, Math.floor(ctx.widthTiles / 10));
+      addCoverPillars(ctx, ledges, 1);
+      if (ctx.heightTiles >= 6) {
+        const side: LateralSide = ctx.rng() < 0.5 ? 'left' : 'right';
+        const row = ctx.heightTiles - 2;
+        const width = Math.min(4, ctx.widthTiles - 2);
+        const x = side === 'left' ? 1 : ctx.widthTiles - 1 - width;
+        place(ctx, { x, y: row, width, height: 1 }, 'metal');
+      }
+      return;
+    }
+    case 'corridor_pillars':
+      addCoverPillars(ctx, randomInt(2, 4, ctx.rng), ctx.heightTiles >= 7 ? 2 : 1);
+      return;
+    case 'ambush_l':
+    case 'ambush_u':
+      addAmbushCover(ctx);
+      if (!metro) {
+        addMezzanineSlabs(ctx, Math.min(topLevel, 9), 0.45);
+      }
+      return;
+    case 'mezzanine_hatch':
+      addMezzanineSlabs(ctx, Math.min(topLevel, 9), 0.62);
+      addCoverPillars(ctx, 1, 1);
+      return;
+    case 'bridge_hazard':
+      addBridgeRisk(ctx);
+      if (!metro) {
+        addMezzanineSlabs(ctx, Math.min(topLevel, 9), 0.55, 'bridge');
+      }
+      return;
+    case 'niche_vaults':
+      addNicheAlcoves(ctx);
+      if (!metro) {
+        addMezzanineSlabs(ctx, Math.min(topLevel, 6), 0.5);
+      }
+      return;
+    case 'gallery_split':
+    case 'hall_columns':
+      addCoverPillars(ctx, randomInt(2, 4, ctx.rng), 2);
+      if (!metro) {
+        addMezzanineSlabs(ctx, Math.min(topLevel, 9), 0.58);
+      }
+      return;
+    case 'hall_tall':
+    case 'shop_room':
+    case 'walkway_split':
+      addMezzanineSlabs(ctx, Math.min(topLevel, ctx.templateId === 'hall_tall' ? 9 : 6), 0.62);
+      return;
+    case 'atrium_stacked':
+      addMezzanineSlabs(ctx, Math.min(topLevel, 12), 0.6);
+      addCoverPillars(ctx, 1, 1);
+      return;
+    case 'atrium_grand':
+      addMezzanineSlabs(ctx, Math.min(topLevel, 12), 0.64);
+      addCoverPillars(ctx, 2, 1);
+      return;
+    case 'vault_room':
+      // Cofre usa o piso para o container; sem lajes largas no metrô.
+      addCoverPillars(ctx, 1, 1);
+      return;
+    case 'extraction_chamber':
+    case 'extraction_open':
+    case 'extraction_well':
+    case 'extraction_sublevel':
+      addExtractionGeometry(ctx);
+      addMicroLedge(ctx);
+      return;
+    default:
+      return;
+  }
 }
 
 /**
@@ -686,71 +1298,120 @@ export function instantiateRoom(
 ): InstantiatedRoom {
   const template = getRoomTemplate(templateId, biome);
   validateDimensions(template, widthTiles, heightTiles);
-  validateDoors(template, doors);
-
-  for (const door of doors) {
-    if (door.levelTiles > heightTiles - 4) {
-      throw new Error(
-        `Template "${template.id}": porta no nível ${door.levelTiles} não cabe numa sala de ${heightTiles} tiles (máx ${heightTiles - 4}).`,
-      );
-    }
-  }
+  validateDoors(template, widthTiles, heightTiles, doors);
 
   const solids: TileSolidSpec[] = [];
   const doorways: InstantiatedDoorway[] = [];
+  const features: RoomFeatureSpec[] = [];
 
-  // Teto e piso num único retângulo cada (sem buracos: portas são laterais).
-  pushSolid(solids, 0, 0, widthTiles, WALL_TILES, 'wall');
-  pushSolid(solids, 0, heightTiles - 1, widthTiles, WALL_TILES, 'floor');
+  const lateral = doors.filter((door): door is RoomDoorSpec & { side: LateralSide } =>
+    door.side === 'left' || door.side === 'right',
+  );
+  const topDoors = doors.filter((door) => door.side === 'top');
+  const bottomDoors = doors.filter((door) => door.side === 'bottom');
 
-  const leftLevels = doors.filter((door) => door.side === 'left').map((door) => door.levelTiles);
-  const rightLevels = doors.filter((door) => door.side === 'right').map((door) => door.levelTiles);
+  const openingsFor = (
+    entries: readonly RoomDoorSpec[],
+    side: VerticalSide,
+  ): Array<{ x: number; width: number }> =>
+    entries
+      .map((door) => ({ x: door.columnTiles ?? 0, width: DOORWAY_TILES }))
+      .filter(() => side === 'top' || side === 'bottom');
 
+  const addHorizontalWallWithOpenings = (
+    row: number,
+    tile: SectorTile,
+    openings: readonly { x: number; width: number }[],
+  ): void => {
+    const sorted = [...openings].sort((a, b) => a.x - b.x);
+    let cursor = 0;
+    for (const opening of sorted) {
+      if (opening.x > cursor) {
+        pushSolid(solids, cursor, row, opening.x - cursor, WALL_TILES, tile);
+      }
+      cursor = Math.max(cursor, opening.x + opening.width);
+    }
+    if (cursor < widthTiles) {
+      pushSolid(solids, cursor, row, widthTiles - cursor, WALL_TILES, tile);
+    }
+  };
+
+  addHorizontalWallWithOpenings(0, 'wall', openingsFor(topDoors, 'top'));
+  addHorizontalWallWithOpenings(heightTiles - 1, 'floor', openingsFor(bottomDoors, 'bottom'));
+
+  const leftLevels = lateral.filter((door) => door.side === 'left').map((door) => door.levelTiles);
+  const rightLevels = lateral.filter((door) => door.side === 'right').map((door) => door.levelTiles);
   addSideWall(solids, 0, heightTiles, leftLevels);
   addSideWall(solids, widthTiles - 1, heightTiles, rightLevels);
 
   for (const door of doors) {
+    let rect: TileRect;
+    if (door.side === 'left' || door.side === 'right') {
+      rect = sideDoorwayRect(widthTiles, heightTiles, door.side, door.levelTiles);
+    } else {
+      rect = verticalDoorwayRect(heightTiles, door.side, door.columnTiles ?? 1);
+    }
     doorways.push({
       side: door.side,
       levelTiles: door.levelTiles,
-      rect: sideDoorwayRect(widthTiles, heightTiles, door.side, door.levelTiles),
+      ...(door.columnTiles === undefined ? {} : { columnTiles: door.columnTiles }),
+      rect,
     });
-  }
-
-  const doorLevels = doors.map((door) => door.levelTiles).filter((level) => level > 0);
-  const upperDoor = doors.find((door) => door.levelTiles > 0);
-  const topLevel = Math.max(contentTopLevel(templateId, heightTiles, biome), ...doorLevels, 0);
-  const mallMezzanines =
-    biome === 'mall' &&
-    (templateId === 'hall_tall' || templateId === 'walkway_split' || templateId === 'shop_room');
-
-  if (mallMezzanines) {
-    if (topLevel >= LADDER_STEP_TILES) {
-      const mezzanineSide: Side = upperDoor?.side ?? (rng() < 0.5 ? 'left' : 'right');
-      addMallMezzanines(solids, {
-        heightTiles,
-        widthTiles,
-        topLevel,
-        side: mezzanineSide,
-        doorLevels: new Set<number>(doorLevels),
+    if (door.side === 'top' || door.side === 'bottom') {
+      features.push({
+        kind: 'hatch',
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
       });
     }
-  } else if (topLevel >= LADDER_STEP_TILES) {
-    const ladderSide: Side = upperDoor?.side ?? (rng() < 0.5 ? 'left' : 'right');
-    const landingLevels = new Set<number>(doorLevels);
-    landingLevels.add(topLevel);
+  }
 
-    addLadder(solids, {
-      heightTiles,
-      widthTiles,
-      topLevel,
-      side: ladderSide,
-      landingLevels,
-      landingMaxWidth: landingMaxWidthFor(templateId),
+  const reserved: TileRect[] = [];
+  for (const door of topDoors) {
+    const column = door.columnTiles ?? 1;
+    reserved.push({ x: column, y: 1, width: DOORWAY_TILES, height: heightTiles - 2 });
+  }
+  for (const door of bottomDoors) {
+    const column = door.columnTiles ?? 1;
+    reserved.push({ x: column, y: 1, width: DOORWAY_TILES, height: heightTiles - 2 });
+  }
+  for (const door of lateral) {
+    if (door.levelTiles !== 0) {
+      continue;
+    }
+    const x = door.side === 'left' ? 1 : widthTiles - 3;
+    reserved.push({
+      x,
+      y: heightTiles - 3,
+      width: 2,
+      height: 2,
     });
   }
 
-  return { solids, doorways };
+  const ctx: ContentContext = {
+    templateId,
+    widthTiles,
+    heightTiles,
+    biome,
+    rng,
+    solids,
+    reserved,
+    features,
+  };
+
+  // Acessos primeiro; features internas desviam das plataformas/escadas.
+  for (const door of lateral) {
+    addSideAccessLadder(ctx, door);
+  }
+  for (const door of topDoors) {
+    addTopDoorLadder(ctx, door);
+  }
+
+  generateTemplateContent(ctx);
+
+  return features.length > 0 ? { solids, doorways, features } : { solids, doorways };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -758,7 +1419,7 @@ export function instantiateRoom(
 /* -------------------------------------------------------------------------- */
 
 export interface StitchDoorSpec {
-  readonly side: Side;
+  readonly side: LateralSide;
   /** Nível relativo ao piso do próprio corredor. */
   readonly levelTiles: number;
 }
@@ -766,8 +1427,7 @@ export interface StitchDoorSpec {
 /**
  * Corredor curto que costura duas salas. Se os pisos têm alturas diferentes,
  * o corredor vira um poço estreito: piso no nível mais baixo, patamar largo no
- * nível mais alto e escada de 3 em 3 tiles entre os dois. As portas são sempre
- * laterais, então a passagem funciona nos dois sentidos.
+ * nível mais alto e escada de 3 em 3 tiles entre os dois.
  */
 export function instantiateStitch(
   widthTiles: number,
@@ -782,16 +1442,27 @@ export function instantiateStitch(
     throw new Error(`Corredor de costura: altura deve ser >= 4 tiles (recebido ${heightTiles}).`);
   }
 
-  for (const door of doors) {
-    if (door.levelTiles === 1) {
-      throw new Error(
-        'Corredor de costura: porta no nível 1 colide com a porta de piso (use nível 0 ou >= 2).',
-      );
-    }
-  }
-
   const solids: TileSolidSpec[] = [];
   const doorways: InstantiatedDoorway[] = [];
+
+  const sideLevels = new Map<LateralSide, number[]>();
+  for (const door of doors) {
+    const levels = sideLevels.get(door.side) ?? [];
+    levels.push(door.levelTiles);
+    sideLevels.set(door.side, levels);
+  }
+  for (const levels of sideLevels.values()) {
+    levels.sort((a, b) => a - b);
+    for (let index = 1; index < levels.length; index += 1) {
+      const previous = levels[index - 1] ?? 0;
+      const current = levels[index] ?? 0;
+      if (current - previous < 2) {
+        throw new Error(
+          'Corredor de costura: duas portas no mesmo lado precisam de pelo menos 2 tiles de separação.',
+        );
+      }
+    }
+  }
 
   pushSolid(solids, 0, 0, widthTiles, WALL_TILES, 'wall');
   pushSolid(solids, 0, heightTiles - 1, widthTiles, WALL_TILES, 'floor');
@@ -811,25 +1482,30 @@ export function instantiateStitch(
   }
 
   const levels = doors.map((door) => door.levelTiles);
-  const topLevel = Math.max(...levels, 0);
-  const highestDoor = doors.find((door) => door.levelTiles === topLevel);
+  const positiveLevels = [...new Set(levels.filter((level) => level > 0))].sort((a, b) => a - b);
 
-  if (topLevel >= LADDER_STEP_TILES && highestDoor) {
-    const landingLevels = new Set<number>();
-    for (const level of levels) {
-      if (level > 0) {
-        landingLevels.add(level);
+  if (positiveLevels.length > 0) {
+    const floorRow = heightTiles - 1;
+    const platformLevels: number[] = [];
+    let cursor = 0;
+    for (const target of positiveLevels) {
+      while (target - cursor > LADDER_STEP_TILES) {
+        cursor += LADDER_STEP_TILES;
+        platformLevels.push(cursor);
       }
+      platformLevels.push(target);
+      cursor = target;
     }
 
-    addLadder(solids, {
-      heightTiles,
-      widthTiles,
-      topLevel,
-      side: highestDoor.side,
-      landingLevels,
-      landingMaxWidth: Math.min(6, widthTiles - 2),
-    });
+    for (const level of platformLevels) {
+      const row = floorRow - level;
+      if (row < 1) {
+        continue;
+      }
+      // Plataforma de largura útil: alcança qualquer porta lateral e forma
+      // uma cadeia de degraus de <= 3 tiles (sem grapple).
+      pushSolid(solids, 1, row, Math.max(1, widthTiles - 2), 1, 'metal');
+    }
   }
 
   return { solids, doorways };
@@ -839,10 +1515,6 @@ export function instantiateStitch(
 /* Superfícies caminháveis (px)                                               */
 /* -------------------------------------------------------------------------- */
 
-/**
- * Topos de sólidos que podem sustentar um inimigo/container, recortados pelos
- * bounds da sala. Paredes/teto ficam de fora pelo filtro de altura.
- */
 export interface SurfaceOptions {
   readonly minWidthPx?: number;
   /** Só considera sólidos com no máximo esta altura (padrão: 1 tile). */

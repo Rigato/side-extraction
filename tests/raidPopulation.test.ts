@@ -277,7 +277,7 @@ describe('derivePopulation — tradução de inimigos', () => {
 });
 
 describe('derivePopulation — tradução de containers', () => {
-  it('repassa id, título, seed, tabela e âncora dos containers', () => {
+  it('repassa id, título, seed, tabela, perfil/textura e âncora dos containers', () => {
     for (const seed of SEEDS) {
       const layout = layoutOf(seed);
       const derived = derivePopulation(layout);
@@ -295,6 +295,8 @@ describe('derivePopulation — tradução de containers', () => {
         expect(container.tableId).toBe(source.tableId);
         expect(container.x).toBe(source.x);
         expect(container.y).toBe(source.y);
+        expect(container.profileId).toBe(source.profileId);
+        expect(container.textureKey).toBe(source.textureKey);
       });
     }
   });
@@ -345,7 +347,7 @@ describe('derivePopulation — tradução de containers', () => {
     }
   });
 
-  it('tem exatamente 1 vault_crate no cofre e 1 caixa rara fora dele', () => {
+  it('tem exatamente 1 vault_crate no cofre, 1 keycard fora e nenhum rare_crate', () => {
     for (const seed of SEEDS) {
       const layout = layoutOf(seed);
       const derived = derivePopulation(layout);
@@ -354,17 +356,62 @@ describe('derivePopulation — tradução de containers', () => {
       const vaultSource = sourceContainerOf(layout, vault.id);
       expect(vaultSource.roomId).toBe(layout.vaultRoomId);
       expect(vault.title).toBe('Cofre Protegido');
+      expect(vault.profileId).toBeUndefined();
+      expect(vault.tableId).toBe('vault_crate');
 
-      const rares = derived.containers.filter(
-        (container) => container.tableId === 'rare_crate',
+      const keycards = derived.containers.filter(
+        (container) => container.tableId === 'keycard_crate',
       );
-      expect(rares, `seed ${seed}`).toHaveLength(1);
-      const rare = rares[0];
-      expect(rare).toBeDefined();
-      if (rare) {
-        expect(sourceContainerOf(layout, rare.id).roomId).not.toBe(
+      expect(keycards, `seed ${seed}`).toHaveLength(1);
+      const keycard = keycards[0];
+      expect(keycard).toBeDefined();
+      if (keycard) {
+        expect(keycard.title).toBe('Caixa de Acesso');
+        expect(keycard.profileId).toBeUndefined();
+        expect(sourceContainerOf(layout, keycard.id).roomId).not.toBe(
           layout.vaultRoomId,
         );
+      }
+
+      expect(
+        derived.containers.some((container) => container.tableId === 'rare_crate'),
+        `seed ${seed}`,
+      ).toBe(false);
+    }
+  });
+
+  it('propaga título/tabela/textura temáticos coerentes por perfil', () => {
+    for (const biome of BIOME_IDS) {
+      for (const seed of SEEDS) {
+        const layout = buildSector(seed, biome);
+        const derived = derivePopulation(layout);
+        const byId = new Map(
+          derived.containers.map((container) => [container.id, container] as const),
+        );
+
+        for (const source of layout.containers) {
+          const container = byId.get(source.id);
+          expect(container, `${biome}/${seed}/${source.id}`).toBeDefined();
+          if (!container) {
+            continue;
+          }
+          expect(container.title, `${biome}/${seed}/${source.id}`).toBe(source.title);
+          if (source.profileId !== undefined) {
+            expect(container.profileId, `${biome}/${seed}/${source.id}`).toBe(
+              source.profileId,
+            );
+            expect(container.tableId, `${biome}/${seed}/${source.id}`).toBe(
+              source.tableId,
+            );
+            expect(container.textureKey, `${biome}/${seed}/${source.id}`).toBe(
+              source.textureKey,
+            );
+            // Tabelas temáticas nunca devem ser remapeadas para common_crate.
+            expect(container.tableId, `${biome}/${seed}/${source.id}`).not.toBe(
+              source.tableId === 'common_crate' ? 'military_crate' : 'common_crate',
+            );
+          }
+        }
       }
     }
   });
@@ -771,13 +818,11 @@ describe('WP2.3/C1b — população e loot por bioma', () => {
           const expectedTable =
             source.tableId === 'common_crate'
               ? loot.commonTableId
-              : source.tableId === 'rare_crate'
-                ? loot.rareTableId
-                : source.tableId === 'vault_crate'
-                  ? loot.vaultTableId
-                  : source.tableId === 'keycard_crate'
-                    ? loot.keycardTableId
-                    : source.tableId;
+              : source.tableId === 'vault_crate'
+                ? loot.vaultTableId
+                : source.tableId === 'keycard_crate'
+                  ? loot.keycardTableId
+                  : source.tableId;
           expect(container.tableId, `${biome}/${seed}/${container.id}`).toBe(expectedTable);
         });
 

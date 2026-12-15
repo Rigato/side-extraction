@@ -3,6 +3,8 @@ import { buildSector } from '../src/shared/procgen/sectorBuilder';
 import {
   buildRoomGraph,
   checkDoorwayAlignment,
+  collectDoorRefs,
+  isStitchRoom,
   checkNavigability,
   checkOpenings,
   checkOverlap,
@@ -242,42 +244,49 @@ describe('validateLayout — extrações e cofre', () => {
   it('rejeita cofre no caminho obrigatório', () => {
     const layout = clone(BASE);
     const graph = buildRoomGraph(layout);
-
-    // Câmara de extração -> costura -> sala de passagem (pai na cadeia).
     const extraction = layout.rooms.find((room) => room.kind === 'extraction');
     expect(extraction).toBeDefined();
     if (!extraction) {
       return;
     }
 
+    const refs = collectDoorRefs(layout);
     const pair = graph.pairs.find(
       (candidate) => candidate.a.room.id === extraction.id || candidate.b.room.id === extraction.id,
     );
-    const stitchRef = pair?.a.room.id === extraction.id ? pair?.b : pair?.a;
-    const stitchId = stitchRef?.room.id;
-    const otherPair = graph.pairs.find(
-      (candidate) =>
-        candidate !== pair &&
-        (candidate.a.room.id === stitchId || candidate.b.room.id === stitchId),
-    );
-    const parentRef = otherPair?.a.room.id === stitchId ? otherPair?.b : otherPair?.a;
-    const parentId = parentRef?.room.id;
-    const vault = roomOf(layout, layout.vaultRoomId);
-    if (!parentId || !parentRef) {
+    expect(pair).toBeDefined();
+    if (!pair) {
       return;
     }
 
-    const parent = roomOf(layout, parentId);
-    const oldVaultKind = vault.kind;
-    const oldParentKind = parent.kind;
+    // Caminha da extração até a sala principal vizinha (atravessando costura).
+    let other = pair.a.room.id === extraction.id ? pair.b.room : pair.a.room;
+    if (isStitchRoom(other)) {
+      const stitch = other;
+      const nextPair = graph.pairs.find(
+        (candidate) =>
+          candidate !== pair &&
+          (candidate.a.room.id === stitch.id || candidate.b.room.id === stitch.id),
+      );
+      expect(nextPair).toBeDefined();
+      if (!nextPair) {
+        return;
+      }
+      other = nextPair.a.room.id === stitch.id ? nextPair.b.room : nextPair.a.room;
+    }
 
-    vault.kind = oldParentKind;
-    parent.kind = oldVaultKind;
-    layout.vaultRoomId = parent.id;
-
+    expect(other.kind).not.toBe('vault');
+    const extractionDoor = pair.a.room.id === extraction.id ? pair.a.rect : pair.b.rect;
+    // Deixa a extração com um único caminho até o novo cofre.
+    extraction.doorways = [{ ...extractionDoor }];
+    const previousKind = other.kind;
+    const oldVault = roomOf(layout, layout.vaultRoomId);
+    oldVault.kind = previousKind;
+    other.kind = 'vault';
+    layout.vaultRoomId = other.id;
     for (const container of layout.containers) {
       if (container.tableId === 'vault_crate') {
-        container.roomId = parent.id;
+        container.roomId = other.id;
       }
     }
 
@@ -289,6 +298,7 @@ describe('validateLayout — extrações e cofre', () => {
           violation.code === 'vault-optional' && violation.message.includes(extraction.id),
       ),
     ).toBe(true);
+    void refs;
   });
 
   it('rejeita cofre inexistente', () => {
@@ -323,12 +333,15 @@ describe('validateLayout — poços e aberturas', () => {
 describe('validateLayout — alcance e população', () => {
   it('rejeita sala isolada (porta de costura removida)', () => {
     const layout = clone(BASE);
-    const stitch = layout.rooms.find((room) => room.id.startsWith('stitch-'));
+    const bridgeConnection = layout.connections?.find((connection) => !connection.cycle);
+    const stitch = bridgeConnection?.stitchRoomId
+      ? roomOf(layout, bridgeConnection.stitchRoomId)
+      : layout.rooms.find((room) => room.id.startsWith('stitch-'));
     if (!stitch) {
       return;
     }
 
-    stitch.doorways.pop();
+    stitch.doorways = [];
     expect(codesOf(layout)).toContain('reachability');
   });
 
@@ -344,14 +357,85 @@ describe('validateLayout — alcance e população', () => {
     expect(codesOf(layout)).toContain('container-content');
   });
 
-  it('rejeita caixa rara dentro do cofre', () => {
+  it('rejeita vault_crate fora do cofre', () => {
     const layout = clone(BASE);
-    const rare = layout.containers.find((container) => container.tableId === 'rare_crate');
-    if (!rare) {
+    const vaultCrate = layout.containers.find(
+      (container) => container.tableId === 'vault_crate',
+    );
+    const otherRoom = layout.rooms.find(
+      (room) => room.id !== layout.vaultRoomId && room.kind !== 'spawn',
+    );
+    if (!vaultCrate || !otherRoom) {
       return;
     }
 
-    rare.roomId = layout.vaultRoomId;
+    vaultCrate.roomId = otherRoom.id;
+    expect(codesOf(layout)).toContain('container-content');
+  });
+
+  it('rejeita metadados temáticos incoerentes (título/textura/perfil)', () => {
+    const layout = clone(BASE);
+    const themed = layout.containers.find(
+      (container) =>
+        container.tableId !== 'vault_crate' &&
+        container.tableId !== 'keycard_crate',
+    );
+    if (!themed) {
+      return;
+    }
+
+    themed.title = 'Caixa Genérica';
+    expect(codesOf(layout)).toContain('container-content');
+
+    const wrongTexture = clone(BASE);
+    const themedTexture = wrongTexture.containers.find(
+      (container) =>
+        container.tableId !== 'vault_crate' &&
+        container.tableId !== 'keycard_crate',
+    );
+    if (!themedTexture) {
+      return;
+    }
+    themedTexture.textureKey = 'prop_crate';
+    expect(codesOf(wrongTexture)).toContain('container-content');
+
+    const legacyRare = clone(BASE);
+    const rare = legacyRare.containers.find(
+      (container) =>
+        container.tableId !== 'vault_crate' &&
+        container.tableId !== 'keycard_crate',
+    );
+    if (!rare) {
+      return;
+    }
+    rare.tableId = 'rare_crate';
+    delete rare.profileId;
+    expect(codesOf(legacyRare)).toContain('container-content');
+  });
+
+  it('rejeita container sem apoio real ou em superfície inalcançável', () => {
+    const layout = clone(BASE);
+    const container = layout.containers.find(
+      (entry) => entry.tableId !== 'vault_crate',
+    );
+    if (!container) {
+      return;
+    }
+
+    container.y -= TILE;
+    expect(codesOf(layout)).toContain('container-content');
+  });
+
+  it('rejeita keycard com título fora do contrato', () => {
+    const layout = clone(BASE);
+    const keycard = layout.containers.find(
+      (container) => container.tableId === 'keycard_crate',
+    );
+    if (!keycard) {
+      return;
+    }
+
+    keycard.title = 'Caixa Comum';
     expect(codesOf(layout)).toContain('container-content');
   });
 

@@ -33,6 +33,11 @@ import {
 } from '../../shared/dangerPhase';
 import { getLootTable, type LootTableId } from '../../shared/loot';
 import {
+  getLootCrateProfile,
+  profileForLootTable,
+  type LootCrateProfile,
+} from '../../shared/lootCrateProfile';
+import {
   EXTRACTION_ALARM_CONFIG,
   type ExtractionAlarmConfig,
 } from '../../shared/extractionAlarm';
@@ -137,9 +142,25 @@ function tableIdForBiome(
       return loot.vaultTableId;
     case 'keycard_crate':
       return loot.keycardTableId;
+    // WP4.9: as quatro caixas temáticas são canônicas e nunca são
+    // remapeadas para a tabela comum do bioma.
+    case 'military_crate':
+    case 'medical_crate':
+    case 'tech_crate':
+      return tableId;
     default:
       return tableId;
   }
+}
+
+function profileForContainer(container: SectorContainer): LootCrateProfile | null {
+  if (container.profileId !== undefined) {
+    return getLootCrateProfile(container.profileId);
+  }
+  if (container.tableId === 'vault_crate' || container.tableId === 'keycard_crate') {
+    return null;
+  }
+  return profileForLootTable(container.tableId);
 }
 
 function toContainerDefinition(
@@ -161,6 +182,9 @@ function toContainerDefinition(
     );
   }
 
+  const profile = profileForContainer(container);
+  const textureKey = container.textureKey ?? profile?.textureKey;
+
   const definition: ContainerDefinition = {
     id: container.id,
     title: container.title,
@@ -168,6 +192,8 @@ function toContainerDefinition(
     y: container.y,
     seed: container.seed,
     tableId,
+    ...(container.profileId !== undefined ? { profileId: container.profileId } : {}),
+    ...(textureKey !== undefined ? { textureKey } : {}),
   };
 
   const sourceGuaranteed = container.guaranteed;
@@ -336,14 +362,20 @@ function deriveIndustrialEnemySpawns(
     }
   }
 
-  // Salas com caixa rara fora do cofre: um pesquisador técnico por sala.
-  const rareRoomIds = [...new Set(
+  // Salas com case técnico fora do cofre: um pesquisador técnico por sala
+  // (WP4.9 substitui a antiga caixa rara pelo perfil temático `tech_crate`).
+  const technicalRoomIds = [...new Set(
     layout.containers
-      .filter((container) => container.tableId === 'rare_crate')
+      .filter((container) => container.tableId === 'tech_crate')
       .map((container) => container.roomId),
   )].sort();
-  for (const roomId of rareRoomIds) {
+  for (const roomId of technicalRoomIds) {
     if (roomId === layout.vaultRoomId) {
+      continue;
+    }
+    const room = layout.rooms.find((candidate) => candidate.id === roomId);
+    // A guarda da câmara de extração continua corporativa (perfil do bioma).
+    if (!room || room.kind === 'extraction' || room.kind === 'spawn') {
       continue;
     }
     const index = layout.enemySpawns.findIndex(
@@ -639,18 +671,24 @@ function deriveBiomeEnemySpawns(
     result.push({ ...spawn, archetypeId });
   }
 
-  // Salas com caixa rara fora do cofre: pesquisador técnico quando o perfil
-  // permite (labs); metro/mall não têm researcher no perfil.
+  // Salas com case técnico fora do cofre: pesquisador técnico quando o perfil
+  // permite (labs); metro/mall não têm researcher no perfil. WP4.9: o antigo
+  // `rare_crate` foi substituído pelo perfil temático `tech_crate`.
   if (profile.archetypes.includes('researcher')) {
-    const rareRoomIds = [
+    const technicalRoomIds = [
       ...new Set(
         layout.containers
-          .filter((container) => container.tableId === 'rare_crate')
+          .filter((container) => container.tableId === 'tech_crate')
           .map((container) => container.roomId),
       ),
     ].sort();
-    for (const roomId of rareRoomIds) {
+    for (const roomId of technicalRoomIds) {
       if (roomId === layout.vaultRoomId) {
+        continue;
+      }
+      const room = roomsById.get(roomId);
+      // A guarda da câmara de extração continua corporativa (perfil do bioma).
+      if (!room || room.kind === 'extraction' || room.kind === 'spawn') {
         continue;
       }
       const index = layout.enemySpawns.findIndex(

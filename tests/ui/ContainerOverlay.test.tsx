@@ -5,6 +5,10 @@ import { CONTAINER_DEFINITIONS, Container } from '../../src/game/entities/Contai
 import { InventorySystem } from '../../src/game/systems/InventorySystem';
 import type { GameEventMap } from '../../src/shared/events';
 import { gameBus } from '../../src/shared/gameBus';
+import {
+  LOOT_CRATE_PROFILES,
+  LOOT_CRATE_PROFILE_IDS,
+} from '../../src/shared/lootCrateProfile';
 import type { ContainerUiState } from '../../src/shared/state';
 import { ContainerOverlay } from '../../src/ui/container/ContainerOverlay';
 import {
@@ -270,5 +274,29 @@ describe('ContainerOverlay — regressão do 1º item (WP0.2)', () => {
         (entry) => entry.instance.instanceId === first.instance.instanceId,
       ),
     ).toBe(true);
+  });
+});
+
+describe('ContainerOverlay — títulos temáticos WP4.9', () => {
+  const TITLES = [
+    ...LOOT_CRATE_PROFILE_IDS.map((id) => ({
+      id,
+      title: LOOT_CRATE_PROFILES[id].title,
+      display: LOOT_CRATE_PROFILES[id].title.toUpperCase(),
+    })),
+    { id: 'keycard', title: 'Caixa de Acesso', display: 'CAIXA DE ACESSO' },
+    { id: 'vault', title: 'Cofre Protegido', display: 'COFRE PROTEGIDO' },
+  ];
+
+  it.each(TITLES)('exibe "$title" no cabeçalho/dialog', ({ id, title, display }) => {
+    const state: ContainerUiState = {
+      id: `crate-${id}`,
+      title,
+      grid: makeGrid(8, 4, []),
+    };
+    render(<ContainerOverlay state={state} inventory={makeInventoryState()} />);
+
+    expect(screen.getByRole('dialog', { name: `Caixa ${title}` })).toBeTruthy();
+    expect(screen.getByText(display)).toBeTruthy();
   });
 });

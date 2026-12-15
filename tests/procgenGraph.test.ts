@@ -16,6 +16,7 @@ import {
   type SectorGraph,
   type SectorGraphNode,
 } from '../src/shared/procgen/graphBuilder';
+import { getRoomTemplate } from '../src/shared/procgen/roomTemplates';
 import { RAID_CONFIG } from '../src/shared/raid';
 
 /** Seeds usadas nas varreduras; cobrem 8–12 salas e os dois ramos. */
@@ -157,22 +158,43 @@ describe('buildSectorGraph — tipos de sala', () => {
             expect(node.templateId).toBe('spawn_room');
             break;
           case 'extraction':
-            expect(node.templateId).toBe('extraction_chamber');
+            expect([
+              'extraction_chamber',
+              'extraction_open',
+              'extraction_well',
+              'extraction_sublevel',
+            ]).toContain(node.templateId);
             break;
           case 'vault':
             expect(node.templateId).toBe('vault_room');
             break;
           case 'corridor':
-            expect(['corridor_h', 'corridor_v']).toContain(node.templateId);
+            expect(['corridor_h', 'corridor_v', 'corridor_broken', 'corridor_pillars']).toContain(
+              node.templateId,
+            );
             break;
           case 'hall':
-            expect(node.templateId).toBe('hall_tall');
+            expect([
+              'hall_tall',
+              'shop_room',
+              'atrium_stacked',
+              'atrium_grand',
+              'ambush_l',
+              'ambush_u',
+              'gallery_split',
+              'hall_columns',
+            ]).toContain(node.templateId);
             break;
           case 'walkway':
-            expect(node.templateId).toBe('walkway_split');
+            expect([
+              'walkway_split',
+              'mezzanine_hatch',
+              'bridge_hazard',
+              'niche_vaults',
+            ]).toContain(node.templateId);
             break;
           case 'shaft':
-            expect(node.templateId).toBe('shaft_deep');
+            expect(['shaft_deep', 'shaft_multi']).toContain(node.templateId);
             break;
           default:
             throw new Error(`kind inesperado ${node.kind}`);
@@ -313,43 +335,64 @@ describe('buildSectorGraph — containers', () => {
     }
   });
 
-  it('tem exatamente 1 caixa rara fora do cofre', () => {
+  it('substitui a caixa rara por caixotes temáticos coerentes', () => {
     for (const seed of SEEDS) {
       const graph = buildSectorGraph(seed);
-      const rares = graph.population.filter((plan) =>
-        plan.containers.some((container) => container.tableId === 'rare_crate'),
-      );
-      expect(rares.length, `seed ${seed}`).toBe(1);
-      expect(rares[0]?.roomId, `seed ${seed}`).not.toBe(graph.vaultRoomId);
-    }
-  });
+      expect(
+        graph.population.some((plan) =>
+          plan.containers.some((container) => container.tableId === 'rare_crate'),
+        ),
+        `seed ${seed}`,
+      ).toBe(false);
 
-  it('só usa caixas comuns em corredor ou salão', () => {
-    for (const seed of SEEDS) {
-      const graph = buildSectorGraph(seed);
       for (const plan of graph.population) {
-        const node = nodeOf(graph, plan.roomId);
-        const commons = plan.containers.filter((container) => container.tableId === 'common_crate');
-        if (commons.length > 0) {
-          expect(['corridor', 'hall'], `seed ${seed} / ${node.id}`).toContain(node.kind);
+        for (const container of plan.containers) {
+          if (container.tableId === 'vault_crate') {
+            expect(container.profileId, `seed ${seed}`).toBeUndefined();
+            continue;
+          }
+          expect(container.profileId, `seed ${seed} / ${plan.roomId}`).toBeDefined();
+          expect(container.title, `seed ${seed} / ${plan.roomId}`).toMatch(/\S/);
+          expect(container.textureKey, `seed ${seed} / ${plan.roomId}`).toMatch(/^prop_crate/);
         }
       }
     }
   });
 
-  it('respeita a capacidade de caixas comuns do template', () => {
+  it('mantém o cofre com vault_crate + 1 caixote temático de apoio (nunca common)', () => {
+    for (const seed of SEEDS) {
+      const graph = buildSectorGraph(seed);
+      const vaultPlan = graph.population.find((plan) => plan.roomId === graph.vaultRoomId);
+      expect(vaultPlan, `seed ${seed}`).toBeDefined();
+      if (!vaultPlan) {
+        continue;
+      }
+      const themed = vaultPlan.containers.filter(
+        (container) => container.tableId !== 'vault_crate',
+      );
+      expect(themed, `seed ${seed}`).toHaveLength(1);
+      expect(themed[0]?.profileId, `seed ${seed}`).not.toBe('common');
+      expect(['military', 'medical', 'tech'], `seed ${seed}`).toContain(
+        themed[0]?.profileId,
+      );
+    }
+  });
+
+  it('respeita a capacidade de slots temáticos do template fora do cofre', () => {
     for (const seed of SEEDS) {
       const graph = buildSectorGraph(seed);
       for (const plan of graph.population) {
         const node = nodeOf(graph, plan.roomId);
-        const commons = plan.containers.filter((container) => container.tableId === 'common_crate');
-        if (node.kind === 'corridor') {
-          expect(commons.length, `seed ${seed}`).toBeLessThanOrEqual(1);
+        if (node.kind === 'vault' || node.kind === 'spawn') {
+          if (node.kind === 'spawn') {
+            expect(plan.containers, `seed ${seed}`).toHaveLength(0);
+          }
+          continue;
         }
-        if (node.kind === 'hall') {
-          expect(commons.length, `seed ${seed}`).toBeGreaterThanOrEqual(1);
-          expect(commons.length, `seed ${seed}`).toBeLessThanOrEqual(2);
-        }
+        const template = getRoomTemplate(node.templateId);
+        expect(plan.containers.length, `seed ${seed} / ${node.id}`).toBeLessThanOrEqual(
+          template.commonCrates.max,
+        );
       }
     }
   });

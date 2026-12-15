@@ -1,58 +1,52 @@
 /**
- * Montagem espacial do setor procedural (v0.3, WP1).
+ * Montagem espacial do setor procedural (v0.3 → P4-B/WP4.8).
  *
- * Recebe a seed, constrói o grafo (`graphBuilder`) e empacota as salas sem
- * sobreposição numa grade coarse com jitter determinístico. As ligações entre
- * salas são **corredores de costura** de 4–6 tiles: retos quando os pisos estão
- * no mesmo nível, ou um poço estreito com escada quando há desnível. Todas as
- * portas são laterais e ficam no piso de cada sala; salas empilhadas usam o poço
- * lateral, o que evita buracos de teto/piso, quedas de mão única e falta de
- * altura livre.
+ * Recebe a seed, constrói o grafo (`graphBuilder`) e materializa a malha 2×5
+ * com corredores de costura, escotilhas verticais e folhas laterais. O grafo
+ * tem ciclos reais (3–5 colunas com ligação vertical) e cada câmara de extração
+ * expõe sua topologia e direções de entrada no layout.
  *
  * ## Garantias
  *
  * - `buildSector(seed)` é **total**: tenta até `MAX_SECTOR_ATTEMPTS` seeds
  *   derivadas (`seedForAttempt`) e só lança erro depois disso.
- * - Determinístico: mesma seed ⇒ layout deep-equal, arrays em ordem estável.
- * - Nenhuma fonte de aleatoriedade além de `mulberry32` com seeds derivadas.
+ * - Determinístico: mesma seed + bioma ⇒ layout deep-equal, arrays em ordem
+ *   estável, nenhum `localeCompare`.
+ * - Nenhuma fonte de aleatoriedade além de `mulberry32`/`fnv1a`.
  * - O layout devolvido passa em `validateLayout`.
- *
- * ## Convenções de posição (documentadas para WP4/WP6)
- *
- * - `spawn` = pés do jogador no piso da sala de spawn.
- * - `enemySpawns[].x/y` = pés do inimigo no topo do sólido; `patrolMinX` e
- *   `patrolMaxX` ficam no mesmo sólido.
- * - `containers[].x/y` = canto superior esquerdo do corpo 48×48, apoiado no
- *   sólido (`y + 48` = topo do sólido).
- * - `extractionPoints[].x/y` = base do beacon no piso da câmara.
- * - Toda posição e todo sólido são múltiplos de 48 px.
  */
 import type { BiomeId } from '../biomes';
 import { tileKeysForBiome } from '../biomes';
-import { KEYCARD_LOOT_TABLE_ID, type LootTableId } from '../loot';
+import { KEYCARD_LOOT_TABLE_ID } from '../loot';
+import { getLootCrateProfile, profileForLootTable } from '../lootCrateProfile';
+import { solidTileKind } from '../sector';
 import type {
+  DoorSide,
   RoomKind,
+  SectorConnection,
   SectorContainer,
+  SectorDoorway,
   SectorEnemySpawn,
   SectorExtractionPoint,
   SectorLayout,
   SectorRoom,
+  SectorRoomFeature,
   SectorSolid,
   SectorTile,
 } from '../sector';
 import {
   buildSectorGraph,
   nodeById,
+  type ContainerPlan,
+  type GridLeafPlan,
   type SectorGraph,
   type SectorGraphEdge,
   type SectorGraphNode,
 } from './graphBuilder';
 import {
   collectSurfaces,
-  getRoomTemplate,
   instantiateRoom,
   instantiateStitch,
-  SPAWN_CLEARANCE_PX,
   TILE_SIZE,
   tileRectToPx,
   WORLD_MARGIN_TILES,
@@ -60,9 +54,7 @@ import {
   WORLD_MAX_WIDTH,
   type InstantiatedRoom,
   type RoomDoorSpec,
-  type Side,
   type StitchDoorSpec,
-  type Surface,
 } from './roomTemplates';
 import {
   mulberry32,
@@ -75,6 +67,7 @@ import {
   type Rng,
 } from './seedMath';
 import {
+  analyzeRoomSurfaces,
   buildRoomGraph,
   isOptionalMainRoom,
   KEYCARD_MIN_GRAPH_DISTANCE,
@@ -99,44 +92,28 @@ export {
 /* Constantes                                                                 */
 /* -------------------------------------------------------------------------- */
 
-/** Limite de retentativas determinísticas de `buildSector`. */
 export const MAX_SECTOR_ATTEMPTS = 64;
-
-/** Orçamento de colocações por tentativa (proteção contra explosão do DFS). */
 export const MAX_PLACEMENT_TRIALS = 40_000;
 
-/** Largura do corredor de costura reto, em tiles. */
+/** Largura do corredor de costura lateral, em tiles. */
 export const STITCH_FLAT_WIDTH_TILES = 4;
-
-/** Largura do poço de costura com escada, em tiles. */
-export const STITCH_STAIR_WIDTH_TILES = 6;
-
-/** Altura do corredor de costura em função do desnível: `d + 4`. */
+export const STITCH_STAIR_WIDTH_TILES = 4;
 export const STITCH_EXTRA_HEIGHT_TILES = 4;
-
-/** Folga vertical entre salas empilhadas, em tiles. */
 export const STACK_GAP_TILES = 1;
-
-/** Desníveis testados para ligações horizontais, em tiles. */
-export const PLACEMENT_OFFSETS_TILES = [-12, -9, -6, -3, 0, 3, 6, 9, 12] as const;
-
-/** Níveis aceitos para porta elevada (varanda do salão/passarela). */
+export const PLACEMENT_OFFSETS_TILES = [0] as const;
 export const HOST_UPPER_LEVELS = [6, 9, 12] as const;
-
-/** Fração superior da faixa de dimensões usada no empacotamento. */
 export const ROOM_SIZE_BIAS = 0.5;
 
-/** Capacidade máxima de conteúdo antes das margens do mundo. */
 export const CONTENT_MAX_WIDTH_PX = WORLD_MAX_WIDTH - 2 * WORLD_MARGIN_TILES * TILE_SIZE;
 export const CONTENT_MAX_HEIGHT_PX = WORLD_MAX_HEIGHT - 2 * WORLD_MARGIN_TILES * TILE_SIZE;
 
 const TILE = TILE_SIZE;
+const GRID_GAP_TILES = 4;
+const LEAF_STITCH_TILES = 4;
 
-const CONTAINER_TITLES: Readonly<Record<'common_crate' | 'rare_crate' | 'vault_crate', string>> = {
-  common_crate: 'Caixa de Suprimentos',
-  rare_crate: 'Caixa Blindada',
-  vault_crate: 'Cofre Protegido',
-};
+const VAULT_CONTAINER_TITLE = 'Cofre Protegido';
+const KEYCARD_CONTAINER_TITLE = 'Caixa de Acesso';
+const CONTAINER_SIZE = TILE;
 
 /* -------------------------------------------------------------------------- */
 /* Tipos internos                                                             */
@@ -157,7 +134,7 @@ interface RoomPlacement {
   readonly heightTiles: number;
   x: number;
   y: number;
-  readonly doors: RoomDoorSpec[];
+  doors: RoomDoorSpec[];
 }
 
 interface StitchPlacement {
@@ -170,651 +147,44 @@ interface StitchPlacement {
   readonly doors: StitchDoorSpec[];
 }
 
-interface Candidate {
-  readonly childRoom: RoomPlacement;
-  readonly stitch: StitchPlacement | null;
-  readonly parentDoor: RoomDoorSpec | null;
-  readonly upperDoor: RoomDoorSpec | null;
-  readonly rects: readonly Rect[];
-  readonly score: number;
-  readonly key: number;
+interface ConnectionDraft {
+  readonly edgeId: string;
+  readonly fromRoomId: string;
+  readonly toRoomId: string;
+  readonly stitchRoomId: string | null;
+  readonly kind: 'floor' | 'vertical' | 'upper';
+  readonly fromSide: DoorSide;
+  readonly toSide: DoorSide;
+  readonly fromLevelTiles: number;
+  readonly toLevelTiles: number;
 }
 
 interface Sketch {
   readonly graph: SectorGraph;
   readonly rooms: RoomPlacement[];
   readonly stitches: StitchPlacement[];
-  readonly dims: Map<string, { widthTiles: number; heightTiles: number }>;
-  readonly upperLevels: Map<string, number>;
+  readonly connections: ConnectionDraft[];
   readonly spawnPoint: { x: number; y: number };
 }
 
 class PlacementFailure extends Error {}
 
 /* -------------------------------------------------------------------------- */
-/* Geometria auxiliar                                                         */
+/* Utilidades geométricas                                                     */
 /* -------------------------------------------------------------------------- */
-
-function roomRect(room: RoomPlacement): Rect {
-  return {
-    x: room.x,
-    y: room.y,
-    width: room.widthTiles * TILE,
-    height: room.heightTiles * TILE,
-  };
-}
-
-function stitchRect(stitch: StitchPlacement): Rect {
-  return {
-    x: stitch.x,
-    y: stitch.y,
-    width: stitch.widthTiles * TILE,
-    height: stitch.heightTiles * TILE,
-  };
-}
-
-function overlaps(a: Rect, b: Rect): boolean {
-  return (
-    a.x < b.x + b.width &&
-    b.x < a.x + a.width &&
-    a.y < b.y + b.height &&
-    b.y < a.y + a.height
-  );
-}
-
-function pointToRectDistance(point: { x: number; y: number }, rect: Rect): number {
-  const dx = Math.max(rect.x - point.x, 0, point.x - (rect.x + rect.width));
-  const dy = Math.max(rect.y - point.y, 0, point.y - (rect.y + rect.height));
-  return Math.hypot(dx, dy);
-}
-
-interface Bounds {
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
-}
-
-function boundsOf(rects: readonly Rect[]): Bounds {
-  if (rects.length === 0) {
-    return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
-  }
-
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-
-  for (const rect of rects) {
-    minX = Math.min(minX, rect.x);
-    minY = Math.min(minY, rect.y);
-    maxX = Math.max(maxX, rect.x + rect.width);
-    maxY = Math.max(maxY, rect.y + rect.height);
-  }
-
-  return { minX, minY, maxX, maxY };
-}
-
-function boundsArea(bounds: Bounds): number {
-  return (bounds.maxX - bounds.minX) * (bounds.maxY - bounds.minY);
-}
 
 function floorTopOf(room: { y: number; heightTiles: number }): number {
   return room.y + (room.heightTiles - 1) * TILE;
 }
 
-/* -------------------------------------------------------------------------- */
-/* Dimensões e níveis                                                         */
-/* -------------------------------------------------------------------------- */
-
-function chooseDimensions(
-  node: SectorGraphNode,
-  rng: Rng,
-  biome: BiomeId,
-): { widthTiles: number; heightTiles: number } {
-  const template = getRoomTemplate(node.templateId, biome);
-  const widthHigh = Math.min(
-    template.widthTiles.max,
-    template.widthTiles.min +
-      Math.floor((template.widthTiles.max - template.widthTiles.min) * ROOM_SIZE_BIAS),
-  );
-  const heightHigh = Math.min(
-    template.heightTiles.max,
-    template.heightTiles.min +
-      Math.floor((template.heightTiles.max - template.heightTiles.min) * ROOM_SIZE_BIAS),
-  );
-
-  const widthTiles = randomInt(template.widthTiles.min, Math.max(template.widthTiles.min, widthHigh), rng);
-  const heightTiles = randomInt(
-    template.heightTiles.min,
-    Math.max(template.heightTiles.min, heightHigh),
-    rng,
-  );
-
-  return { widthTiles, heightTiles };
-}
-
-function chooseUpperLevel(
-  node: SectorGraphNode,
-  heightTiles: number,
-  biome: BiomeId,
-): number {
-  const template = getRoomTemplate(node.templateId, biome);
-  const maxAllowed = Math.min(template.upperDoorLevels.max, heightTiles - 4);
-  const allowed = HOST_UPPER_LEVELS.filter((level) => level <= maxAllowed);
-  return allowed[allowed.length - 1] ?? 0;
-}
-
-/* -------------------------------------------------------------------------- */
-/* Geração de candidatos                                                      */
-/* -------------------------------------------------------------------------- */
-
-interface FloorSidesState {
-  readonly used: Set<Side>;
-}
-
-function freeFloorSide(state: FloorSidesState, side: Side): boolean {
-  return !state.used.has(side);
-}
-
-function stitchHeightFor(offsetTiles: number): number {
-  return Math.abs(offsetTiles) + STITCH_EXTRA_HEIGHT_TILES;
-}
-
-function stitchWidthFor(offsetTiles: number): number {
-  return offsetTiles === 0 ? STITCH_FLAT_WIDTH_TILES : STITCH_STAIR_WIDTH_TILES;
-}
-
-/**
- * Ligação horizontal (lados opostos) ou empilhada (mesmo lado) entre duas
- * salas. O corredor de costura fica sempre no meio e absorve o desnível.
- */
-function makeChainCandidates(
-  parent: RoomPlacement,
-  parentSides: FloorSidesState,
-  child: SectorGraphNode,
-  childDims: { widthTiles: number; heightTiles: number },
-  edgeId: string,
-  rng: Rng,
-): Candidate[] {
-  const parentFloor = floorTopOf(parent);
-  const parentRight = parent.x + parent.widthTiles * TILE;
-  const parentBottom = parent.y + parent.heightTiles * TILE;
-  const candidates: Candidate[] = [];
-
-  const add = (
-    childX: number,
-    childFloor: number,
-    stitchX: number,
-    stitchFloor: number,
-    stitchWidth: number,
-    stitchDoors: StitchDoorSpec[],
-    parentDoor: RoomDoorSpec,
-    childDoor: RoomDoorSpec,
-    offsetTiles: number,
-  ): void => {
-    const stitchHeight = stitchHeightFor(offsetTiles);
-    const stitch: StitchPlacement = {
-      id: `stitch-${edgeId}`,
-      edgeId,
-      x: stitchX,
-      y: stitchFloor - (stitchHeight - 1) * TILE,
-      widthTiles: stitchWidth,
-      heightTiles: stitchHeight,
-      doors: stitchDoors,
-    };
-    const childRoom: RoomPlacement = {
-      nodeId: child.id,
-      templateId: child.templateId,
-      kind: child.kind,
-      widthTiles: childDims.widthTiles,
-      heightTiles: childDims.heightTiles,
-      x: childX,
-      y: childFloor - (childDims.heightTiles - 1) * TILE,
-      doors: [childDoor],
-    };
-
-    candidates.push({
-      childRoom,
-      stitch,
-      parentDoor,
-      upperDoor: null,
-      rects: [roomRect(childRoom), stitchRect(stitch)],
-      score: 0,
-      key: rng(),
-    });
-  };
-
-  for (const side of ['right', 'left'] as const) {
-    if (!freeFloorSide(parentSides, side)) {
-      continue;
-    }
-
-    for (const offsetTiles of PLACEMENT_OFFSETS_TILES) {
-      const childFloor = parentFloor + offsetTiles * TILE;
-      const stitchWidth = stitchWidthFor(offsetTiles);
-      const stitchFloor = Math.max(parentFloor, childFloor);
-
-      if (side === 'right') {
-        const stitchX = parentRight;
-        const childX = parentRight + stitchWidth * TILE;
-        const leftLevel = (stitchFloor - parentFloor) / TILE;
-        const rightLevel = (stitchFloor - childFloor) / TILE;
-        add(
-          childX,
-          childFloor,
-          stitchX,
-          stitchFloor,
-          stitchWidth,
-          [
-            { side: 'left', levelTiles: leftLevel },
-            { side: 'right', levelTiles: rightLevel },
-          ],
-          { side: 'right', levelTiles: 0 },
-          { side: 'left', levelTiles: 0 },
-          offsetTiles,
-        );
-      } else {
-        const stitchX = parent.x - stitchWidth * TILE;
-        const childX = stitchX - childDims.widthTiles * TILE;
-        const rightLevel = (stitchFloor - parentFloor) / TILE;
-        const leftLevel = (stitchFloor - childFloor) / TILE;
-        add(
-          childX,
-          childFloor,
-          stitchX,
-          stitchFloor,
-          stitchWidth,
-          [
-            { side: 'left', levelTiles: leftLevel },
-            { side: 'right', levelTiles: rightLevel },
-          ],
-          { side: 'left', levelTiles: 0 },
-          { side: 'right', levelTiles: 0 },
-          offsetTiles,
-        );
-      }
-    }
+function compareIdsBinary(a: string, b: string): number {
+  if (a < b) {
+    return -1;
   }
-
-  // Salas empilhadas: mesmo lado para as duas, corredor-poço ao lado.
-  for (const side of ['right', 'left'] as const) {
-    if (!freeFloorSide(parentSides, side)) {
-      continue;
-    }
-
-    for (const direction of ['above', 'below'] as const) {
-      for (const gap of [STACK_GAP_TILES, STACK_GAP_TILES + 1]) {
-        const childX =
-          side === 'right' ? parentRight - childDims.widthTiles * TILE : parent.x;
-        const childY =
-          direction === 'above'
-            ? parent.y - gap * TILE - childDims.heightTiles * TILE
-            : parentBottom + gap * TILE;
-        const childFloor = childY + (childDims.heightTiles - 1) * TILE;
-        const stitchWidth = STITCH_STAIR_WIDTH_TILES;
-        const stitchFloor = Math.max(parentFloor, childFloor);
-        const offsetTiles = Math.abs(childFloor - parentFloor) / TILE;
-        const stitchHeight = stitchHeightFor(offsetTiles);
-        const stitchX = side === 'right' ? parentRight : parent.x - stitchWidth * TILE;
-        const stitchY = stitchFloor - (stitchHeight - 1) * TILE;
-        const parentLevel = (stitchFloor - parentFloor) / TILE;
-        const childLevel = (stitchFloor - childFloor) / TILE;
-        const doorSide = side;
-        const stitchDoorSide: Side = side === 'right' ? 'left' : 'right';
-
-        const childRoom: RoomPlacement = {
-          nodeId: child.id,
-          templateId: child.templateId,
-          kind: child.kind,
-          widthTiles: childDims.widthTiles,
-          heightTiles: childDims.heightTiles,
-          x: childX,
-          y: childY,
-          doors: [{ side: doorSide, levelTiles: 0 }],
-        };
-        const stitch: StitchPlacement = {
-          id: `stitch-${edgeId}`,
-          edgeId,
-          x: stitchX,
-          y: stitchY,
-          widthTiles: stitchWidth,
-          heightTiles: stitchHeight,
-          doors: [
-            { side: stitchDoorSide, levelTiles: parentLevel },
-            { side: stitchDoorSide, levelTiles: childLevel },
-          ],
-        };
-
-        candidates.push({
-          childRoom,
-          stitch,
-          parentDoor: { side: doorSide, levelTiles: 0 },
-          upperDoor: null,
-          rects: [roomRect(childRoom), stitchRect(stitch)],
-          score: 0,
-          key: rng(),
-        });
-      }
-    }
+  if (a > b) {
+    return 1;
   }
-
-  return candidates;
-}
-
-function makeUpperCandidates(
-  host: RoomPlacement,
-  hostLevel: number,
-  leaf: SectorGraphNode,
-  leafDims: { widthTiles: number; heightTiles: number },
-  edgeId: string,
-  rng: Rng,
-): Candidate[] {
-  const hostFloor = floorTopOf(host);
-  const upperFloor = hostFloor - hostLevel * TILE;
-  const candidates: Candidate[] = [];
-
-  for (const side of ['right', 'left'] as const) {
-    const width = STITCH_FLAT_WIDTH_TILES;
-    const stitchX = side === 'right' ? host.x + host.widthTiles * TILE : host.x - width * TILE;
-    const leafX =
-      side === 'right'
-        ? stitchX + width * TILE
-        : stitchX - leafDims.widthTiles * TILE;
-    const leafSide: Side = side === 'right' ? 'left' : 'right';
-    const leafRoom: RoomPlacement = {
-      nodeId: leaf.id,
-      templateId: leaf.templateId,
-      kind: leaf.kind,
-      widthTiles: leafDims.widthTiles,
-      heightTiles: leafDims.heightTiles,
-      x: leafX,
-      y: upperFloor - (leafDims.heightTiles - 1) * TILE,
-      doors: [{ side: leafSide, levelTiles: 0 }],
-    };
-    const stitch: StitchPlacement = {
-      id: `stitch-${edgeId}`,
-      edgeId,
-      x: stitchX,
-      y: upperFloor - 3 * TILE,
-      widthTiles: width,
-      heightTiles: STITCH_EXTRA_HEIGHT_TILES,
-      doors: [
-        { side: 'left', levelTiles: 0 },
-        { side: 'right', levelTiles: 0 },
-      ],
-    };
-
-    candidates.push({
-      childRoom: leafRoom,
-      stitch,
-      parentDoor: null,
-      upperDoor: { side, levelTiles: hostLevel },
-      rects: [roomRect(leafRoom), stitchRect(stitch)],
-      score: 0,
-      key: rng(),
-    });
-  }
-
-  return candidates;
-}
-
-/* -------------------------------------------------------------------------- */
-/* Sketch (posicionamento)                                                    */
-/* -------------------------------------------------------------------------- */
-
-function childrenByParent(graph: SectorGraph): Map<string, SectorGraphEdge[]> {
-  const map = new Map<string, SectorGraphEdge[]>();
-  for (const node of graph.nodes) {
-    map.set(node.id, []);
-  }
-  for (const edge of graph.edges) {
-    map.get(edge.from)?.push(edge);
-  }
-  return map;
-}
-
-function tryFit(
-  candidate: Candidate,
-  rooms: readonly Rect[],
-  stitches: readonly Rect[],
-  spawnPoint: { x: number; y: number },
-): boolean {
-  const all = [...rooms, ...stitches];
-
-  for (const rect of candidate.rects) {
-    for (const existing of all) {
-      if (overlaps(rect, existing)) {
-        return false;
-      }
-    }
-  }
-
-  // Folga estrutural do spawn: as salas ficam a >= 480 px do ponto de spawn.
-  const childRect = candidate.rects[0];
-  if (childRect && pointToRectDistance(spawnPoint, childRect) < SPAWN_CLEARANCE_PX) {
-    return false;
-  }
-
-  const bounds = boundsOf([...all, ...candidate.rects]);
-  const width = bounds.maxX - bounds.minX;
-  const height = bounds.maxY - bounds.minY;
-  return width <= CONTENT_MAX_WIDTH_PX && height <= CONTENT_MAX_HEIGHT_PX;
-}
-
-function chooseSortedCandidates(candidates: Candidate[]): Candidate[] {
-  return [...candidates].sort((a, b) => a.score - b.score || a.key - b.key);
-}
-
-function withScore(candidates: Candidate[], rooms: readonly Rect[], stitches: readonly Rect[]): Candidate[] {
-  return candidates.map((candidate) => {
-    const bounds = boundsOf([...rooms, ...stitches, ...candidate.rects]);
-    const offset = candidate.stitch
-      ? Math.abs(candidate.stitch.heightTiles - STITCH_EXTRA_HEIGHT_TILES)
-      : 0;
-    return {
-      ...candidate,
-      score: boundsArea(bounds) + offset * 30_000,
-    };
-  });
-}
-
-interface SketchState {
-  readonly rooms: RoomPlacement[];
-  readonly stitches: StitchPlacement[];
-  readonly roomRects: Rect[];
-  readonly stitchRects: Rect[];
-  readonly floorSides: Map<string, FloorSidesState>;
-  readonly journal: Array<() => void>;
-  trials: number;
-}
-
-function sketchSector(graph: SectorGraph, seed: number, biome: BiomeId): Sketch {
-  const dims = new Map<string, { widthTiles: number; heightTiles: number }>();
-  const upperLevels = new Map<string, number>();
-
-  for (const node of graph.nodes) {
-    const rng = mulberry32(seedForRoom(seed, node.id));
-    const size = chooseDimensions(node, rng, biome);
-    dims.set(node.id, size);
-
-    if (node.hostOf) {
-      upperLevels.set(node.id, chooseUpperLevel(node, size.heightTiles, biome));
-    }
-  }
-
-  const root = nodeById(graph, graph.rootId);
-  const rootDims = dims.get(graph.rootId);
-  if (!root || !rootDims) {
-    throw new PlacementFailure('sketchSector: sala raiz ausente.');
-  }
-
-  const spawnRoom: RoomPlacement = {
-    nodeId: root.id,
-    templateId: root.templateId,
-    kind: root.kind,
-    widthTiles: rootDims.widthTiles,
-    heightTiles: rootDims.heightTiles,
-    x: 0,
-    y: 0,
-    doors: [],
-  };
-  const spawnPoint = {
-    x: (rootDims.widthTiles / 2) * TILE,
-    y: (rootDims.heightTiles - 1) * TILE,
-  };
-
-  const state: SketchState = {
-    rooms: [spawnRoom],
-    stitches: [],
-    roomRects: [roomRect(spawnRoom)],
-    stitchRects: [],
-    floorSides: new Map([[root.id, { used: new Set<Side>() }]]),
-    journal: [],
-    trials: 0,
-  };
-
-  const children = childrenByParent(graph);
-
-  const commit = (candidate: Candidate, edge: SectorGraphEdge): void => {
-    const parentId = edge.from;
-    const { childRoom, stitch, parentDoor, upperDoor } = candidate;
-
-    state.rooms.push(childRoom);
-    state.roomRects.push(roomRect(childRoom));
-    state.floorSides.set(childRoom.nodeId, { used: new Set<Side>() });
-    const childSides = state.floorSides.get(childRoom.nodeId);
-    const childDoor = childRoom.doors[0];
-
-    state.journal.push(() => {
-      state.rooms.pop();
-      state.roomRects.pop();
-      state.floorSides.delete(childRoom.nodeId);
-    });
-
-    if (childSides && childDoor) {
-      childSides.used.add(childDoor.side);
-      state.journal.push(() => {
-        childSides.used.delete(childDoor.side);
-      });
-    }
-
-    const parent = state.rooms.find((room) => room.nodeId === parentId);
-    const parentSides = state.floorSides.get(parentId);
-
-    if (parent && parentDoor) {
-      parent.doors.push(parentDoor);
-      state.journal.push(() => {
-        parent.doors.pop();
-      });
-      parentSides?.used.add(parentDoor.side);
-      state.journal.push(() => {
-        parentSides?.used.delete(parentDoor.side);
-      });
-    }
-
-    if (parent && upperDoor) {
-      parent.doors.push(upperDoor);
-      state.journal.push(() => {
-        parent.doors.pop();
-      });
-    }
-
-    if (stitch) {
-      state.stitches.push(stitch);
-      state.stitchRects.push(stitchRect(stitch));
-      state.journal.push(() => {
-        state.stitches.pop();
-        state.stitchRects.pop();
-      });
-    }
-  };
-
-  const rollback = (marker: number): void => {
-    while (state.journal.length > marker) {
-      const undo = state.journal.pop();
-      undo?.();
-    }
-  };
-
-  const placeChildren = (nodeId: string, index: number): boolean => {
-    const list = children.get(nodeId) ?? [];
-    if (index >= list.length) {
-      return true;
-    }
-
-    const edge = list[index];
-    const parent = state.rooms.find((room) => room.nodeId === nodeId);
-    if (!edge || !parent) {
-      return false;
-    }
-
-    const childNode = nodeById(graph, edge.to);
-    const childDims = dims.get(edge.to);
-    const parentSides = state.floorSides.get(nodeId);
-    if (!childNode || !childDims || !parentSides) {
-      return false;
-    }
-
-    const edgeRng = mulberry32(seedForRoom(seed, `edge:${edge.id}`));
-    let candidates: Candidate[];
-
-    if (edge.upper) {
-      const hostLevel = upperLevels.get(nodeId) ?? 0;
-      if (hostLevel <= 0) {
-        return false;
-      }
-      candidates = makeUpperCandidates(parent, hostLevel, childNode, childDims, edge.id, edgeRng);
-    } else {
-      candidates = makeChainCandidates(parent, parentSides, childNode, childDims, edge.id, edgeRng);
-    }
-
-    candidates = withScore(candidates, state.roomRects, state.stitchRects);
-    const sorted = chooseSortedCandidates(candidates);
-    const marker = state.journal.length;
-
-    for (const candidate of sorted) {
-      state.trials += 1;
-      if (state.trials > MAX_PLACEMENT_TRIALS) {
-        throw new PlacementFailure('sketchSector: orçamento de colocações esgotado.');
-      }
-
-      if (!tryFit(candidate, state.roomRects, state.stitchRects, spawnPoint)) {
-        continue;
-      }
-
-      commit(candidate, edge);
-      if (placeChildren(edge.to, 0) && placeChildren(nodeId, index + 1)) {
-        return true;
-      }
-      rollback(marker);
-    }
-
-    return false;
-  };
-
-  const ok = placeChildren(graph.rootId, 0);
-  if (!ok) {
-    throw new PlacementFailure('sketchSector: não foi possível posicionar todas as salas.');
-  }
-
-  return {
-    graph,
-    rooms: state.rooms,
-    stitches: state.stitches,
-    dims,
-    upperLevels,
-    spawnPoint,
-  };
-}
-
-/* -------------------------------------------------------------------------- */
-/* Montagem do layout                                                         */
-/* -------------------------------------------------------------------------- */
-
-function sortDoors(doors: readonly RoomDoorSpec[]): RoomDoorSpec[] {
-  const order: Record<Side, number> = { left: 0, right: 1 };
-  return [...doors].sort((a, b) => order[a.side] - order[b.side] || a.levelTiles - b.levelTiles);
+  return 0;
 }
 
 function textureKeyForTile(tile: SectorTile, biome: BiomeId): string {
@@ -829,15 +199,308 @@ function textureKeyForTile(tile: SectorTile, biome: BiomeId): string {
   }
 }
 
+function sortDoors(doors: readonly RoomDoorSpec[]): RoomDoorSpec[] {
+  const order: Record<DoorSide, number> = { left: 0, right: 1, top: 2, bottom: 3 };
+  return [...doors].sort(
+    (a, b) =>
+      order[a.side] - order[b.side] ||
+      a.levelTiles - b.levelTiles ||
+      (a.columnTiles ?? 0) - (b.columnTiles ?? 0),
+  );
+}
+
+function addDoor(room: RoomPlacement, door: RoomDoorSpec): void {
+  room.doors.push(door);
+}
+
+function findDoorway(
+  room: SectorRoom,
+  side: DoorSide,
+  levelTiles: number,
+  columnTiles?: number,
+): SectorDoorway | undefined {
+  return room.doorways.find(
+    (doorway) =>
+      doorway.side === side &&
+      (doorway.levelTiles ?? 0) === levelTiles &&
+      (columnTiles === undefined || (doorway.columnTiles ?? -1) === columnTiles),
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Sketch da malha 2×5 + folhas                                               */
+/* -------------------------------------------------------------------------- */
+
+function hostSideByRoom(graph: SectorGraph): Map<string, 'left' | 'right'> {
+  const map = new Map<string, 'left' | 'right'>();
+  for (const leaf of graph.gridPlan.leaves) {
+    map.set(leaf.hostRoomId, leaf.side);
+  }
+  return map;
+}
+
+function chooseVerticalDoorColumn(
+  widthTiles: number,
+  hostSide: 'left' | 'right' | undefined,
+  rng: Rng,
+): number {
+  const maxColumn = widthTiles - 3;
+  if (maxColumn < 1) {
+    return 1;
+  }
+  if (hostSide === 'left') {
+    // A escada da porta elevada ocupa a borda esquerda; a escotilha fica do
+    // centro para a direita para não conflitar com o patamar.
+    const landingEdge = Math.min(4, Math.max(2, widthTiles - 2));
+    const min = Math.min(maxColumn, landingEdge + 1);
+    return randomInt(Math.max(1, min), maxColumn, rng);
+  }
+  if (hostSide === 'right') {
+    // Idem, espelhado: deixa livre a faixa do patamar da direita.
+    const landingEdge = Math.min(4, Math.max(2, widthTiles - 2));
+    const safeMax = Math.max(1, widthTiles - landingEdge - 3);
+    const max = Math.min(maxColumn, safeMax);
+    return randomInt(1, Math.max(1, max), rng);
+  }
+  return randomInt(1, maxColumn, rng);
+}
+
+function sketchSector(graph: SectorGraph, seed: number, biome: BiomeId): Sketch {
+  const columnWidths = graph.gridPlan.columnWidthsTiles;
+  const columnX: number[] = [];
+  let cursor = 0;
+  for (let col = 0; col < graph.gridPlan.columns; col += 1) {
+    columnX.push(cursor);
+    cursor += (columnWidths[col] ?? 12) + GRID_GAP_TILES;
+  }
+
+  const rooms = new Map<string, RoomPlacement>();
+  const byGrid = new Map<string, RoomPlacement>();
+  const baseFloor = 0;
+
+  for (const node of graph.nodes) {
+    if (!node.grid) {
+      continue;
+    }
+    const widthTiles = node.widthTiles ?? 12;
+    const heightTiles = node.heightTiles ?? 8;
+    const x = (columnX[node.grid.col] ?? 0) * TILE;
+    if (node.grid.row === 'bottom') {
+      const y = baseFloor - (heightTiles - 1) * TILE;
+      const placement: RoomPlacement = {
+        nodeId: node.id,
+        templateId: node.templateId,
+        kind: node.kind,
+        widthTiles,
+        heightTiles,
+        x,
+        y,
+        doors: [],
+      };
+      rooms.set(node.id, placement);
+      byGrid.set(`${node.grid.col}:${node.grid.row}`, placement);
+    } else {
+      const bottom = byGrid.get(`${node.grid.col}:bottom`);
+      if (!bottom) {
+        throw new PlacementFailure(`sketchSector: coluna ${node.grid.col} sem módulo inferior.`);
+      }
+      const y = bottom.y - heightTiles * TILE;
+      const placement: RoomPlacement = {
+        nodeId: node.id,
+        templateId: node.templateId,
+        kind: node.kind,
+        widthTiles,
+        heightTiles,
+        x,
+        y,
+        doors: [],
+      };
+      rooms.set(node.id, placement);
+      byGrid.set(`${node.grid.col}:${node.grid.row}`, placement);
+    }
+  }
+
+  // Folhas laterais (fora da malha).
+  const hostSides = hostSideByRoom(graph);
+  for (const leaf of graph.gridPlan.leaves) {
+    const node = nodeById(graph, leaf.roomId);
+    const host = rooms.get(leaf.hostRoomId);
+    if (!node || !host) {
+      throw new PlacementFailure(`sketchSector: folha ${leaf.roomId} sem host.`);
+    }
+    const widthTiles = node.widthTiles ?? 12;
+    const heightTiles = node.heightTiles ?? 8;
+    const hostFloor = floorTopOf(host);
+    const leafFloor = hostFloor - leaf.upperLevelTiles * TILE;
+    const x =
+      leaf.side === 'left'
+        ? host.x - LEAF_STITCH_TILES * TILE - widthTiles * TILE
+        : host.x + host.widthTiles * TILE + LEAF_STITCH_TILES * TILE;
+    const y = leafFloor - (heightTiles - 1) * TILE;
+    rooms.set(node.id, {
+      nodeId: node.id,
+      templateId: node.templateId,
+      kind: node.kind,
+      widthTiles,
+      heightTiles,
+      x,
+      y,
+      doors: [],
+    });
+  }
+
+  const stitches: StitchPlacement[] = [];
+  const connections: ConnectionDraft[] = [];
+
+  for (const edge of graph.edges) {
+    if (edge.placement === 'horizontal') {
+      const from = rooms.get(edge.from);
+      const to = rooms.get(edge.to);
+      if (!from || !to) {
+        throw new PlacementFailure(`sketchSector: aresta ${edge.id} sem salas.`);
+      }
+      addDoor(from, { side: 'right', levelTiles: 0 });
+      addDoor(to, { side: 'left', levelTiles: 0 });
+
+      const stitchX = from.x + from.widthTiles * TILE;
+      const fromFloor = floorTopOf(from);
+      const toFloor = floorTopOf(to);
+      const stitchFloor = Math.max(fromFloor, toFloor);
+      const offsetTiles = Math.abs(toFloor - fromFloor) / TILE;
+      const heightTiles = Math.max(STITCH_EXTRA_HEIGHT_TILES, offsetTiles + STITCH_EXTRA_HEIGHT_TILES);
+      stitches.push({
+        id: `stitch-${edge.id}`,
+        edgeId: edge.id,
+        x: stitchX,
+        y: stitchFloor - (heightTiles - 1) * TILE,
+        widthTiles: Math.max(4, GRID_GAP_TILES),
+        heightTiles,
+        doors: [
+          { side: 'left', levelTiles: (stitchFloor - fromFloor) / TILE },
+          { side: 'right', levelTiles: (stitchFloor - toFloor) / TILE },
+        ],
+      });
+      connections.push({
+        edgeId: edge.id,
+        fromRoomId: edge.from,
+        toRoomId: edge.to,
+        stitchRoomId: `stitch-${edge.id}`,
+        kind: 'floor',
+        fromSide: 'right',
+        toSide: 'left',
+        fromLevelTiles: 0,
+        toLevelTiles: 0,
+      });
+      continue;
+    }
+
+    if (edge.placement === 'vertical') {
+      const bottom = rooms.get(edge.from);
+      const top = rooms.get(edge.to);
+      if (!bottom || !top) {
+        throw new PlacementFailure(`sketchSector: aresta vertical ${edge.id} sem salas.`);
+      }
+      const columnTiles = chooseVerticalDoorColumn(
+        bottom.widthTiles,
+        hostSides.get(bottom.nodeId) ?? hostSides.get(top.nodeId),
+        mulberry32(seedForRoom(seed, `vdoor:${edge.id}`)),
+      );
+      addDoor(bottom, { side: 'top', levelTiles: 0, columnTiles });
+      addDoor(top, { side: 'bottom', levelTiles: 0, columnTiles });
+      connections.push({
+        edgeId: edge.id,
+        fromRoomId: edge.from,
+        toRoomId: edge.to,
+        stitchRoomId: null,
+        kind: 'vertical',
+        fromSide: 'top',
+        toSide: 'bottom',
+        fromLevelTiles: 0,
+        toLevelTiles: 0,
+      });
+      continue;
+    }
+
+    if (edge.placement === 'upper') {
+      const host = rooms.get(edge.from);
+      const leaf = rooms.get(edge.to);
+      if (!host || !leaf) {
+        throw new PlacementFailure(`sketchSector: folha ${edge.to} sem host.`);
+      }
+      const plan = graph.gridPlan.leaves.find((entry) => entry.roomId === edge.to);
+      if (!plan) {
+        throw new PlacementFailure(`sketchSector: plano da folha ${edge.to} ausente.`);
+      }
+      const hostSide = plan.side;
+      const leafSide: DoorSide = hostSide === 'left' ? 'right' : 'left';
+      const stitchX =
+        hostSide === 'left'
+          ? host.x - LEAF_STITCH_TILES * TILE
+          : host.x + host.widthTiles * TILE;
+      const leafFloor = leaf.y + (leaf.heightTiles - 1) * TILE;
+      addDoor(host, { side: hostSide, levelTiles: plan.upperLevelTiles });
+      addDoor(leaf, { side: leafSide, levelTiles: 0 });
+      stitches.push({
+        id: `stitch-${edge.id}`,
+        edgeId: edge.id,
+        x: stitchX,
+        y: leafFloor - (LEAF_STITCH_TILES - 1) * TILE,
+        widthTiles: LEAF_STITCH_TILES,
+        heightTiles: LEAF_STITCH_TILES,
+        doors: [
+          { side: 'left', levelTiles: 0 },
+          { side: 'right', levelTiles: 0 },
+        ],
+      });
+      connections.push({
+        edgeId: edge.id,
+        fromRoomId: edge.from,
+        toRoomId: edge.to,
+        stitchRoomId: `stitch-${edge.id}`,
+        kind: 'upper',
+        fromSide: hostSide,
+        toSide: leafSide,
+        fromLevelTiles: plan.upperLevelTiles,
+        toLevelTiles: 0,
+      });
+    }
+  }
+
+  const spawnNode = nodeById(graph, graph.gridPlan.spawnCellId);
+  const spawnRoom = rooms.get(graph.gridPlan.spawnCellId);
+  if (!spawnNode || !spawnRoom) {
+    throw new PlacementFailure('sketchSector: sala de spawn ausente.');
+  }
+
+  const spawnPoint = {
+    x: spawnRoom.x + Math.floor(spawnRoom.widthTiles / 2) * TILE,
+    y: floorTopOf(spawnRoom),
+  };
+
+  return {
+    graph,
+    rooms: graph.nodes
+      .map((node) => rooms.get(node.id))
+      .filter((room): room is RoomPlacement => Boolean(room)),
+    stitches,
+    connections,
+    spawnPoint,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Instanciação em px                                                         */
+/* -------------------------------------------------------------------------- */
+
 function instantiateRoomPx(
   placement: RoomPlacement,
   seed: number,
   offsetX: number,
   offsetY: number,
   biome: BiomeId,
-): SectorRoom {
+): { room: SectorRoom; instantiated: InstantiatedRoom } {
   const rng = mulberry32(seedForRoom(seed, `${placement.nodeId}:content`));
-  const instantiated: InstantiatedRoom = instantiateRoom(
+  const instantiated = instantiateRoom(
     placement.templateId,
     placement.widthTiles,
     placement.heightTiles,
@@ -857,28 +520,50 @@ function instantiateRoomPx(
       width: px.width,
       height: px.height,
       tile: solid.tile,
-      // Bioma industrial mantém o objeto legado idêntico (sem textureKey);
-      // a cena resolve pelas chaves do bioma. Novos biomas já carregam a chave.
       ...(biome === 'industrial' ? {} : { textureKey: textureKeyForTile(solid.tile, biome) }),
     };
   });
 
-  const doorways = instantiated.doorways.map((doorway) => {
+  const doorways: SectorDoorway[] = instantiated.doorways.map((doorway) => {
     const px = tileRectToPx(doorway.rect, originX, originY);
-    return { x: px.x, y: px.y, width: px.width, height: px.height };
+    return {
+      x: px.x,
+      y: px.y,
+      width: px.width,
+      height: px.height,
+      side: doorway.side,
+      levelTiles: doorway.levelTiles,
+      ...(doorway.columnTiles === undefined ? {} : { columnTiles: doorway.columnTiles }),
+    };
+  });
+
+  const features: SectorRoomFeature[] | undefined = instantiated.features?.map((feature) => {
+    const px = tileRectToPx(feature, originX, originY);
+    return {
+      kind: feature.kind,
+      x: px.x,
+      y: px.y,
+      width: px.width,
+      height: px.height,
+    };
   });
 
   return {
-    id: placement.nodeId,
-    kind: placement.kind,
-    bounds: {
-      x: originX,
-      y: originY,
-      width: placement.widthTiles * TILE,
-      height: placement.heightTiles * TILE,
+    room: {
+      id: placement.nodeId,
+      kind: placement.kind,
+      templateId: placement.templateId,
+      bounds: {
+        x: originX,
+        y: originY,
+        width: placement.widthTiles * TILE,
+        height: placement.heightTiles * TILE,
+      },
+      solids,
+      doorways,
+      ...(features && features.length > 0 ? { features } : {}),
     },
-    solids,
-    doorways,
+    instantiated,
   };
 }
 
@@ -904,9 +589,16 @@ function instantiateStitchPx(
     };
   });
 
-  const doorways = instantiated.doorways.map((doorway) => {
+  const doorways: SectorDoorway[] = instantiated.doorways.map((doorway) => {
     const px = tileRectToPx(doorway.rect, originX, originY);
-    return { x: px.x, y: px.y, width: px.width, height: px.height };
+    return {
+      x: px.x,
+      y: px.y,
+      width: px.width,
+      height: px.height,
+      side: doorway.side,
+      levelTiles: doorway.levelTiles,
+    };
   });
 
   return {
@@ -923,31 +615,274 @@ function instantiateStitchPx(
   };
 }
 
-function surfaceAt(
-  surfaces: readonly Surface[],
-  index: number,
-): Surface | null {
-  if (surfaces.length === 0) {
-    return null;
-  }
-  return surfaces[index % surfaces.length] ?? null;
+/* -------------------------------------------------------------------------- */
+/* População                                                                  */
+/* -------------------------------------------------------------------------- */
+
+function floorSegmentsOf(room: SectorRoom): Array<{ x: number; y: number; width: number }> {
+  const floorTop = room.bounds.y + room.bounds.height - TILE;
+  return room.solids
+    .filter((solid) => solid.tile === 'floor' && solid.y === floorTop && solid.width >= TILE)
+    .map((solid) => ({ x: solid.x, y: solid.y, width: solid.width }))
+    .sort((a, b) => b.width - a.width || a.x - b.x);
 }
 
-function containerTitle(tableId: LootTableId): string {
-  switch (tableId) {
-    case 'vault_crate':
-      return CONTAINER_TITLES.vault_crate;
-    case 'rare_crate':
-      return CONTAINER_TITLES.rare_crate;
-    default:
-      return CONTAINER_TITLES.common_crate;
+function chooseFloorX(
+  room: SectorRoom,
+  index: number,
+  occupiedX: readonly number[],
+  rng: Rng,
+): number {
+  const segments = floorSegmentsOf(room);
+  if (segments.length === 0) {
+    return room.bounds.x + TILE;
   }
+
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    const segment = segments[attempt % segments.length];
+    if (!segment) {
+      continue;
+    }
+    const slots = Math.max(1, Math.floor(segment.width / TILE));
+    const slot = randomInt(0, Math.max(0, slots - 1), rng);
+    const candidate = segment.x + slot * TILE;
+    if (occupiedX.every((other) => Math.abs(other - candidate) >= 2 * TILE)) {
+      return candidate;
+    }
+  }
+
+  const segment = segments[index % segments.length] ?? segments[0];
+  return segment ? segment.x + Math.min(TILE, segment.width - TILE) : room.bounds.x + TILE;
+}
+
+interface ContainerSpot {
+  readonly x: number;
+  readonly y: number;
+  readonly surfaceY: number;
+  readonly kind: 'floor' | 'niche' | 'elevated';
+}
+
+interface RectLike {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+function rectsOverlap(a: RectLike, b: RectLike): boolean {
+  return (
+    a.x < b.x + b.width &&
+    b.x < a.x + a.width &&
+    a.y < b.y + b.height &&
+    b.y < a.y + a.height
+  );
+}
+
+function containerRect(x: number, y: number): RectLike {
+  return { x, y, width: CONTAINER_SIZE, height: CONTAINER_SIZE };
+}
+
+function containerSupport(
+  room: SectorRoom,
+  x: number,
+  y: number,
+): SectorSolid | undefined {
+  return room.solids.find(
+    (solid) =>
+      (solid.tile === 'floor' || solid.tile === 'metal') &&
+      solidTileKind(solid) !== 'fragile' &&
+      solid.height <= TILE &&
+      solid.y === y + CONTAINER_SIZE &&
+      x >= solid.x &&
+      x + CONTAINER_SIZE <= solid.x + solid.width,
+  );
+}
+
+function isValidContainerSpot(
+  room: SectorRoom,
+  x: number,
+  y: number,
+  extractionPoints: readonly SectorExtractionPoint[],
+): boolean {
+  const rect = containerRect(x, y);
+  if (
+    rect.x < room.bounds.x ||
+    rect.y < room.bounds.y ||
+    rect.x + rect.width > room.bounds.x + room.bounds.width ||
+    rect.y + rect.height > room.bounds.y + room.bounds.height
+  ) {
+    return false;
+  }
+
+  if (!containerSupport(room, x, y)) {
+    return false;
+  }
+
+  if (room.solids.some((solid) => rectsOverlap(rect, solid))) {
+    return false;
+  }
+
+  if (room.doorways.some((doorway) => rectsOverlap(rect, doorway))) {
+    return false;
+  }
+
+  for (const point of extractionPoints) {
+    if (point.roomId !== room.id) {
+      continue;
+    }
+    if (
+      rectsOverlap(rect, {
+        x: point.x - TILE,
+        y: point.y - 2 * TILE,
+        width: 2 * TILE,
+        height: 2 * TILE,
+      })
+    ) {
+      return false;
+    }
+  }
+
+  for (const feature of room.features ?? []) {
+    if (
+      feature.kind === 'hazard_basin' &&
+      rect.y + rect.height === feature.y &&
+      rect.x < feature.x + feature.width &&
+      rect.x + rect.width > feature.x
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function spotKindFor(
+  room: SectorRoom,
+  x: number,
+  y: number,
+  surfaceY: number,
+  floorTop: number,
+): ContainerSpot['kind'] {
+  if (surfaceY < floorTop) {
+    return 'elevated';
+  }
+  const rect = containerRect(x, y);
+  const inNiche = (room.features ?? []).some(
+    (feature) => feature.kind === 'niche' && rectsOverlap(rect, feature),
+  );
+  return inNiche ? 'niche' : 'floor';
+}
+
+/**
+ * WP4.9: pontos determinísticos e alcançáveis de piso/plataforma para
+ * containers. Usa o mesmo grafo de superfícies da validação de navegabilidade,
+ * garante apoio real 48×48 sem sobrepor sólidos/portas/extração/hazards e
+ * marca nichos (`features kind='niche'`) e superfícies elevadas (mezaninos,
+ * pontes e `container_anchor`).
+ */
+function containerSpotsOf(
+  room: SectorRoom,
+  extractionPoints: readonly SectorExtractionPoint[],
+): ContainerSpot[] {
+  const analysis = analyzeRoomSurfaces(room);
+  const floorTop = room.bounds.y + room.bounds.height - TILE;
+  const spots = new Map<string, ContainerSpot>();
+
+  for (const surface of analysis.reachable) {
+    if (surface.width < CONTAINER_SIZE) {
+      continue;
+    }
+    const y = surface.y - CONTAINER_SIZE;
+    const start = Math.ceil(surface.x / TILE) * TILE;
+    const end = Math.floor((surface.x + surface.width - CONTAINER_SIZE) / TILE) * TILE;
+    for (let x = start; x <= end; x += TILE) {
+      if (!isValidContainerSpot(room, x, y, extractionPoints)) {
+        continue;
+      }
+      const key = `${x},${y}`;
+      if (!spots.has(key)) {
+        spots.set(key, {
+          x,
+          y,
+          surfaceY: surface.y,
+          kind: spotKindFor(room, x, y, surface.y, floorTop),
+        });
+      }
+    }
+  }
+
+  return [...spots.values()].sort(
+    (a, b) => a.y - b.y || a.x - b.x || (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0),
+  );
+}
+
+function chooseContainerSpot(
+  spots: readonly ContainerSpot[],
+  occupiedRects: readonly RectLike[],
+  rng: Rng,
+): ContainerSpot | null {
+  const available = spots.filter((spot) => {
+    const rect = containerRect(spot.x, spot.y);
+    return occupiedRects.every((occupied) => !rectsOverlap(rect, occupied));
+  });
+  if (available.length === 0) {
+    return null;
+  }
+
+  const niche = available.filter((spot) => spot.kind === 'niche');
+  const elevated = available.filter((spot) => spot.kind === 'elevated');
+  const special = available.filter((spot) => spot.kind !== 'floor');
+  let pool: readonly ContainerSpot[] = available;
+
+  if (special.length > 0) {
+    const roll = rng();
+    if (niche.length > 0 && roll < 0.35) {
+      pool = niche;
+    } else if (elevated.length > 0 && roll < 0.75) {
+      pool = elevated;
+    } else if (roll < 0.75) {
+      pool = special;
+    }
+  }
+
+  return pool[randomInt(0, pool.length - 1, rng)] ?? available[0] ?? null;
+}
+
+function resolvePlanMetadata(
+  container: ContainerPlan,
+): {
+  readonly profileId?: SectorContainer['profileId'];
+  readonly title: string;
+  readonly textureKey?: string;
+} {
+  const isVaultCrate = container.tableId === 'vault_crate';
+  const profile = isVaultCrate
+    ? null
+    : container.profileId !== undefined
+      ? getLootCrateProfile(container.profileId)
+      : profileForLootTable(container.tableId);
+
+  const title =
+    container.title ?? (isVaultCrate ? VAULT_CONTAINER_TITLE : profile?.title ?? container.tableId);
+  const textureKey =
+    container.textureKey ?? (isVaultCrate ? undefined : profile?.textureKey);
+
+  return {
+    ...(profile && !isVaultCrate
+      ? {
+          profileId: profile.id,
+          ...(textureKey ? { textureKey } : {}),
+        }
+      : {}),
+    title,
+  };
 }
 
 function buildPopulation(
   graph: SectorGraph,
   roomsById: Map<string, SectorRoom>,
   seed: number,
+  extractionPoints: readonly SectorExtractionPoint[],
 ): { enemies: SectorEnemySpawn[]; containers: SectorContainer[] } {
   const enemies: SectorEnemySpawn[] = [];
   const containers: SectorContainer[] = [];
@@ -960,63 +895,53 @@ function buildPopulation(
     }
 
     const rng = mulberry32(seedForRoom(seed, `${node.id}:pop`));
-    const patrolSurfaces = collectSurfaces(room.solids, room.bounds, {
-      minWidthPx: 2 * TILE,
+    const surfaces = collectSurfaces(room.solids, room.bounds, {
+      minWidthPx: 3 * TILE,
       maxHeightPx: TILE,
-    }).filter((surface) => surface.width >= 4 * TILE);
-    const orderedSurfaces = [...patrolSurfaces].sort((a, b) => a.y - b.y || a.x - b.x);
-    const highestSurface = [...orderedSurfaces].sort((a, b) => a.y - b.y)[0] ?? null;
+    });
+    const orderedSurfaces = [...surfaces].sort((a, b) => a.y - b.y || a.x - b.x);
     const floorTop = room.bounds.y + room.bounds.height - TILE;
 
-    // Containers primeiro: os inimigos evitam o x delas (leitura limpa no mundo).
+    const spots = containerSpotsOf(room, extractionPoints);
+    const occupiedRects: Array<{ readonly x: number; readonly y: number; readonly width: number; readonly height: number }> = [];
     const occupiedX: number[] = [];
     const placedContainers: SectorContainer[] = [];
 
     plan.containers.forEach((container, index) => {
-      let x: number;
-      let y: number;
-
-      if (container.tableId === 'vault_crate' && highestSurface) {
-        const landingRight = highestSurface.x + highestSurface.width;
-        const wallRight = room.bounds.x + room.bounds.width - TILE;
-        // Cofre na ponta oposta à escada (a plataforma encosta numa das paredes).
-        x =
-          Math.abs(landingRight - wallRight) <= TILE
-            ? highestSurface.x + TILE
-            : landingRight - 2 * TILE;
-        y = highestSurface.y - TILE;
-      } else {
-        x = room.bounds.x + (2 + index * 2) * TILE;
-        y = floorTop - TILE;
-      }
-
+      const spot = chooseContainerSpot(spots, occupiedRects, rng);
+      const x = spot?.x ?? chooseFloorX(room, index, occupiedX, rng);
+      const y = spot?.y ?? floorTop - TILE;
       const id = `container-${node.id}-${index}`;
       const guaranteed = container.guaranteed;
+      const metadata = resolvePlanMetadata(container);
 
       placedContainers.push({
         id,
         roomId: node.id,
-        title: containerTitle(container.tableId),
+        title: metadata.title,
         x,
         y,
         seed: seedForContainer(seed, id),
         tableId: container.tableId,
+        ...(metadata.profileId !== undefined ? { profileId: metadata.profileId } : {}),
+        ...(metadata.textureKey !== undefined ? { textureKey: metadata.textureKey } : {}),
         ...(guaranteed ? { guaranteed } : {}),
       });
+      occupiedRects.push(containerRect(x, y));
       occupiedX.push(x);
     });
 
     containers.push(...placedContainers);
 
     plan.enemies.forEach((enemy, index) => {
-      const surface = surfaceAt(orderedSurfaces, index) ?? {
+      const surface = orderedSurfaces[index % Math.max(1, orderedSurfaces.length)] ?? {
         x: room.bounds.x + TILE,
         y: floorTop,
-        width: room.bounds.width - 2 * TILE,
+        width: Math.max(TILE, room.bounds.width - 2 * TILE),
       };
-      const patrolMinX = surface.x + TILE;
-      const patrolMaxX = surface.x + surface.width - TILE;
-      const spanTiles = Math.max(1, Math.floor((patrolMaxX - patrolMinX) / TILE));
+      const patrolMinX = surface.x + Math.min(TILE, Math.max(0, surface.width - TILE));
+      const patrolMaxX = surface.x + Math.max(0, surface.width - TILE);
+      const spanTiles = Math.max(0, Math.floor((patrolMaxX - patrolMinX) / TILE));
       let x = patrolMinX;
 
       for (let attempt = 0; attempt < 6; attempt += 1) {
@@ -1047,62 +972,93 @@ function buildPopulation(
 }
 
 /* -------------------------------------------------------------------------- */
-/* Conteúdo v0.4: frágeis, keycard e porta do cofre                            */
+/* Conteúdo v0.4 + P4-B                                                       */
 /* -------------------------------------------------------------------------- */
 
-/** Id estável da porta do cofre (volátil: o estado de aberta vive na cena). */
 export const VAULT_DOOR_ID = 'vault-door';
 
-function isFloorDoorway(
-  room: SectorRoom,
-  doorway: SectorRoom['doorways'][number],
-): boolean {
+function isFloorDoorway(room: SectorRoom, doorway: SectorDoorway): boolean {
   return doorway.y + doorway.height === room.bounds.y + room.bounds.height - TILE;
 }
 
-/**
- * Escolhe, pela seed, um container comum num ramo distante do cofre. A ordem
- * dos candidatos é binária e estável; só o índice sorteado vem da seed.
- */
+function mainReachableWithout(
+  graph: ReturnType<typeof buildRoomGraph>,
+  removed: ReadonlySet<string>,
+  fromId: string,
+): Set<string> {
+  const adjacency = new Map<string, string[]>();
+  for (const [id, neighbors] of graph.main) {
+    if (removed.has(id)) {
+      continue;
+    }
+    adjacency.set(
+      id,
+      neighbors.filter((neighbor) => !removed.has(neighbor)),
+    );
+  }
+  const seen = new Set<string>();
+  if (!adjacency.has(fromId)) {
+    return seen;
+  }
+  const queue = [fromId];
+  seen.add(fromId);
+  for (let head = 0; head < queue.length; head += 1) {
+    const current = queue[head];
+    if (!current) {
+      continue;
+    }
+    for (const neighbor of adjacency.get(current) ?? []) {
+      if (!seen.has(neighbor)) {
+        seen.add(neighbor);
+        queue.push(neighbor);
+      }
+    }
+  }
+  return seen;
+}
+
 function chooseKeycardContainer(
   layout: SectorLayout,
   seed: number,
+  allowedOptionalRoomIds: ReadonlySet<string>,
 ): SectorContainer | null {
   const graph = buildRoomGraph(layout);
   const vault = layout.rooms.find((room) => room.id === layout.vaultRoomId);
   const spawn = layout.rooms.find((room) => room.kind === 'spawn');
-  if (!vault) {
+  if (!vault || !spawn) {
     return null;
   }
 
+  // Garantia sem granada: o keycard precisa continuar alcançável mesmo que
+  // TODOS os ramos opcionais (onde ficam as paredes frágeis) sejam selados.
+  const safeRoomIds = mainReachableWithout(graph, allowedOptionalRoomIds, spawn.id);
   const distances = mainDistances(graph, vault.id);
   const sorted = layout.containers
-    .filter((container) => container.tableId === 'common_crate')
+    .filter((container) => container.profileId !== undefined)
     .filter((container) => {
       const room = layout.rooms.find((candidate) => candidate.id === container.roomId);
       return (
         room !== undefined &&
+        safeRoomIds.has(room.id) &&
         room.kind !== 'vault' &&
         room.kind !== 'extraction' &&
         room.kind !== 'spawn' &&
-        !container.roomId.startsWith(STITCH_ID_PREFIX) &&
+        !room.id.startsWith(STITCH_ID_PREFIX) &&
         (distances.get(container.roomId) ?? -1) >= KEYCARD_MIN_GRAPH_DISTANCE
       );
     })
     .sort((a, b) => compareIdsBinary(a.id, b.id));
 
-  // Fallback determinístico: nenhum comum no ramo distante desta seed. Ainda
-  // assim o keycard fica fora do cofre e da sala de spawn, na caixa comum mais
-  // distante do cofre (a validação rejeita a tentativa se a distância for curta).
   const pool =
     sorted.length > 0
       ? sorted
       : layout.containers
           .filter(
             (container) =>
-              container.tableId === 'common_crate' &&
+              container.profileId !== undefined &&
+              safeRoomIds.has(container.roomId) &&
               container.roomId !== vault.id &&
-              container.roomId !== spawn?.id,
+              container.roomId !== spawn.id,
           )
           .sort((a, b) => {
             const byDistance = (distances.get(b.roomId) ?? -1) - (distances.get(a.roomId) ?? -1);
@@ -1118,24 +1074,19 @@ function chooseKeycardContainer(
   return pool[index] ?? null;
 }
 
-/**
- * Frágeis (D4) em ramos opcionais: a sala pode ser removida do grafo sem
- * desconectar spawn das extrações. A barricada ocupa exatamente a AABB de uma
- * porta de piso — geometria já livre no template — e nunca entra no caminho
- * obrigatório. Nenhuma parede é posta na sala do keycard (a chave não pode
- * depender de granada).
- */
 function addFragileWalls(
   layout: SectorLayout,
   seed: number,
   keycardRoomId: string,
   biome: BiomeId,
+  allowedOptionalRoomIds: ReadonlySet<string>,
 ): void {
   const graph = buildRoomGraph(layout);
   const rng = mulberry32(seedForRoom(seed, 'v04:fragile'));
 
   const eligible = layout.rooms.filter((room): room is SectorRoom => {
     if (
+      !allowedOptionalRoomIds.has(room.id) ||
       room.id.startsWith(STITCH_ID_PREFIX) ||
       room.id === keycardRoomId ||
       room.kind === 'spawn' ||
@@ -1150,10 +1101,6 @@ function addFragileWalls(
     return isOptionalMainRoom(layout, graph, room.id);
   });
 
-  // `buildSectorAttempt` é uma tentativa crua (sem retentativa): se esta seed
-  // não tem ramos suficientes, devolve o que existe e a validação do
-  // `buildSector` tenta a próxima seed derivada. O setor PUBLICADO sempre tem
-  // 2–4 barricadas porque `checkV04Guarantees` exige essa faixa.
   if (eligible.length === 0) {
     return;
   }
@@ -1171,9 +1118,7 @@ function addFragileWalls(
 
   const max = Math.min(MAX_FRAGILE_WALLS, pool.length);
   const count = randomInt(Math.min(MIN_FRAGILE_WALLS, max), max, rng);
-  const chosen = pool
-    .slice(0, count)
-    .sort((a, b) => compareIdsBinary(a.id, b.id));
+  const chosen = pool.slice(0, count).sort((a, b) => compareIdsBinary(a.id, b.id));
 
   for (const room of chosen) {
     const doorway = [...room.doorways]
@@ -1197,7 +1142,6 @@ function addFragileWalls(
   }
 }
 
-/** Porta do cofre: AABB dedicada, coincidindo com a entrada da sala. */
 function setVaultDoor(layout: SectorLayout): void {
   const vault = layout.rooms.find((room) => room.id === layout.vaultRoomId);
   if (!vault || vault.kind !== 'vault') {
@@ -1222,41 +1166,178 @@ function setVaultDoor(layout: SectorLayout): void {
   };
 }
 
-/**
- * Aplica as garantias v0.4 depois de montada a população: o keycard substitui
- * uma caixa comum distante (sem mudar contagens/posições), as barricadas entram
- * só em ramos opcionais e a porta do cofre vem de uma entrada existente. Tudo
- * derivado da seed, com ordens estáveis — `?seed=42` ×2 permanece idêntico.
- */
-function placeV04Content(layout: SectorLayout, seed: number, biome: BiomeId): void {
-  const keycard = chooseKeycardContainer(layout, seed);
+function placeV04Content(
+  layout: SectorLayout,
+  seed: number,
+  biome: BiomeId,
+  allowedOptionalRoomIds: ReadonlySet<string>,
+): void {
+  const keycard = chooseKeycardContainer(layout, seed, allowedOptionalRoomIds);
   if (!keycard) {
     throw new PlacementFailure('placeV04Content: nenhum container elegível para o keycard.');
   }
 
   keycard.tableId = KEYCARD_LOOT_TABLE_ID;
-  keycard.title = 'Caixa de Acesso';
-  delete keycard.guaranteed; // A tabela keycard_crate já garante 1 item_keycard.
+  keycard.title = KEYCARD_CONTAINER_TITLE;
+  delete keycard.profileId;
+  delete keycard.textureKey;
+  delete keycard.guaranteed;
 
-  addFragileWalls(layout, seed, keycard.roomId, biome);
+  addFragileWalls(layout, seed, keycard.roomId, biome, allowedOptionalRoomIds);
   layout.solids = layout.rooms.flatMap((room) => room.solids);
   setVaultDoor(layout);
 }
 
-/**
- * Comparação binária de strings (code unit), como nos demais sorts do projeto
- * (`computeLost`, `graphAdjacency`, `validation`). `localeCompare` depende do
- * locale/ICU do runtime e quebraria a ordem estável/deep-equal entre ambientes.
- */
-function compareIdsBinary(a: string, b: string): number {
-  if (a < b) {
-    return -1;
-  }
-  if (a > b) {
-    return 1;
-  }
-  return 0;
+/* -------------------------------------------------------------------------- */
+/* Metadados de conexões/ciclos/extração                                      */
+/* -------------------------------------------------------------------------- */
+
+const SIDE_ORDER: Readonly<Record<DoorSide, number>> = {
+  left: 0,
+  right: 1,
+  top: 2,
+  bottom: 3,
+};
+
+function sortedDirections(directions: Iterable<DoorSide>): DoorSide[] {
+  return [...new Set(directions)].sort((a, b) => SIDE_ORDER[a] - SIDE_ORDER[b]);
 }
+
+function adjacentMain(
+  connections: readonly SectorConnection[],
+  mainIds: ReadonlySet<string>,
+): Map<string, string[]> {
+  const adjacency = new Map<string, string[]>();
+  for (const id of mainIds) {
+    adjacency.set(id, []);
+  }
+  for (const connection of connections) {
+    if (mainIds.has(connection.fromRoomId) && mainIds.has(connection.toRoomId)) {
+      const from = adjacency.get(connection.fromRoomId);
+      const to = adjacency.get(connection.toRoomId);
+      if (from && !from.includes(connection.toRoomId)) {
+        from.push(connection.toRoomId);
+      }
+      if (to && !to.includes(connection.fromRoomId)) {
+        to.push(connection.fromRoomId);
+      }
+    }
+  }
+  for (const list of adjacency.values()) {
+    list.sort();
+  }
+  return adjacency;
+}
+
+function connectedWithout(
+  adjacency: Map<string, string[]>,
+  from: string,
+  to: string,
+  removedConnectionId: string,
+  connectionsByPair: Map<string, string>,
+): boolean {
+  const queue = [from];
+  const seen = new Set(queue);
+  for (let head = 0; head < queue.length; head += 1) {
+    const current = queue[head];
+    if (!current) {
+      continue;
+    }
+    if (current === to) {
+      return true;
+    }
+    for (const neighbor of adjacency.get(current) ?? []) {
+      const pairKey = current < neighbor ? `${current}|${neighbor}` : `${neighbor}|${current}`;
+      if (connectionsByPair.get(pairKey) === removedConnectionId) {
+        continue;
+      }
+      if (!seen.has(neighbor)) {
+        seen.add(neighbor);
+        queue.push(neighbor);
+      }
+    }
+  }
+  return seen.has(to);
+}
+
+function buildConnectionMetadata(
+  graph: SectorGraph,
+  rooms: readonly SectorRoom[],
+  drafts: readonly ConnectionDraft[],
+): {
+  connections: SectorConnection[];
+  cycles: { count: number; connectionIds: string[] };
+  adjacency: Map<string, string[]>;
+} {
+  const roomsById = new Map(rooms.map((room) => [room.id, room] as const));
+  const mainIds = new Set(rooms.filter((room) => !room.id.startsWith(STITCH_ID_PREFIX)).map((room) => room.id));
+  const connections: SectorConnection[] = [];
+
+  for (const draft of drafts) {
+    const fromRoom = roomsById.get(draft.fromRoomId);
+    const toRoom = roomsById.get(draft.toRoomId);
+    if (!fromRoom || !toRoom) {
+      continue;
+    }
+    const fromDoor = findDoorway(fromRoom, draft.fromSide, draft.fromLevelTiles);
+    const toDoor = findDoorway(toRoom, draft.toSide, draft.toLevelTiles);
+    if (!fromDoor || !toDoor) {
+      continue;
+    }
+    connections.push({
+      id: `connection-${draft.edgeId}`,
+      edgeId: draft.edgeId,
+      fromRoomId: draft.fromRoomId,
+      toRoomId: draft.toRoomId,
+      stitchRoomId: draft.stitchRoomId,
+      kind: draft.kind,
+      fromSide: draft.fromSide,
+      toSide: draft.toSide,
+      fromLevelTiles: draft.fromLevelTiles,
+      toLevelTiles: draft.toLevelTiles,
+      cycle: false,
+    });
+  }
+
+  const adjacency = adjacentMain(connections, mainIds);
+  const pairToConnection = new Map<string, string>();
+  for (const connection of connections) {
+    const key =
+      connection.fromRoomId < connection.toRoomId
+        ? `${connection.fromRoomId}|${connection.toRoomId}`
+        : `${connection.toRoomId}|${connection.fromRoomId}`;
+    pairToConnection.set(key, connection.id);
+  }
+
+  const cycleIds: string[] = [];
+  const annotated = connections.map((connection) => {
+    const cycle =
+      mainIds.has(connection.fromRoomId) &&
+      mainIds.has(connection.toRoomId) &&
+      connectedWithout(
+        adjacency,
+        connection.fromRoomId,
+        connection.toRoomId,
+        connection.id,
+        pairToConnection,
+      );
+    if (cycle) {
+      cycleIds.push(connection.id);
+    }
+    return { ...connection, cycle };
+  });
+
+  const count = Math.max(0, annotated.length - mainIds.size + 1);
+  return {
+    connections: annotated,
+    cycles: { count, connectionIds: cycleIds.sort(compareIdsBinary) },
+    adjacency,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Layout                                                                     */
+/* -------------------------------------------------------------------------- */
 
 function buildLayoutFromSketch(
   sketch: Sketch,
@@ -1264,18 +1345,39 @@ function buildLayoutFromSketch(
   biome: BiomeId,
   layoutSeed: number = seed,
 ): SectorLayout {
-  const allRects: Rect[] = [
-    ...sketch.rooms.map(roomRect),
-    ...sketch.stitches.map(stitchRect),
+  const rects: Rect[] = [
+    ...sketch.rooms.map((room) => ({
+      x: room.x,
+      y: room.y,
+      width: room.widthTiles * TILE,
+      height: room.heightTiles * TILE,
+    })),
+    ...sketch.stitches.map((stitch) => ({
+      x: stitch.x,
+      y: stitch.y,
+      width: stitch.widthTiles * TILE,
+      height: stitch.heightTiles * TILE,
+    })),
   ];
-  const content = boundsOf(allRects);
-  const offsetX = WORLD_MARGIN_TILES * TILE - content.minX;
-  const offsetY = WORLD_MARGIN_TILES * TILE - content.minY;
+
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const rect of rects) {
+    minX = Math.min(minX, rect.x);
+    minY = Math.min(minY, rect.y);
+    maxX = Math.max(maxX, rect.x + rect.width);
+    maxY = Math.max(maxY, rect.y + rect.height);
+  }
+
+  const offsetX = WORLD_MARGIN_TILES * TILE - minX;
+  const offsetY = WORLD_MARGIN_TILES * TILE - minY;
 
   const roomsById = new Map<string, SectorRoom>();
-
   for (const placement of sketch.rooms) {
-    roomsById.set(placement.nodeId, instantiateRoomPx(placement, seed, offsetX, offsetY, biome));
+    const { room } = instantiateRoomPx(placement, seed, offsetX, offsetY, biome);
+    roomsById.set(placement.nodeId, room);
   }
 
   const stitches = [...sketch.stitches].sort((a, b) => compareIdsBinary(a.id, b.id));
@@ -1283,27 +1385,46 @@ function buildLayoutFromSketch(
     roomsById.set(stitch.id, instantiateStitchPx(stitch, offsetX, offsetY, biome));
   }
 
-  const roomOrder = [...sketch.graph.nodes.map((node) => node.id), ...stitches.map((stitch) => stitch.id)];
-  const rooms = roomOrder.map((id) => roomsById.get(id)).filter((room): room is SectorRoom => Boolean(room));
+  const roomOrder = [
+    ...sketch.graph.nodes.map((node) => node.id),
+    ...stitches.map((stitch) => stitch.id),
+  ];
+  const rooms = roomOrder
+    .map((id) => roomsById.get(id))
+    .filter((room): room is SectorRoom => Boolean(room));
 
-  const worldWidth = content.maxX - content.minX + 2 * WORLD_MARGIN_TILES * TILE;
-  const worldHeight = content.maxY - content.minY + 2 * WORLD_MARGIN_TILES * TILE;
+  const worldWidth = maxX - minX + 2 * WORLD_MARGIN_TILES * TILE;
+  const worldHeight = maxY - minY + 2 * WORLD_MARGIN_TILES * TILE;
+  if (worldWidth > WORLD_MAX_WIDTH || worldHeight > WORLD_MAX_HEIGHT) {
+    throw new PlacementFailure(`buildLayout: mundo ${worldWidth}×${worldHeight} excede o teto.`);
+  }
 
-  const extractionPoints: SectorExtractionPoint[] = sketch.graph.extractionRoomIds.map((roomId, index) => {
-    const placement = sketch.rooms.find((room) => room.nodeId === roomId);
-    const room = roomsById.get(roomId);
-    if (!placement || !room) {
-      throw new PlacementFailure(`buildLayout: câmara de extração ${roomId} ausente.`);
+  const extractionPlans = sketch.graph.gridPlan.extractionPlans;
+  const extractionPoints: SectorExtractionPoint[] = extractionPlans.map((plan, index) => {
+    const room = roomsById.get(plan.roomId);
+    if (!room) {
+      throw new PlacementFailure(`buildLayout: câmara de extração ${plan.roomId} ausente.`);
     }
-    const door = placement.doors[0];
-    const x =
-      room.bounds.x +
-      (door?.side === 'right' ? 2 : placement.widthTiles - 3) * TILE;
+    const floorTop = room.bounds.y + room.bounds.height - TILE;
+    const segments = floorSegmentsOf(room);
+    const segment = segments[0];
+    const x = segment
+      ? segment.x + Math.max(0, Math.floor(segment.width / TILE / 2)) * TILE
+      : room.bounds.x + Math.floor(room.bounds.width / TILE / 2) * TILE;
+    const entryDirections = sortedDirections(
+      room.doorways
+        .map((doorway) => doorway.side)
+        .filter((side): side is DoorSide => Boolean(side)),
+    );
     return {
-      id: `extraction-${roomId}-${index}`,
-      roomId,
+      id: `extraction-${plan.roomId}-${index}`,
+      roomId: plan.roomId,
       x,
-      y: room.bounds.y + room.bounds.height - TILE,
+      y: floorTop,
+      topology: plan.topology,
+      entryDirections,
+      adjacentRoomIds: [],
+      connectionIds: [],
     };
   });
 
@@ -1312,7 +1433,13 @@ function buildLayoutFromSketch(
     y: sketch.spawnPoint.y + offsetY,
   };
 
-  const population = buildPopulation(sketch.graph, roomsById, seed);
+  const optionalLeaf = sketch.graph.gridPlan.leaves.find((leaf) => leaf.role === 'optional');
+  const allowedOptionalRoomIds = new Set<string>([
+    ...sketch.graph.gridPlan.optionalGridRoomIds,
+    ...(optionalLeaf ? [optionalLeaf.roomId] : []),
+  ]);
+
+  const population = buildPopulation(sketch.graph, roomsById, seed, extractionPoints);
 
   const layout: SectorLayout = {
     seed: layoutSeed,
@@ -1326,7 +1453,51 @@ function buildLayoutFromSketch(
     enemySpawns: population.enemies,
     containers: population.containers,
   };
-  placeV04Content(layout, seed, biome);
+
+  const metadata = buildConnectionMetadata(sketch.graph, rooms, sketch.connections);
+  layout.connections = metadata.connections;
+  layout.cycles = metadata.cycles;
+
+  for (const room of rooms) {
+    const mainNeighbors = metadata.adjacency.get(room.id);
+    if (mainNeighbors) {
+      room.adjacentRoomIds = [...mainNeighbors];
+    } else {
+      const related = metadata.connections.filter(
+        (connection) =>
+          connection.fromRoomId === room.id || connection.toRoomId === room.id || connection.stitchRoomId === room.id,
+      );
+      const adjacent = new Set<string>();
+      for (const connection of related) {
+        if (connection.fromRoomId !== room.id) {
+          adjacent.add(connection.fromRoomId);
+        }
+        if (connection.toRoomId !== room.id) {
+          adjacent.add(connection.toRoomId);
+        }
+      }
+      room.adjacentRoomIds = [...adjacent].sort(compareIdsBinary);
+    }
+    room.connectionIds = metadata.connections
+      .filter(
+        (connection) =>
+          connection.fromRoomId === room.id ||
+          connection.toRoomId === room.id ||
+          connection.stitchRoomId === room.id,
+      )
+      .map((connection) => connection.id);
+  }
+
+  for (const point of extractionPoints) {
+    const room = roomsById.get(point.roomId);
+    if (!room) {
+      continue;
+    }
+    point.adjacentRoomIds = [...(room.adjacentRoomIds ?? [])];
+    point.connectionIds = [...(room.connectionIds ?? [])];
+  }
+
+  placeV04Content(layout, seed, biome, allowedOptionalRoomIds);
   return layout;
 }
 
@@ -1334,10 +1505,6 @@ function buildLayoutFromSketch(
 /* API pública                                                                */
 /* -------------------------------------------------------------------------- */
 
-/**
- * Monta um setor para uma seed. Total: tenta seeds derivadas até
- * `MAX_SECTOR_ATTEMPTS` e valida cada tentativa; só lança depois do limite.
- */
 export function buildSector(seed: number, biome: BiomeId = 'industrial'): SectorLayout {
   const input = seed >>> 0;
   let lastViolations: string[] = [];
@@ -1373,4 +1540,3 @@ export function buildSectorAttempt(seed: number, biome: BiomeId = 'industrial'):
   const sketch = sketchSector(buildSectorGraph(attemptSeed, biome), contentSeed, biome);
   return buildLayoutFromSketch(sketch, contentSeed, biome, attemptSeed);
 }
-

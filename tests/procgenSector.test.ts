@@ -9,6 +9,10 @@ import {
   WORLD_MAX_HEIGHT,
   WORLD_MAX_WIDTH,
 } from '../src/shared/procgen/roomTemplates';
+import {
+  LOOT_CRATE_PROFILES,
+  LOOT_CRATE_PROFILE_IDS,
+} from '../src/shared/lootCrateProfile';
 import type { SectorLayout, SectorRoom, SectorSolid } from '../src/shared/sector';
 
 const TILE = TILE_SIZE;
@@ -390,15 +394,38 @@ describe('buildSector — containers', () => {
     }
   });
 
-  it('tem exatamente 1 caixa rara fora do cofre', () => {
+  it('usa os 4 perfis temáticos coerentes e 1 keycard fora do cofre', () => {
     for (const seed of SEEDS) {
       const layout = LAYOUTS.get(seed);
       if (!layout) {
         continue;
       }
-      const rares = layout.containers.filter((container) => container.tableId === 'rare_crate');
-      expect(rares.length, `seed ${seed}`).toBe(1);
-      expect(rares[0]?.roomId, `seed ${seed}`).not.toBe(layout.vaultRoomId);
+      const keycards = layout.containers.filter(
+        (container) => container.tableId === 'keycard_crate',
+      );
+      expect(keycards.length, `seed ${seed}`).toBe(1);
+      expect(keycards[0]?.title, `seed ${seed}`).toBe('Caixa de Acesso');
+      expect(keycards[0]?.profileId, `seed ${seed}`).toBeUndefined();
+      expect(keycards[0]?.roomId, `seed ${seed}`).not.toBe(layout.vaultRoomId);
+
+      for (const container of layout.containers) {
+        if (
+          container.tableId === 'vault_crate' ||
+          container.tableId === 'keycard_crate'
+        ) {
+          continue;
+        }
+        expect(
+          LOOT_CRATE_PROFILE_IDS,
+          `seed ${seed} / ${container.id}`,
+        ).toContain(container.profileId);
+        const profile = LOOT_CRATE_PROFILES[container.profileId!];
+        expect(container.tableId, `seed ${seed} / ${container.id}`).toBe(profile.tableId);
+        expect(container.title, `seed ${seed} / ${container.id}`).toBe(profile.title);
+        expect(container.textureKey, `seed ${seed} / ${container.id}`).toBe(
+          profile.textureKey,
+        );
+      }
     }
   });
 
@@ -545,9 +572,14 @@ describe('buildSector — portas e poços', () => {
       }
       for (const room of layout.rooms) {
         for (const doorway of room.doorways) {
-          const onLeft = doorway.x === room.bounds.x;
-          const onRight = doorway.x + doorway.width === room.bounds.x + room.bounds.width;
-          expect(onLeft || onRight, `seed ${seed} / ${room.id}`).toBe(true);
+          const right = room.bounds.x + room.bounds.width;
+          const bottom = room.bounds.y + room.bounds.height;
+          const onWall =
+            doorway.x === room.bounds.x ||
+            doorway.x + doorway.width === right ||
+            doorway.y === room.bounds.y ||
+            doorway.y + doorway.height === bottom;
+          expect(onWall, `seed ${seed} / ${room.id}`).toBe(true);
         }
       }
     }

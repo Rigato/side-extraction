@@ -36,6 +36,13 @@ const P2B_ENEMY_TABLE_IDS: readonly LootTableId[] = [
   'boss_warden_loot',
 ];
 
+/** WP4.9: caixas temáticas (tabelas canônicas com pesos somando 100). */
+const THEMATIC_CRATE_TABLE_IDS: readonly LootTableId[] = [
+  'military_crate',
+  'medical_crate',
+  'tech_crate',
+];
+
 describe('LOOT_TABLES', () => {
   it('common_crate: 2 rolagens e pesos P2.1 somando 100', () => {
     expect(LOOT_TABLES.common_crate.rolls).toBe(2);
@@ -208,6 +215,7 @@ describe('LOOT_TABLES', () => {
   it('os pesos somam 100 em todas as tabelas', () => {
     const allTables: readonly LootTableId[] = [
       ...TABLE_IDS,
+      ...THEMATIC_CRATE_TABLE_IDS,
       ...P2B_ENEMY_TABLE_IDS,
       'vault_crate',
     ];
@@ -315,6 +323,164 @@ describe('LOOT_TABLES', () => {
     expect(LOOT_TABLES.mutant_stalker_loot.rolls).toBe(1);
     const first = rollLootTable(LOOT_TABLES.heavy_loot, mulberry32(99));
     expect(rollLootTable(LOOT_TABLES.heavy_loot, mulberry32(99))).toEqual(first);
+  });
+});
+
+describe('WP4.9 — tabelas de caixas temáticas', () => {
+  function byDef(table: LootTable): Map<string, LootEntry> {
+    return new Map(table.entries.map((item) => [item.defId, item]));
+  }
+
+  it('as três tabelas são canônicas, válidas, com 2 rolagens e sem garantidos embutidos', () => {
+    for (const id of THEMATIC_CRATE_TABLE_IDS) {
+      const table = LOOT_TABLES[id];
+      expect(getLootTable(id), id).toBe(table);
+      expect(table.id, id).toBe(id);
+      expect(table.rolls, id).toBe(2);
+      expect(table.guaranteed ?? [], id).toEqual([]);
+      expect(() => validateLootTable(table), id).not.toThrow();
+      expect(
+        table.entries.reduce((sum, item) => sum + item.weight, 0),
+        id,
+      ).toBe(100);
+      expect(rollLootTable(table, mulberry32(1234)), id).toHaveLength(2);
+    }
+  });
+
+  it('military_crate concentra armas, mods, munição e granadas/C4', () => {
+    const table = LOOT_TABLES.military_crate;
+    const items = byDef(table);
+    for (const id of [
+      'weapon_pistol',
+      'weapon_carbine',
+      'weapon_shotgun',
+      'weapon_rifle',
+      'mod_optic',
+      'mod_extended_mag',
+      'ammo_9mm',
+      'ammo_556',
+      'ammo_762',
+      'item_grenade',
+      'item_breach_charge',
+    ]) {
+      expect(items.get(id), id).toBeDefined();
+    }
+    const gunsAndMods = table.entries
+      .filter((item) => item.defId.startsWith('weapon_') || item.defId.startsWith('mod_'))
+      .reduce((sum, item) => sum + item.weight, 0);
+    const ammoAndExplosives = table.entries
+      .filter(
+        (item) =>
+          item.defId.startsWith('ammo_') ||
+          item.defId === 'item_grenade' ||
+          item.defId === 'item_breach_charge',
+      )
+      .reduce((sum, item) => sum + item.weight, 0);
+    expect(gunsAndMods).toBeGreaterThan(0);
+    expect(ammoAndExplosives).toBeGreaterThan(0);
+    expect(gunsAndMods + ammoAndExplosives).toBeGreaterThanOrEqual(90);
+    expect(items.has('item_arena_pass')).toBe(false);
+    expect(items.has('item_medkit')).toBe(false);
+  });
+
+  it('military_crate entrega granada/C4 e armas em muitas seeds', () => {
+    const table = LOOT_TABLES.military_crate;
+    let withExplosive = 0;
+    let withGun = 0;
+    for (let seed = 0; seed < 400; seed += 1) {
+      const defs = rollLootTable(table, mulberry32(seed)).map((roll) => roll.defId);
+      if (defs.some((id) => id === 'item_grenade' || id === 'item_breach_charge')) {
+        withExplosive += 1;
+      }
+      if (defs.some((id) => id.startsWith('weapon_'))) {
+        withGun += 1;
+      }
+    }
+    expect(withExplosive).toBeGreaterThan(0);
+    expect(withExplosive).toBeLessThan(400);
+    expect(withGun).toBeGreaterThan(0);
+    expect(withGun).toBeLessThan(400);
+  });
+
+  it('medical_crate é majoritariamente medkit + suprimentos médicos', () => {
+    const table = LOOT_TABLES.medical_crate;
+    const items = byDef(table);
+    for (const id of [
+      'item_medkit',
+      'loot_medsupplies',
+      'equip_gas_mask',
+      'loot_electronics',
+      'loot_scrap',
+      'item_multitool',
+    ]) {
+      expect(items.get(id), id).toBeDefined();
+    }
+    const medicalCore =
+      (items.get('item_medkit')?.weight ?? 0) +
+      (items.get('loot_medsupplies')?.weight ?? 0);
+    expect(medicalCore).toBeGreaterThanOrEqual(70);
+    expect(items.has('weapon_pistol')).toBe(false);
+    expect(items.has('item_arena_pass')).toBe(false);
+  });
+
+  it('tech_crate tem eletrônicos, multitool, keycard e Passe da Arena raro (≤ 5)', () => {
+    const table = LOOT_TABLES.tech_crate;
+    const items = byDef(table);
+    for (const id of [
+      'loot_electronics',
+      'item_multitool',
+      'item_keycard',
+      'item_arena_pass',
+      'mod_optic',
+      'mod_extended_mag',
+      'loot_scrap',
+    ]) {
+      expect(items.get(id), id).toBeDefined();
+    }
+    const arenaPass = items.get('item_arena_pass');
+    expect(arenaPass?.weight).toBeGreaterThan(0);
+    expect(arenaPass?.weight).toBeLessThanOrEqual(5);
+    expect(items.get('loot_electronics')!.weight).toBeGreaterThan(arenaPass!.weight);
+    expect(items.get('item_multitool')!.weight).toBeGreaterThan(arenaPass!.weight);
+    expect(items.get('item_keycard')!.weight).toBeGreaterThan(arenaPass!.weight);
+  });
+
+  it('tech_crate sortea keycard/multitool com frequência e arena pass dentro do peso', () => {
+    const table: LootTable = { ...LOOT_TABLES.tech_crate, rolls: 1 };
+    const samples = 10_000;
+    const counts = new Map<string, number>();
+    for (let index = 0; index < samples; index += 1) {
+      for (const roll of rollLootTable(table, mulberry32(index + 7000))) {
+        counts.set(roll.defId, (counts.get(roll.defId) ?? 0) + 1);
+      }
+    }
+    expect(counts.get('item_keycard') ?? 0).toBeGreaterThan(0);
+    expect(counts.get('item_multitool') ?? 0).toBeGreaterThan(0);
+    expect(counts.get('loot_electronics') ?? 0).toBeGreaterThan(0);
+    expect(counts.get('item_keycard') ?? 0).toBeLessThan(samples);
+    // Peso 3% por rolagem: tolerância de 1,2 p.p. (mesma usada acima).
+    expect((counts.get('item_arena_pass') ?? 0) / samples).toBeLessThanOrEqual(0.042);
+    expect((counts.get('item_arena_pass') ?? 0) / samples).toBeGreaterThan(0);
+  });
+
+  it('as tabelas temáticas são determinísticas e sensíveis à seed', () => {
+    for (const id of THEMATIC_CRATE_TABLE_IDS) {
+      const table = LOOT_TABLES[id];
+      const first = rollLootTable(table, mulberry32(20261215));
+      expect(rollLootTable(table, mulberry32(20261215)), id).toEqual(first);
+      expect(rollLootTable(table, mulberry32(20261216)), id).not.toEqual(first);
+    }
+  });
+
+  it('a caixa comum permanece o mix de sucata/munição/utilitários legado', () => {
+    const table = LOOT_TABLES.common_crate;
+    expect(table.rolls).toBe(2);
+    const items = byDef(table);
+    expect(items.get('loot_scrap')!.weight).toBe(21);
+    expect(items.get('ammo_9mm')!.weight).toBe(26);
+    expect(items.get('item_multitool')!.weight).toBe(3);
+    expect(items.has('weapon_rifle')).toBe(false);
+    expect(items.has('item_arena_pass')).toBe(false);
   });
 });
 
@@ -503,6 +669,7 @@ describe('tabelas inválidas', () => {
   it('validateLootTable aceita as tabelas canônicas', () => {
     const allTables: readonly LootTableId[] = [
       ...TABLE_IDS,
+      ...THEMATIC_CRATE_TABLE_IDS,
       ...P2B_ENEMY_TABLE_IDS,
       'vault_crate',
       'keycard_crate',

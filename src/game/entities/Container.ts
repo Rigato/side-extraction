@@ -19,11 +19,14 @@
  * listas de sólidos da cena (projéteis/grapple) e para a interação `E`.
  * `passable: false` restaura o corpo estático para usos futuros de cobertura.
  *
- * O visual usa a textura `prop_crate` quando ela existe na cena e fica LIMPO
- * (sem overlay procedural). Só o fallback geométrico desenha a moldura/rebites
- * legados em `Graphics`.
+ * WP4.9: o visual é catalog-driven — a chave vem da definição (ou do perfil
+ * temático padrão), e origem/escala são lidas de `asset_catalog.json` via
+ * `crateSpriteFrame` (pivot base, escala lógica 1/pixelDensity). A arte HD 3×
+ * fica LIMPA (sem overlay procedural); só o fallback geométrico desenha a
+ * moldura/rebites legados em `Graphics`.
  */
 import type Phaser from 'phaser';
+import type { AssetCatalog } from '../../shared/assets';
 import {
   moveOrSwapBetweenGrids,
   type MoveOrSwapResult,
@@ -54,10 +57,32 @@ import {
   type LootTable,
   type LootTableId,
 } from '../../shared/loot';
+import {
+  LOOT_CRATE_PROFILES,
+  type LootCrateProfileId,
+} from '../../shared/lootCrateProfile';
 import type { InventoryPort } from '../../shared/ports';
 import { mulberry32 } from '../../shared/rng';
 import type { ContainerUiState, Vec2 } from '../../shared/state';
+import { getGameBootContext } from '../assets/bootstrap';
+import {
+  crateBasePoint,
+  crateFallbackColor,
+  crateSpriteFrame,
+} from '../assets/crateViewMath';
 import type { Interactable } from '../systems/InteractionSystem';
+
+/** Catálogo do boot, quando disponível; ausente em testes sem Phaser registry. */
+function resolveBootCatalog(scene: Phaser.Scene | undefined): AssetCatalog | null {
+  if (!scene) {
+    return null;
+  }
+  try {
+    return getGameBootContext(scene).data.catalog ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * AABB do container no mundo, em px. Independe do corpo Arcade: é a fonte de
@@ -87,6 +112,18 @@ export interface ContainerDefinition {
   readonly tableId: LootTableId;
   readonly guaranteed?: readonly ContainerGuarantee[];
   readonly grid?: GridSize;
+  /**
+   * WP4.9: perfil temático propagado do layout (`common|military|medical|tech`).
+   * Opcional e retrocompatível: serve de fallback de textura/identidade
+   * quando `textureKey` não vem explícito.
+   */
+  readonly profileId?: LootCrateProfileId;
+  /**
+   * WP4.9: chave do catálogo do caixote temático. Opcional e retrocompatível:
+   * sem ela usa o perfil (`profileId`) ou `LOOT_CRATE_PROFILES.common.textureKey`
+   * (`prop_crate`).
+   */
+  readonly textureKey?: string;
 }
 
 /**
@@ -435,6 +472,17 @@ export interface ContainerOptions {
    * funcional (comandos/loot) e é usada assim nos testes.
    */
   readonly scene?: Phaser.Scene;
+  /**
+   * Catálogo injetado (testes/hospedeiros). Por padrão a cena resolve via
+   * `getGameBootContext(scene)` — nenhuma cena precisa mudar.
+   */
+  readonly catalog?: AssetCatalog;
+  /**
+   * @deprecated Use `ContainerDefinition.textureKey` (WP4.9). Mantido apenas
+   * para compatibilidade com cenas antigas: é usado quando a definição não
+   * traz chave própria. Uma definição temática SEMPRE prevalece (as cenas
+   * legadas passam `crateTextureKey: 'prop_crate'`).
+   */
   readonly crateTextureKey?: string;
   /**
    * Caixa passável por personagens (default `true`): não cria corpo Arcade,
@@ -503,10 +551,18 @@ export class Container implements Interactable {
     this.passable = options.passable ?? true;
 
     if (options.scene) {
+      const profileTextureKey =
+        definition.profileId !== undefined
+          ? LOOT_CRATE_PROFILES[definition.profileId].textureKey
+          : undefined;
       this.createView(
         options.scene,
-        options.crateTextureKey ?? 'prop_crate',
+        definition.textureKey ??
+          profileTextureKey ??
+          options.crateTextureKey ??
+          LOOT_CRATE_PROFILES.common.textureKey,
         this.passable,
+        options.catalog ?? resolveBootCatalog(options.scene),
       );
     }
 
@@ -796,23 +852,30 @@ export class Container implements Interactable {
     scene: Phaser.Scene,
     textureKey: string,
     passable: boolean,
+    catalog: AssetCatalog | null,
   ): void {
     const centerX = this.bounds.x + CONTAINER_SIZE / 2;
     const centerY = this.bounds.y + CONTAINER_SIZE / 2;
 
-    const hasTexture = textureKey !== '' && scene.textures.exists(textureKey);
+    // Nenhuma chave solta é carregada: a entrada do catálogo é a fonte de
+    // verdade para pivot, dimensão lógica e densidade do PNG.
+    const entry = textureKey !== '' ? (catalog?.assets[textureKey] ?? null) : null;
+    const hasTexture = entry !== null && scene.textures.exists(textureKey);
     let visual: ContainerVisual;
-    if (hasTexture) {
+    if (entry && hasTexture) {
+      const frame = crateSpriteFrame(scene, entry);
+      const base = crateBasePoint(this.bounds);
       visual = scene.add
-        .image(centerX, centerY, textureKey)
-        .setDisplaySize(CONTAINER_SIZE, CONTAINER_SIZE);
+        .image(base.x, base.y, textureKey)
+        .setOrigin(frame.origin.x, frame.origin.y)
+        .setScale(frame.scale.x, frame.scale.y);
     } else {
       const rectangle = scene.add.rectangle(
         centerX,
         centerY,
         CONTAINER_SIZE,
         CONTAINER_SIZE,
-        0x39463f,
+        crateFallbackColor(entry),
         1,
       );
       rectangle.setStrokeStyle(2, 0x7d8a80, 0.9);

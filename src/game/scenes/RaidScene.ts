@@ -1819,7 +1819,6 @@ export class RaidScene extends Phaser.Scene {
       const container = new Container(definition, {
         scene: this,
         inventory: this.inventory,
-        crateTextureKey: 'prop_crate',
       });
 
       this.containers.push(container);

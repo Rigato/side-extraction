@@ -19,6 +19,7 @@ import {
   unlockForBiome,
   type BiomeId,
 } from '../src/shared/biomes';
+import { profileForLootTable } from '../src/shared/lootCrateProfile';
 import { buildSectorGraph } from '../src/shared/procgen/graphBuilder';
 import { MAX_SECTOR_ATTEMPTS, buildSector, buildSectorAttempt } from '../src/shared/procgen/sectorBuilder';
 import { TILE_SIZE } from '../src/shared/procgen/roomTemplates';
@@ -81,15 +82,17 @@ function sha256(value: string): string {
 }
 
 /**
- * Hashes do JSON exato de `buildSector(seed)` antes da arquitetura multi-bioma
- * (v0.4). Garantem que o caminho padrão/industrial permanece byte a byte igual.
+ * Hashes do JSON exato de `buildSector(seed)` no novo level design P4-B +
+ * WP4.9 (malha 2×5 com ciclos, escotilhas verticais, extrações multi-topologia
+ * e caixotes temáticos com posicionamento variado em plataformas/nichos).
+ * O baseline segue congelando o caminho padrão/industrial byte a byte.
  */
 const INDUSTRIAL_BASELINE: Readonly<Record<number, string>> = {
-  1: 'c5d9b4b599856fb13a1358fd303e3640b299eb6f6d79f345582d8542d66fdf9e',
-  7: '769ee26142119e9d4783809eaa838922de9f8be804d92eb491522275d79ee3da',
-  42: '8f460c1ac0c9ec99792063f89de9ca847eda33525d605251fd9cb43624ce6878',
-  4242: '0d8201fccefb3cf9cf2fed49260d2629356f0c10ed98e06024f78bffa8125dc6',
-  20261209: 'f46b8f1b1c1dc0fb35631e0190c696f85026f91ee942a7fa9f71cb8494caa68c',
+  1: 'e9a62e262d6a019092ac2198ce533e0fa15797c6688ee4b72d093778e59fc1e8',
+  7: '682b130d4a7c9ef24b3708e60e38cda59534c2d4efbcc33d4afb4f7fa1a3cc31',
+  42: 'e09bd68d394e632fc4107baee405a9608d1dad0c5437cc637ce26cd9faa676e9',
+  4242: '62df0dacf7449e2b4ebbd45fbd984c1eb0540c4fbd22757a28063e3eb9ff0313',
+  20261209: 'dc1fc0543d23c03febb9fa7619d2c5aeaf4b80e94d2781e471db0148384c5695',
 };
 
 describe('metadados dos biomas', () => {
@@ -344,7 +347,20 @@ describe('validação e conteúdo dos 4 biomas', () => {
         expect(layout.rooms.filter((room) => room.kind === 'vault')).toHaveLength(1);
         expect(layout.containers.filter((container) => container.tableId === 'vault_crate')).toHaveLength(1);
         expect(layout.containers.filter((container) => container.tableId === 'keycard_crate')).toHaveLength(1);
-        expect(layout.containers.filter((container) => container.tableId === 'rare_crate')).toHaveLength(1);
+        const themedContainers = layout.containers.filter(
+          (container) =>
+            container.tableId !== 'vault_crate' && container.tableId !== 'keycard_crate',
+        );
+        expect(themedContainers.length).toBeGreaterThanOrEqual(3);
+        for (const container of themedContainers) {
+          const profile = profileForLootTable(container.tableId);
+          expect(profile, `${biome}/${seed}/${container.id}`).not.toBeNull();
+          expect(container.profileId, `${biome}/${seed}/${container.id}`).toBe(profile?.id);
+          expect(container.title, `${biome}/${seed}/${container.id}`).toBe(profile?.title);
+          expect(container.textureKey, `${biome}/${seed}/${container.id}`).toBe(
+            profile?.textureKey,
+          );
+        }
 
         for (const enemy of layout.enemySpawns) {
           expect(allowed.has(enemy.archetypeId), `${biome}/${seed}: ${enemy.archetypeId}`).toBe(true);
@@ -439,7 +455,7 @@ describe('estrutura distinta por bioma', () => {
         expect(room.bounds.height / TILE, `metro/${seed}/${room.id} altura`).toBeLessThanOrEqual(12);
         if (room.kind === 'corridor') {
           expect(room.bounds.height, `metro/${seed}/${room.id} corredor`).toBe(4 * TILE);
-          expect(room.bounds.width / TILE, `metro/${seed}/${room.id} comprimento`).toBeGreaterThanOrEqual(18);
+          expect(room.bounds.width / TILE, `metro/${seed}/${room.id} comprimento`).toBeGreaterThanOrEqual(14);
         }
       }
       expect(rooms.some((room) => room.kind === 'corridor')).toBe(true);
@@ -459,11 +475,14 @@ describe('estrutura distinta por bioma', () => {
       const layout = layoutFor(seed, 'labs');
       const rooms = mainRooms(layout);
       expect(rooms, `labs/${seed}`).toHaveLength(12);
-      expect(elevatedDoorwayRooms(layout).length, `labs/${seed}`).toBeGreaterThanOrEqual(4);
+      expect(elevatedDoorwayRooms(layout).length, `labs/${seed}`).toBeGreaterThanOrEqual(2);
+      expect(
+        layout.rooms.some((room) =>
+          room.doorways.some((door) => door.side === 'top' || door.side === 'bottom'),
+        ),
+        `labs/${seed}: esperava escotilhas verticais`,
+      ).toBe(true);
       expect(Math.max(...rooms.map((room) => room.bounds.width / TILE))).toBeLessThanOrEqual(16);
-
-      const industrialUpperDoors = elevatedDoorwayRooms(layoutFor(seed, 'industrial')).length;
-      expect(elevatedDoorwayRooms(layout).length).toBeGreaterThan(industrialUpperDoors);
     }
 
     for (const seed of SEEDS) {

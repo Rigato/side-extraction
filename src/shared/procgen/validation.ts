@@ -28,9 +28,11 @@
  */
 import { biomeOf, populationProfileForBiome } from '../biomes';
 import { getLootTable } from '../loot';
+import { profileForLootTable } from '../lootCrateProfile';
 import { RAID_CONFIG } from '../raid';
 import {
   solidTileKind,
+  type DoorSide,
   type RoomKind,
   type SectorEnemySpawn,
   type SectorLayout,
@@ -98,7 +100,9 @@ export type ValidationCode =
   | 'container-content'
   | 'membership'
   | 'vault-door'
-  | 'v04-guarantee';
+  | 'v04-guarantee'
+  | 'connections'
+  | 'extraction-metadata';
 
 export interface ValidationViolation {
   readonly code: ValidationCode;
@@ -882,13 +886,17 @@ function supportSolidFor(
   room: SectorRoom,
   enemy: SectorEnemySpawn,
 ): SectorRoom['solids'][number] | undefined {
-  return room.solids.find(
+  const candidates = room.solids.filter(
     (solid) =>
+      solidTileKind(solid) !== 'fragile' &&
       solid.y >= enemy.y - TILE / 2 &&
       solid.y <= enemy.y + SUPPORT_TOLERANCE_PX &&
       enemy.x >= solid.x &&
       enemy.x <= solid.x + solid.width,
   );
+  // O sólido exato do topo (ex.: segmento de piso/metal) vence barricadas,
+  // paredes e outros apoios vizinhos aceitáveis pela tolerância.
+  return candidates.find((solid) => solid.y === enemy.y) ?? candidates[0];
 }
 
 export function checkPatrolsContained(layout: SectorLayout): ValidationViolation[] {
@@ -956,9 +964,10 @@ export function checkPatrolsContained(layout: SectorLayout): ValidationViolation
   return violations;
 }
 
-interface SurfaceEdge {
-  readonly from: Surface;
-  readonly to: Surface;
+export interface RoomSurfaceAnalysis {
+  readonly surfaces: readonly Surface[];
+  /** Superfícies alcançáveis a partir do piso da sala sem grapple. */
+  readonly reachable: ReadonlySet<Surface>;
 }
 
 function surfacesConnect(from: Surface, to: Surface): boolean {
@@ -970,14 +979,62 @@ function surfacesConnect(from: Surface, to: Surface): boolean {
   return gap <= SAFE_GAP_PX && rise <= SAFE_STEP_PX;
 }
 
+/**
+ * P4-B/P4.9: calcula as superfícies caminháveis da sala e o fecho alcançável
+ * a partir do piso com o mesmo grafo usado pela validação de navegabilidade.
+ * Compartilhado com o `sectorBuilder` para posicionar containers somente em
+ * apoios alcançáveis (piso, mezaninos e pontes).
+ */
+export function analyzeRoomSurfaces(room: SectorRoom): RoomSurfaceAnalysis {
+  const surfaces = collectSurfaces(room.solids, room.bounds, {
+    minWidthPx: TILE,
+    maxHeightPx: TILE,
+  });
+
+  if (surfaces.length === 0) {
+    return { surfaces, reachable: new Set<Surface>() };
+  }
+
+  const floor = [...surfaces].sort((a, b) => b.y - a.y)[0];
+  if (!floor) {
+    return { surfaces, reachable: new Set<Surface>() };
+  }
+
+  const reachable = new Set<Surface>([floor]);
+  const queue: Surface[] = [floor];
+  let head = 0;
+
+  while (head < queue.length) {
+    const current = queue[head];
+    head += 1;
+    if (!current) {
+      continue;
+    }
+
+    for (const candidate of surfaces) {
+      if (reachable.has(candidate)) {
+        continue;
+      }
+
+      if (
+        surfacesConnect(current, candidate) ||
+        surfacesConnect(candidate, current)
+      ) {
+        reachable.add(candidate);
+        queue.push(candidate);
+      }
+    }
+  }
+
+  return { surfaces, reachable };
+}
+
 export function checkNavigability(layout: SectorLayout): ValidationViolation[] {
   const violations: ValidationViolation[] = [];
 
   for (const room of layout.rooms) {
-    const surfaces = collectSurfaces(room.solids, room.bounds, {
-      minWidthPx: TILE,
-      maxHeightPx: TILE,
-    });
+    const analysis = analyzeRoomSurfaces(room);
+    const { surfaces, reachable } = analysis;
 
     if (surfaces.length === 0) {
       violations.push(
@@ -987,38 +1044,6 @@ export function checkNavigability(layout: SectorLayout): ValidationViolation[] {
     }
 
     const floorTop = room.bounds.y + room.bounds.height - TILE;
-    const floor = [...surfaces].sort((a, b) => b.y - a.y)[0];
-    if (!floor) {
-      continue;
-    }
-
-    const reachable = new Set<Surface>([floor]);
-    const queue: Surface[] = [floor];
-    let head = 0;
-
-    while (head < queue.length) {
-      const current = queue[head];
-      head += 1;
-      if (!current) {
-        continue;
-      }
-
-      for (const candidate of surfaces) {
-        if (reachable.has(candidate)) {
-          continue;
-        }
-
-        const edges: SurfaceEdge[] = [
-          { from: current, to: candidate },
-          { from: candidate, to: current },
-        ];
-
-        if (edges.some((edge) => surfacesConnect(edge.from, edge.to))) {
-          reachable.add(candidate);
-          queue.push(candidate);
-        }
-      }
-    }
 
     room.doorways.forEach((doorway, index) => {
       const facing = doorFacing(room, doorway);
@@ -1325,6 +1350,315 @@ export function checkV04Guarantees(layout: SectorLayout): ValidationViolation[] 
     );
   }
 
+  // Sem soft-lock: o keycard precisa continuar alcançável sem explodir as
+  // paredes frágeis (que ficam apenas em ramos opcionais).
+  const fragileRoomIds = new Set(
+    layout.rooms
+      .filter((room) => room.solids.some((solid) => solidTileKind(solid) === 'fragile'))
+      .map((room) => room.id),
+  );
+  const withoutFragileRooms = new Map<string, string[]>();
+  for (const [id, neighbors] of graph.main) {
+    if (fragileRoomIds.has(id)) {
+      continue;
+    }
+    withoutFragileRooms.set(
+      id,
+      neighbors.filter((neighbor) => !fragileRoomIds.has(neighbor)),
+    );
+  }
+  const fragileSafeDistances = bfsDistances(withoutFragileRooms, graph.spawnRoomId);
+  if ((fragileSafeDistances.get(keycard.roomId) ?? -1) < 0) {
+    violations.push(
+      violation(
+        'v04-guarantee',
+        `Container do keycard em "${keycard.roomId}" só é alcançável atravessando ramo com parede frágil.`,
+        [keycard.roomId],
+      ),
+    );
+  }
+
+  return violations;
+}
+
+function doorwayAt(
+  room: SectorRoom,
+  side: DoorSide,
+  levelTiles: number,
+): SectorRoom['doorways'][number] | undefined {
+  return room.doorways.find(
+    (doorway) =>
+      doorway.side === side &&
+      (doorway.levelTiles ?? 0) === levelTiles,
+  );
+}
+
+function directionOfDoor(room: SectorRoom, doorway: SectorRoom['doorways'][number]): DoorSide | null {
+  return doorway.side ?? doorFacing(room, doorway);
+}
+
+function mainAdjacencyFromConnections(layout: SectorLayout): Map<string, string[]> {
+  const mainIds = new Set(
+    layout.rooms.filter((room) => !isStitchRoom(room)).map((room) => room.id),
+  );
+  const adjacency = new Map<string, string[]>();
+  for (const id of mainIds) {
+    adjacency.set(id, []);
+  }
+  for (const connection of layout.connections ?? []) {
+    if (!mainIds.has(connection.fromRoomId) || !mainIds.has(connection.toRoomId)) {
+      continue;
+    }
+    const from = adjacency.get(connection.fromRoomId);
+    const to = adjacency.get(connection.toRoomId);
+    if (from && !from.includes(connection.toRoomId)) {
+      from.push(connection.toRoomId);
+    }
+    if (to && !to.includes(connection.fromRoomId)) {
+      to.push(connection.fromRoomId);
+    }
+  }
+  for (const list of adjacency.values()) {
+    list.sort();
+  }
+  return adjacency;
+}
+
+function reachableWithoutConnection(
+  layout: SectorLayout,
+  removedId: string,
+  from: string,
+  to: string,
+): boolean {
+  const adjacency = new Map<string, string[]>();
+  for (const room of layout.rooms) {
+    if (isStitchRoom(room)) {
+      continue;
+    }
+    adjacency.set(room.id, []);
+  }
+  for (const connection of layout.connections ?? []) {
+    if (connection.id === removedId) {
+      continue;
+    }
+    if (!adjacency.has(connection.fromRoomId) || !adjacency.has(connection.toRoomId)) {
+      continue;
+    }
+    adjacency.get(connection.fromRoomId)?.push(connection.toRoomId);
+    adjacency.get(connection.toRoomId)?.push(connection.fromRoomId);
+  }
+  const distances = bfsDistances(adjacency, from);
+  return (distances.get(to) ?? -1) >= 0;
+}
+
+/**
+ * P4-B: metadados de conexões, ciclos e entradas de extração precisam refletir
+ * a geometria real (portas pareadas). A checagem também exige >= 2 ciclos
+ * reais no grafo principal, a garantia central do novo level design.
+ */
+export function checkConnections(layout: SectorLayout): ValidationViolation[] {
+  const violations: ValidationViolation[] = [];
+  const mainIds = new Set(layout.rooms.filter((room) => !isStitchRoom(room)).map((room) => room.id));
+  const roomsById = new Map(layout.rooms.map((room) => [room.id, room] as const));
+  const main = mainAdjacencyFromConnections(layout);
+  const connections = layout.connections ?? [];
+  const actualGraph = buildRoomGraph(layout);
+
+  if (connections.length === 0) {
+    if (mainIds.size > 0) {
+      violations.push(violation('connections', 'Setor sem metadados de conexões (P4-B).'));
+    }
+    return violations;
+  }
+
+  const ids = new Set<string>();
+  for (const connection of connections) {
+    if (ids.has(connection.id)) {
+      violations.push(violation('connections', `Conexão duplicada "${connection.id}".`));
+    }
+    ids.add(connection.id);
+
+    const from = roomsById.get(connection.fromRoomId);
+    const to = roomsById.get(connection.toRoomId);
+    if (!from || !to) {
+      violations.push(
+        violation('connections', `Conexão "${connection.id}" referencia sala inexistente.`),
+      );
+      continue;
+    }
+    if (isStitchRoom(from) || isStitchRoom(to)) {
+      violations.push(
+        violation('connections', `Conexão "${connection.id}" liga sala de costura como ponta.`),
+      );
+    }
+    if (
+      !main.get(connection.fromRoomId)?.includes(connection.toRoomId) ||
+      !main.get(connection.toRoomId)?.includes(connection.fromRoomId)
+    ) {
+      violations.push(
+        violation('connections', `Conexão "${connection.id}" não é adjacência principal.`),
+      );
+    }
+    if (!doorwayAt(from, connection.fromSide, connection.fromLevelTiles)) {
+      violations.push(
+        violation(
+          'connections',
+          `Conexão "${connection.id}": porta ${connection.fromSide} nível ${connection.fromLevelTiles} ausente em "${from.id}".`,
+          [from.id],
+        ),
+      );
+    }
+    if (!doorwayAt(to, connection.toSide, connection.toLevelTiles)) {
+      violations.push(
+        violation(
+          'connections',
+          `Conexão "${connection.id}": porta ${connection.toSide} nível ${connection.toLevelTiles} ausente em "${to.id}".`,
+          [to.id],
+        ),
+      );
+    }
+    if (connection.stitchRoomId !== null) {
+      const stitch = roomsById.get(connection.stitchRoomId);
+      if (!stitch || !isStitchRoom(stitch)) {
+        violations.push(
+          violation('connections', `Conexão "${connection.id}" aponta costura inexistente.`),
+        );
+      }
+    }
+    const expectedCycle = reachableWithoutConnection(
+      layout,
+      connection.id,
+      connection.fromRoomId,
+      connection.toRoomId,
+    );
+    if (expectedCycle !== connection.cycle) {
+      violations.push(
+        violation('connections', `Conexão "${connection.id}" com flag de ciclo incorreta.`),
+      );
+    }
+  }
+
+  // O metadado precisa cobrir todo par de salas principais realmente ligado
+  // por portas (inclusive através de costuras), sem sobras inventadas.
+  for (const room of layout.rooms.filter((entry) => !isStitchRoom(entry))) {
+    const actual = [...(actualGraph.main.get(room.id) ?? [])].sort();
+    const declared = [...(main.get(room.id) ?? [])].sort();
+    if (actual.join('|') !== declared.join('|')) {
+      violations.push(
+        violation(
+          'connections',
+          `Adjacência real de "${room.id}" (${actual.join(',')}) difere dos metadados (${declared.join(',')}).`,
+          [room.id],
+        ),
+      );
+    }
+  }
+
+  const cycleCount = Math.max(0, connections.length - mainIds.size + 1);
+  if (cycleCount < 2) {
+    violations.push(
+      violation('connections', `Setor com ${cycleCount} ciclo(s); P4-B exige pelo menos 2.`),
+    );
+  }
+  if (!layout.cycles) {
+    violations.push(violation('connections', 'Setor sem resumo de ciclos (P4-B).'));
+  } else {
+    if (layout.cycles.count !== cycleCount) {
+      violations.push(
+        violation(
+          'connections',
+          `Resumo de ciclos ${layout.cycles.count} difere do posto calculado ${cycleCount}.`,
+        ),
+      );
+    }
+    const cycleIds = connections.filter((connection) => connection.cycle).map((connection) => connection.id);
+    const declared = [...layout.cycles.connectionIds].sort();
+    if (cycleIds.sort().join('|') !== declared.join('|')) {
+      violations.push(violation('connections', 'Lista de arestas de ciclo inconsistente.'));
+    }
+  }
+
+  for (const room of layout.rooms.filter((entry) => !isStitchRoom(entry))) {
+    const expected = main.get(room.id) ?? [];
+    const actual = [...(room.adjacentRoomIds ?? [])].sort();
+    if (expected.join('|') !== actual.join('|')) {
+      violations.push(
+        violation('connections', `Sala "${room.id}" com adjacência inconsistente.`, [room.id]),
+      );
+    }
+    const expectedConnectionIds = connections
+      .filter(
+        (connection) => connection.fromRoomId === room.id || connection.toRoomId === room.id,
+      )
+      .map((connection) => connection.id)
+      .sort();
+    const actualConnectionIds = [...(room.connectionIds ?? [])].sort();
+    if (expectedConnectionIds.join('|') !== actualConnectionIds.join('|')) {
+      violations.push(
+        violation('connections', `Sala "${room.id}" com ids de conexão inconsistentes.`, [room.id]),
+      );
+    }
+  }
+
+  for (const point of layout.extractionPoints) {
+    const room = roomsById.get(point.roomId);
+    if (!room) {
+      continue;
+    }
+    if (!point.topology || !point.entryDirections || point.entryDirections.length === 0) {
+      violations.push(
+        violation(
+          'extraction-metadata',
+          `Extração "${point.id}" sem topologia/direções de entrada.`,
+          [point.roomId],
+        ),
+      );
+      continue;
+    }
+    const actualDirections = new Set<DoorSide>();
+    for (const doorway of room.doorways) {
+      const direction = directionOfDoor(room, doorway);
+      if (direction) {
+        actualDirections.add(direction);
+      }
+    }
+    const declaredDirections = new Set(point.entryDirections);
+    if (
+      actualDirections.size !== declaredDirections.size ||
+      [...actualDirections].some((direction) => !declaredDirections.has(direction))
+    ) {
+      violations.push(
+        violation(
+          'extraction-metadata',
+          `Extração "${point.id}" declara direções ${[...declaredDirections].join(',')} mas a sala tem ${[...actualDirections].join(',')}.`,
+          [room.id],
+        ),
+      );
+    }
+    if (point.topology === 'open_passage') {
+      if (!declaredDirections.has('left') || !declaredDirections.has('right')) {
+        violations.push(
+          violation('extraction-metadata', `Extração aberta "${point.id}" sem entradas laterais duplas.`, [room.id]),
+        );
+      }
+    } else if (point.topology === 'well') {
+      if (!declaredDirections.has('top') || (!declaredDirections.has('left') && !declaredDirections.has('right'))) {
+        violations.push(
+          violation('extraction-metadata', `Poço de extração "${point.id}" sem acesso superior/lateral.`, [room.id]),
+        );
+      }
+    } else if (point.topology === 'sublevel') {
+      if (
+        !declaredDirections.has('bottom') ||
+        (!declaredDirections.has('left') && !declaredDirections.has('right'))
+      ) {
+        violations.push(
+          violation('extraction-metadata', `Subnível de extração "${point.id}" sem acesso inferior/lateral.`, [room.id]),
+        );
+      }
+    }
+  }
+
   return violations;
 }
 
@@ -1394,9 +1728,41 @@ export function checkPopulation(layout: SectorLayout): ValidationViolation[] {
   return violations;
 }
 
+function rectsIntersect(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): boolean {
+  const overlap = overlapAmount(a, b);
+  return overlap.x > 0 && overlap.y > 0;
+}
+
+function containerRect(container: { x: number; y: number }): {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} {
+  return { x: container.x, y: container.y, width: TILE, height: TILE };
+}
+
+function containerOnReachableSurface(
+  analysis: RoomSurfaceAnalysis,
+  container: { x: number; y: number },
+): boolean {
+  for (const surface of analysis.reachable) {
+    if (
+      surface.y === container.y + TILE &&
+      container.x >= surface.x &&
+      container.x + TILE <= surface.x + surface.width
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function checkContainerContent(layout: SectorLayout, violations: ValidationViolation[]): void {
   const vaultCrates = layout.containers.filter((container) => container.tableId === 'vault_crate');
-  const rares = layout.containers.filter((container) => container.tableId === 'rare_crate');
 
   if (vaultCrates.length !== 1) {
     violations.push(
@@ -1422,23 +1788,18 @@ function checkContainerContent(layout: SectorLayout, violations: ValidationViola
         ),
       );
     }
-  }
-
-  if (rares.length !== 1) {
-    violations.push(
-      violation(
-        'container-content',
-        `Esperava exatamente 1 caixa rara fora do cofre, encontrei ${rares.length}.`,
-      ),
-    );
-  } else {
-    const rare = rares[0];
-    if (rare && rare.roomId === layout.vaultRoomId) {
+    if (crate && crate.profileId !== undefined) {
       violations.push(
-        violation('container-content', `Caixa rara "${rare.id}" não pode estar dentro do cofre.`, [rare.roomId]),
+        violation(
+          'container-content',
+          `vault_crate "${crate.id}" não pode carregar perfil temático.`,
+          [crate.roomId],
+        ),
       );
     }
   }
+
+  const analysisCache = new Map<string, RoomSurfaceAnalysis>();
 
   for (const container of layout.containers) {
     const room = roomById(layout, container.roomId);
@@ -1449,7 +1810,8 @@ function checkContainerContent(layout: SectorLayout, violations: ValidationViola
       continue;
     }
 
-    if (!pointInsideRect(container, room.bounds)) {
+    const rect = containerRect(container);
+    if (!rectInside(rect, room.bounds, 0)) {
       violations.push(
         violation('membership', `Container "${container.id}" fora dos bounds da sala "${room.id}".`, [room.id]),
       );
@@ -1465,14 +1827,176 @@ function checkContainerContent(layout: SectorLayout, violations: ValidationViola
       );
     }
 
-    if (container.tableId === 'common_crate' && room.kind !== 'corridor' && room.kind !== 'hall') {
+    if (container.tableId === 'vault_crate') {
+      // Garantias do cofre são checadas acima; aqui só o contrato de metadados.
+    } else if (container.tableId === 'keycard_crate') {
+      if (container.title !== 'Caixa de Acesso') {
+        violations.push(
+          violation(
+            'container-content',
+            `Container de keycard "${container.id}" deve ter título 'Caixa de Acesso'.`,
+            [room.id],
+          ),
+        );
+      }
+      if (container.profileId !== undefined) {
+        violations.push(
+          violation(
+            'container-content',
+            `Container de keycard "${container.id}" não pode carregar perfil temático.`,
+            [room.id],
+          ),
+        );
+      }
+    } else {
+      const profile = profileForLootTable(container.tableId);
+      if (!profile) {
+        violations.push(
+          violation(
+            'container-content',
+            `Container "${container.id}" usa tabela "${container.tableId}" fora dos 4 perfis temáticos.`,
+            [room.id],
+          ),
+        );
+      } else {
+        if (container.profileId !== profile.id) {
+          violations.push(
+            violation(
+              'container-content',
+              `Container "${container.id}" (${container.tableId}) com profileId "${container.profileId ?? 'ausente'}"; esperado "${profile.id}".`,
+              [room.id],
+            ),
+          );
+        }
+        if (container.title !== profile.title) {
+          violations.push(
+            violation(
+              'container-content',
+              `Container "${container.id}" (${profile.id}) com título "${container.title}"; esperado "${profile.title}".`,
+              [room.id],
+            ),
+          );
+        }
+        if (container.textureKey !== profile.textureKey) {
+          violations.push(
+            violation(
+              'container-content',
+              `Container "${container.id}" (${profile.id}) com textureKey "${container.textureKey ?? 'ausente'}"; esperado "${profile.textureKey}".`,
+              [room.id],
+            ),
+          );
+        }
+        if (room.kind === 'vault' && profile.id === 'common') {
+          violations.push(
+            violation(
+              'container-content',
+              `Caixote comum "${container.id}" não pode estar dentro do cofre "${room.id}".`,
+              [room.id],
+            ),
+          );
+        }
+      }
+    }
+
+    // WP4.9: todo container precisa estar apoiado sobre um piso/plataforma
+    // real (48×48) e acessível sem grapple; paredes coberturas e frágeis não
+    // contam como apoio.
+    const support = room.solids.find(
+      (solid) =>
+        (solid.tile === 'floor' || solid.tile === 'metal') &&
+        solidTileKind(solid) !== 'fragile' &&
+        solid.height <= TILE &&
+        solid.y === container.y + TILE &&
+        container.x >= solid.x &&
+        container.x + TILE <= solid.x + solid.width,
+    );
+    if (!support) {
       violations.push(
         violation(
           'container-content',
-          `Caixa comum "${container.id}" em sala "${room.id}" (${room.kind}); só corredor/salão.`,
+          `Container "${container.id}" sem apoio real de piso/plataforma em y=${container.y + TILE}.`,
           [room.id],
         ),
       );
+    }
+
+    if (room.solids.some((solid) => rectsIntersect(rect, solid))) {
+      violations.push(
+        violation(
+          'container-content',
+          `Container "${container.id}" sobrepõe um sólido da sala "${room.id}".`,
+          [room.id],
+        ),
+      );
+    }
+
+    if (room.doorways.some((doorway) => rectsIntersect(rect, doorway))) {
+      violations.push(
+        violation(
+          'container-content',
+          `Container "${container.id}" sobrepõe uma porta da sala "${room.id}".`,
+          [room.id],
+        ),
+      );
+    }
+
+    const extractionBlocked = layout.extractionPoints.some(
+      (point) =>
+        point.roomId === room.id &&
+        rectsIntersect(rect, {
+          x: point.x - TILE,
+          y: point.y - 2 * TILE,
+          width: 2 * TILE,
+          height: 2 * TILE,
+        }),
+    );
+    if (extractionBlocked) {
+      violations.push(
+        violation(
+          'container-content',
+          `Container "${container.id}" bloqueia a área da extração na sala "${room.id}".`,
+          [room.id],
+        ),
+      );
+    }
+
+    let analysis = analysisCache.get(room.id);
+    if (!analysis) {
+      analysis = analyzeRoomSurfaces(room);
+      analysisCache.set(room.id, analysis);
+    }
+    if (!containerOnReachableSurface(analysis, container)) {
+      violations.push(
+        violation(
+          'container-content',
+          `Container "${container.id}" está fora de superfície alcançável sem grapple na sala "${room.id}".`,
+          [room.id],
+        ),
+      );
+    }
+  }
+
+  // Containers nunca se sobrepõem entre si (mesmo em salas vizinhas).
+  for (let index = 0; index < layout.containers.length; index += 1) {
+    const first = layout.containers[index];
+    if (!first) {
+      continue;
+    }
+    const firstRect = containerRect(first);
+    for (let other = index + 1; other < layout.containers.length; other += 1) {
+      const second = layout.containers[other];
+      if (!second) {
+        continue;
+      }
+      if (rectsIntersect(firstRect, containerRect(second))) {
+        violations.push(
+          violation(
+            'container-content',
+            `Containers "${first.id}" e "${second.id}" se sobrepõem.`,
+            [first.roomId, second.roomId],
+          ),
+        );
+      }
     }
   }
 }
@@ -1498,6 +2022,7 @@ export function validateLayout(layout: SectorLayout): ValidationResult {
     ...checkVaultDoor(layout),
     ...checkV04Guarantees(layout),
     ...checkPopulation(layout),
+    ...checkConnections(layout),
   ];
 
   return { valid: violations.length === 0, violations };

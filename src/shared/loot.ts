@@ -27,6 +27,12 @@ export interface LootRoll {
 export type LootTableId =
   | 'common_crate'
   | 'rare_crate'
+  /** WP4.9: caixa militar — armas, mods, munição e explosivos. */
+  | 'military_crate'
+  /** WP4.9: baú médico — medkits e suprimentos médicos. */
+  | 'medical_crate'
+  /** WP4.9: case técnico — eletrônicos, multitool, keycard e Passe da Arena raro. */
+  | 'tech_crate'
   | 'scavenger_loot'
   | 'corporate_loot'
   | 'heavy_loot'
@@ -79,8 +85,8 @@ export const LOOT_TABLES: Readonly<Record<LootTableId, LootTable>> = {
   /**
    * Tier raro (P2.1): calibres 5.56/7.62, carabina rara, coronha pesada,
    * armadura leve, cinto T2 e os itens básicos. WP4.7: a Multitool entra com
-   * 5% nesta tabela — ela concentra eletrônicos e funciona como o "case
-   * técnico" até o WP4.9 introduzir `prop_crate_tech` com tabela própria.
+   * 5% nesta tabela — ela concentra eletrônicos e antecipava o "case
+   * técnico"; o WP4.9 introduziu `tech_crate` com tabela própria.
    * Pesos somam 100.
    */
   rare_crate: {
@@ -101,6 +107,71 @@ export const LOOT_TABLES: Readonly<Record<LootTableId, LootTable>> = {
       entry('equip_body_armor_basic', 1, 1, 5),
       entry('equip_body_armor_light', 1, 1, 5),
       entry('equip_belt_t2', 1, 1, 4),
+    ],
+  },
+  /**
+   * WP4.9 — Caixa Militar (`prop_crate_military`): 2 rolagens focadas em
+   * armamento, mods, munição e explosivos (granada/C4). Pesos somam 100;
+   * nenhum item de tier de cofre (sniper/lança-granadas) aparece aqui.
+   */
+  military_crate: {
+    id: 'military_crate',
+    rolls: 2,
+    entries: [
+      entry('ammo_9mm', 15, 28, 15),
+      entry('ammo_556', 8, 16, 12),
+      entry('ammo_762', 6, 12, 8),
+      entry('ammo_12g', 4, 8, 5),
+      entry('weapon_pistol', 1, 1, 6),
+      entry('weapon_carbine', 1, 1, 4),
+      entry('weapon_shotgun', 1, 1, 3),
+      entry('weapon_rifle', 1, 1, 2),
+      entry('mod_optic', 1, 1, 7),
+      entry('mod_extended_mag', 1, 1, 7),
+      entry('mod_compensator', 1, 1, 5),
+      entry('mod_stock_heavy', 1, 1, 4),
+      entry('mod_stock_light', 1, 1, 3),
+      entry('mod_foregrip', 1, 1, 4),
+      entry('item_grenade', 1, 1, 7),
+      entry('item_breach_charge', 1, 1, 3),
+      entry('equip_body_armor_basic', 1, 1, 3),
+      entry('equip_belt_t2', 1, 1, 2),
+    ],
+  },
+  /**
+   * WP4.9 — Baú Médico (`prop_crate_medical`): 2 rolagens com forte maioria de
+   * medkits/supply (72%) e utilitários coerentes (máscara de gás, eletrônicos
+   * de equipamento, sucata e multitool). Pesos somam 100.
+   */
+  medical_crate: {
+    id: 'medical_crate',
+    rolls: 2,
+    entries: [
+      entry('item_medkit', 1, 1, 34),
+      entry('loot_medsupplies', 1, 1, 38),
+      entry('equip_gas_mask', 1, 1, 10),
+      entry('loot_electronics', 1, 1, 8),
+      entry('loot_scrap', 1, 2, 6),
+      entry(MULTITOOL_ITEM_ID, 1, 1, 4),
+    ],
+  },
+  /**
+   * WP4.9 — Case Técnico (`prop_crate_tech`): 2 rolagens com foco em
+   * eletrônicos/mods, `item_multitool`, `item_keycard` e Passe da Arena com
+   * peso 3 (≤ 5). Pesos somam 100.
+   */
+  tech_crate: {
+    id: 'tech_crate',
+    rolls: 2,
+    entries: [
+      entry('loot_electronics', 1, 1, 32),
+      entry(MULTITOOL_ITEM_ID, 1, 1, 15),
+      entry('item_keycard', 1, 1, 12),
+      entry('item_arena_pass', 1, 1, 3),
+      entry('mod_optic', 1, 1, 13),
+      entry('mod_extended_mag', 1, 1, 10),
+      entry('mod_compensator', 1, 1, 6),
+      entry('loot_scrap', 1, 2, 9),
     ],
   },
   /**

@@ -209,9 +209,15 @@ function overlapsDoorway(room: SectorRoom, x: number, halfWidth: number): boolea
   });
 }
 
-function overlapsContainer(layout: SectorLayout, roomId: string, x: number, halfWidth: number): boolean {
+function overlapsContainer(layout: SectorLayout, room: SectorRoom, x: number, halfWidth: number): boolean {
+  const floorTop = room.bounds.y + room.bounds.height - 48;
   return layout.containers.some((container) => {
-    if (container.roomId !== roomId) {
+    if (container.roomId !== room.id) {
+      return false;
+    }
+    // WP4.9: containers em mezaninos/plataformas elevados não colidem com
+    // props de piso; só bloqueiam o piso quando o corpo 48×48 o alcança.
+    if (container.y + 48 <= floorTop - 64) {
       return false;
     }
     const center = container.x + 24;
@@ -252,7 +258,7 @@ function fitsFloor(
   if (overlapsDoorway(room, x, halfWidth)) {
     return false;
   }
-  if (overlapsContainer(layout, room.id, x, halfWidth)) {
+  if (overlapsContainer(layout, room, x, halfWidth)) {
     return false;
   }
   if (overlapsEnemy(layout, room.id, x, halfWidth)) {
@@ -291,8 +297,11 @@ function planFloorProps(
   for (let index = 0; index < count; index += 1) {
     // Novos biomas usam um baralho embaralhado pela seed (garante que cada
     // prop da lista apareça no setor); o industrial mantém o sorteio legado.
+    // O baralho só avança quando um prop é de fato colocado: salas estreitas
+    // ou lotadas (containers temáticos em mezanino/plataforma) não "queimam"
+    // uma carta e todos os props do perfil continuam presentes no setor.
     const prop = deckState
-      ? deckState.deck[deckState.next++ % deckState.deck.length]
+      ? deckState.deck[deckState.next % deckState.deck.length]
       : floorProps[randomInt(0, floorProps.length - 1, rng)];
     if (!prop) {
       continue;
@@ -306,7 +315,7 @@ function planFloorProps(
     }
 
     let chosen: number | null = null;
-    for (let attempt = 0; attempt < 8; attempt += 1) {
+    for (let attempt = 0; attempt < 12; attempt += 1) {
       const candidate = quantize(minX + rng() * (maxX - minX), minX, maxX);
       if (fitsFloor(layout, room, candidate, halfWidth, placed)) {
         chosen = candidate;
@@ -318,6 +327,9 @@ function planFloorProps(
       continue;
     }
 
+    if (deckState) {
+      deckState.next += 1;
+    }
     placed.push({ x: chosen, width: prop.width });
     out.push({
       key: prop.key,
@@ -433,7 +445,7 @@ function planSmoke(
     const x = quantize(minX + rng() * (maxX - minX), minX, maxX);
     const blocked =
       overlapsDoorway(room, x, 12) ||
-      overlapsContainer(layout, room.id, x, 12) ||
+      overlapsContainer(layout, room, x, 12) ||
       overlapsExtraction(layout, room.id, x, 12) ||
       floorPlacements.some((placement) => Math.abs(placement.x - x) < 40);
     if (blocked) {
@@ -531,7 +543,7 @@ function fitsHazard(
   if (overlapsDoorway(room, x, halfWidth)) {
     return false;
   }
-  if (overlapsContainer(layout, room.id, x, halfWidth)) {
+  if (overlapsContainer(layout, room, x, halfWidth)) {
     return false;
   }
   if (overlapsEnemy(layout, room.id, x, halfWidth)) {
