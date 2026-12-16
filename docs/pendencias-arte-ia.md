@@ -75,6 +75,15 @@ Este documento registra todos os assets que foram produzidos em **modo vetorial/
 | **3 Caixas Temáticas (3)** | `prop_crate_military`, `prop_crate_medical`, `prop_crate_tech` | `36×28` → `108×84` | **Média** (combinar com gatilhos em 1 prancha) |
 | **Gatilhos & Terminal Silencioso (8)** | `prop_silent_lever_off/on`, `prop_hacker_terminal_idle/done`, `prop_override_panel_locked/open`, `prop_extraction_silent_locked/ready` | `28×36`..`36×56` (×3) | **Média** (manter silhuetas idênticas off↔on) |
 
+---
+
+## Lote P5.3 — 2 Assets Provisórios Vetoriais (Script `./scripts/assets/generate_p5_vector_assets.py`)
+
+| Grupo | Chaves (`asset_catalog.json`) | Lógico → HD 3× | Prioridade de Upgrade IA |
+| :--- | :--- | :---: | :---: |
+| **Novas Mochilas (2)** | `icon_backpack_pouch` (Tier 1, `3×3`), `icon_backpack_expedition` (Tier 5, `10×7`) | `32×32` → `96×96` | **Baixa** (ícones vetoriais já estão nítidos e coesos com os demais) |
+
+
 
 
 

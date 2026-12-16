@@ -5434,6 +5434,60 @@
         "ai-upgrade-pending"
       ],
       "available": true
+    },
+    "icon_backpack_pouch": {
+      "key": "icon_backpack_pouch",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_backpack_pouch.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#7e6c52",
+        "label": "POUCH"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "equipment",
+        "backpack",
+        "p5",
+        "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_backpack_expedition": {
+      "key": "icon_backpack_expedition",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_backpack_expedition.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#3d595c",
+        "label": "EXPED"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "equipment",
+        "backpack",
+        "p5",
+        "ai-upgrade-pending"
+      ],
+      "available": true
     }
   }
 }
