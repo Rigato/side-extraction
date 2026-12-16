@@ -7,8 +7,8 @@
  * Nenhuma arte/catálogo é alterado aqui: este arquivo apenas descreve o
  * contrato e constrói entradas sintéticas para simular o catálogo futuro.
  *
- * O lote P3 já foi publicado: com as 14 chaves P4 o catálogo passa a ter
- * 198 entradas (189 HD 3× + 9 legadas 1×) — ver `p4Contract.ts`.
+ * O lote P3 já foi publicado: com P4 e os 2 ícones P5.3 o catálogo tem
+ * 200 entradas (191 HD 3× + 9 legadas 1×) — ver `p4Contract.ts`.
  */
 import type { Scale2D } from '../src/game/assets/catalogDisplay';
 import type {
@@ -19,11 +19,11 @@ import type {
 } from '../src/shared/assets';
 
 /**
- * Contagem congelada do catálogo após P3 + P4 (Seção 3 do plano P4):
- * 198 entradas, das quais 189 em HD 3× e 9 texturas legadas 1×.
+ * Contagem congelada do catálogo após P3 + P4 + ícones P5.3:
+ * 200 entradas, das quais 191 em HD 3× e 9 texturas legadas 1×.
  */
-export const EXPECTED_CATALOG_TOTAL = 198;
-export const EXPECTED_CATALOG_HD3 = 189;
+export const EXPECTED_CATALOG_TOTAL = 200;
+export const EXPECTED_CATALOG_HD3 = 191;
 export const EXPECTED_CATALOG_LEGACY_1X = 9;
 
 /** Onde vive o fallback enquanto a chave P3 não está publicada. */

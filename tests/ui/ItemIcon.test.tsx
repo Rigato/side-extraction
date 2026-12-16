@@ -218,7 +218,7 @@ describe('ItemIcon — P3 icon_arena_pass (forward-compat)', () => {
   });
 });
 
-describe('ItemIcon — ícones P5.3 pendentes no catálogo (fallback obrigatório)', () => {
+describe('ItemIcon — ícones P5.3 publicados no catálogo (fallback preservado)', () => {
   const P5_ICONS: ReadonlyArray<readonly [string, string]> = [
     ['equip_backpack_pouch', 'assets/ui/icons/icon_backpack_pouch.png'],
     ['equip_backpack_expedition', 'assets/ui/icons/icon_backpack_expedition.png'],
@@ -230,38 +230,44 @@ describe('ItemIcon — ícones P5.3 pendentes no catálogo (fallback obrigatóri
     ),
   );
 
-  /** Catálogo sintético: o real + as duas chaves que o Antigravity vai publicar. */
-  function publishedCatalog(): AssetCatalog {
+  /** Catálogo sintético sem as duas chaves, para forçar o fallback geométrico. */
+  function catalogWithoutP5Icons(): AssetCatalog {
     const assets = { ...realCatalog.assets };
-    for (const [key, path] of [
-      ['icon_backpack_pouch', 'assets/ui/icons/icon_backpack_pouch.png'],
-      ['icon_backpack_expedition', 'assets/ui/icons/icon_backpack_expedition.png'],
-    ] as const) {
-      assets[key] = {
-        key,
-        category: 'ui/icons',
-        path,
-        width: 32,
-        height: 32,
-        pixelDensity: 3,
-        pivot: { x: 16, y: 16 },
-        sockets: {},
-        fallback: { shape: 'rect', color: '#8aa0c8', label: key.toUpperCase() },
-        tags: ['ui', 'icon'],
-        available: true,
-      };
+    for (const [defId] of P5_ICONS) {
+      delete assets[ITEM_ASSET_MAP[defId]!.key];
     }
     return { ...realCatalog, assets };
   }
 
-  it('com o catálogo publicado sem as chaves, desenha o SVG de equipamento', () => {
+  it('com o catálogo publicado, as duas chaves usam o PNG HD 3× real', () => {
     gameBus.publishCatalog({
       catalog: realCatalog,
       fallbackKeys: [],
       failedKeys: [],
     });
+    for (const [defId, path] of P5_ICONS) {
+      const key = ITEM_ASSET_MAP[defId]!.key;
+      const entry = realCatalog.assets[key];
+      expect(entry, defId).toBeDefined();
+      expect(entry!.available, defId).toBe(true);
+      expect(entry!.pixelDensity, defId).toBe(3);
+      expect(entry!.width, defId).toBe(32);
+      expect(entry!.height, defId).toBe(32);
+      expect(entry!.path, defId).toBe(path);
+
+      const { container, unmount } = render(<ItemIcon defId={defId} />);
+      expect(container.querySelector('img')?.getAttribute('src'), defId).toContain(path);
+      unmount();
+    }
+  });
+
+  it('com o catálogo sem as chaves, desenha o SVG de equipamento', () => {
+    gameBus.publishCatalog({
+      catalog: catalogWithoutP5Icons(),
+      fallbackKeys: [],
+      failedKeys: [],
+    });
     for (const [defId] of P5_ICONS) {
-      expect(realCatalog.assets[ITEM_ASSET_MAP[defId]!.key], defId).toBeUndefined();
       const { container, unmount } = render(<ItemIcon defId={defId} />);
       expect(container.querySelector('img'), defId).toBeNull();
       expect(container.querySelector('svg'), defId).not.toBeNull();
@@ -269,22 +275,13 @@ describe('ItemIcon — ícones P5.3 pendentes no catálogo (fallback obrigatóri
     }
   });
 
-  it('quando o lote de arte publica as chaves, usa o PNG 3× do catálogo', () => {
-    gameBus.publishCatalog({
-      catalog: publishedCatalog(),
-      fallbackKeys: [],
-      failedKeys: [],
-    });
-    for (const [defId, path] of P5_ICONS) {
-      const { container, unmount } = render(<ItemIcon defId={defId} />);
-      expect(container.querySelector('img')?.getAttribute('src'), defId).toContain(path);
-      unmount();
-    }
-
-    // `available:false` continua caindo no fallback, como no contrato P2.1.
-    const unavailable = publishedCatalog();
+  it('available:false continua caindo no fallback geométrico', () => {
+    const unavailable = catalogWithoutP5Icons();
     const key = ITEM_ASSET_MAP.equip_backpack_pouch!.key;
-    unavailable.assets[key] = { ...unavailable.assets[key]!, available: false };
+    unavailable.assets[key] = {
+      ...realCatalog.assets[key]!,
+      available: false,
+    };
     gameBus.publishCatalog({ catalog: unavailable, fallbackKeys: [], failedKeys: [] });
     const fallback = render(<ItemIcon defId="equip_backpack_pouch" />);
     expect(fallback.container.querySelector('img')).toBeNull();

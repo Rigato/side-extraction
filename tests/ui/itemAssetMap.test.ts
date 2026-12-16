@@ -29,18 +29,6 @@ const catalog = JSON.parse(
 const mapped = Object.values(ITEM_ASSET_MAP);
 const defIds = Object.keys(ITEM_DEFS);
 
-/**
- * Chaves referenciadas pelo mapa cujo PNG/lote ainda não foi publicado no
- * catálogo. Igual à exceção histórica de `icon_arena_pass`: o itemAssetMap é
- * contrato de código e a UI cai no fallback geométrico até o Antigravity
- * publicar o lote. Nunca marcar `available` artificialmente.
- */
-const PENDING_CATALOG_KEYS: ReadonlySet<string> = new Set([
-  'icon_arena_pass',
-  'icon_backpack_pouch',
-  'icon_backpack_expedition',
-]);
-
 function catalogAsset(key: string): CatalogAsset {
   const asset = catalog.assets[key];
   expect(asset, `chave ausente no catálogo: ${key}`).toBeTruthy();
@@ -54,16 +42,11 @@ describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
     expect(new Set(mapped.map((entry) => entry.defId))).toEqual(new Set(defIds));
   });
 
-  it('cada defId aponta para uma entrada disponível do catálogo (P3 aceita fallback)', () => {
+  it('cada defId aponta para uma entrada disponível do catálogo', () => {
     for (const defId of defIds) {
       const entry = itemAssetEntry(defId) as ItemAssetEntry | null;
       expect(entry, `defId sem arte: ${defId}`).not.toBeNull();
 
-      // Lotes pendentes (arena_pass P3, mochilas P5.3): a UI cai no fallback
-      // SVG sem quebrar; o teste não inventa `available` para essas chaves.
-      if (PENDING_CATALOG_KEYS.has(entry!.key) && !catalog.assets[entry!.key]) {
-        continue;
-      }
       const asset = catalogAsset(entry!.key);
       expect(asset.available).toBe(true);
       expect(asset.path).toBe(entry!.path);
@@ -90,9 +73,6 @@ describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
     expect(icons).toHaveLength(28);
 
     for (const entry of icons) {
-      if (PENDING_CATALOG_KEYS.has(entry.key) && !catalog.assets[entry.key]) {
-        continue;
-      }
       const asset = catalogAsset(entry.key);
       expect(asset.pixelDensity).toBe(3);
       // 32 px lógicos × 3 = PNG de 96×96.
@@ -127,7 +107,7 @@ describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
     }
   });
 
-  it('P5.3: mochilas nova e craftável apontam para as chaves de ícone pendentes', () => {
+  it('P5.3: mochilas nova e craftável apontam para as chaves de ícone publicadas', () => {
     const expected: ReadonlyArray<readonly [string, string, string]> = [
       ['equip_backpack_pouch', 'icon_backpack_pouch', 'assets/ui/icons/icon_backpack_pouch.png'],
       ['equip_backpack_expedition', 'icon_backpack_expedition', 'assets/ui/icons/icon_backpack_expedition.png'],
@@ -139,10 +119,10 @@ describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
         defId === 'equip_backpack_pouch' ? { w: 3, h: 3 } : { w: 10, h: 7 },
       );
       expect(ITEM_DEFS[defId]?.grid, defId).toEqual({ w: 1, h: 1 });
-      // Catálogo ainda não publicou a arte: fallback obrigatório na UI.
-      if (!catalog.assets[key]) {
-        expect(PENDING_CATALOG_KEYS.has(key)).toBe(true);
-      }
+      const asset = catalogAsset(key);
+      expect(asset.available, key).toBe(true);
+      expect(asset.pixelDensity, key).toBe(3);
+      expect(asset.path, key).toBe(path);
     }
   });
 

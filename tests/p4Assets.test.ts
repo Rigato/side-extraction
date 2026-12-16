@@ -89,7 +89,7 @@ function fakeTextureScene(frames: Map<string, FakeFrame>): Phaser.Scene {
 }
 
 describe('P4 — catálogo congelado (P3 + P4)', () => {
-  it('validateCatalog OK: 198 entradas = 189 HD 3× + 9 legadas 1×, todas available', () => {
+  it('validateCatalog OK: 200 entradas = 191 HD 3× + 9 legadas 1×, todas available', () => {
     const entries = Object.values(catalog.assets);
     expect(entries).toHaveLength(EXPECTED_CATALOG_TOTAL);
     expect(entries.filter((entry) => entry.pixelDensity === 3)).toHaveLength(

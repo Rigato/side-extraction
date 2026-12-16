@@ -1,7 +1,7 @@
 /**
  * P5.3 — cobertura de UI para os 5 tiers de mochila, o Mini-Drone e o teto de
- * peso da Bancada. Nenhum asset/catálogo é alterado: as chaves pendentes caem
- * no fallback geométrico e os testes validam exatamente esse comportamento.
+ * peso da Bancada. Nenhum asset/catálogo é alterado: os ícones P5.3 já estão
+ * publicados no catálogo HD 3× e o fallback geométrico segue coberto à parte.
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
