@@ -7,7 +7,6 @@ import type { GridItem, ItemInstance } from '../../src/shared/items';
 import { gameBus } from '../../src/shared/gameBus';
 import { InventoryOverlay } from '../../src/ui/inventory/InventoryOverlay';
 import { InventoryWorkspace } from '../../src/ui/inventory/InventoryWorkspace';
-import { PET_SAFE_LOCKED_REASON } from '../../src/ui/inventory/PetSafePanel';
 import { fixedNow, makeGrid, makeInventoryState, makeItem, makeSave } from './helpers';
 
 function setup(
@@ -921,14 +920,20 @@ describe('InventoryWorkspace — vitais do operador em incursão (#2)', () => {
   });
 });
 
-describe('InventoryWorkspace — cofre do Pet travado pelo backend (P5.3 #3)', () => {
+describe('InventoryWorkspace — Cofre Pet oculto quando bloqueado (P5.4)', () => {
   function backpackWithScrap() {
     return makeGrid(3, 3, [
       { instance: makeItem('p5-scrap', 'loot_scrap'), x: 0, y: 0 },
     ]);
   }
 
-  it('sem petUnlocked: GUARDAR NO PET desabilitado, sem RETIRAR e nenhum comando', async () => {
+  const PET_TEXTS = [
+    'COFRE PET', 'COFRE PET BLOQUEADO', 'COFRE DO PET BLOQUEADO',
+    'PET_SAFE_LOCKED_REASON', 'PROTEGIDO NA MORTE', 'GUARDAR NO PET',
+    'RETIRAR DO PET', 'COFRE SEGURO 2×2', 'Cofre seguro do companion',
+  ];
+
+  it('sem petUnlocked: nenhum painel/botão/badge do cofre e nenhum comando', async () => {
     const user = userEvent.setup();
     const commands: GameEventMap['cmd:moveSafeItem'][] = [];
     const unsubscribe = gameBus.on('cmd:moveSafeItem', (payload) =>
@@ -943,16 +948,14 @@ describe('InventoryWorkspace — cofre do Pet travado pelo backend (P5.3 #3)', (
     });
     render(<InventoryOverlay />);
 
-    expect(document.body.textContent).toContain('COFRE DO PET BLOQUEADO');
+    for (const text of PET_TEXTS) {
+      expect(document.body.textContent, text).not.toContain(text);
+    }
+    expect(screen.queryByRole('img', { name: 'Cofre seguro do companion' })).toBeNull();
+    expect(document.querySelector('[data-pet-locked]')).toBeNull();
     expect(screen.queryByRole('button', { name: 'RETIRAR DO PET' })).toBeNull();
 
     await user.click(cardIn(/^MOCHILA,/, /^Sucata,/));
-    const button = screen.getByRole('button', {
-      name: 'GUARDAR NO PET',
-    }) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    expect(button.title).toBe(PET_SAFE_LOCKED_REASON);
-    await user.click(button);
     expect(commands).toEqual([]);
     unsubscribe();
   });

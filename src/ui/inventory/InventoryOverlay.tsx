@@ -151,7 +151,8 @@ export function InventoryOverlay({
                 {beltGrid.items.length} NO CINTO
               </TerminalBadge>
             )}
-            {petUnlocked ? (
+            {/* P5.4: sem Mini-Drone não existe nenhum badge de Cofre Pet. */}
+            {petUnlocked && (
               <TerminalBadge
                 tone="cyan"
                 title="Cofre seguro do pet: o conteúdo sobrevive à morte."
@@ -162,13 +163,6 @@ export function InventoryOverlay({
                   (state.safeGrid?.width ?? SAFE_GRID.w) *
                     (state.safeGrid?.height ?? SAFE_GRID.h),
                 )}
-              </TerminalBadge>
-            ) : (
-              <TerminalBadge
-                tone="rust"
-                title="FABRIQUE O MINI-DRONE NA BANCADA PARA LIBERAR O COFRE SEGURO (2×2)."
-              >
-                COFRE PET BLOQUEADO
               </TerminalBadge>
             )}
           </>

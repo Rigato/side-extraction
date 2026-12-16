@@ -47,6 +47,7 @@ import {
   type ItemDefLookup,
 } from './inventoryViewMath';
 import { buildWeaponBench, type WeaponStatBar } from './weaponBench';
+import { PET_SAFE_LOCKED_REASON } from './PetSafePanel';
 
 export interface ItemDetailsProps {
   /** Item selecionado. `null` mostra o placeholder (nunca redimensiona). */
@@ -515,6 +516,13 @@ export function ItemDetails({
 }: ItemDetailsProps) {
   const defs = defsOverride ?? ITEM_DEFS;
   const category = def?.category ?? null;
+  /**
+   * P5.4: defesa extra contra callers legados que ainda publiquem o aviso de
+   * trava como `safeStore`. Sem Mini-Drone o chamador deve passar `null`; aqui
+   * o bloco `COFRE PET // SEGURO` / `GUARDAR NO PET` também não aparece.
+   */
+  const visibleSafeStore =
+    safeStore && safeStore.reason !== PET_SAFE_LOCKED_REASON ? safeStore : null;
   const name = def?.name ?? item?.instance.defId ?? '';
   const footprint = itemFootprint(def);
   const discardFrom: ContainerId = from ?? container ?? 'backpack';
@@ -855,7 +863,7 @@ export function ItemDetails({
             </div>
           )}
 
-          {safeStore && onStoreInSafe && (
+          {visibleSafeStore && onStoreInSafe && (
             <div className="border-t border-cyan/35 pt-2">
               <p className="text-[8px] tracking-[0.18em] text-cyan">
                 COFRE PET // SEGURO
@@ -865,12 +873,12 @@ export function ItemDetails({
               </p>
               <button
                 type="button"
-                disabled={!safeStore.enabled}
-                title={safeStore.reason}
+                disabled={!visibleSafeStore.enabled}
+                title={visibleSafeStore.reason}
                 onClick={() => {
                   // Defesa extra: um snapshot travado nunca deve emitir o comando
                   // mesmo se um handler legacy ainda estiver conectado.
-                  if (safeStore.enabled) {
+                  if (visibleSafeStore.enabled) {
                     onStoreInSafe();
                   }
                 }}
@@ -878,9 +886,9 @@ export function ItemDetails({
               >
                 GUARDAR NO PET
               </button>
-              {!safeStore.enabled && (
+              {!visibleSafeStore.enabled && (
                 <p className="mt-1 text-[8px] leading-relaxed tracking-[0.06em] text-rust/90">
-                  {safeStore.reason}
+                  {visibleSafeStore.reason}
                 </p>
               )}
             </div>

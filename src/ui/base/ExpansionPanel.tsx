@@ -137,20 +137,6 @@ export function ExpansionPanel({ state, className }: ExpansionPanelProps) {
       aria-label="Construção da Base"
       className={`min-w-0 space-y-2 ${className ?? ''}`}
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-2 border border-line/60 bg-void/35 px-2.5 py-2">
-        <div>
-          <p className="text-[10px] tracking-[0.2em] text-amber">
-            CONSTRUÇÃO // EXPANSÃO DA BASE
-          </p>
-          <p className="mt-0.5 text-[9px] leading-relaxed tracking-[0.08em] text-muted">
-            CR + MATERIAIS DA STASH E MOCHILA · DESBLOQUEIO ATÔMICO E PERMANENTE
-          </p>
-        </div>
-        <span className="text-[9px] tracking-[0.14em] text-cyan tabular-nums">
-          SALDO {formatCredits(credits)}
-        </span>
-      </div>
-
       <div className="grid gap-2 lg:grid-cols-2">
         {wingIds.map((wing) => {
           const definition = BASE_WING_DEFINITIONS[wing];
@@ -200,90 +186,93 @@ export function ExpansionPanel({ state, className }: ExpansionPanelProps) {
           );
         })}
 
-        <article
-          data-drone-upgrade="true"
-          className={`border p-2.5 lg:col-span-2 ${
-            upgraded
-              ? 'border-cyan/50 bg-cyan/[0.05]'
-              : 'border-line/60 bg-void/30'
-          }`}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              {/* WP3: retrato do tratador de pets / especialista em drones. */}
-              <NpcPortrait
-                portraitKey="ui_portrait_pet_handler"
-                alt="Retrato da especialista em drones"
-                width={34}
-                height={40}
-              />
-              <h3 className="text-[10px] font-semibold tracking-[0.16em] text-ink">
-                ESPECIALISTA EM DRONES // COFRE SEGURO
-              </h3>
+        {/* P5.4: o upgrade do cofre só existe depois do Mini-Drone. */}
+        {petUnlocked && (
+          <article
+            data-drone-upgrade="true"
+            className={`border p-2.5 lg:col-span-2 ${
+              upgraded
+                ? 'border-cyan/50 bg-cyan/[0.05]'
+                : 'border-line/60 bg-void/30'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                {/* WP3: retrato do tratador de pets / especialista em drones. */}
+                <NpcPortrait
+                  portraitKey="ui_portrait_pet_handler"
+                  alt="Retrato da especialista em drones"
+                  width={34}
+                  height={40}
+                />
+                <h3 className="text-[10px] font-semibold tracking-[0.16em] text-ink">
+                  ESPECIALISTA EM DRONES // COFRE SEGURO
+                </h3>
+              </div>
+              <span className="text-[9px] tracking-[0.14em] text-cyan">
+                COFRE {safeWidth}×{safeHeight} → 3×2 (6 CÉLULAS)
+              </span>
             </div>
-            <span className="text-[9px] tracking-[0.14em] text-cyan">
-              COFRE {safeWidth}×{safeHeight} → 3×2 (6 CÉLULAS)
-            </span>
-          </div>
-          <p className="mt-1 text-[9px] leading-relaxed tracking-[0.06em] text-muted">
-            Expande o cofre do drone de 2×2 para 3×2 preservando os itens e as
-            regras atuais (nunca aceita armas). Requer Ala 3 desbloqueada e
-            Mini-Drone fabricado na Bancada.
-          </p>
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-            <span
-              className={`text-[9px] tracking-[0.12em] ${
-                upgraded
-                  ? 'text-cyan'
-                  : !wing3 || !petUnlocked || !droneCheck.affordable
-                    ? 'text-rust'
-                    : 'text-muted'
-              }`}
-            >
-              {upgraded
-                ? 'ESTADO: COFRE EXPANDIDO (3×2)'
-                : !wing3
-                  ? `REQUER ALA 3 · CUSTO: ${formatBaseCost(droneCost)}`
-                  : !petUnlocked
-                    ? `REQUER MINI-DRONE FABRICADO · CUSTO: ${formatBaseCost(droneCost)}`
-                    : `CUSTO: ${formatBaseCost(droneCost)}${
-                        !droneCheck.affordable
-                          ? ` · ${shortfallLabel(droneCost, credits, state) ?? 'requisitos insuficientes'}`
-                          : ''
-                      }`}
-            </span>
-            {!upgraded && (
-              <button
-                type="button"
-                aria-label="Expandir cofre do drone para 3×2"
-                disabled={droneDisabled}
-                title={
-                  !wing3
-                    ? 'Desbloqueie a Ala 3 primeiro.'
-                    : !petUnlocked
-                      ? 'Fabrique o Mini-Drone na Bancada para liberar o cofre.'
-                      : !droneCheck.affordable
-                        ? 'Saldo ou eletrônicos insuficientes.'
-                        : `Debita ${formatBaseCost(droneCost)} e expande o cofre para 3×2.`
-                }
-                onClick={() => {
-                  if (droneDisabled) {
-                    return;
-                  }
-                  emitUiClick(0.7);
-                  inventoryCommands.upgradeDroneSafe();
-                }}
-                className={`${ACTION_BUTTON} ${
-                  droneDisabled
-                    ? 'cursor-not-allowed border-line bg-void/30 text-muted/70'
-                    : 'border-cyan/60 bg-cyan/10 text-cyan hover:border-cyan hover:bg-cyan/20'
+            <p className="mt-1 text-[9px] leading-relaxed tracking-[0.06em] text-muted">
+              Expande o cofre do drone de 2×2 para 3×2 preservando os itens e as
+              regras atuais (nunca aceita armas). Requer Ala 3 desbloqueada e
+              Mini-Drone fabricado na Bancada.
+            </p>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <span
+                className={`text-[9px] tracking-[0.12em] ${
+                  upgraded
+                    ? 'text-cyan'
+                    : !wing3 || !petUnlocked || !droneCheck.affordable
+                      ? 'text-rust'
+                      : 'text-muted'
                 }`}
               >
-                EXPANDIR COFRE (3×2)
-              </button>
-            )}
-          </div>
-        </article>
+                {upgraded
+                  ? 'ESTADO: COFRE EXPANDIDO (3×2)'
+                  : !wing3
+                    ? `REQUER ALA 3 · CUSTO: ${formatBaseCost(droneCost)}`
+                    : !petUnlocked
+                      ? `REQUER MINI-DRONE FABRICADO · CUSTO: ${formatBaseCost(droneCost)}`
+                      : `CUSTO: ${formatBaseCost(droneCost)}${
+                          !droneCheck.affordable
+                            ? ` · ${shortfallLabel(droneCost, credits, state) ?? 'requisitos insuficientes'}`
+                            : ''
+                        }`}
+              </span>
+              {!upgraded && (
+                <button
+                  type="button"
+                  aria-label="Expandir cofre do drone para 3×2"
+                  disabled={droneDisabled}
+                  title={
+                    !wing3
+                      ? 'Desbloqueie a Ala 3 primeiro.'
+                      : !petUnlocked
+                        ? 'Fabrique o Mini-Drone na Bancada para liberar o cofre.'
+                        : !droneCheck.affordable
+                          ? 'Saldo ou eletrônicos insuficientes.'
+                          : `Debita ${formatBaseCost(droneCost)} e expande o cofre para 3×2.`
+                  }
+                  onClick={() => {
+                    if (droneDisabled) {
+                      return;
+                    }
+                    emitUiClick(0.7);
+                    inventoryCommands.upgradeDroneSafe();
+                  }}
+                  className={`${ACTION_BUTTON} ${
+                    droneDisabled
+                      ? 'cursor-not-allowed border-line bg-void/30 text-muted/70'
+                      : 'border-cyan/60 bg-cyan/10 text-cyan hover:border-cyan hover:bg-cyan/20'
+                  }`}
+                >
+                  EXPANDIR COFRE (3×2)
+                </button>
+              )}
+            </div>
+          </article>
+        )}
       </div>
     </section>
   );

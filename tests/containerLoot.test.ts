@@ -9,16 +9,27 @@ import {
   type BackpackGridPort,
   type ContainerDefinition,
 } from '../src/game/entities/Container';
+import { InventorySystem } from '../src/game/systems/InventorySystem';
 import { rollEnemyLoot } from '../src/game/systems/LootSystem';
 import type { GameEventMap, ToastPayload } from '../src/shared/events';
-import { gameBus } from '../src/shared/gameBus';
+import { GameBus, gameBus } from '../src/shared/gameBus';
 import type {
   EquipSlot,
   GridItem,
   InventoryGrid,
   ItemInstance,
 } from '../src/shared/items';
-import { ITEM_DEFS } from '../src/shared/items';
+import {
+  BACKPACK_GRID_POUCH,
+  ITEM_DEFS,
+  STASH_GRID,
+} from '../src/shared/items';
+import type { WeaponSlotIndex } from '../src/shared/state';
+import {
+  createDefaultSave,
+  type SaveData,
+  type SerializedEquipment,
+} from '../src/shared/persistence';
 import type { InventoryPort } from '../src/shared/ports';
 
 /**
@@ -617,6 +628,252 @@ describe('Container (comandos via Event Bus)', () => {
     expect(container.isOpen).toBe(false);
     expect(gameBus.getContainer()).toBeNull();
     expect(itemIds(container.loot)).toEqual(before);
+  });
+});
+
+describe('Container + InventorySystem real — P5.4/BUG #1 (auto-equip e 1× ammo_12g)', () => {
+  const created: Container[] = [];
+  const FIXED_NOW = (): Date => new Date('2026-12-16T10:00:00.000Z');
+
+  beforeEach(() => {
+    gameBus.publishContainer(null);
+  });
+
+  afterEach(() => {
+    for (const container of created.splice(0)) {
+      container.destroy();
+    }
+    gameBus.publishContainer(null);
+  });
+
+  function realItem(
+    instanceId: string,
+    defId: ItemInstance['defId'],
+    quantity = 1,
+  ): ItemInstance {
+    return { instanceId, defId, quantity };
+  }
+
+  function realSave(options: {
+    backpackItems?: GridItem[];
+    weapons?: [ItemInstance | null, ItemInstance | null];
+    activeIndex?: WeaponSlotIndex;
+    equipment?: Partial<SerializedEquipment>;
+  } = {}): SaveData {
+    const base = createDefaultSave({ now: FIXED_NOW });
+    return {
+      ...base,
+      stash: { width: STASH_GRID.w, height: STASH_GRID.h, items: [] },
+      backpack: {
+        width: BACKPACK_GRID_POUCH.w,
+        height: BACKPACK_GRID_POUCH.h,
+        items: options.backpackItems ?? [],
+      },
+      belt: { width: 3, height: 1, items: [] },
+      loadout: {
+        weapons: options.weapons ?? [
+          realItem('real-pistol', 'weapon_pistol'),
+          null,
+        ],
+        activeIndex: options.activeIndex ?? 0,
+        equipment: {
+          armor: null,
+          helmet: null,
+          belt: null,
+          backpack: realItem('real-pouch', 'equip_backpack_pouch'),
+          ...options.equipment,
+        },
+      },
+    };
+  }
+
+  function makeSystem(save: SaveData): {
+    system: InventorySystem;
+    bus: GameBus;
+    toasts: ToastPayload[];
+  } {
+    const bus = new GameBus();
+    const toasts: ToastPayload[] = [];
+    bus.on('ui:toast', (payload) => {
+      toasts.push(payload);
+    });
+    const system = new InventorySystem({
+      bus,
+      initialSave: save,
+      now: FIXED_NOW,
+    });
+    return { system, bus, toasts };
+  }
+
+  function makeRealContainer(
+    system: InventorySystem,
+    items: GridItem[],
+    toasts: ToastPayload[],
+  ): Container {
+    const container = new Container(definition('crate_common_1'), {
+      inventory: system,
+      onToast: (payload) => toasts.push(payload),
+    });
+    created.push(container);
+    container.loot.replaceContent({ width: 8, height: 4, items });
+    return container;
+  }
+
+  it('arma grande que não cabe na Pochete auto-equipa no slot livre, sai do container e publica', () => {
+    const { system, toasts } = makeSystem(realSave());
+    const container = makeRealContainer(
+      system,
+      [{ instance: realItem('crate-shotgun', 'weapon_shotgun'), x: 0, y: 0 }],
+      toasts,
+    );
+    let publishes = 0;
+    const unsubscribe = gameBus.on('container:state', () => {
+      publishes += 1;
+    });
+    try {
+      container.open();
+      const afterOpen = publishes;
+
+      gameBus.emit('cmd:moveContainerItem', {
+        direction: 'toBackpack',
+        instanceId: 'crate-shotgun',
+      });
+
+      expect(container.loot.content).toEqual([]);
+      expect(gameBus.getContainer()?.grid.items).toEqual([]);
+      expect(publishes).toBe(afterOpen + 1);
+      const slots = system.getWeaponSlots();
+      expect(slots[0]?.defId).toBe('weapon_pistol');
+      expect(slots[1]?.defId).toBe('weapon_shotgun');
+      expect(slots[1]?.quantity).toBe(1);
+      expect(system.getActiveWeaponSlot()).toBe(0);
+      expect(
+        system
+          .getBackpack()
+          .items.some((entry) => entry.instance.defId === 'weapon_shotgun'),
+      ).toBe(false);
+      expect(toasts).toEqual([]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('sem slot livre: falha sem mutar container/mochila e publica toast warning', () => {
+    const { system, toasts } = makeSystem(
+      realSave({
+        weapons: [
+          realItem('real-pistol', 'weapon_pistol'),
+          realItem('real-smg', 'weapon_smg'),
+        ],
+        activeIndex: 1,
+      }),
+    );
+    const container = makeRealContainer(
+      system,
+      [{ instance: realItem('crate-shotgun', 'weapon_shotgun'), x: 0, y: 0 }],
+      toasts,
+    );
+    const slotsBefore = system.getWeaponSlots().map((slot) => slot?.instanceId);
+    const backpackBefore = system.getBackpack();
+    container.open();
+
+    gameBus.emit('cmd:moveContainerItem', {
+      direction: 'toBackpack',
+      instanceId: 'crate-shotgun',
+    });
+
+    expect(container.loot.content.map((item) => item.instance.instanceId)).toEqual([
+      'crate-shotgun',
+    ]);
+    expect(gameBus.getContainer()?.grid.items.map((item) => item.instance.instanceId)).toEqual([
+      'crate-shotgun',
+    ]);
+    expect(system.getWeaponSlots().map((slot) => slot?.instanceId)).toEqual(slotsBefore);
+    expect(system.getActiveWeaponSlot()).toBe(1);
+    expect(system.getBackpack()).toEqual(backpackBefore);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]?.tone).toBe('warning');
+    expect(toasts[0]?.message).toContain('Sem espaço na mochila');
+  });
+
+  it('peso excessivo: falha sem mutar grades/slots e publica toast warning', () => {
+    const { system, toasts } = makeSystem(
+      realSave({
+        equipment: {
+          armor: realItem('real-heavy-armor', 'equip_body_armor_heavy'),
+        },
+      }),
+    );
+    const container = makeRealContainer(
+      system,
+      [{ instance: realItem('crate-shotgun', 'weapon_shotgun'), x: 0, y: 0 }],
+      toasts,
+    );
+    container.open();
+
+    gameBus.emit('cmd:moveContainerItem', {
+      direction: 'toBackpack',
+      instanceId: 'crate-shotgun',
+    });
+
+    expect(container.loot.content.map((item) => item.instance.instanceId)).toEqual([
+      'crate-shotgun',
+    ]);
+    expect(system.getWeaponSlots()[1]).toBeNull();
+    expect(system.getActiveWeaponSlot()).toBe(0);
+    expect(system.getBackpack().items).toEqual([]);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]?.tone).toBe('warning');
+    expect(toasts[0]?.message).toContain('Sem espaço na mochila');
+  });
+
+  it('arma que cabe na mochila segue o caminho normal sem auto-equipar', () => {
+    const { system, toasts } = makeSystem(realSave());
+    const container = makeRealContainer(
+      system,
+      [{ instance: realItem('crate-pistol', 'weapon_pistol'), x: 0, y: 0 }],
+      toasts,
+    );
+    container.open();
+
+    gameBus.emit('cmd:moveContainerItem', {
+      direction: 'toBackpack',
+      instanceId: 'crate-pistol',
+    });
+
+    expect(container.loot.content).toEqual([]);
+    expect(
+      system
+        .getBackpack()
+        .items.filter((entry) => entry.instance.defId === 'weapon_pistol'),
+    ).toHaveLength(1);
+    expect(system.getWeaponSlots()[0]?.defId).toBe('weapon_pistol');
+    expect(system.getWeaponSlots()[1]).toBeNull();
+    expect(toasts).toEqual([]);
+  });
+
+  it('1× ammo_12g de container entra na Pochete 3×3 e sai do container', () => {
+    const { system, toasts } = makeSystem(realSave());
+    const container = makeRealContainer(
+      system,
+      [{ instance: realItem('crate-ammo12', 'ammo_12g'), x: 0, y: 0 }],
+      toasts,
+    );
+    container.open();
+
+    gameBus.emit('cmd:moveContainerItem', {
+      direction: 'toBackpack',
+      instanceId: 'crate-ammo12',
+    });
+
+    expect(container.loot.content).toEqual([]);
+    expect(gameBus.getContainer()?.grid.items).toEqual([]);
+    const ammo = system
+      .getBackpack()
+      .items.filter((entry) => entry.instance.defId === 'ammo_12g');
+    expect(ammo).toHaveLength(1);
+    expect(ammo[0]?.instance.quantity).toBe(1);
+    expect(toasts).toEqual([]);
   });
 });
 

@@ -36,6 +36,7 @@ import { gameBus } from '../../shared/gameBus';
 import {
   autoPlace,
   placeItem,
+  removeItem,
   sumGridWeight,
 } from '../../shared/inventoryMath';
 import {
@@ -203,6 +204,12 @@ export interface BackpackGridPort {
    * e mochila). Opcional para consumidores/mocks antigos (ausente = 0).
    */
   getEquippedWeightKg?(): number;
+  /**
+   * P5.4/BUG #1: auto-equipa uma arma de container no primeiro slot livre
+   * quando ela não cabe na mochila (peso/espaço validados pelo inventário).
+   * Opcional para consumidores/mocks antigos.
+   */
+  tryEquipWeaponFromLoot?(instance: ItemInstance): boolean;
 }
 
 /** Detecta a porta de mochila em um `InventoryPort` (o InventorySystem real). */
@@ -747,6 +754,28 @@ export class Container implements Interactable {
           });
 
     if (!result.ok) {
+      // P5.4/BUG #1: arma que não cabe na mochila pode auto-equipar em slot
+      // livre (ex.: Shotgun 4×2 com Pochete 3×3). O container só é mutado
+      // depois do sucesso do inventário.
+      if (
+        direction === 'toBackpack' &&
+        typeof port.tryEquipWeaponFromLoot === 'function'
+      ) {
+        const source = containerGrid.items.find(
+          (item) => item.instance.instanceId === instanceId,
+        );
+        if (
+          source &&
+          ITEM_DEFS[source.instance.defId]?.category === 'weapon' &&
+          port.tryEquipWeaponFromLoot(cloneInstance(source.instance))
+        ) {
+          removeItem(containerGrid, instanceId);
+          this.loot.replaceContent(containerGrid);
+          this.publish();
+          return { ok: true };
+        }
+      }
+
       this.toast(
         'warning',
         transferFailureMessage(result.reason, direction, maxCarryLimitKg),

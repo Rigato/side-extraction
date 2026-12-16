@@ -38,7 +38,7 @@ import { DragGhost } from './DragGhost';
 import { InventoryGrid, type CellPreview } from './InventoryGrid';
 import { ItemDetails, type RepairActionView } from './ItemDetails';
 import { OperatorVitals, type OperatorVitalsData } from './OperatorVitals';
-import { PET_SAFE_LOCKED_REASON, PetSafePanel } from './PetSafePanel';
+import { PetSafePanel } from './PetSafePanel';
 import { StoragePanel } from './StoragePanel';
 import { ThinWeightBar } from './ThinWeightBar';
 import {
@@ -612,14 +612,13 @@ export function InventoryWorkspace({
    * mesmo guard do backend (`safeAcceptsInstance`) e a prévia de espaço usa a
    * matemática pura da grade — o backend revalida tudo de qualquer forma.
    */
+  // P5.4: com o Pet bloqueado a ação nem existe — nenhuma seção/texto de cofre
+  // aparece no painel de detalhes (nem o aviso de trava).
   const safeStore =
-    resolved?.kind === 'container' && resolved.container === 'backpack'
+    petUnlocked &&
+    resolved?.kind === 'container' &&
+    resolved.container === 'backpack'
       ? (() => {
-          // P5.3: com o Pet bloqueado a ação existe apenas como aviso — nunca
-          // habilitada, mesmo que a grade publicada ainda tenha espaço.
-          if (!petUnlocked) {
-            return { enabled: false, reason: PET_SAFE_LOCKED_REASON };
-          }
           if (
             !safeAcceptsInstance(resolved.item, defs, {
               w: safeGrid.width,
@@ -654,6 +653,7 @@ export function InventoryWorkspace({
         })()
       : null;
 
+  /** P5.4: bloqueado ⇒ nunca há item "no cofre" selecionado; sem badge nem RETIRAR DO PET. */
   const safeItemSelected = petUnlocked && resolved?.kind === 'safe';
 
   /**
@@ -1116,7 +1116,6 @@ export function InventoryWorkspace({
   const backpackBlock = (
     <StoragePanel
       title="MOCHILA"
-      suffix="ARMAZENAMENTO"
       grid={backpackEquipped ? state.backpack : null}
       defs={defs}
       onSort={
@@ -1167,7 +1166,6 @@ export function InventoryWorkspace({
     <StoragePanel
       compact
       title="CINTO"
-      suffix="ARMAZENAMENTO"
       grid={beltGrid}
       defs={defs}
     >
@@ -1193,7 +1191,9 @@ export function InventoryWorkspace({
     </StoragePanel>
   ) : null;
 
-  const safeBlock = (
+  // P5.4: o Cofre Pet inteiro (inclusive o placeholder bloqueado) só existe
+  // depois que o Mini-Drone é fabricado.
+  const safeBlock = petUnlocked ? (
     <PetSafePanel
       grid={safeGrid}
       defs={defs}
@@ -1201,11 +1201,9 @@ export function InventoryWorkspace({
       selectedInstanceId={
         resolved?.kind === 'safe' ? resolved.item.instanceId : null
       }
-      onSelectItem={petUnlocked ? handleSelectSafeItem : undefined}
-      locked={!petUnlocked}
-      lockedReason={PET_SAFE_LOCKED_REASON}
+      onSelectItem={handleSelectSafeItem}
     />
-  );
+  ) : null;
 
   return (
     <div className={`space-y-3 ${className ?? ''}`}>
@@ -1240,7 +1238,6 @@ export function InventoryWorkspace({
           {stashAvailable && (
             <StoragePanel
               title="STASH"
-              suffix="ARMAZENAMENTO"
               grid={state.stash}
               defs={defs}
               onSort={() => {

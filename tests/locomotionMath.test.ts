@@ -90,16 +90,28 @@ describe('resolveJumpVelocity — P5.2 (pulo Opção B, -770 px/s)', () => {
     ).toBeCloseTo(-770 * 0.65, 6);
   });
 
-  it('pulo ancorado aplica somente o redutor releaseJumpMultiplier (0.72×)', () => {
-    expect(GRAPPLE.releaseJumpMultiplier).toBe(0.72);
+  it('pulo ancorado aplica o multiplicador releaseJumpMultiplier (1.22×, +70% sobre 0.72)', () => {
+    expect(GRAPPLE.releaseJumpMultiplier).toBe(1.22);
+    // Valores exatos do contrato P5.4 #2.
     expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 1, true)).toBeCloseTo(
-      -554.4,
+      -939.4,
       6,
     );
     expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 0.78, true)).toBeCloseTo(
-      -770 * 0.78 * 0.72,
+      -732.732,
       6,
     );
+    expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 0.78, true)).toBeCloseTo(
+      -770 * 0.78 * 1.22,
+      6,
+    );
+
+    // Coerência com a constante do GRAPPLE e efeito exclusivo do hook.
+    expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 1, true)).toBeCloseTo(
+      BASE_JUMP_VELOCITY * GRAPPLE.releaseJumpMultiplier,
+      6,
+    );
+    expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 1, false)).toBe(-770);
 
     const ratio =
       resolveJumpVelocity(BASE_JUMP_VELOCITY, 1, true) /
@@ -107,8 +119,11 @@ describe('resolveJumpVelocity — P5.2 (pulo Opção B, -770 px/s)', () => {
     expect(ratio).toBeCloseTo(GRAPPLE.releaseJumpMultiplier, 6);
   });
 
-  it('o redutor corta ~48% da altura extra (h proporcional a v²)', () => {
-    expect(1 - GRAPPLE.releaseJumpMultiplier ** 2).toBeCloseTo(0.4816, 4);
+  it('o pulo hookado adiciona +48,84% de altura (h proporcional a v²)', () => {
+    expect(GRAPPLE.releaseJumpMultiplier ** 2 - 1).toBeCloseTo(0.4884, 4);
+    expect(1.22 ** 2 - 1).toBeCloseTo(0.4884, 4);
+    // P5.4 #2: agora é bônus de altura, não mais redução.
+    expect(GRAPPLE.releaseJumpMultiplier ** 2).toBeGreaterThan(1);
   });
 });
 

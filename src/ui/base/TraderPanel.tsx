@@ -131,18 +131,6 @@ export function TraderPanel({
       aria-label="Comerciante"
       className={`min-w-0 ${className ?? ''}`}
     >
-      <div className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <span className="text-[10px] tracking-[0.22em] text-muted">COMERCIANTE</span>
-        <span aria-hidden className="text-[10px] text-line">//</span>
-        <span className="text-[9px] tracking-[0.18em] text-muted/70">
-          BALCÃO DE TROCA
-        </span>
-        <span aria-hidden className="h-px flex-1 bg-line/50" />
-        <span className="text-[9px] tracking-[0.1em] text-amber">
-          RECOMPRA: LOOT 100% · DURÁVEIS 60%
-        </span>
-      </div>
-
       <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]">
         <aside className="tac-grid tac-crosshair relative flex min-h-[9rem] flex-col items-center justify-end overflow-hidden border border-line/80 bg-void/30 pb-2">
           <span aria-hidden className="tac-scanlines absolute inset-0 opacity-50" />

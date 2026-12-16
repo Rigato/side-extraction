@@ -298,30 +298,33 @@ describe('ItemDetails — durabilidade e reparo (WP2.1)', () => {
   });
 });
 
-describe('ItemDetails — cofre do Pet bloqueado (P5.3 #3)', () => {
-  it('GUARDAR NO PET desabilitado exibe a instrução e nunca dispara a ação', async () => {
-    const user = userEvent.setup();
-    const onStore = vi.fn();
-    render(
-      <ItemDetails
-        item={{ instance: makeItem('locked-scrap', 'loot_scrap'), x: 0, y: 0 }}
-        def={ITEM_DEFS.loot_scrap}
-        container="backpack"
-        safeStore={{ enabled: false, reason: PET_SAFE_LOCKED_REASON }}
-        onStoreInSafe={onStore}
-      />,
-    );
+describe('ItemDetails — Cofre Pet 100% oculto quando bloqueado (P5.4)', () => {
+  it('safeStore nulo ou com reason de trava: nenhuma seção/ação/badge e nenhum comando', () => {
+    for (const safeStore of [
+      null,
+      { enabled: false, reason: PET_SAFE_LOCKED_REASON },
+    ] as const) {
+      const onStore = vi.fn();
+      const { unmount } = render(
+        <ItemDetails
+          item={{ instance: makeItem('locked-scrap', 'loot_scrap'), x: 0, y: 0 }}
+          def={ITEM_DEFS.loot_scrap}
+          container="backpack"
+          safeStore={safeStore}
+          onStoreInSafe={onStore}
+        />,
+      );
 
-    expect(document.body.textContent).toContain('COFRE PET // SEGURO');
-    const button = screen.getByRole('button', {
-      name: 'GUARDAR NO PET',
-    }) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    expect(button.getAttribute('title')).toBe(PET_SAFE_LOCKED_REASON);
-    expect(screen.getByText(PET_SAFE_LOCKED_REASON)).toBeTruthy();
-    await user.click(button);
-    expect(onStore).not.toHaveBeenCalled();
-    expect(screen.queryByRole('button', { name: 'RETIRAR DO PET' })).toBeNull();
+      for (const text of [
+        'COFRE PET', 'COFRE PET // SEGURO', 'GUARDAR NO PET', 'RETIRAR DO PET',
+        'PET_SAFE_LOCKED_REASON', 'NO COFRE PET', 'Cofre seguro do companion',
+      ]) {
+        expect(document.body.textContent, text).not.toContain(text);
+      }
+      expect(screen.queryByRole('button', { name: 'GUARDAR NO PET' })).toBeNull();
+      expect(onStore).not.toHaveBeenCalled();
+      unmount();
+    }
   });
 
   it('com o Pet liberado preserva GUARDAR NO PET e RETIRAR DO PET', async () => {

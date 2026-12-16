@@ -1,8 +1,10 @@
 import {
+  BASE_WING_COSTS,
   MEDIC_BUFF_COST_CR,
   PRE_RAID_BUFF_DEFS,
   PRE_RAID_BUFF_KINDS,
   countDefInBaseMaterials,
+  formatBaseCost,
   isWingUnlocked,
 } from '../../shared/baseExpansion';
 import { formatCredits } from '../../shared/economy';
@@ -51,9 +53,6 @@ export function InfirmaryPanel({ state, className }: InfirmaryPanelProps) {
             width={96}
             height={108}
           />
-          <p className="border border-cyan/40 bg-void/80 px-2 py-0.5 text-[9px] tracking-[0.16em] text-cyan">
-            MÉDICO // ALA MÉDICA
-          </p>
           <p className="text-center text-[8px] leading-relaxed tracking-[0.08em] text-muted">
             ARMÁRIO MÉDICO: {medSupplies}× suprimentos médicos (stash + mochila)
           </p>
@@ -62,8 +61,8 @@ export function InfirmaryPanel({ state, className }: InfirmaryPanelProps) {
         <div className="min-w-0 space-y-2">
           {!unlocked && (
             <p className="border border-rust/50 bg-rust/[0.06] px-2.5 py-2 text-[9px] leading-relaxed tracking-[0.1em] text-rust">
-              ALA 3 BLOQUEADA · desbloqueie em [B] → CONSTRUÇÃO (900 CR + 2×
-              Eletrônicos + 2× Suprimentos médicos).
+              ALA 3 BLOQUEADA · desbloqueie no [E] TERMINAL DA BASE (
+              {formatBaseCost(BASE_WING_COSTS[3])}).
             </p>
           )}
 

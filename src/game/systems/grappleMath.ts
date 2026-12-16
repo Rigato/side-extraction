@@ -42,12 +42,14 @@ export const GRAPPLE = {
   /** Limite de segurança para |omega| (rad/s). */
   maxOmega: 6.0,
   /**
-   * Redutor do pulo disparado enquanto a corda está ancorada (WP0.1).
+   * Multiplicador do pulo disparado enquanto a corda está ancorada (P5.4 #2).
    * Aplicado EXCLUSIVAMENTE no solto do grapple via `resolveJumpVelocity`;
    * o pulo normal do chão mantém 100% da velocidade do perfil de peso.
-   * Como a altura é ∝ v², 0,72² ≈ 0,52 reduz ~48% da altura extra do pulo.
+   * Era 0,72 (redutor do WP0.1) e foi elevado em +70%: `0,72 × 1,70 = 1,224`
+   * → `1,22` (`-770 × 1,22 = -939,4 px/s`), recompensando o Grappling Hook
+   * como ferramenta de mobilidade vertical.
    */
-  releaseJumpMultiplier: 0.72,
+  releaseJumpMultiplier: 1.22,
   color: 0x4fd1c5,
 } as const;
 

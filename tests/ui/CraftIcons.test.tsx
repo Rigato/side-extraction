@@ -128,13 +128,18 @@ describe('CraftIcons — ícones lidos do catálogo com fallback', () => {
     ).toBe('svg');
   });
 
-  it('a aba BANCADA exibe o ícone em 32×32 sem caminho hardcoded', () => {
-    publishIcons([CATALOG_ICON_KEYS.workbench]);
+  it('a BANCADA lê o ícone da receita especial do catálogo, sem caminho hardcoded', () => {
+    publishIcons([CATALOG_ICON_KEYS.petSafe]);
     render(<CraftingPanel state={makeInventoryState()} />);
 
-    const image = screen.getByRole('img', { name: 'Bancada de trabalho' });
-    expectLogical32(image);
-    expect(image.getAttribute('src')).toContain('assets/ui/icons/icon_workbench.png');
+    const image = screen.getByRole('img', {
+      name: "Mini-Drone 'Mula-01'",
+    }) as HTMLImageElement;
+    expect(image.tagName).toBe('IMG');
+    expect(image.getAttribute('src')).toContain('assets/ui/icons/icon_pet_safe.png');
+    // Dimensões lógicas do catálogo, nunca o frame físico 3× (96×96).
+    expect(Number(image.getAttribute('width'))).toBeLessThanOrEqual(32);
+    expect(Number(image.getAttribute('height'))).toBeLessThanOrEqual(32);
   });
 
   it('o botão DESMONTAR exibe o ícone em 32×32 dentro do botão', () => {

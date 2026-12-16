@@ -14,9 +14,61 @@ import {
 import { GameBus } from '../src/shared/gameBus';
 
 describe('baseSceneMath — estações/NPCs por ala', () => {
-  it('Ala 1 inicial expõe apenas estações/NPCs do abrigo inicial', () => {
+  it('Ala 1 inicial expõe exatamente os 6 totens do abrigo inicial, em ordem', () => {
     const ids = resolveBaseStations({ unlocked: [1] }).map((s) => s.id);
-    expect(ids).toEqual(['elevator', 'trader', 'ammo_crate', 'stash']);
+    expect(ids).toEqual([
+      'improvised_workbench',
+      'elevator',
+      'trader',
+      'ammo_crate',
+      'stash',
+      'base_terminal',
+    ]);
+  });
+
+  it('Ala 1: BANCADA IMPROVISADA e TERMINAL DA BASE têm contrato congelado (P5.4)', () => {
+    const byId = new Map(BASE_STATIONS.map((s) => [s.id, s]));
+
+    expect(byId.get('improvised_workbench')).toMatchObject({
+      id: 'improvised_workbench',
+      wing: 1,
+      kind: 'prop',
+      spriteKey: 'prop_base_workbench',
+      label: 'BANCADA IMPROVISADA',
+      prompt: '[E] BANCADA IMPROVISADA — FABRICAR',
+      x: 80,
+      y: BASE_WORLD.floorTop,
+      action: 'panel',
+      panel: 'craft',
+    });
+    expect(byId.get('base_terminal')).toMatchObject({
+      id: 'base_terminal',
+      wing: 1,
+      kind: 'prop',
+      spriteKey: 'prop_locker',
+      label: 'TERMINAL DA BASE',
+      prompt: '[E] TERMINAL DA BASE — EXPANSÃO',
+      x: 1135,
+      y: BASE_WORLD.floorTop,
+      action: 'panel',
+      panel: 'expansion',
+    });
+  });
+
+  it('os 6 totens da Ala 1 ficam dentro do mundo, apoiados no piso e bem espaçados', () => {
+    const wing1 = resolveBaseStations({ unlocked: [1] });
+    expect(wing1).toHaveLength(6);
+    for (const station of wing1) {
+      expect(station.wing).toBe(1);
+      expect(station.x).toBeGreaterThan(0);
+      expect(station.x).toBeLessThan(BASE_WORLD.width);
+      expect(station.y).toBe(BASE_WORLD.floorTop);
+    }
+    for (let index = 1; index < wing1.length; index += 1) {
+      expect(wing1[index]!.x - wing1[index - 1]!.x).toBeGreaterThan(
+        BASE_INTERACTION_RANGE_PX,
+      );
+    }
   });
 
   it('Ala 2 libera Mecânico, Bancada e Rack de Armas', () => {
@@ -52,6 +104,8 @@ describe('baseSceneMath — estações/NPCs por ala', () => {
 
   it('mapeia cada NPC/estação para o painel correto do BaseOverlay', () => {
     const byId = new Map(BASE_STATIONS.map((s) => [s.id, s]));
+    expect(byId.get('improvised_workbench')?.panel).toBe('craft');
+    expect(byId.get('base_terminal')?.panel).toBe('expansion');
     expect(byId.get('elevator')?.panel).toBe('raid');
     expect(byId.get('trader')?.panel).toBe('trader');
     expect(byId.get('ammo_crate')?.panel).toBe('trader');
@@ -88,6 +142,21 @@ describe('baseSceneMath — proximidade (E)', () => {
     expect(found?.id).toBe('trader');
   });
 
+  it('encontra os novos totens da Ala 1 (BANCADA IMPROVISADA e TERMINAL DA BASE)', () => {
+    const byId = new Map(stations.map((s) => [s.id, s]));
+    const bench = byId.get('improvised_workbench');
+    const terminal = byId.get('base_terminal');
+    expect(bench && terminal).toBeTruthy();
+    if (!bench || !terminal) return;
+
+    expect(findNearestStation({ x: bench.x + 10, y: bench.y }, stations)?.id).toBe(
+      'improvised_workbench',
+    );
+    expect(
+      findNearestStation({ x: terminal.x - 10, y: terminal.y }, stations)?.id,
+    ).toBe('base_terminal');
+  });
+
   it('retorna null quando nenhuma estação está no raio', () => {
     expect(
       findNearestStation(
@@ -111,49 +180,33 @@ describe('baseSceneMath — proximidade (E)', () => {
   });
 });
 
-describe('baseSceneMath — atalhos rápidos [I]/[T]/[B]/[R]', () => {
-  it('define os quatro atalhos na ordem canônica', () => {
-    expect(BASE_SHORTCUTS.map((s) => s.key)).toEqual(['I', 'T', 'B', 'R']);
-    expect(BASE_SHORTCUTS.map((s) => s.intent)).toEqual([
-      { type: 'panel', panel: 'stash' },
-      { type: 'skillTree' },
-      { type: 'panel', panel: 'trader' },
-      { type: 'panel', panel: 'raid' },
+describe('baseSceneMath — atalho único [T] (P5.4)', () => {
+  it('define somente T → TALENTOS, sem I/B/R', () => {
+    expect(BASE_SHORTCUTS.map((s) => s.key)).toEqual(['T']);
+    expect(BASE_SHORTCUTS).toEqual([
+      {
+        key: 'T',
+        label: 'TALENTOS',
+        description: 'Abrir a Árvore de Talentos.',
+        intent: { type: 'skillTree' },
+      },
     ]);
   });
 
-  it('resolve atalhos por tecla (case-insensitive) e ignora desconhecidos', () => {
-    expect(resolveBaseShortcut('i')?.intent).toEqual({
-      type: 'panel',
-      panel: 'stash',
-    });
+  it('resolveBaseShortcut resolve só T (case-insensitive); I/B/R/E retornam null', () => {
     expect(resolveBaseShortcut('t')?.intent).toEqual({ type: 'skillTree' });
-    expect(resolveBaseShortcut('b')?.intent).toEqual({
-      type: 'panel',
-      panel: 'trader',
-    });
-    expect(resolveBaseShortcut('r')?.intent).toEqual({
-      type: 'panel',
-      panel: 'raid',
-    });
-    expect(resolveBaseShortcut('E')).toBeNull();
-    expect(applyShortcutIntent('x')).toBeNull();
+    expect(resolveBaseShortcut('T')?.key).toBe('T');
+    for (const key of ['i', 'I', 'b', 'B', 'r', 'R', 'E', 'x']) {
+      expect(resolveBaseShortcut(key)).toBeNull();
+    }
   });
 
-  it('applyShortcutIntent devolve painel/estado puro para a cena', () => {
-    expect(applyShortcutIntent('I')).toEqual({
-      kind: 'panel',
-      panel: 'stash',
-    });
+  it('applyShortcutIntent devolve skillTree só para T; nada para I/B/R', () => {
     expect(applyShortcutIntent('T')).toEqual({ kind: 'skillTree' });
-    expect(applyShortcutIntent('B')).toEqual({
-      kind: 'panel',
-      panel: 'trader',
-    });
-    expect(applyShortcutIntent('R')).toEqual({
-      kind: 'panel',
-      panel: 'raid',
-    });
+    expect(applyShortcutIntent('t')).toEqual({ kind: 'skillTree' });
+    for (const key of ['I', 'i', 'B', 'b', 'R', 'r', 'x']) {
+      expect(applyShortcutIntent(key)).toBeNull();
+    }
   });
 });
 
@@ -214,6 +267,11 @@ describe('baseSceneMath — assets P3 e fallback', () => {
       height: 64,
       pivot: { x: 28, y: 64 },
     });
+    expect(BASE_SCENE_ASSET_SPECS.prop_locker).toMatchObject({
+      width: 48,
+      height: 64,
+      pivot: { x: 24, y: 64 },
+    });
     for (const npcKey of [
       'npc_trader_idle',
       'npc_mechanic_idle',
@@ -238,6 +296,7 @@ describe('baseSceneMath — assets P3 e fallback', () => {
       'prop_base_workbench',
       'prop_base_pet_station',
       'prop_arena_gate',
+      'prop_locker',
       'bg_base_bunker',
     ] as const) {
       expect(baseAssetOrigin(BASE_SCENE_ASSET_SPECS[key]!)).toEqual({

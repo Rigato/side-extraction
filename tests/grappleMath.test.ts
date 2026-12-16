@@ -68,7 +68,14 @@ describe('GRAPPLE', () => {
     expect(GRAPPLE.gravity).toBe(2200);
     expect(GRAPPLE.angularDamping).toBe(0.35);
     expect(GRAPPLE.maxOmega).toBe(6.0);
-    expect(GRAPPLE.releaseJumpMultiplier).toBe(0.72);
+    expect(GRAPPLE.releaseJumpMultiplier).toBe(1.22);
+  });
+
+  it('P5.4 #2: releaseJumpMultiplier 1.22 eleva o salto hookado em ~+70% sobre 0.72', () => {
+    expect(GRAPPLE.releaseJumpMultiplier).toBe(1.22);
+    // 0,72 × 1,70 = 1,224 → arredondado para 1,22.
+    expect(GRAPPLE.releaseJumpMultiplier).toBeCloseTo(0.72 * 1.7, 2);
+    expect(GRAPPLE.releaseJumpMultiplier).toBeGreaterThan(1);
   });
 
   it('mantém o novo alcance e recolhimento dentro das faixas aceitáveis', () => {

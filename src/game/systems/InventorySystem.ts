@@ -9,8 +9,9 @@
  *   vestido (armas/mods, armadura, capacete, cinto e mochila). O `safeGrid` é
  *   isento. Aceita até a capacidade nominal da mochila (ratio 1,0) e rejeita
  *   acima de 1,2× (sem mochila: 8 kg / 9,6 kg).
- * - Loot/pickup entra por `addLoot` (funde pilhas); dividir usa `splitStack`
- *   na matemática pura.
+ * - Loot/pickup entra por `addLoot`/`tryAddLootPartial` (funde pilhas,
+ *   fallback no cinto sem mochila, auto-equip de arma em slot livre e coleta
+ *   parcial); dividir usa `splitStack` na matemática pura.
  * - Morte (E4) perde a mochila e o conteúdo do cinto (kit inicial volta) e
  *   mantém equipamentos, stash, armas e mods.
  * - v0.3.2: equipamento vestível (armadura/cinto/mochila), cinto como terceira
@@ -153,7 +154,11 @@ import {
   SAVE_VERSION,
   createDefaultSave,
 } from '../../shared/persistence';
-import type { AddLootResult, InventoryPort } from '../../shared/ports';
+import type {
+  AddLootFailureReason,
+  AddLootResult,
+  InventoryPort,
+} from '../../shared/ports';
 import {
   BASIC_KIT,
   buildBasicKitGrant,
@@ -230,6 +235,51 @@ interface EquippedWeightOverride {
   readonly helmet?: ItemInstance | null;
   readonly belt?: ItemInstance | null;
   readonly backpack?: ItemInstance | null;
+}
+
+/** Resultado aditivo de `tryAddLootPartial` (P5.4/BUG #1). */
+export interface AddLootPartialResult {
+  /** Unidades efetivamente absorvidas e commitadas. */
+  readonly absorbed: number;
+  /** Unidades que permaneceram no mundo (0 em coleta completa). */
+  readonly remaining: number;
+  /** `null` quando `remaining === 0`; senão o motivo que limitou a coleta. */
+  readonly reason: AddLootFailureReason | null;
+}
+
+/** Opções internas de `addQuantityToGrid` (IDs deferidos na simulação). */
+interface AddQuantityGridOptions {
+  /** Alocador de ID chamado só quando uma pilha nova é efetivamente colocada. */
+  readonly allocateId?: () => string;
+  /** Registra a instância nova após a colocação (para materializar IDs no commit). */
+  readonly onInstancePlaced?: (instance: ItemInstance) => void;
+}
+
+/** Plano não mutante de adição de loot (compartilhado por full/parcial). */
+interface LootAdditionPlan {
+  readonly def: ItemDef | null;
+  /** Existe ao menos um destino estrutural (mochila, cinto 1×1 ou slot de arma). */
+  readonly structuralDestination: boolean;
+  /** Quantidade máxima que o teto de peso atual aceita. */
+  readonly maxByWeight: number;
+  /** Quantidade alvo da simulação: `min(quantity, maxByWeight)`. */
+  readonly target: number;
+  /** Quantidade absorvida na simulação (antes do commit). */
+  readonly absorbed: number;
+  readonly simulatedBackpack: InventoryGrid | null;
+  readonly simulatedBelt: InventoryGrid | null;
+  /** Instâncias novas colocadas em grade, com IDs de rascunho até o commit. */
+  readonly newInstances: readonly ItemInstance[];
+  /** Slot livre escolhido para auto-equip de arma (quando houve sobra). */
+  readonly autoEquipSlot: WeaponSlotIndex | null;
+  /** `true` se já havia arma na mão antes do auto-equip (preserva o ativo). */
+  readonly keepActiveWeapon: boolean;
+}
+
+/** Snapshot de IDs para transações que precisam de rollback. */
+interface InstanceIdSnapshot {
+  readonly usedIds: Set<string>;
+  readonly nextId: number;
 }
 
 function emptyWeaponSlot(): WeaponSlotHud {
@@ -767,8 +817,9 @@ export class InventorySystem implements InventoryPort {
 
   /**
    * Tenta adicionar loot à mochila (e, como fallback para itens 1×1, ao cinto
-   * vestível), distinguindo o motivo da falha (P5.2 #6). Atômico: em falha
-   * nenhuma grade muda e nenhum save é agendado.
+   * vestível; armas na sobra podem auto-equipar em slot livre), distinguindo o
+   * motivo da falha (P5.2 #6 + P5.4/BUG #1). Atômico: em falha nenhuma grade,
+   * `usedIds` ou `nextId` muda e nenhum save é agendado.
    */
   tryAddLoot(defId: string, quantity: number): AddLootResult {
     if (!Number.isInteger(quantity) || quantity <= 0) {
@@ -780,35 +831,256 @@ export class InventorySystem implements InventoryPort {
       return { ok: false, reason: 'no_space' };
     }
 
-    if (!this.equipment.backpack) {
+    const plan = this.planLootAddition(defId, quantity);
+    if (!plan.structuralDestination) {
       return { ok: false, reason: 'no_backpack' };
     }
-
-    const simulated = cloneGrid(this.backpack);
-    let leftover = this.addQuantityToGrid(simulated, defId, quantity);
-
-    let simulatedBelt = this.beltGrid ? cloneGrid(this.beltGrid) : null;
-    if (leftover > 0 && simulatedBelt && def.grid.w === 1 && def.grid.h === 1) {
-      leftover = this.addQuantityToGrid(simulatedBelt, defId, leftover);
+    if (quantity > plan.maxByWeight) {
+      return { ok: false, reason: 'overweight' };
     }
-    if (leftover > 0) {
+    if (plan.absorbed < quantity) {
       return { ok: false, reason: 'no_space' };
     }
 
-    if (this.exceedsWeightLimit(this.carriedWeightWith(simulated, simulatedBelt))) {
-      return { ok: false, reason: 'overweight' };
+    this.commitLootAddition(plan);
+    return { ok: true };
+  }
+
+  /**
+   * Variante parcial/aditiva de `tryAddLoot` (P5.4/BUG #1): absorve o máximo
+   * possível respeitando espaço (mochila + pilhas parciais + cinto 1×1,
+   * inclusive sem mochila equipada), peso (teto efetivo com equipamento
+   * vestido) e auto-equip de arma em slot livre. Commita somente o absorvido;
+   * em `absorbed === 0` não muta grades, `usedIds` nem `nextId`.
+   */
+  tryAddLootPartial(defId: string, quantity: number): AddLootPartialResult {
+    if (!Number.isInteger(quantity) || quantity <= 0) {
+      return { absorbed: 0, remaining: 0, reason: null };
     }
 
-    this.backpack = simulated;
-    if (simulatedBelt) {
-      this.beltGrid = simulatedBelt;
+    const def = getItemDef(defId);
+    if (!def) {
+      return { absorbed: 0, remaining: quantity, reason: 'no_space' };
     }
-    this.commit(true, false);
-    return { ok: true };
+
+    const plan = this.planLootAddition(defId, quantity);
+    if (!plan.structuralDestination) {
+      return { absorbed: 0, remaining: quantity, reason: 'no_backpack' };
+    }
+    if (plan.target <= 0) {
+      return { absorbed: 0, remaining: quantity, reason: 'overweight' };
+    }
+    if (plan.absorbed <= 0) {
+      return { absorbed: 0, remaining: quantity, reason: 'no_space' };
+    }
+
+    this.commitLootAddition(plan);
+    const remaining = quantity - plan.absorbed;
+    const reason: AddLootFailureReason | null =
+      remaining <= 0
+        ? null
+        : plan.absorbed < plan.target
+          ? 'no_space'
+          : 'overweight';
+    return { absorbed: plan.absorbed, remaining, reason };
   }
 
   addLoot(defId: ItemId, quantity: number): boolean {
     return this.tryAddLoot(defId, quantity).ok;
+  }
+
+  /**
+   * P5.4/BUG #1: auto-equipa uma arma recebida de loot (container/caixa) no
+   * primeiro slot livre (`weapons[0]` depois `weapons[1]`), preservando
+   * durabilidade/mods e o `activeIndex` se já houver arma na mão. Valida peso
+   * candidato (incluindo mochila/cinto/equipamento vestido) e só registra o
+   * `instanceId` (remapando colisão com `usedIds`) no sucesso; em falha retorna
+   * `false` sem tocar estado nem `usedIds`.
+   */
+  tryEquipWeaponFromLoot(instance: ItemInstance): boolean {
+    const def = getItemDef(instance.defId);
+    if (!def || def.category !== 'weapon' || !getWeaponDef(instance.defId)) {
+      return false;
+    }
+
+    const slot: WeaponSlotIndex | null =
+      this.weapons[0] === null ? 0 : this.weapons[1] === null ? 1 : null;
+    if (slot === null) {
+      return false;
+    }
+
+    const clone = cloneInstance(instance);
+    clone.quantity = 1;
+    const candidateWeapons: [ItemInstance | null, ItemInstance | null] = [
+      slot === 0 ? clone : this.weapons[0],
+      slot === 1 ? clone : this.weapons[1],
+    ];
+    if (
+      this.exceedsWeightLimit(
+        this.carriedWeightWith(this.backpack, this.beltGrid, {
+          weapons: candidateWeapons,
+        }),
+      )
+    ) {
+      return false;
+    }
+
+    // Só no sucesso: remapeia IDs colidentes (inclusive mods) e registra em
+    // `usedIds`; IDs não colidentes são preservados.
+    this.remapCollidingIds(clone, new Set<string>(), new Set<string>());
+
+    this.weapons[slot] = clone;
+    if (this.weapons[this.activeIndex] === null) {
+      this.activeIndex = slot;
+    }
+    this.commit(true, true);
+    return true;
+  }
+
+  /** Simula a adição sem tocar no estado real nem em `usedIds`/`nextId`. */
+  private planLootAddition(defId: string, quantity: number): LootAdditionPlan {
+    const emptyPlan = (
+      overrides: Partial<LootAdditionPlan> = {},
+    ): LootAdditionPlan => ({
+      def: null,
+      structuralDestination: false,
+      maxByWeight: 0,
+      target: 0,
+      absorbed: 0,
+      simulatedBackpack: null,
+      simulatedBelt: null,
+      newInstances: [],
+      autoEquipSlot: null,
+      keepActiveWeapon: false,
+      ...overrides,
+    });
+
+    const def = getItemDef(defId);
+    if (!def || !Number.isInteger(quantity) || quantity <= 0) {
+      return emptyPlan({ def: def ?? null });
+    }
+
+    const hasBackpack = this.equipment.backpack !== null;
+    const isBeltEligible = def.grid.w === 1 && def.grid.h === 1;
+    const beltApplicable = this.beltGrid !== null && isBeltEligible;
+    const isWeapon =
+      def.category === 'weapon' && getWeaponDef(defId) !== undefined;
+    const freeSlot: WeaponSlotIndex | null = isWeapon
+      ? this.weapons[0] === null
+        ? 0
+        : this.weapons[1] === null
+          ? 1
+          : null
+      : null;
+    const structuralDestination =
+      hasBackpack || beltApplicable || freeSlot !== null;
+
+    const headroom = this.getMaxCarryLimitKg() - this.getCarriedWeightKg();
+    const maxByWeight =
+      def.weightKg > 0
+        ? Math.max(
+            0,
+            Math.floor((headroom + WEIGHT_EPSILON) / def.weightKg),
+          )
+        : Number.POSITIVE_INFINITY;
+
+    if (!structuralDestination) {
+      return emptyPlan({
+        def,
+        structuralDestination: false,
+        maxByWeight,
+      });
+    }
+
+    const target = Math.min(quantity, maxByWeight);
+    if (target <= 0) {
+      return emptyPlan({
+        def,
+        structuralDestination: true,
+        maxByWeight,
+        target: 0,
+      });
+    }
+
+    const simulatedBackpack = hasBackpack ? cloneGrid(this.backpack) : null;
+    const simulatedBelt = this.beltGrid ? cloneGrid(this.beltGrid) : null;
+    const newInstances: ItemInstance[] = [];
+    let draftSequence = 0;
+    const draftOptions: AddQuantityGridOptions = {
+      allocateId: () => `__draft-${draftSequence++}`,
+      onInstancePlaced: (placed) => {
+        newInstances.push(placed);
+      },
+    };
+
+    let remaining = target;
+    if (simulatedBackpack) {
+      remaining = this.addQuantityToGrid(
+        simulatedBackpack,
+        def.id,
+        remaining,
+        draftOptions,
+      );
+    }
+    if (remaining > 0 && simulatedBelt && isBeltEligible) {
+      remaining = this.addQuantityToGrid(
+        simulatedBelt,
+        def.id,
+        remaining,
+        draftOptions,
+      );
+    }
+
+    let autoEquipSlot: WeaponSlotIndex | null = null;
+    if (remaining > 0 && isWeapon && freeSlot !== null) {
+      autoEquipSlot = freeSlot;
+      remaining -= 1;
+    }
+
+    return {
+      def,
+      structuralDestination,
+      maxByWeight,
+      target,
+      absorbed: target - remaining,
+      simulatedBackpack,
+      simulatedBelt,
+      newInstances,
+      autoEquipSlot,
+      keepActiveWeapon: this.weapons[this.activeIndex] !== null,
+    };
+  }
+
+  /** Materializa IDs e aplica um plano já validado (muta estado só aqui). */
+  private commitLootAddition(plan: LootAdditionPlan): void {
+    if (plan.absorbed <= 0 || !plan.def) {
+      return;
+    }
+
+    for (const instance of plan.newInstances) {
+      instance.instanceId = this.createInstanceId();
+    }
+
+    if (plan.autoEquipSlot !== null) {
+      const weapon: ItemInstance = {
+        instanceId: this.createInstanceId(),
+        defId: plan.def.id,
+        quantity: 1,
+      };
+      this.weapons[plan.autoEquipSlot] = weapon;
+      if (!plan.keepActiveWeapon) {
+        this.activeIndex = plan.autoEquipSlot;
+      }
+    }
+
+    if (plan.simulatedBackpack && this.equipment.backpack !== null) {
+      this.backpack = plan.simulatedBackpack;
+    }
+    if (plan.simulatedBelt) {
+      this.beltGrid = plan.simulatedBelt;
+    }
+
+    this.commit(true, plan.autoEquipSlot !== null);
   }
 
   getEquippedWeapon(): ItemInstance | null {
@@ -4182,12 +4454,17 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
+    // P5.4/BUG #1: `buildValidatedGrid` pode gerar IDs em remap de colisão;
+    // um swap rejeitado não pode deixar esses IDs registrados em `usedIds`.
+    const idsBefore = this.snapshotInstanceIds();
     const validated = this.buildValidatedGrid(next);
     if (!validated) {
+      this.restoreInstanceIds(idsBefore);
       return false;
     }
 
     if (this.exceedsWeightLimit(this.carriedWeightWith(validated, this.beltGrid))) {
+      this.restoreInstanceIds(idsBefore);
       return false;
     }
 
@@ -4895,23 +5172,36 @@ export class InventorySystem implements InventoryPort {
 
   /**
    * Adiciona `quantity` em pilhas de até `stackMax`, devolvendo o que sobrou.
-   * Usado em simulação (grade clonada) para manter `addLoot` atômico.
+   *
+   * P5.4/BUG #1: o ID só é alocado quando uma pilha NOVA é efetivamente
+   * colocada na grade (fusão em pilha existente ou falha de espaço não
+   * consomem ID). Em simulações, `allocateId` devolve um rascunho e
+   * `onInstancePlaced` registra a instância para materializar o ID real só no
+   * commit — nenhuma tentativa rejeitada polui `usedIds`/`nextId`.
    */
-  private addQuantityToGrid(grid: InventoryGrid, defId: ItemId, quantity: number): number {
+  private addQuantityToGrid(
+    grid: InventoryGrid,
+    defId: ItemId,
+    quantity: number,
+    options: AddQuantityGridOptions = {},
+  ): number {
     const def = getItemDef(defId);
-    if (!def) {
+    if (!def || !Number.isFinite(quantity) || quantity <= 0) {
       return quantity;
     }
 
+    const allocateId = options.allocateId ?? (() => this.createInstanceId());
     let remaining = quantity;
+    let placeholderSequence = 0;
 
     while (remaining > 0) {
-      const chunk = Math.min(remaining, def.stackMax);
+      const chunk = Math.min(remaining, Math.max(1, def.stackMax));
       const instance: ItemInstance = {
-        instanceId: this.createInstanceId(),
+        instanceId: `__pending-${placeholderSequence}`,
         defId,
         quantity: chunk,
       };
+      placeholderSequence += 1;
 
       const result = addItem(grid, instance);
       if (result.addedQuantity <= 0) {
@@ -4919,6 +5209,13 @@ export class InventorySystem implements InventoryPort {
       }
 
       remaining -= result.addedQuantity;
+
+      // `addItem` funde antes de alocar: a instância só está na grade quando
+      // sobrou quantidade e uma célula foi encontrada.
+      if (grid.items.some((entry) => entry.instance === instance)) {
+        instance.instanceId = allocateId();
+        options.onInstancePlaced?.(instance);
+      }
     }
 
     return 0;
@@ -5043,6 +5340,22 @@ export class InventorySystem implements InventoryPort {
         }
       }
     }
+  }
+
+  /** Snapshot transacional de `usedIds` + `nextId` (rollback em falha). */
+  private snapshotInstanceIds(): InstanceIdSnapshot {
+    return {
+      usedIds: new Set(this.usedIds),
+      nextId: this.nextId,
+    };
+  }
+
+  private restoreInstanceIds(snapshot: InstanceIdSnapshot): void {
+    this.usedIds.clear();
+    for (const id of snapshot.usedIds) {
+      this.usedIds.add(id);
+    }
+    this.nextId = snapshot.nextId;
   }
 
   private createInstanceId(): string {

@@ -27,7 +27,6 @@ import {
   CATALOG_ICON_KEYS,
   CatalogIcon,
   PetSafeGlyph,
-  WorkbenchGlyph,
 } from '../components/CraftIcons';
 import { ItemIcon } from '../components/ItemIcon';
 import {
@@ -35,7 +34,6 @@ import {
   resolveItemDef,
   type ItemDefLookup,
 } from '../inventory/inventoryViewMath';
-import { NpcPortrait } from './NpcPortrait';
 
 const FOCUS_RING =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus';
@@ -100,35 +98,10 @@ export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
       aria-label="Bancada"
       className={`min-w-0 ${className ?? ''}`}
     >
-      <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-        {/* WP3: retrato do Mecânico lido do catálogo (SVG quando ausente). */}
-        <NpcPortrait
-          portraitKey="ui_portrait_mechanic"
-          alt="Retrato do mecânico"
-          width={34}
-          height={40}
-        />
-        <CatalogIcon
-          iconKey={CATALOG_ICON_KEYS.workbench}
-          alt="Bancada de trabalho"
-          width={32}
-          height={32}
-          fallback={<WorkbenchGlyph />}
-        />
-        <span className="text-[10px] tracking-[0.22em] text-amber">BANCADA</span>
-        <span aria-hidden className="text-[10px] text-line">//</span>
-        <span className="text-[9px] tracking-[0.18em] text-muted/70">
-          FABRICAÇÃO BÁSICA
-        </span>
-        <span aria-hidden className="h-px flex-1 bg-line/50" />
-        <span className="text-[9px] tracking-[0.1em] text-cyan">
-          RECURSOS: STASH + MOCHILA · CINTO FORA
-        </span>
-      </div>
-
       <p className="mb-2 border border-line/70 bg-void/35 px-2 py-1 text-[9px] leading-relaxed tracking-[0.06em] text-muted">
-        O produto vai para a STASH; se não houver espaço, vai para a MOCHILA.
-        Ingredientes só são consumidos quando o resultado cabe (sem perdas).
+        RECURSOS: STASH + MOCHILA · CINTO FORA · O produto vai para a STASH; se
+        não houver espaço, vai para a MOCHILA. Ingredientes só são consumidos
+        quando o resultado cabe (sem perdas).
       </p>
 
       <ul className="grid max-h-[30rem] gap-1.5 overflow-y-auto pr-1 md:grid-cols-2">

@@ -10,9 +10,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LootPickup, LOOT_PICKUP_FALLBACK_BASE_Y } from '../src/game/entities/LootPickup';
 import { LootSystem } from '../src/game/systems/LootSystem';
 import type { InteractionSystem } from '../src/game/systems/InteractionSystem';
+import { InventorySystem } from '../src/game/systems/InventorySystem';
 import type { ToastPayload } from '../src/shared/events';
-import { gameBus } from '../src/shared/gameBus';
-import type { ItemId } from '../src/shared/items';
+import { GameBus, gameBus } from '../src/shared/gameBus';
+import type { GridItem, InventoryGrid, ItemId, ItemInstance } from '../src/shared/items';
+import { STASH_GRID } from '../src/shared/items';
+import { createDefaultSave, type SaveData, type SerializedEquipment } from '../src/shared/persistence';
 import type { InventoryPort } from '../src/shared/ports';
 import type { SectorSolid } from '../src/shared/sector';
 
@@ -29,13 +32,24 @@ interface FakeGraphics {
   strokePoints(points: readonly { x: number; y: number }[]): FakeGraphics;
 }
 
+interface FakeText {
+  text: string;
+  visible: boolean;
+  x: number;
+  y: number;
+  setOrigin(): FakeText;
+  setText(value: string): FakeText;
+  setVisible(value: boolean): FakeText;
+}
+
 interface FakeSceneState {
   readonly graphics: FakeGraphics[];
   readonly containers: Array<{ x: number; y: number }>;
+  readonly texts: FakeText[];
 }
 
 function createFakeScene(): { scene: Phaser.Scene; state: FakeSceneState } {
-  const state: FakeSceneState = { graphics: [], containers: [] };
+  const state: FakeSceneState = { graphics: [], containers: [], texts: [] };
 
   const graphics = (): FakeGraphics => {
     let instance: FakeGraphics;
@@ -84,7 +98,25 @@ function createFakeScene(): { scene: Phaser.Scene; state: FakeSceneState } {
         setScale: () => undefined,
         setDepth: () => undefined,
       }),
-      text: () => ({ setOrigin: () => undefined }),
+      text: (x: number, y: number, value: string) => {
+        const fakeText: FakeText = {
+          text: value,
+          visible: true,
+          x,
+          y,
+          setOrigin: () => fakeText,
+          setText: (next: string) => {
+            fakeText.text = next;
+            return fakeText;
+          },
+          setVisible: (next: boolean) => {
+            fakeText.visible = next;
+            return fakeText;
+          },
+        };
+        state.texts.push(fakeText);
+        return fakeText;
+      },
     },
     textures: { exists: () => false },
   };
@@ -350,5 +382,262 @@ describe('LootPickup — visual apoiado na base', () => {
     // Ponta inferior do losango: baseY + radius === 0 (superfície).
     expect(LOOT_PICKUP_FALLBACK_BASE_Y + 7).toBe(0);
     expect(state.graphics[0]!.ellipses.every((p) => p.y <= 0)).toBe(true);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* P5.4/BUG #1 — coleta parcial e atualização do LootPickup                    */
+/* -------------------------------------------------------------------------- */
+
+function makeItem(
+  instanceId: string,
+  defId: ItemInstance['defId'],
+  quantity = 1,
+): ItemInstance {
+  return { instanceId, defId, quantity };
+}
+
+function makeEntry(
+  instanceId: string,
+  defId: ItemInstance['defId'],
+  x: number,
+  y: number,
+  quantity = 1,
+): GridItem {
+  return { instance: makeItem(instanceId, defId, quantity), x, y };
+}
+
+function makeGrid(
+  width: number,
+  height: number,
+  items: GridItem[] = [],
+): InventoryGrid {
+  return { width, height, items };
+}
+
+/** Pochete 3×3 com 14,2 kg carregados (teto 14,4 ⇒ cabem 3× 0,06 kg). */
+function heavyPouchSave(): SaveData {
+  const base = createDefaultSave({ now: () => new Date('2026-12-16T10:00:00.000Z') });
+  const scrapPositions = [
+    [0, 0],
+    [1, 0],
+    [2, 0],
+    [0, 1],
+    [1, 1],
+    [2, 1],
+    [0, 2],
+    [1, 2],
+  ] as const;
+  const equipment: SerializedEquipment = {
+    armor: makeItem('real-armor-light', 'equip_body_armor_light'),
+    helmet: null,
+    belt: makeItem('real-belt', 'equip_belt_basic'),
+    backpack: makeItem('real-pouch', 'equip_backpack_pouch'),
+  };
+  return {
+    ...base,
+    stash: makeGrid(STASH_GRID.w, STASH_GRID.h, []),
+    backpack: makeGrid(
+      3,
+      3,
+      scrapPositions.map(([x, y], index) =>
+        makeEntry(`scrap-${index}`, 'loot_scrap', x, y),
+      ),
+    ),
+    belt: makeGrid(3, 1, [
+      makeEntry('belt-multi-0', 'item_multitool', 0, 0),
+      makeEntry('belt-multi-1', 'item_multitool', 1, 0),
+    ]),
+    loadout: {
+      weapons: [null, null],
+      activeIndex: 0,
+      equipment,
+    },
+  };
+}
+
+function countDefInGrid(gridValue: InventoryGrid, defId: string): number {
+  return gridValue.items
+    .filter((entry) => entry.instance.defId === defId)
+    .reduce((total, entry) => total + entry.instance.quantity, 0);
+}
+
+describe('LootSystem — P5.4/BUG #1 (coleta parcial)', () => {
+  it('coleta parcial via mock tryAddLootPartial mantém pickup, atualiza quantidade/prompt/toRoll e emite sfx', () => {
+    const toasts: ToastPayload[] = [];
+    const tryAddLootPartial = vi
+      .fn()
+      .mockReturnValueOnce({ absorbed: 3, remaining: 7, reason: 'overweight' })
+      .mockReturnValueOnce({ absorbed: 7, remaining: 0, reason: null });
+    const addLoot = vi.fn(() => false);
+    const inventoryMock = {
+      addLoot,
+      tryAddLootPartial,
+    } as unknown as InventoryPort;
+    const system = startWithInventory(inventoryMock, (payload) => toasts.push(payload));
+    const pickup = spawnSinglePickup(system, 'ammo_12g', 10, 521);
+    const sfx: Array<{ key: string; volume?: number; x?: number; y?: number }> = [];
+    const unsubscribe = gameBus.on('audio:sfx', (payload) => sfx.push(payload));
+
+    try {
+      expect(system.collect(pickup)).toBe(true);
+      expect(tryAddLootPartial).toHaveBeenNthCalledWith(1, 'ammo_12g', 10);
+      expect(addLoot).not.toHaveBeenCalled();
+      expect(system.getPickupCount()).toBe(1);
+      expect(system.getPickups()[0]).toBe(pickup);
+      expect(pickup.quantity).toBe(7);
+      expect(pickup.interactionPrompt).toBe('COLETAR MUNIÇÃO 12G ×7 [E]');
+      expect(pickup.toRoll()).toEqual({ defId: 'ammo_12g', quantity: 7 });
+      expect(pickup.interactionEnabled).toBe(true);
+      expect(toasts).toEqual([]);
+      expect(sfx).toHaveLength(1);
+      expect(sfx[0]).toMatchObject({
+        key: 'loot_pickup',
+        volume: 0.7,
+        x: pickup.interactionPoint.x,
+        y: pickup.interactionPoint.y,
+      });
+
+      expect(system.collect(pickup)).toBe(true);
+      expect(tryAddLootPartial).toHaveBeenNthCalledWith(2, 'ammo_12g', 7);
+      expect(system.getPickupCount()).toBe(0);
+      expect(pickup.interactionEnabled).toBe(false);
+      expect(toasts).toEqual([]);
+      expect(sfx).toHaveLength(2);
+      expect(sfx[1]?.key).toBe('loot_pickup');
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('coleta parcial real: peso permite 3 de 10, pickup fica com 7; próxima coleta falha por peso', () => {
+    const toasts: ToastPayload[] = [];
+    const bus = new GameBus();
+    const realInventory = new InventorySystem({
+      bus,
+      initialSave: heavyPouchSave(),
+      now: () => new Date('2026-12-16T10:00:00.000Z'),
+    });
+    const system = startWithInventory(realInventory, (payload) => toasts.push(payload));
+    const pickup = spawnSinglePickup(system, 'ammo_12g', 10, 522);
+    const sfx: Array<{ key: string; volume?: number }> = [];
+    const unsubscribe = gameBus.on('audio:sfx', (payload) => sfx.push(payload));
+
+    try {
+      expect(realInventory.tryAddLootPartial).toBeTypeOf('function');
+      expect(system.collect(pickup)).toBe(true);
+      expect(realInventory.getMaxCarryLimitKg()).toBeCloseTo(14.4, 6);
+      expect(realInventory.getCarriedWeightKg()).toBeCloseTo(14.38, 6);
+      expect(countDefInGrid(realInventory.getBackpack(), 'ammo_12g')).toBe(3);
+      expect(system.getPickupCount()).toBe(1);
+      expect(pickup.quantity).toBe(7);
+      expect(pickup.interactionPrompt).toBe('COLETAR MUNIÇÃO 12G ×7 [E]');
+      expect(pickup.toRoll()).toEqual({ defId: 'ammo_12g', quantity: 7 });
+      expect(toasts).toEqual([]);
+      expect(sfx).toHaveLength(1);
+      expect(sfx[0]).toMatchObject({ key: 'loot_pickup', volume: 0.7 });
+
+      // Sem folga de peso: a próxima coleta falha honestamente com overweight.
+      expect(system.collect(pickup)).toBe(false);
+      expect(system.getPickupCount()).toBe(1);
+      expect(pickup.quantity).toBe(7);
+      expect(toasts).toEqual([
+        {
+          tone: 'warning',
+          message: 'Peso máximo atingido — não é possível carregar Munição 12g.',
+        },
+      ]);
+      expect(sfx).toHaveLength(1);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('coleta 1× ammo_12g real em pickup na Pochete 3×3 remove o pickup', () => {
+    const toasts: ToastPayload[] = [];
+    const bus = new GameBus();
+    const initialSave = createDefaultSave({
+      now: () => new Date('2026-12-16T10:00:00.000Z'),
+    });
+    const realInventory = new InventorySystem({ bus, initialSave });
+    const system = startWithInventory(realInventory, (payload) => toasts.push(payload));
+    const pickup = spawnSinglePickup(system, 'ammo_12g', 1, 523);
+
+    expect(system.collect(pickup)).toBe(true);
+    expect(countDefInGrid(realInventory.getBackpack(), 'ammo_12g')).toBe(1);
+    expect(system.getPickupCount()).toBe(0);
+    expect(toasts).toEqual([]);
+  });
+
+  it('mantém fallback tudo-ou-nada para mock antigo sem tryAddLootPartial', () => {
+    const toasts: ToastPayload[] = [];
+    const tryAddLoot = vi.fn(() => ({ ok: false as const, reason: 'overweight' as const }));
+    const inventoryMock = {
+      addLoot: vi.fn(() => false),
+      tryAddLoot,
+    } as unknown as InventoryPort;
+    const system = startWithInventory(inventoryMock, (payload) => toasts.push(payload));
+    const pickup = spawnSinglePickup(system, 'ammo_12g', 10, 524);
+
+    expect(system.collect(pickup)).toBe(false);
+    expect(tryAddLoot).toHaveBeenCalledWith('ammo_12g', 10);
+    expect(system.getPickupCount()).toBe(1);
+    expect(pickup.quantity).toBe(10);
+    expect(toasts).toHaveLength(1);
+  });
+});
+
+describe('LootPickup — setQuantity (P5.4/BUG #1)', () => {
+  it('normaliza int>=0, atualiza/oculta label ×N e mantém prompt/toRoll coerentes', () => {
+    const { scene, state } = createFakeScene();
+    const pickup = new LootPickup(scene, {
+      id: 'pickup-quantity',
+      x: 100,
+      y: 432,
+      roll: { defId: 'ammo_12g', quantity: 5 },
+      onCollect: () => undefined,
+    });
+
+    expect(pickup.quantity).toBe(5);
+    expect(pickup.interactionPrompt).toBe('COLETAR MUNIÇÃO 12G ×5 [E]');
+    expect(pickup.toRoll()).toEqual({ defId: 'ammo_12g', quantity: 5 });
+    expect(state.texts).toHaveLength(1);
+    expect(state.texts[0]).toMatchObject({ text: '×5', visible: true });
+
+    pickup.setQuantity(3.9);
+    expect(pickup.quantity).toBe(3);
+    expect(pickup.interactionPrompt).toBe('COLETAR MUNIÇÃO 12G ×3 [E]');
+    expect(pickup.toRoll()).toEqual({ defId: 'ammo_12g', quantity: 3 });
+    expect(state.texts[0]).toMatchObject({ text: '×3', visible: true });
+
+    pickup.setQuantity(1);
+    expect(pickup.quantity).toBe(1);
+    expect(pickup.interactionPrompt).toBe('COLETAR MUNIÇÃO 12G [E]');
+    expect(pickup.toRoll()).toEqual({ defId: 'ammo_12g', quantity: 1 });
+    expect(state.texts[0]?.visible).toBe(false);
+
+    pickup.setQuantity(-4);
+    expect(pickup.quantity).toBe(0);
+    expect(pickup.toRoll()).toEqual({ defId: 'ammo_12g', quantity: 0 });
+    // Não destrói em 0: quem remove o pickup é o LootSystem.
+    expect(pickup.interactionEnabled).toBe(true);
+  });
+
+  it('cria label sob demanda ao aumentar quantidade de pickup unitário', () => {
+    const { scene, state } = createFakeScene();
+    const pickup = new LootPickup(scene, {
+      id: 'pickup-single',
+      x: 100,
+      y: 432,
+      roll: { defId: 'ammo_12g', quantity: 1 },
+      onCollect: () => undefined,
+    });
+
+    expect(state.texts).toHaveLength(0);
+    pickup.setQuantity(4);
+    expect(state.texts).toHaveLength(1);
+    expect(state.texts[0]).toMatchObject({ text: '×4', visible: true });
+    pickup.setQuantity(Number.NaN);
+    expect(pickup.quantity).toBe(0);
   });
 });

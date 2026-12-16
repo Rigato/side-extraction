@@ -243,8 +243,7 @@ describe('BaseOverlay — fast move Stash ↔ Mochila / Cinto → Stash (WP4.6)'
     expect(count(gameBus.getInventory()?.stash, 'ammo_9mm')).toBe(0);
   });
 
-  it('Mochila → Stash e Cinto → Stash movem imediatamente', async () => {
-    const user = userEvent.setup();
+  it('Mochila → Stash e Cinto → Stash movem imediatamente', () => {
     setupInventory({
       stash: makeGrid(12, 8, []),
       backpack: makeGrid(8, 6, [
@@ -267,7 +266,6 @@ describe('BaseOverlay — fast move Stash ↔ Mochila / Cinto → Stash (WP4.6)'
       },
     });
     render(<BaseOverlay seed={null} />);
-    await user.click(screen.getByRole('tab', { name: 'LOADOUT & STASH' }));
 
     modifierClick(cardIn(/^MOCHILA,/, /^Medkit/));
     expect(count(gameBus.getInventory()?.stash, 'item_medkit')).toBe(1);

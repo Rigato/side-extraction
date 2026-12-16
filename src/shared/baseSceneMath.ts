@@ -2,10 +2,10 @@
  * WP3.1 — matemática pura da BaseScene 2D (sem Phaser).
  *
  * Centraliza layout lógico, estações/NPCs por ala, proximidade (`E`),
- * atalhos rápidos do HUD (`[I]`, `[T]`, `[B]`, `[R]`) e os metadados dos
- * assets P3 (chaves/dimensões/pivôs do contrato congelado). A cena Phaser
- * consome estes dados; quando o catálogo ainda não tem a chave P3, a cena
- * desenha o fallback geométrico a partir daqui.
+ * atalho rápido de teclado (`[T]` Talentos; `[Esc]` fecha) e os metadados
+ * dos assets P3 (chaves/dimensões/pivôs do contrato congelado). A cena
+ * Phaser consome estes dados; quando o catálogo ainda não tem a chave P3, a
+ * cena desenha o fallback geométrico a partir daqui.
  */
 import { isWingUnlocked, type BaseWingId, type BaseWings } from './baseExpansion';
 import type { Point } from './assets';
@@ -23,6 +23,8 @@ export type BaseStationId =
   | 'trader'
   | 'ammo_crate'
   | 'stash'
+  | 'improvised_workbench'
+  | 'base_terminal'
   | 'npc_mechanic'
   | 'workbench'
   | 'weapon_rack'
@@ -140,7 +142,19 @@ export function baseAssetOrigin(specValue: BaseAssetSpec): Point {
 }
 
 export const BASE_STATIONS: readonly BaseStationDef[] = [
-  // Ala 1 — Abrigo Inicial
+  // Ala 1 — Abrigo Inicial (6 estações espaçadas em 0..1200; spawn x=260)
+  {
+    id: 'improvised_workbench',
+    wing: 1,
+    kind: 'prop',
+    spriteKey: 'prop_base_workbench',
+    label: 'BANCADA IMPROVISADA',
+    prompt: '[E] BANCADA IMPROVISADA — FABRICAR',
+    x: 80,
+    y: BASE_WORLD.floorTop,
+    action: 'panel',
+    panel: 'craft',
+  },
   {
     id: 'elevator',
     wing: 1,
@@ -160,7 +174,7 @@ export const BASE_STATIONS: readonly BaseStationDef[] = [
     spriteKey: 'npc_trader_idle',
     label: 'COMERCIANTE',
     prompt: '[E] COMERCIANTE — NEGOCIAR',
-    x: 650,
+    x: 585,
     y: BASE_WORLD.floorTop,
     action: 'panel',
     panel: 'trader',
@@ -172,7 +186,7 @@ export const BASE_STATIONS: readonly BaseStationDef[] = [
     spriteKey: 'prop_base_ammo_crate',
     label: 'CAIXA DE MUNIÇÃO',
     prompt: '[E] CAIXA DE MUNIÇÃO — MUNIÇÕES',
-    x: 870,
+    x: 770,
     y: BASE_WORLD.floorTop,
     action: 'panel',
     panel: 'trader',
@@ -184,10 +198,22 @@ export const BASE_STATIONS: readonly BaseStationDef[] = [
     spriteKey: 'prop_locker',
     label: 'STASH PRINCIPAL',
     prompt: '[E] STASH PRINCIPAL — ABRIR',
-    x: 1080,
+    x: 955,
     y: BASE_WORLD.floorTop,
     action: 'panel',
     panel: 'stash',
+  },
+  {
+    id: 'base_terminal',
+    wing: 1,
+    kind: 'prop',
+    spriteKey: 'prop_locker',
+    label: 'TERMINAL DA BASE',
+    prompt: '[E] TERMINAL DA BASE — EXPANSÃO',
+    x: 1135,
+    y: BASE_WORLD.floorTop,
+    action: 'panel',
+    panel: 'expansion',
   },
   // Ala 2 — Oficina & Arsenal
   {
@@ -335,7 +361,7 @@ export function findNearestStation(
 /* Atalhos rápidos do HUD/BaseScene                                           */
 /* -------------------------------------------------------------------------- */
 
-export type BaseShortcutKey = 'I' | 'T' | 'B' | 'R';
+export type BaseShortcutKey = 'T';
 
 export type BaseShortcutIntent =
   | { readonly type: 'panel'; readonly panel: BasePanelId }
@@ -348,30 +374,16 @@ export interface BaseShortcutDef {
   readonly intent: BaseShortcutIntent;
 }
 
+/**
+ * Atalho global restante na Base 2D. Painéis de totem são acessados apenas
+ * caminhando até a estação e pressionando `E`; `Esc` fecha o topo aberto.
+ */
 export const BASE_SHORTCUTS: readonly BaseShortcutDef[] = [
-  {
-    key: 'I',
-    label: 'STASH & LOADOUT',
-    description: 'Abrir Stash/Loadout do Abrigo (BaseOverlay).',
-    intent: { type: 'panel', panel: 'stash' },
-  },
   {
     key: 'T',
     label: 'TALENTOS',
     description: 'Abrir a Árvore de Talentos.',
     intent: { type: 'skillTree' },
-  },
-  {
-    key: 'B',
-    label: 'COMERCIANTE / BANCADA',
-    description: 'Abrir o Comerciante/Bancada do Abrigo.',
-    intent: { type: 'panel', panel: 'trader' },
-  },
-  {
-    key: 'R',
-    label: 'INICIAR RAID',
-    description: 'Abrir o seletor de bioma para iniciar uma incursão.',
-    intent: { type: 'panel', panel: 'raid' },
   },
 ];
 

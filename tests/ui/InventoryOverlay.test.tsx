@@ -6,10 +6,6 @@ import { gameBus } from '../../src/shared/gameBus';
 import type { GameState, RunState } from '../../src/shared/state';
 import { InventoryOverlay } from '../../src/ui/inventory/InventoryOverlay';
 import {
-  PET_SAFE_LOCKED_REASON,
-  PET_SAFE_LOCKED_TITLE,
-} from '../../src/ui/inventory/PetSafePanel';
-import {
   makeGrid,
   makeInventoryState,
   makeItem,
@@ -252,29 +248,32 @@ describe('InventoryOverlay — cofre do Pet (WP1.4)', () => {
   });
 });
 
-describe('InventoryOverlay — cofre do Pet bloqueado antes do Mini-Drone (P5.3 #3)', () => {
-  it('false ou campo ausente renderizam o estado travado (sem grade interativa)', () => {
-    for (const state of [
-      makeInventoryState({ petUnlocked: false }),
-      makeInventoryState({ petUnlocked: undefined }),
-    ]) {
+describe('InventoryOverlay — Cofre Pet 100% oculto quando bloqueado (P5.4)', () => {
+  const PET_TEXTS = [
+    'COFRE PET', 'COFRE PET BLOQUEADO', 'COFRE DO PET BLOQUEADO',
+    'PET_SAFE_LOCKED_REASON', 'PROTEGIDO NA MORTE', 'GUARDAR NO PET',
+    'RETIRAR DO PET', 'COFRE SEGURO 2×2', 'Cofre seguro do companion',
+  ];
+
+  it('false ou campo ausente: nenhum texto, badge ou elemento de Cofre Pet', () => {
+    for (const petUnlocked of [false, undefined]) {
+      const state = makeInventoryState({
+        petUnlocked,
+        safeGrid: makeGrid(2, 2, [
+          { instance: makeItem('locked-keycard', 'item_keycard'), x: 0, y: 0 },
+        ]),
+      });
       const { unmount } = render(<InventoryOverlay state={state} />);
-      expect(screen.getByRole('region', { name: PET_SAFE_LOCKED_TITLE })).toBeTruthy();
-      expect(
-        screen.getByRole('region', { name: PET_SAFE_LOCKED_TITLE }).getAttribute('data-pet-locked'),
-      ).toBe('true');
-      expect(document.body.textContent).toContain('BLOQUEADO');
-      expect(document.body.textContent).toContain(PET_SAFE_LOCKED_REASON);
-      expect(document.body.textContent).toContain(
-        'COFRE SEGURO 2×2 · DISPONÍVEL APÓS FABRICAÇÃO',
-      );
-      expect(document.body.textContent).not.toContain('COFRE PET (SEGURO)');
-      expect(document.body.textContent).not.toContain('PROTEGIDO NA MORTE');
+      for (const text of PET_TEXTS) {
+        expect(document.body.textContent, text).not.toContain(text);
+      }
+      expect(screen.queryByRole('img', { name: 'Cofre seguro do companion' })).toBeNull();
+      expect(document.querySelector('[data-pet-locked]')).toBeNull();
       unmount();
     }
   });
 
-  it('sem petUnlocked: nenhum item do cofre pode ser selecionado, retirado ou guardado', async () => {
+  it('sem petUnlocked: nenhum item do cofre é selecionável e nenhum comando é emitido', async () => {
     const user = userEvent.setup();
     const commands: GameEventMap['cmd:moveSafeItem'][] = [];
     const unsubscribe = gameBus.on('cmd:moveSafeItem', (payload) =>
@@ -285,11 +284,7 @@ describe('InventoryOverlay — cofre do Pet bloqueado antes do Mini-Drone (P5.3 
         state={makeInventoryState({
           petUnlocked: false,
           safeGrid: makeGrid(2, 2, [
-            {
-              instance: makeItem('locked-keycard', 'item_keycard'),
-              x: 0,
-              y: 0,
-            },
+            { instance: makeItem('locked-keycard', 'item_keycard'), x: 0, y: 0 },
           ]),
         })}
       />,
@@ -297,14 +292,9 @@ describe('InventoryOverlay — cofre do Pet bloqueado antes do Mini-Drone (P5.3 
 
     expect(screen.queryByRole('button', { name: /^Cartão-chave,/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'RETIRAR DO PET' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'GUARDAR NO PET' })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: /^Sucata,/ }));
-    const store = screen.getByRole('button', {
-      name: 'GUARDAR NO PET',
-    }) as HTMLButtonElement;
-    expect(store.disabled).toBe(true);
-    expect(store.getAttribute('title')).toBe(PET_SAFE_LOCKED_REASON);
-    await user.click(store);
     expect(commands).toEqual([]);
     unsubscribe();
   });

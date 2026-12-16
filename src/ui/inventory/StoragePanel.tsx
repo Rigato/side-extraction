@@ -11,7 +11,7 @@ import {
 export interface StoragePanelProps {
   /** Nome do bloco: `MOCHILA`, `CINTO` ou `STASH`. */
   title: string;
-  /** Sufixo do indicador de seção; padrão `ARMAZENAMENTO`. */
+  /** Sufixo opcional do indicador de seção; padrão vazio (`MOCHILA`/`CINTO`/`STASH`). */
   suffix?: string;
   /** Grade do bloco; `null` quando o equipamento não fornece armazenamento. */
   grid?: InventoryGrid | null;
@@ -47,14 +47,14 @@ export interface StoragePanelProps {
 /**
  * Bloco de armazenamento com o indicador de seção do Layout B refinado (E2).
  *
- * O cabeçalho é sempre `NOME // ARMAZENAMENTO` com a mesma família tipográfica;
- * o cinto usa a variante `compact` (um degrau menor) para hierarquia. As
- * métricas vêm da grade para que o `InventoryGrid` interno possa esconder o
- * próprio cabeçalho e não duplicar rótulo.
+ * O cabeçalho mostra apenas o NOME (`MOCHILA`, `CINTO`, `STASH`) com a mesma
+ * família tipográfica; o cinto usa a variante `compact` (um degrau menor) para
+ * hierarquia. As métricas vêm da grade para que o `InventoryGrid` interno possa
+ * esconder o próprio cabeçalho e não duplicar rótulo.
  */
 export function StoragePanel({
   title,
-  suffix = 'ARMAZENAMENTO',
+  suffix = '',
   grid = null,
   defs: defsOverride,
   compact = false,

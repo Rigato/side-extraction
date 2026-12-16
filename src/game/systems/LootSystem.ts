@@ -3,8 +3,9 @@
  *
  * Ouve `enemy:died` no GameBus, rola a tabela do arquétipo com a seed do evento
  * (determinística) e cria pickups interativos registrados no InteractionSystem.
- * A coleta usa `InventoryPort.addLoot`; se a mochila não couber, o pickup fica
- * no chão e um toast warning é publicado.
+ * A coleta usa a porta opcional `tryAddLootPartial` (fallback para
+ * `tryAddLoot`/`addLoot`); coleta parcial atualiza a quantidade restante do
+ * pickup no chão (P5.4/BUG #1) e falha total publica toast warning.
  */
 import type Phaser from 'phaser';
 import type { AssetCatalog } from '../../shared/assets';
@@ -19,7 +20,7 @@ import {
   type LootRoll,
   type LootTableId,
 } from '../../shared/loot';
-import type { InventoryPort } from '../../shared/ports';
+import type { AddLootFailureReason, InventoryPort } from '../../shared/ports';
 import { mulberry32 } from '../../shared/rng';
 import type { SectorSolid } from '../../shared/sector';
 import { LootPickup } from '../entities/LootPickup';
@@ -34,6 +35,18 @@ import type { InteractionSystem } from './InteractionSystem';
 export const LOOT_PICKUP_SPAWN_OFFSET_Y = 36;
 
 const LOOT_PICKUP_SPREAD_X = 16;
+
+/** Porta estrutural opcional para coleta parcial (P5.4/BUG #1). */
+interface PartialLootInventory {
+  tryAddLootPartial?(
+    defId: string,
+    quantity: number,
+  ): {
+    readonly absorbed: number;
+    readonly remaining: number;
+    readonly reason: AddLootFailureReason | null;
+  };
+}
 
 export interface LootSystemOptions {
   readonly scene: Phaser.Scene;
@@ -145,21 +158,46 @@ export class LootSystem {
       return false;
     }
 
-    const result =
-      typeof this.inventory.tryAddLoot === 'function'
-        ? this.inventory.tryAddLoot(tracked.defId, tracked.quantity)
-        : this.inventory.addLoot(tracked.defId, tracked.quantity)
-          ? { ok: true as const }
-          : { ok: false as const, reason: 'no_space' as const };
+    const requested = tracked.quantity;
+    const partialInventory = this.inventory as InventoryPort & PartialLootInventory;
+    let absorbed = 0;
+    let remaining = requested;
+    let reason: AddLootFailureReason | null = null;
 
-    if (!result.ok) {
+    if (typeof partialInventory.tryAddLootPartial === 'function') {
+      const result = partialInventory.tryAddLootPartial(
+        tracked.defId,
+        requested,
+      );
+      absorbed = Math.max(0, result.absorbed);
+      if (absorbed > requested) {
+        absorbed = requested;
+      }
+      remaining =
+        absorbed >= requested
+          ? 0
+          : Math.max(0, result.remaining);
+      reason = absorbed >= requested ? null : result.reason;
+    } else if (typeof this.inventory.tryAddLoot === 'function') {
+      const result = this.inventory.tryAddLoot(tracked.defId, requested);
+      absorbed = result.ok ? requested : 0;
+      remaining = result.ok ? 0 : requested;
+      reason = result.ok ? null : result.reason;
+    } else {
+      const ok = this.inventory.addLoot(tracked.defId, requested);
+      absorbed = ok ? requested : 0;
+      remaining = ok ? 0 : requested;
+      reason = ok ? null : 'no_space';
+    }
+
+    if (absorbed <= 0) {
       const name = getItemDef(tracked.defId)?.name ?? tracked.defId;
       const message =
-        result.reason === 'overweight'
+        reason === 'overweight'
           ? `Peso máximo atingido — não é possível carregar ${name}.`
-          : result.reason === 'no_backpack'
+          : reason === 'no_backpack'
             ? `Sem mochila equipada para carregar ${name}.`
-            : `Sem espaço na mochila para ${name} ×${tracked.quantity}.`;
+            : `Sem espaço na mochila para ${name} ×${requested}.`;
       this.onToast({
         tone: 'warning',
         message,
@@ -167,14 +205,26 @@ export class LootSystem {
       return false;
     }
 
+    if (remaining > 0) {
+      // Coleta parcial (P5.4/BUG #1): mantém o pickup no chão com o restante
+      // e sem toast de falha; o próximo E coleta o que sobrou.
+      tracked.setQuantity(remaining);
+      this.emitPickupSfx(tracked);
+      return true;
+    }
+
     this.removePickup(tracked);
+    this.emitPickupSfx(tracked);
+    return true;
+  }
+
+  private emitPickupSfx(pickup: LootPickup): void {
     gameBus.emit('audio:sfx', {
       key: 'loot_pickup',
       volume: 0.7,
-      x: tracked.interactionPoint.x,
-      y: tracked.interactionPoint.y,
+      x: pickup.interactionPoint.x,
+      y: pickup.interactionPoint.y,
     });
-    return true;
   }
 
   /**

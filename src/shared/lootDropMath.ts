@@ -5,12 +5,15 @@
  * posição que já estava junto dos pés: o pickup visual (pivot na base) caía
  * para dentro do tile de piso. Aqui a decisão é pura e determinística:
  *
- * 1. escolhe a face superior do sólido imediatamente abaixo do ponto
+ * 1. filtra os sólidos candidatos por proximidade HORIZONTAL em torno do
+ *    inimigo (`x`, com tolerância padrão de 72 px) — um piso de outra
+ *    plataforma/sala fora do alcance não pode capturar o drop (P5.4/BUG #1);
+ * 2. escolhe a face superior do sólido imediatamente abaixo do ponto
  *    (`floorTopY`) — piso OU plataforma one-way — e devolve `y = floorTopY`
  *    (ou seja, `offsetY = 0`);
- * 2. aplica `offsetX` e clampa dentro do **segmento livre** daquela superfície,
+ * 3. aplica `offsetX` e clampa dentro do **segmento livre** daquela superfície,
  *    sem invadir paredes laterais nem escorregar para o vazio;
- * 3. sem superfície no alcance, mantém `fallbackY` (comportamento legado) e
+ * 4. sem superfície no alcance, mantém `fallbackY` (comportamento legado) e
  *    não inventa uma âncora.
  *
  * Nenhuma dependência de Phaser: só `SectorSolid`/`platformMath`/`math`.
@@ -33,9 +36,18 @@ export interface ResolveDropPositionOptions {
   readonly halfWidth?: number;
   /** Distância máxima de busca da face superior para baixo (padrão `96`). */
   readonly maxDropDistance?: number;
+  /**
+   * Tolerância horizontal (px) em torno do `x` do inimigo para considerar um
+   * sólido como superfície candidata. `offsetX` desloca apenas o destino, não
+   * a âncora de proximidade. Padrão `72`.
+   */
+  readonly horizontalTolerance?: number;
   /** `y` usado quando NÃO há superfície (padrão: o `y` recebido). */
   readonly fallbackY?: number;
 }
+
+/** Tolerância horizontal padrão (px) para aceitar um piso sob o inimigo. */
+export const DEFAULT_DROP_HORIZONTAL_TOLERANCE_PX = 72;
 
 interface Interval {
   readonly left: number;
@@ -108,6 +120,13 @@ export function resolveDropPosition(
   const offsetX = finiteOr(options.offsetX, 0);
   const halfWidth = Math.max(0, finiteOr(options.halfWidth, DEFAULT_HALF_WIDTH));
   const maxDrop = Math.max(0, finiteOr(options.maxDropDistance, DEFAULT_MAX_DROP_DISTANCE));
+  const horizontalTolerance = Math.max(
+    0,
+    finiteOr(
+      options.horizontalTolerance,
+      DEFAULT_DROP_HORIZONTAL_TOLERANCE_PX,
+    ),
+  );
   const fallbackY = finiteOr(options.fallbackY, y);
   const desiredX = x + offsetX;
 
@@ -118,7 +137,9 @@ export function resolveDropPosition(
       solid.width > 0 &&
       solid.height > 0 &&
       solid.y >= y - SEGMENT_EPSILON &&
-      solid.y <= y + maxDrop + SEGMENT_EPSILON,
+      solid.y <= y + maxDrop + SEGMENT_EPSILON &&
+      solid.x + solid.width >= x - horizontalTolerance - SEGMENT_EPSILON &&
+      solid.x <= x + horizontalTolerance + SEGMENT_EPSILON,
   );
 
   if (surfaces.length === 0) {

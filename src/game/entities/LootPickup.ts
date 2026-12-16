@@ -82,18 +82,23 @@ export class LootPickup implements Interactable {
   readonly interactionKind = 'pickup' as const;
   readonly id: string;
   readonly defId: ItemId;
-  readonly quantity: number;
   readonly interactionPoint: Vec2;
 
+  private quantityValue: number;
+  private readonly scene: Phaser.Scene;
   private readonly onCollect: (pickup: LootPickup) => void;
   private visual: Phaser.GameObjects.Container | null = null;
+  private quantityLabel: Phaser.GameObjects.Text | null = null;
+  private quantityLabelX = 0;
+  private quantityLabelY = 0;
   private destroyed = false;
 
   constructor(scene: Phaser.Scene, options: LootPickupOptions) {
     this.id = options.id;
     this.defId = options.roll.defId;
-    this.quantity = options.roll.quantity;
+    this.quantityValue = options.roll.quantity;
     this.interactionPoint = { x: options.x, y: options.y };
+    this.scene = scene;
     this.onCollect = options.onCollect;
 
     this.visual = scene.add
@@ -121,15 +126,10 @@ export class LootPickup implements Interactable {
         .setScale(display.x, display.y);
       this.visual.add(image);
 
-      if (this.quantity > 1) {
-        const label = scene.add
-          .text(0, -entry.height - 2, `×${this.quantity}`, {
-            fontFamily: 'monospace',
-            fontSize: '8px',
-            color: '#e8e1c8',
-          })
-          .setOrigin(0.5, 1);
-        this.visual.add(label);
+      this.quantityLabelX = 0;
+      this.quantityLabelY = -entry.height - 2;
+      if (this.quantityValue > 1) {
+        this.ensureQuantityLabel();
       }
 
       return;
@@ -160,16 +160,65 @@ export class LootPickup implements Interactable {
 
     this.visual.add(graphics);
 
-    if (this.quantity > 1) {
-      const label = scene.add
-        .text(0, baseY - 11, `×${this.quantity}`, {
-          fontFamily: 'monospace',
-          fontSize: '8px',
-          color: '#e8e1c8',
-        })
-        .setOrigin(0.5, 1);
-      this.visual.add(label);
+    this.quantityLabelX = 0;
+    this.quantityLabelY = baseY - 11;
+    if (this.quantityValue > 1) {
+      this.ensureQuantityLabel();
     }
+  }
+
+  /** Quantidade atual restante no chão (reflete coleta parcial). */
+  get quantity(): number {
+    return this.quantityValue;
+  }
+
+  /**
+   * Atualiza a quantidade restante após coleta parcial (P5.4/BUG #1).
+   * `<= 1` oculta o rótulo `×N`; `<= 0` zera a quantidade. O objeto visual
+   * permanece vivo — quem remove o pickup é o `LootSystem`.
+   */
+  setQuantity(quantity: number): void {
+    const normalized = Number.isFinite(quantity)
+      ? Math.max(0, Math.trunc(quantity))
+      : 0;
+    this.quantityValue = normalized;
+    this.updateQuantityLabel();
+  }
+
+  private ensureQuantityLabel(): void {
+    if (this.quantityLabel || !this.visual) {
+      return;
+    }
+
+    const label = this.scene.add
+      .text(this.quantityLabelX, this.quantityLabelY, `×${this.quantityValue}`, {
+        fontFamily: 'monospace',
+        fontSize: '8px',
+        color: '#e8e1c8',
+      })
+      .setOrigin(0.5, 1);
+    this.visual.add(label);
+    this.quantityLabel = label;
+  }
+
+  private updateQuantityLabel(): void {
+    if (this.quantityValue > 1) {
+      this.ensureQuantityLabel();
+      const label = this.quantityLabel;
+      if (label) {
+        label.setText?.(`×${this.quantityValue}`);
+        label.setVisible?.(true);
+      }
+      return;
+    }
+
+    const label = this.quantityLabel;
+    if (!label) {
+      return;
+    }
+
+    label.setText?.(`×${Math.max(0, this.quantityValue)}`);
+    label.setVisible?.(false);
   }
 
   get interactionId(): string {

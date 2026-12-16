@@ -3,14 +3,15 @@
  *
  * Abrigo subterrâneo com iluminação quente/âmbar, operador real (Player +
  * LocomotionSystem) andando/pulando entre plataformas e 3 alas construíveis:
- * - Ala 1 (sempre): Elevador, Comerciante, Caixa de Munição, Stash.
+ * - Ala 1 (sempre): Bancada Improvisada, Elevador, Comerciante, Caixa de
+ *   Munição, Stash e Terminal da Base (expansão das Alas 2/3).
  * - Ala 2: Mecânico, Bancada, Rack de Armas (+ bônus −10% reparo/crafting).
  * - Ala 3: Médico, Armário Médico, Especialista em Drones/Doca (cofre 3×2)
  *   e Portão da Arena (gancho WP3.3).
  *
- * Interação: `E` por proximidade nas estações/NPCs + atalhos sempre acessíveis
- * `[I]` Stash/Loadout, `[T]` Talentos, `[B]` Comerciante/Bancada e `[R]`
- * Iniciar Raid. Menus pausam a caminhada; `Esc` fecha o topo aberto.
+ * Interação: caminhar até cada estação/NPC e pressionar `E` (ou interact no
+ * gamepad) abre exclusivamente o `panel` daquela estação. Atalhos globais:
+ * `[T]` Talentos e `[Esc]` fecha o topo aberto. Menus pausam a caminhada.
  *
  * A cena não acessa React: toda comunicação sai pelo GameBus tipado
  * (`ui:baseScene`, `ui:basePanel`, `ui:mode`, `ui:toast`, `base:arenaAccess`).
@@ -106,10 +107,7 @@ export class BaseScene extends Phaser.Scene {
   private promptText!: Phaser.GameObjects.Text;
 
   private keyE!: Phaser.Input.Keyboard.Key;
-  private keyI!: Phaser.Input.Keyboard.Key;
   private keyT!: Phaser.Input.Keyboard.Key;
-  private keyB!: Phaser.Input.Keyboard.Key;
-  private keyR!: Phaser.Input.Keyboard.Key;
   private keyEscape!: Phaser.Input.Keyboard.Key;
 
   private unsubscribers: Array<() => void> = [];
@@ -455,9 +453,7 @@ export class BaseScene extends Phaser.Scene {
       banner.title.setColor(unlocked ? COLORS.amberText : '#7a6548');
       banner.title.setAlpha(unlocked ? 1 : 0.65);
       banner.lock.setText(
-        unlocked
-          ? ''
-          : 'BLOQUEADA · DESBLOQUEIE EM [B] → CONSTRUÇÃO',
+        unlocked ? '' : 'BLOQUEADA · USE O TERMINAL DA BASE [E]',
       );
     }
   }
@@ -568,17 +564,11 @@ export class BaseScene extends Phaser.Scene {
     }
     keyboard.addCapture([
       Phaser.Input.Keyboard.KeyCodes.E,
-      Phaser.Input.Keyboard.KeyCodes.I,
       Phaser.Input.Keyboard.KeyCodes.T,
-      Phaser.Input.Keyboard.KeyCodes.B,
-      Phaser.Input.Keyboard.KeyCodes.R,
       Phaser.Input.Keyboard.KeyCodes.ESC,
     ]);
     this.keyE = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.E);
-    this.keyI = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.I);
     this.keyT = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.T);
-    this.keyB = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.B);
-    this.keyR = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.R);
     this.keyEscape = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
   }
 
@@ -612,32 +602,15 @@ export class BaseScene extends Phaser.Scene {
       return;
     }
 
-    if (!suppressGamepadGameplay && this.gamepad?.wasPressed('menu')) {
-      this.openPanel('stash');
-      return;
-    }
-
     if (
       Phaser.Input.Keyboard.JustDown(this.keyE) ||
       (!suppressGamepadGameplay && this.gamepad?.wasPressed('interact'))
     ) {
       this.interactNearest();
-    } else if (Phaser.Input.Keyboard.JustDown(this.keyI)) {
-      this.openPanel('stash');
     } else if (Phaser.Input.Keyboard.JustDown(this.keyT)) {
       gameBus.publishSkillTreeOpen(true);
-    } else if (Phaser.Input.Keyboard.JustDown(this.keyB)) {
-      this.openPanel('trader');
-    } else if (Phaser.Input.Keyboard.JustDown(this.keyR)) {
-      this.openPanel('raid');
     } else if (!suppressGamepadGameplay && this.gamepad?.wasPressed('swap')) {
       gameBus.publishSkillTreeOpen(true);
-    } else if (!suppressGamepadGameplay && this.gamepad?.wasPressed('reload')) {
-      this.openPanel('trader');
-    } else if (!suppressGamepadGameplay && this.gamepad?.wasPressed('menuNext')) {
-      this.openPanel('raid');
-    } else if (!suppressGamepadGameplay && this.gamepad?.wasPressed('menuPrev')) {
-      this.openPanel('craft');
     }
   }
 

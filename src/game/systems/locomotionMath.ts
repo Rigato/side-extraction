@@ -68,9 +68,9 @@ export function resolveCrouchSpeedMultiplier(input: CrouchSpeedInput): number {
  *
  * O pulo normal do chão usa `baseJumpVelocity * profileJumpMultiplier`
  * integralmente. O pulo disparado enquanto a corda está ancorada (o "pulo de
- * saída" do grapple) aplica `GRAPPLE.releaseJumpMultiplier` para não somar
- * 100% da força do pulo normal ao impulso do pêndulo — o redutor é exclusivo
- * desse caso (WP0.1).
+ * saída" do grapple) aplica `GRAPPLE.releaseJumpMultiplier` (P5.4 #2: 1,22,
+ * +70% sobre o antigo redutor 0,72), exclusivo desse caso — com o pulo base
+ * de -770 px/s resulta em -939,4 px/s.
  */
 export function resolveJumpVelocity(
   baseJumpVelocity: number,

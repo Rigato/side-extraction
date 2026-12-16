@@ -1362,7 +1362,8 @@ describe('InventorySystem — P5.2/BUG #6 (tryAddLoot + fallback no cinto)', () 
   it('não usa o cinto para itens maiores que 1×1', () => {
     const { system } = makeSystem(
       saveWithBelt({
-        backpackItems: fullBackpackScraps('bag'),
+        // 48 cartões 1×1 leves: grade cheia e peso dentro do teto.
+        backpackItems: fullBackpackScraps('bag', 'item_keycard'),
         beltItems: [],
       }),
     );
@@ -1380,11 +1381,12 @@ describe('InventorySystem — P5.2/BUG #6 (tryAddLoot + fallback no cinto)', () 
   it('retorna no_space quando mochila e cinto estão cheios, sem mutar nada', () => {
     const { system } = makeSystem(
       saveWithBelt({
-        backpackItems: fullBackpackScraps('bag'),
+        // Itens leves (0,1 kg): 51× 0,1 kg cabe no teto, isolando o no_space.
+        backpackItems: fullBackpackScraps('bag', 'item_keycard'),
         beltItems: [
-          { instance: item('belt-0', 'loot_scrap'), x: 0, y: 0 },
-          { instance: item('belt-1', 'loot_scrap'), x: 1, y: 0 },
-          { instance: item('belt-2', 'loot_scrap'), x: 2, y: 0 },
+          { instance: item('belt-0', 'item_keycard'), x: 0, y: 0 },
+          { instance: item('belt-1', 'item_keycard'), x: 1, y: 0 },
+          { instance: item('belt-2', 'item_keycard'), x: 2, y: 0 },
         ],
       }),
     );
@@ -1414,10 +1416,28 @@ describe('InventorySystem — P5.2/BUG #6 (tryAddLoot + fallback no cinto)', () 
     expect(system.addLoot('ammo_12g', 1201)).toBe(false);
   });
 
-  it('retorna no_backpack quando não há mochila equipada', () => {
+  it('sem mochila equipada, item 1×1 cai no cinto livre (P5.4/BUG #1)', () => {
     const { system } = makeSystem(
       saveWithBelt({
         equipment: { backpack: null },
+        backpackItems: [],
+        beltItems: [],
+      }),
+    );
+
+    expect(system.tryAddLoot('loot_scrap', 1)).toEqual({ ok: true });
+    expect(system.getBackpack().items).toEqual([]);
+    const beltItems = system.getBeltGrid()?.items ?? [];
+    expect(beltItems).toHaveLength(1);
+    expect(beltItems[0]?.instance.defId).toBe('loot_scrap');
+    expect(system.addLoot('ammo_12g', 1)).toBe(true);
+    expect(system.getBeltGrid()?.items).toHaveLength(2);
+  });
+
+  it('retorna no_backpack sem mochila e sem cinto equipados, sem mutar nada', () => {
+    const { system } = makeSystem(
+      saveWithBelt({
+        equipment: { backpack: null, belt: null },
         backpackItems: [],
         beltItems: [],
       }),
@@ -1427,9 +1447,30 @@ describe('InventorySystem — P5.2/BUG #6 (tryAddLoot + fallback no cinto)', () 
       ok: false,
       reason: 'no_backpack',
     });
+    expect(system.tryAddLoot('ammo_12g', 1)).toEqual({
+      ok: false,
+      reason: 'no_backpack',
+    });
+    expect(system.getBackpack().items).toEqual([]);
+    expect(system.getBeltGrid()).toBeNull();
+    expect(system.addLoot('loot_scrap', 1)).toBe(false);
+  });
+
+  it('sem mochila e com cinto, item maior que 1×1 retorna no_backpack', () => {
+    const { system } = makeSystem(
+      saveWithBelt({
+        equipment: { backpack: null },
+        backpackItems: [],
+        beltItems: [],
+      }),
+    );
+
+    expect(system.tryAddLoot('item_medkit', 1)).toEqual({
+      ok: false,
+      reason: 'no_backpack',
+    });
     expect(system.getBackpack().items).toEqual([]);
     expect(system.getBeltGrid()?.items).toEqual([]);
-    expect(system.addLoot('loot_scrap', 1)).toBe(false);
   });
 
   it('mantém addLoot booleano em sucesso e falha', () => {
