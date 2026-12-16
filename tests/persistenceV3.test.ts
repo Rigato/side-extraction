@@ -102,7 +102,7 @@ describe('chaves e versão do save', () => {
 });
 
 describe('SaveV4 — defaults e round-trip', () => {
-  it('createDefaultSave gera o save P5.1: stash vazia, pistola, mochila compacta 6×5 e kit 2× medkit + 120× 9mm', () => {
+  it('createDefaultSave gera o save P5.3: stash vazia, pistola, Pochete 3×3 (12 kg), Pet bloqueado e 100 CR', () => {
     const save = createDefaultSave({ now: FIXED_NOW });
 
     expect(save.version).toBe(4);
@@ -120,11 +120,11 @@ describe('SaveV4 — defaults e round-trip', () => {
     expect(save.loadout.equipment.armor).toBeNull();
     expect(save.loadout.equipment.helmet).toBeNull();
     expect(save.loadout.equipment.belt).toBeNull();
-    expect(save.loadout.equipment.backpack?.defId).toBe('equip_backpack_small');
+    expect(save.loadout.equipment.backpack?.defId).toBe('equip_backpack_pouch');
 
-    // Mochila compacta 6×5 com exatamente 3 entradas: 2 medkits separados + 1 pilha de 120× 9mm.
-    expect(save.backpack.width).toBe(6);
-    expect(save.backpack.height).toBe(5);
+    // Pochete 3×3 com exatamente 3 entradas: 2 medkits (4 células) + 120× 9mm (1 célula) = 5/9.
+    expect(save.backpack.width).toBe(3);
+    expect(save.backpack.height).toBe(3);
     expect(save.backpack.items).toHaveLength(3);
 
     const medkitEntries = save.backpack.items.filter(
@@ -148,10 +148,11 @@ describe('SaveV4 — defaults e round-trip', () => {
     expect(save.belt).toEqual({ width: 3, height: 1, items: [] });
     expect(save.safeGrid).toEqual({ width: 2, height: 2, items: [] });
     expect(save.credits).toBe(STARTING_CREDITS);
-    expect(save.credits).toBe(500);
+    expect(save.credits).toBe(100);
+    expect(save.petUnlocked).toBe(false);
   });
 
-  it('round-trip serializeSave → parseSave do save padrão P5.1 passa sem erro de stackMax', () => {
+  it('round-trip serializeSave → parseSave do save padrão P5.3 passa sem erro de stackMax', () => {
     const save = createDefaultSave({ now: FIXED_NOW });
     const parsed = parseSave(serializeSave(save));
 
@@ -163,7 +164,11 @@ describe('SaveV4 — defaults e round-trip', () => {
     expect(parsed.save).toEqual(save);
     expect(parsed.save.stash.items).toEqual([]);
     expect(parsed.save.backpack).toEqual(save.backpack);
-    expect(parsed.save.loadout.equipment.backpack?.defId).toBe('equip_backpack_small');
+    expect(parsed.save.backpack.width).toBe(3);
+    expect(parsed.save.backpack.height).toBe(3);
+    expect(parsed.save.loadout.equipment.backpack?.defId).toBe('equip_backpack_pouch');
+    expect(parsed.save.petUnlocked).toBe(false);
+    expect(parsed.save.credits).toBe(100);
     expect(
       parsed.save.backpack.items
         .filter((entry) => entry.instance.defId === 'item_medkit')
@@ -175,13 +180,15 @@ describe('SaveV4 — defaults e round-trip', () => {
     ).toBe(120);
   });
 
-  it('createDefaultEquipment mantém basic 8×6 por default e aceita backpackDefId small', () => {
+  it('createDefaultEquipment mantém basic por default e aceita backpackDefId pouch/small', () => {
     const legacyDefault = createDefaultEquipment();
     expect(legacyDefault.backpack?.defId).toBe('equip_backpack_basic');
     expect(legacyDefault.armor).toBeNull();
     expect(legacyDefault.helmet).toBeNull();
     expect(legacyDefault.belt).toBeNull();
 
+    const pouch = createDefaultEquipment({ backpackDefId: 'equip_backpack_pouch' });
+    expect(pouch.backpack?.defId).toBe('equip_backpack_pouch');
     const small = createDefaultEquipment({ backpackDefId: 'equip_backpack_small' });
     expect(small.backpack?.defId).toBe('equip_backpack_small');
   });
@@ -844,8 +851,9 @@ describe('compatibilidade de escrita (InventorySystem/SaveSystem pré-WP1)', () 
       'item_medkit',
       'item_medkit',
     ]);
-    expect(parsed.backpack.width).toBe(8);
-    expect(parsed.backpack.height).toBe(6);
+    // A mochila básica (novo grid 6×5) é a grade usada quando o writer omite backpack.
+    expect(parsed.backpack.width).toBe(6);
+    expect(parsed.backpack.height).toBe(5);
     // Writer legado omite o cinto: serializeSave grava a grade vazia.
     expect(parsed.belt).toEqual({ width: 3, height: 1, items: [] });
     expect(parsed.raidWasActive).toBe(false);
@@ -896,12 +904,12 @@ describe('compatibilidade de escrita (InventorySystem/SaveSystem pré-WP1)', () 
 });
 
 describe('créditos (WP0.4) — migração aditiva na v4', () => {
-  it('saves novos começam com STARTING_CREDITS', () => {
-    expect(STARTING_CREDITS).toBe(500);
+  it('saves novos começam com STARTING_CREDITS (100 CR na P5.3)', () => {
+    expect(STARTING_CREDITS).toBe(100);
     expect(createDefaultSave({ now: FIXED_NOW }).credits).toBe(STARTING_CREDITS);
   });
 
-  it('saves antigos (v1/v3) sem credits recebem 500 CR', () => {
+  it('saves antigos (v1/v3) sem credits recebem STARTING_CREDITS', () => {
     expect(requireOk(SAVE_V3_FIXTURE).credits).toBe(STARTING_CREDITS);
 
     const v1: SaveV1 = {
@@ -1168,15 +1176,15 @@ describe('durabilidade no save v4 (aditiva e retrocompatível)', () => {
     expect(parsed).toEqual(SAVE_V4_FIXTURE);
     const weapon = parsed.loadout.weapons[0];
     expect(weapon?.durability).toBeUndefined();
-    expect(weapon && getItemDurability(weapon)).toBe(300);
-    expect(getItemMaxDurability(weapon?.defId ?? '')).toBe(300);
+    expect(weapon && getItemDurability(weapon)).toBe(160);
+    expect(getItemMaxDurability(weapon?.defId ?? '')).toBe(160);
     expect(
       parsed.loadout.equipment.armor?.durability,
     ).toBeUndefined();
     expect(
       parsed.loadout.equipment.armor &&
         getItemDurability(parsed.loadout.equipment.armor),
-    ).toBe(180);
+    ).toBe(105);
   });
 
   it('rejeita durability negativa, fracionária, acima do máximo ou em item sem durabilidade', () => {
@@ -1204,7 +1212,7 @@ describe('durabilidade no save v4 (aditiva e retrocompatível)', () => {
       return raw as unknown as Record<string, unknown>;
     };
 
-    for (const invalid of [-1, 1.5, '100', 301]) {
+    for (const invalid of [-1, 1.5, '100', 161]) {
       const parsed = parseSave(makeRaw('weapon', invalid));
       expect(parsed.ok, String(invalid)).toBe(false);
       if (!parsed.ok) {
@@ -1466,7 +1474,7 @@ describe('compatibilidade de saves reais legados (v1–v4 P1/P2-A)', () => {
     expect(p3.credits).toBe(STARTING_CREDITS);
   });
 
-  it('migra grid de cinto/mochila de tier gravado com o default legado 3×1/8×6', () => {
+  it('preserva grades legadas 8×6/6×5/10×7 de equipamento antigo sem encolher nem perder itens', () => {
     const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
       backpack: { width: number; height: number; items: unknown[] };
       belt: { width: number; height: number; items: unknown[] };
@@ -1496,15 +1504,17 @@ describe('compatibilidade de saves reais legados (v1–v4 P1/P2-A)', () => {
     };
 
     const parsed = requireOk(raw);
+    // Cinto T3 continua promovido para 5×1 (lógica de cinto inalterada).
     expect(parsed.belt.width).toBe(5);
     expect(parsed.belt.height).toBe(1);
     expect(parsed.belt.items[0]?.instance.instanceId).toBe('tier-belt-scrap');
-    expect(parsed.backpack.width).toBe(10);
-    expect(parsed.backpack.height).toBe(7);
+    // P5.3: a grade 8×6 legada casa com a Mochila de Carga atual e é preservada.
+    expect(parsed.backpack.width).toBe(8);
+    expect(parsed.backpack.height).toBe(6);
     expect(parsed.backpack.items).toHaveLength(2);
 
-    // Mochila compacta com grid default 8×6: promove se cabe; rejeita se um
-    // item está fora da grade 6×5.
+    // Mochila compacta (novo grid 5×4) em save antigo com 8×6 legado NÃO
+    // encolhe: preserva 8×6 e os 2 itens (mesmo que não caibam em 5×4).
     const small = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
       backpack: { width: number; height: number; items: unknown[] };
       loadout: { equipment: Record<string, unknown> };
@@ -1514,27 +1524,53 @@ describe('compatibilidade de saves reais legados (v1–v4 P1/P2-A)', () => {
       defId: 'equip_backpack_small',
       quantity: 1,
     };
-    expect(requireOk(small).backpack).toMatchObject({ width: 6, height: 5 });
+    const parsedSmall = requireOk(small);
+    expect(parsedSmall.backpack).toMatchObject({ width: 8, height: 6 });
+    expect(parsedSmall.backpack.items).toHaveLength(2);
 
-    const overflow = JSON.parse(JSON.stringify(small)) as {
-      backpack: {
-        width: number;
-        height: number;
-        items: Array<{ instance: Record<string, unknown>; x: number; y: number }>;
-      };
+    // Mochila básica (novo grid 6×5) com 10×7 legado também preserva 10×7.
+    const largeLegacy = JSON.parse(JSON.stringify(small)) as {
+      backpack: { width: number; height: number; items: unknown[] };
+      loadout: { equipment: Record<string, unknown> };
     };
-    overflow.backpack.items.push({
-      instance: { instanceId: 'small-overflow', defId: 'loot_scrap', quantity: 1 },
-      x: 6,
-      y: 0,
+    largeLegacy.loadout.equipment['backpack'] = {
+      instanceId: 'tier-bag-basic-legacy',
+      defId: 'equip_backpack_basic',
+      quantity: 1,
+    };
+    largeLegacy.backpack = {
+      width: 10,
+      height: 7,
+      items: [
+        {
+          instance: { instanceId: 'legacy-large-scrap', defId: 'loot_scrap', quantity: 1 },
+          x: 9,
+          y: 6,
+        },
+      ],
+    };
+    const parsedLargeLegacy = requireOk(largeLegacy);
+    expect(parsedLargeLegacy.backpack).toMatchObject({ width: 10, height: 7 });
+    expect(parsedLargeLegacy.backpack.items[0]?.instance.instanceId).toBe(
+      'legacy-large-scrap',
+    );
+    expect(requireOk(serializeSave(parsedLargeLegacy)).backpack).toMatchObject({
+      width: 10,
+      height: 7,
     });
-    const overflowParsed = parseSave(overflow);
-    expect(overflowParsed.ok).toBe(false);
-    if (!overflowParsed.ok) {
-      expect(overflowParsed.reason).toContain('não cabem');
-    }
 
-    // Larguras divergentes que NÃO são o default legado continuam corrupção.
+    // Item fora das dimensões originais (x=10 em 10×7) continua corrupção.
+    const overflowLegacy = JSON.parse(JSON.stringify(largeLegacy)) as {
+      backpack: { width: number; height: number; items: Array<{ x: number; y: number }> };
+    };
+    overflowLegacy.backpack.items.push({
+      instance: { instanceId: 'overflow', defId: 'loot_scrap', quantity: 1 },
+      x: 10,
+      y: 0,
+    } as unknown as { x: number; y: number });
+    expect(parseSave(overflowLegacy).ok).toBe(false);
+
+    // Larguras divergentes que NÃO são grades legadas conhecidas continuam corrupção.
     const wrongWidth = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
       belt: { width: number };
       loadout: { equipment: Record<string, unknown> };
@@ -1583,12 +1619,12 @@ describe('compatibilidade de saves reais legados (v1–v4 P1/P2-A)', () => {
 
     const parsed = requireOk(serializeSave(partial));
     expect(parsed.belt).toEqual({ width: 5, height: 1, items: [] });
-    expect(parsed.backpack).toMatchObject({ width: 10, height: 7 });
+    expect(parsed.backpack).toMatchObject({ width: 8, height: 6 });
     expect(parsed.backpack.items).toHaveLength(3);
     // Round-trip do que foi gravado continua válido.
     expect(requireOk(serializeSave(parsed)).backpack).toMatchObject({
-      width: 10,
-      height: 7,
+      width: 8,
+      height: 6,
     });
   });
 });
@@ -1652,7 +1688,7 @@ describe('WP2.3 — biomeProgress aditivo na v4', () => {
 
     expect(parsed.biomeProgress).toEqual({
       extractions: 3,
-      unlocked: ['industrial', 'mall', 'metro', 'labs'],
+      unlocked: ['industrial', 'mall', 'labs'],
     });
     expect(requireOk(serializeSave(parsed)).biomeProgress).toEqual(
       parsed.biomeProgress,
@@ -2058,5 +2094,294 @@ describe('P5.2/Item #4 — tolerância aditiva a mods legados incompatíveis', (
         `${weaponDefId}/${slot} round-trip`,
       ).toBe(modDefId);
     }
+  });
+});
+
+describe('P5.3 — petUnlocked: migração retrocompatível e inferência pelo cofre', () => {
+  const SAFE_ITEM = {
+    instance: { instanceId: 'p53-safe-key', defId: 'item_keycard', quantity: 1 },
+    x: 0,
+    y: 0,
+  };
+
+  function parseV1(extra: Record<string, unknown> = {}): unknown {
+    return {
+      version: 1,
+      savedAt: '2026-12-07T12:00:00.000Z',
+      stash: { width: 12, height: 8, items: [] },
+      loadout: { weapon: null },
+      ...extra,
+    };
+  }
+
+  function parseV2(extra: Record<string, unknown> = {}): unknown {
+    return {
+      version: 2,
+      savedAt: '2026-12-08T12:00:00.000Z',
+      stash: { width: 12, height: 8, items: [] },
+      loadout: { weapons: [null, null], activeIndex: 0 },
+      ...extra,
+    };
+  }
+
+  it('createDefaultSave nasce com petUnlocked=false, safeGrid 2×2 vazio e round-trip fiel', () => {
+    const save = createDefaultSave({ now: FIXED_NOW });
+    expect(save.petUnlocked).toBe(false);
+    expect(save.safeGrid).toEqual({ width: 2, height: 2, items: [] });
+
+    const raw = JSON.parse(serializeSave(save)) as Record<string, unknown>;
+    expect(raw['petUnlocked']).toBe(false);
+    const parsed = requireOk(raw);
+    expect(parsed.petUnlocked).toBe(false);
+    expect(parsed).toEqual(save);
+  });
+
+  it('petUnlocked=true explícito é preservado no round-trip mesmo com cofre vazio 2×2', () => {
+    const save: SaveV4 = {
+      ...JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as SaveV4,
+      petUnlocked: true,
+    };
+    const raw = JSON.parse(serializeSave(save)) as Record<string, unknown>;
+    expect(raw['petUnlocked']).toBe(true);
+    const parsed = requireOk(raw);
+    expect(parsed.petUnlocked).toBe(true);
+    expect(parsed.safeGrid).toEqual({ width: 2, height: 2, items: [] });
+  });
+
+  it('saves v1/v2/v3/v4 sem petUnlocked inferem false quando o cofre está vazio 2×2', () => {
+    expect(requireOk(parseV1()).petUnlocked).toBe(false);
+    expect(requireOk(parseV2()).petUnlocked).toBe(false);
+
+    const v3 = JSON.parse(JSON.stringify(SAVE_V3_FIXTURE)) as Record<string, unknown>;
+    expect(v3['petUnlocked']).toBeUndefined();
+    expect(requireOk(v3).petUnlocked).toBe(false);
+
+    const v4 = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<string, unknown>;
+    delete v4['petUnlocked'];
+    expect(requireOk(v4).petUnlocked).toBe(false);
+  });
+
+  it('sem petUnlocked, item no safeGrid ou cofre 3×2 infere true em v3 e v4', () => {
+    const v3WithItem = {
+      ...(JSON.parse(JSON.stringify(SAVE_V3_FIXTURE)) as Record<string, unknown>),
+      safeGrid: { width: 2, height: 2, items: [SAFE_ITEM] },
+    };
+    expect(requireOk(v3WithItem).petUnlocked).toBe(true);
+
+    const v3Upgraded = {
+      ...(JSON.parse(JSON.stringify(SAVE_V3_FIXTURE)) as Record<string, unknown>),
+      safeGrid: { width: 3, height: 2, items: [] },
+    };
+    const parsedUpgraded = requireOk(v3Upgraded);
+    expect(parsedUpgraded.petUnlocked).toBe(true);
+    expect(parsedUpgraded.safeGrid).toEqual({ width: 3, height: 2, items: [] });
+
+    const v4WithItem = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<string, unknown>;
+    delete v4WithItem['petUnlocked'];
+    v4WithItem['safeGrid'] = { width: 2, height: 2, items: [SAFE_ITEM] };
+    expect(requireOk(v4WithItem).petUnlocked).toBe(true);
+
+    const v4Upgraded = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<string, unknown>;
+    delete v4Upgraded['petUnlocked'];
+    v4Upgraded['safeGrid'] = { width: 3, height: 2, items: [] };
+    expect(requireOk(v4Upgraded).petUnlocked).toBe(true);
+  });
+
+  it('valor explícito false é preservado mesmo com item no cofre ou 3×2 (sem sobrescrever)', () => {
+    const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<string, unknown>;
+    raw['petUnlocked'] = false;
+    raw['safeGrid'] = { width: 2, height: 2, items: [SAFE_ITEM] };
+    const parsed = requireOk(raw);
+    expect(parsed.petUnlocked).toBe(false);
+    expect(parsed.safeGrid.items).toHaveLength(1);
+    expect(requireOk(serializeSave(parsed)).petUnlocked).toBe(false);
+
+    const upgraded = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<string, unknown>;
+    upgraded['petUnlocked'] = false;
+    upgraded['safeGrid'] = { width: 3, height: 2, items: [] };
+    expect(requireOk(upgraded).petUnlocked).toBe(false);
+  });
+
+  it('serializeSave infere petUnlocked quando o writer omite o campo', () => {
+    const partialWithSafe: SaveData = {
+      version: 4,
+      savedAt: '2026-12-09T12:00:00.000Z',
+      stash: SAVE_V4_FIXTURE.stash,
+      backpack: SAVE_V4_FIXTURE.backpack,
+      belt: SAVE_V4_FIXTURE.belt,
+      safeGrid: { width: 2, height: 2, items: [SAFE_ITEM] },
+      loadout: SAVE_V4_FIXTURE.loadout,
+      raidWasActive: false,
+    };
+    const rawWithSafe = JSON.parse(serializeSave(partialWithSafe)) as Record<
+      string,
+      unknown
+    >;
+    expect(rawWithSafe['petUnlocked']).toBe(true);
+    expect(requireOk(rawWithSafe).petUnlocked).toBe(true);
+
+    const partialEmpty: SaveData = {
+      ...partialWithSafe,
+      safeGrid: { width: 2, height: 2, items: [] },
+    };
+    const rawEmpty = JSON.parse(serializeSave(partialEmpty)) as Record<string, unknown>;
+    expect(rawEmpty['petUnlocked']).toBe(false);
+    expect(requireOk(rawEmpty).petUnlocked).toBe(false);
+  });
+
+  it('rejeita petUnlocked com tipo inválido', () => {
+    for (const invalid of ['sim', 1, null]) {
+      const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as Record<string, unknown>;
+      raw['petUnlocked'] = invalid;
+      const parsed = parseSave(raw);
+      expect(parsed.ok, String(invalid)).toBe(false);
+      if (!parsed.ok) {
+        expect(parsed.reason).toContain('petUnlocked');
+      }
+    }
+  });
+
+  it('v1..v3 com mochila legada 8×6/basic continuam válidos no round-trip sem encolher', () => {
+    const v3 = clonedFixture();
+    const first = requireOk(v3);
+    expect(first.loadout.equipment.backpack?.defId).toBe('equip_backpack_basic');
+    expect(first.backpack).toMatchObject({ width: 8, height: 6 });
+    expect(first.backpack.items).toHaveLength(3);
+
+    const second = requireOk(serializeSave(first));
+    expect(second.backpack).toMatchObject({ width: 8, height: 6 });
+    expect(second.backpack.items.map((item) => item.instance.defId).sort()).toEqual([
+      'ammo_9mm',
+      'item_medkit',
+      'loot_scrap',
+    ]);
+
+    const v1 = requireOk(parseV1());
+    expect(v1.backpack).toMatchObject({ width: 8, height: 6 });
+    const v1RoundTrip = requireOk(serializeSave(v1));
+    expect(v1RoundTrip.backpack).toMatchObject({ width: 8, height: 6 });
+    expect(v1RoundTrip.backpack.items).toHaveLength(3);
+
+    const v2 = requireOk(parseV2());
+    expect(v2.backpack).toMatchObject({ width: 8, height: 6 });
+    const v2RoundTrip = requireOk(serializeSave(v2));
+    expect(v2RoundTrip.backpack).toMatchObject({ width: 8, height: 6 });
+    expect(v2RoundTrip.backpack.items).toHaveLength(3);
+  });
+});
+
+describe('P5.3 — migração de grades legadas de mochila por tier', () => {
+  const CASES: ReadonlyArray<{
+    defId: string;
+    width: number;
+    height: number;
+    itemX: number;
+    itemY: number;
+  }> = [
+    // basic novo 6×5, legado 8×6 com item fora da grade nova
+    { defId: 'equip_backpack_basic', width: 8, height: 6, itemX: 7, itemY: 5 },
+    // small novo 5×4, legado 6×5 com item fora da grade nova
+    { defId: 'equip_backpack_small', width: 6, height: 5, itemX: 5, itemY: 4 },
+    // large novo 8×6, legado 10×7 com item fora da grade nova
+    { defId: 'equip_backpack_large', width: 10, height: 7, itemX: 9, itemY: 6 },
+  ];
+
+  it('preserva dimensões/itens legados ao parsear e não encolhe no serializeSave', () => {
+    for (const testCase of CASES) {
+      const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
+        backpack: { width: number; height: number; items: unknown[] };
+        loadout: { equipment: Record<string, unknown> };
+      };
+      delete (raw as Record<string, unknown>)['petUnlocked'];
+      raw.loadout.equipment['backpack'] = {
+        instanceId: `legacy-${testCase.defId}`,
+        defId: testCase.defId,
+        quantity: 1,
+      };
+      raw.backpack = {
+        width: testCase.width,
+        height: testCase.height,
+        items: [
+          {
+            instance: {
+              instanceId: `legacy-${testCase.defId}-item`,
+              defId: 'loot_scrap',
+              quantity: 1,
+            },
+            x: testCase.itemX,
+            y: testCase.itemY,
+          },
+          {
+            instance: {
+              instanceId: `legacy-${testCase.defId}-ammo`,
+              defId: 'ammo_9mm',
+              quantity: 20,
+            },
+            x: 0,
+            y: 0,
+          },
+        ],
+      };
+
+      const parsed = parseSave(raw);
+      expect(parsed.ok, testCase.defId).toBe(true);
+      if (!parsed.ok) {
+        continue;
+      }
+      expect(parsed.save.backpack.width, testCase.defId).toBe(testCase.width);
+      expect(parsed.save.backpack.height, testCase.defId).toBe(testCase.height);
+      expect(parsed.save.backpack.items).toHaveLength(2);
+      expect(
+        parsed.save.backpack.items.some(
+          (item) =>
+            item.instance.instanceId === `legacy-${testCase.defId}-item` &&
+            item.x === testCase.itemX &&
+            item.y === testCase.itemY,
+        ),
+        testCase.defId,
+      ).toBe(true);
+
+      const reparsed = parseSave(serializeSave(parsed.save));
+      expect(reparsed.ok, `${testCase.defId} round-trip`).toBe(true);
+      if (!reparsed.ok) {
+        continue;
+      }
+      expect(reparsed.save.backpack.width, testCase.defId).toBe(testCase.width);
+      expect(reparsed.save.backpack.height, testCase.defId).toBe(testCase.height);
+      expect(reparsed.save.backpack.items).toHaveLength(2);
+      expect(reparsed.save.loadout.equipment.backpack?.defId).toBe(
+        testCase.defId,
+      );
+    }
+  });
+
+  it('aceita equip_backpack_expedition com a nova grade 10×7 e preserva round-trip', () => {
+    const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
+      backpack: { width: number; height: number; items: unknown[] };
+      loadout: { equipment: Record<string, unknown> };
+    };
+    raw.loadout.equipment['backpack'] = {
+      instanceId: 'expedition-eq',
+      defId: 'equip_backpack_expedition',
+      quantity: 1,
+    };
+    raw.backpack = {
+      width: 10,
+      height: 7,
+      items: [
+        {
+          instance: { instanceId: 'expedition-item', defId: 'loot_scrap', quantity: 1 },
+          x: 9,
+          y: 6,
+        },
+      ],
+    };
+    const parsed = requireOk(raw);
+    expect(parsed.backpack).toMatchObject({ width: 10, height: 7 });
+    expect(parsed.backpack.items[0]?.instance.instanceId).toBe('expedition-item');
+    expect(requireOk(serializeSave(parsed)).backpack).toMatchObject({
+      width: 10,
+      height: 7,
+    });
   });
 });

@@ -15,6 +15,7 @@ import {
   beltStorageGrid,
   hasBackpackEquipped,
   hasBeltStorage,
+  isPetUnlocked,
   resolveItemDef,
   type ItemDefLookup,
 } from './inventoryViewMath';
@@ -90,6 +91,9 @@ export function InventoryOverlay({
     return null;
   }
 
+  /** P5.3: `petUnlocked` ausente/false em overrides de teste ⇒ bloqueado. */
+  const petUnlocked = isPetUnlocked(state);
+
   const handleClose = () => {
     if (onClose) {
       onClose();
@@ -147,17 +151,26 @@ export function InventoryOverlay({
                 {beltGrid.items.length} NO CINTO
               </TerminalBadge>
             )}
-            <TerminalBadge
-              tone="cyan"
-              title="Cofre seguro do pet: o conteúdo sobrevive à morte."
-            >
-              COFRE PET {state.safeGrid?.items.length ?? 0}/
-              {Math.max(
-                0,
-                (state.safeGrid?.width ?? SAFE_GRID.w) *
-                  (state.safeGrid?.height ?? SAFE_GRID.h),
-              )}
-            </TerminalBadge>
+            {petUnlocked ? (
+              <TerminalBadge
+                tone="cyan"
+                title="Cofre seguro do pet: o conteúdo sobrevive à morte."
+              >
+                COFRE PET {state.safeGrid?.items.length ?? 0}/
+                {Math.max(
+                  0,
+                  (state.safeGrid?.width ?? SAFE_GRID.w) *
+                    (state.safeGrid?.height ?? SAFE_GRID.h),
+                )}
+              </TerminalBadge>
+            ) : (
+              <TerminalBadge
+                tone="rust"
+                title="FABRIQUE O MINI-DRONE NA BANCADA PARA LIBERAR O COFRE SEGURO (2×2)."
+              >
+                COFRE PET BLOQUEADO
+              </TerminalBadge>
+            )}
           </>
         }
         className={`h-auto max-h-[92dvh] w-fit ${

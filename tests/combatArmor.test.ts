@@ -286,15 +286,16 @@ describe('CombatSystem — soma armadura + capacete e penetração única', () =
 
 describe('CombatSystem — durabilidade (WP2.1)', () => {
   it('redução da armadura e do capacete escala linearmente com a durabilidade', () => {
-    const halfArmor = { ...ARMOR_INSTANCE, durability: 90 }; // max 180 → razão 0.5
+    const halfArmor = { ...ARMOR_INSTANCE, durability: 52 }; // max 105 → razão 52/105
     const zeroArmor = { ...ARMOR_INSTANCE, durability: 0 };
+    const armorRatio = 52 / 105;
     expect(resolvePlayerArmorReduction(withArmor(halfArmor))).toBeCloseTo(
-      BODY_ARMOR_BASIC_REDUCTION * 0.5,
+      BODY_ARMOR_BASIC_REDUCTION * armorRatio,
       10,
     );
     expect(resolvePlayerArmorReduction(withArmor(zeroArmor))).toBe(0);
 
-    const halfHelmet = { ...HELMET_TACTICAL, durability: 60 }; // max 120 → 0.5
+    const halfHelmet = { ...HELMET_TACTICAL, durability: 35 }; // max 70 → 0.5
     expect(resolvePlayerHelmetReduction(withEquipment(null, halfHelmet))).toBeCloseTo(
       HELMET_TACTICAL_REDUCTION * 0.5,
       10,
@@ -303,11 +304,11 @@ describe('CombatSystem — durabilidade (WP2.1)', () => {
       resolvePlayerArmorReduction(
         withEquipment(halfArmor, halfHelmet),
       ),
-    ).toBeCloseTo(BODY_ARMOR_BASIC_REDUCTION * 0.5 + HELMET_TACTICAL_REDUCTION * 0.5, 10);
+    ).toBeCloseTo(BODY_ARMOR_BASIC_REDUCTION * armorRatio + HELMET_TACTICAL_REDUCTION * 0.5, 10);
   });
 
   it('resistência a gás da máscara também cai com a durabilidade', () => {
-    const halfMask = { ...GAS_MASK, durability: 50 }; // max 100 → 0.5
+    const halfMask = { ...GAS_MASK, durability: 30 }; // max 60 → 0.5
     expect(resolvePlayerGasResistance(withEquipment(null, halfMask))).toBeCloseTo(
       GAS_MASK_GAS_RESISTANCE * 0.5,
       10,
@@ -322,18 +323,19 @@ describe('CombatSystem — durabilidade (WP2.1)', () => {
     const unsubscribe = gameBus.on('equipment:wear', (payload) => {
       wear.push(payload);
     });
-    const halfArmor = { ...ARMOR_INSTANCE, durability: 90 };
+    const halfArmor = { ...ARMOR_INSTANCE, durability: 52 };
     const combat = new CombatSystem({
       getInventory: () => withArmor(halfArmor),
     });
     const player = new FakeTarget('player', 'player', 100);
     combat.register(player);
 
-    // 25% × 0.5 = 12.5% → dano 17.5, absorvido 2.5 → desgaste ceil(2.5)=3.
+    // 25% × (52/105) ≈ 12,38% → dano ≈ 17,52, absorvido ≈ 2,476 → desgaste ceil(2,476 × 1,6) = 4.
+    const expectedAbsorbed = 20 * 0.25 * (52 / 105);
     combat.applyDamage(player, 20, 'scavenger');
-    expect(player.damageTaken).toBeCloseTo(17.5, 10);
+    expect(player.damageTaken).toBeCloseTo(20 - expectedAbsorbed, 10);
     expect(wear).toEqual([
-      { slot: 'armor', instanceId: ARMOR_INSTANCE.instanceId, amount: 3 },
+      { slot: 'armor', instanceId: ARMOR_INSTANCE.instanceId, amount: 4 },
     ]);
     unsubscribe();
   });

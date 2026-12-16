@@ -867,11 +867,22 @@ export function ItemDetails({
                 type="button"
                 disabled={!safeStore.enabled}
                 title={safeStore.reason}
-                onClick={onStoreInSafe}
+                onClick={() => {
+                  // Defesa extra: um snapshot travado nunca deve emitir o comando
+                  // mesmo se um handler legacy ainda estiver conectado.
+                  if (safeStore.enabled) {
+                    onStoreInSafe();
+                  }
+                }}
                 className={`mt-1.5 w-full ${PRIMARY_ACTION}`}
               >
                 GUARDAR NO PET
               </button>
+              {!safeStore.enabled && (
+                <p className="mt-1 text-[8px] leading-relaxed tracking-[0.06em] text-rust/90">
+                  {safeStore.reason}
+                </p>
+              )}
             </div>
           )}
 
@@ -932,7 +943,7 @@ export function ItemDetails({
                 COFRE PET // SEGURO
               </p>
               <p className="mt-0.5 text-[8px] leading-relaxed tracking-[0.06em] text-muted/85">
-                Retirar devolve o item à mochila (respeita o teto de 48 kg).
+                Retirar devolve o item à mochila (respeita o peso máximo da mochila equipada).
               </p>
               <button
                 type="button"

@@ -18,23 +18,32 @@
  * - `kind: 'auto'` (sem célula) vira comando **sem** `x`/`y`: o backend usa
  *   `autoPlace`. `reason` pode vir preenchido apenas como aviso de prévia.
  *
- * O limite de peso acompanha o backend: `MAX_CARRY_WEIGHT_KG × 1,2` (48 kg)
- * menos o peso do cinto equipado (mochila + cinto não podem passar de 48 kg),
- * e incide só quando o destino é a mochila; o item que sai da mochila em um
- * swap desconta do peso projetado. O peso usado é o da grade da mochila (não o
- * `weight.kg` publicado, que também pode incluir o cinto) mais o da grade do
- * cinto informado em `beltWeightKg`.
+ * O limite de peso acompanha o backend (P5.3): capacidade nominal da mochila
+ * equipada (sem mochila = 8 kg) + bônus de talento × `MAX_WEIGHT_RATIO`, menos
+ * o peso do equipamento vestido (armas/mods, armadura, capacete, cinto e
+ * mochila) e o da grade do cinto. O limite incide só quando o destino é a
+ * mochila; o item que sai da mochila em um swap desconta do peso projetado.
+ * O peso usado é o da grade da mochila (não o `weight.kg` publicado, que
+ * também pode incluir cinto/equipamento) mais o do cinto e o equipado.
  */
 import type { GameEventMap } from '../../shared/events';
-import { MAX_CARRY_WEIGHT_KG, MAX_WEIGHT_RATIO } from '../../shared/items';
+import {
+  getBackpackCarryCapacityKg,
+  MAX_WEIGHT_RATIO,
+  NO_BACKPACK_CARRY_CAPACITY_KG,
+} from '../../shared/items';
 import type { GridSize, InventoryGrid } from '../../shared/items';
+import { equippedWeightKg } from '../../shared/inventoryMath';
+import { skillModifiers } from '../../shared/skills';
 import type { InventoryUiState, WeightBand } from '../../shared/state';
 import {
   findFreePlacement,
   findGridItem,
+  gridWeightKg,
   instanceWeightKg,
   itemFootprint,
   probeDrop,
+  resolveEquipment,
   resolveItemDef,
   stackMergeRoomFor,
   type Cell,
@@ -53,27 +62,82 @@ export const CONTAINER_DROP_GRID_ID = 'container';
 export const BACKPACK_DROP_GRID_ID = 'backpack';
 
 /**
- * Limite de peso da transferência para a mochila, espelhando
- * `Container.moveContainerItem` (40 kg × 1,2 = 48 kg).
+ * Limite de transferência de fallback sem mochila equipada (8 kg × 1,2 =
+ * 9,6 kg). O overlay real calcula o limite pela mochila equipada via
+ * `containerInventoryWeightLimits`.
  */
-export const CONTAINER_TRANSFER_MAX_WEIGHT_KG = MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO;
+export const CONTAINER_TRANSFER_MAX_WEIGHT_KG =
+  NO_BACKPACK_CARRY_CAPACITY_KG * MAX_WEIGHT_RATIO;
+
+export interface ContainerWeightLimits {
+  /** Teto absoluto total (nominal da mochila + talento, × 1,2). */
+  readonly maxCarryLimitKg: number;
+  /** Peso das armas/mods, armadura, capacete, cinto e mochila equipados. */
+  readonly equippedWeightKg: number;
+  /** Peso do conteúdo da grade do cinto equipado (0 sem cinto). */
+  readonly beltWeightKg: number;
+}
 
 /**
- * Capacidade efetiva da mochila descontando o peso do cinto equipado,
- * **a mesma fórmula do backend**: `max(0, teto − pesoDoCinto)`.
+ * Limites de peso do inventário publicados para o overlay de saque,
+ * espelhando `InventorySystem.getMaxCarryLimitKg` + `carriedWeight` (P5.3).
+ */
+export function containerInventoryWeightLimits(
+  inventory: InventoryUiState | null | undefined,
+  defs: ItemDefLookup | null | undefined,
+): ContainerWeightLimits {
+  const equipment = resolveEquipment(inventory?.loadout);
+  const weapons =
+    inventory?.loadout?.weapons ??
+    [inventory?.loadout?.weapon ?? null, null] as const;
+  const skillBonus = skillModifiers(
+    inventory?.progression?.allocated,
+  ).maxCarryWeightBonusKg;
+  const nominalKg =
+    getBackpackCarryCapacityKg(equipment.backpack?.defId) + skillBonus;
+  const maxCarryLimitKg = nominalKg * MAX_WEIGHT_RATIO;
+  const equippedKg = equippedWeightKg(
+    {
+      weapons,
+      armor: equipment.armor,
+      helmet: equipment.helmet,
+      belt: equipment.belt,
+      backpack: equipment.backpack,
+    },
+    defs ?? undefined,
+  );
+  const beltKg = inventory?.belt
+    ? gridWeightKg(inventory.belt.grid, defs)
+    : 0;
+  return {
+    maxCarryLimitKg,
+    equippedWeightKg: equippedKg,
+    beltWeightKg: beltKg,
+  };
+}
+
+/**
+ * Capacidade efetiva da grade da mochila descontando o peso do cinto
+ * (conteúdo) e do equipamento vestido — a mesma fórmula do backend:
+ * `max(0, teto − pesoDoCinto − pesoEquipado)`.
  *
- * Sem cinto (`0`/ausente) o resultado é o teto (48 kg). Cinto inválido/NaN é
- * tratado como ausente; cinto mais pesado que o teto zera a capacidade.
+ * Sem cinto/equipamento (`0`/ausente) o resultado é o teto. Valores
+ * inválidos/NaN são tratados como ausentes; acima do teto zera a capacidade.
  */
 export function containerEffectiveMaxWeightKg(
   maxWeightKg: number = CONTAINER_TRANSFER_MAX_WEIGHT_KG,
   beltWeightKg = 0,
+  equippedWeightKgValue = 0,
 ): number {
   const max =
     Number.isFinite(maxWeightKg) && maxWeightKg > 0 ? maxWeightKg : 0;
   const belt =
     Number.isFinite(beltWeightKg) && beltWeightKg > 0 ? beltWeightKg : 0;
-  return Math.max(0, max - belt);
+  const equipped =
+    Number.isFinite(equippedWeightKgValue) && equippedWeightKgValue > 0
+      ? equippedWeightKgValue
+      : 0;
+  return Math.max(0, max - belt - equipped);
 }
 
 /** Motivos estáveis, iguais aos de `containerMath.moveOrSwapBetweenGrids`. */
@@ -119,12 +183,17 @@ export interface ContainerDropInput {
   /** Peso atual da grade da mochila (não use o total que inclui o cinto). */
   readonly backpackWeightKg: number;
   /**
-   * Peso da grade do cinto equipado. O backend valida mochila + cinto contra
-   * o teto de 48 kg, então o cinto reduz o espaço de peso da mochila. Ausente
-   * ou `0` = sem cinto (comportamento antigo, teto de 48 kg).
+   * Peso da grade do cinto equipado. O backend valida mochila + cinto +
+   * equipamento vestido contra o teto, então o cinto reduz o espaço de peso
+   * da mochila. Ausente ou `0` = sem cinto.
    */
   readonly beltWeightKg?: number;
-  /** Limite absoluto do destino mochila (default: 48 kg). */
+  /**
+   * Peso do equipamento vestido (armas/mods, armadura, capacete, cinto e
+   * mochila). Ausente ou `0` = sem equipamento (fixtures antigos).
+   */
+  readonly equippedWeightKg?: number;
+  /** Limite absoluto total do operador (default: sem mochila 8 × 1,2 = 9,6 kg). */
   readonly backpackMaxWeightKg?: number;
   readonly defs: ItemDefLookup | null | undefined;
 }
@@ -146,7 +215,7 @@ export const CONTAINER_DROP_REASON_MESSAGE: Record<ContainerDropReason, string> 
   'item-ausente': 'O item não está mais nessa grade.',
   'sem-espaco': 'Não há espaço para o item no destino.',
   'destino-ocupado': 'Destino ocupado: o item não cabe na troca.',
-  'peso-excedido': `Peso máximo da mochila excedido (${CONTAINER_TRANSFER_MAX_WEIGHT_KG} kg).`,
+  'peso-excedido': 'Peso máximo da mochila excedido.',
 };
 
 const WEIGHT_EPSILON_KG = 1e-9;
@@ -184,8 +253,18 @@ export function containerMoveLabel(direction: ContainerDirection): string {
   return CONTAINER_MOVE_LABEL[direction];
 }
 
-/** Texto de falha, com fallback para motivos desconhecidos. */
-export function dropRejectionMessage(reason: ContainerDropReason | null): string {
+/**
+ * Texto de falha, com fallback para motivos desconhecidos. Quando o teto
+ * efetivo é informado, o motivo de peso mostra o valor real (como o toast do
+ * backend) em vez de um 48 kg legado fixo.
+ */
+export function dropRejectionMessage(
+  reason: ContainerDropReason | null,
+  maxWeightKg?: number,
+): string {
+  if (reason === 'peso-excedido' && maxWeightKg !== undefined && Number.isFinite(maxWeightKg)) {
+    return `Peso máximo da mochila excedido (${maxWeightKg} kg).`;
+  }
   return reason
     ? CONTAINER_DROP_REASON_MESSAGE[reason]
     : 'Não foi possível mover o item.';
@@ -293,6 +372,7 @@ export function resolveContainerDrop(input: ContainerDropInput): ContainerDropPl
   const maxWeight = containerEffectiveMaxWeightKg(
     input.backpackMaxWeightKg ?? CONTAINER_TRANSFER_MAX_WEIGHT_KG,
     input.beltWeightKg,
+    input.equippedWeightKg,
   );
 
   // Sem célula: o backend decide a posição. O peso e a falta de espaço são as

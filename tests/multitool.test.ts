@@ -81,7 +81,7 @@ describe('item_multitool — dados canônicos (WP4.7)', () => {
     expect(getItemDurability(tool('used', 1))).toBe(1);
   });
 
-  it('está no Comerciante ao preço derivado de def.value', () => {
+  it('está no Comerciante ao preço da tabela P5.3 (220 CR), sem inflar def.value de venda', () => {
     expect(TRADER_OFFERS.some((offer) => offer.defId === MULTITOOL_ITEM_ID)).toBe(true);
     expect(getTraderOffer('offer_item_multitool')).toMatchObject({
       offerId: 'offer_item_multitool',
@@ -89,7 +89,8 @@ describe('item_multitool — dados canônicos (WP4.7)', () => {
       quantity: 1,
       price: priceFor(MULTITOOL_ITEM_ID, 1),
     });
-    expect(getTraderOffer('offer_item_multitool')?.price).toBe(150);
+    expect(getTraderOffer('offer_item_multitool')?.price).toBe(220);
+    expect(getItemDef(MULTITOOL_ITEM_ID)?.value).toBe(150);
   });
 
   it('está nas tabelas de sucata/caixa técnica (common_crate e rare_crate)', () => {

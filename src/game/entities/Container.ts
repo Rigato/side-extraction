@@ -40,7 +40,7 @@ import {
 } from '../../shared/inventoryMath';
 import {
   ITEM_DEFS,
-  MAX_CARRY_WEIGHT_KG,
+  NO_BACKPACK_CARRY_CAPACITY_KG,
   MAX_WEIGHT_RATIO,
   type EquipSlot,
   type GridItem,
@@ -196,8 +196,13 @@ export interface BackpackGridPort {
    * consumidores antigos; o `InventorySystem` do WP1 já o expõe.
    */
   getBeltGrid?(): InventoryGrid | null;
-  /** WP3.2: teto efetivo de peso (48 kg + talento logistics_capacity). */
+  /** P5.3: teto efetivo total (mochila + talento, × 1,2). */
   getMaxCarryLimitKg?(): number;
+  /**
+   * P5.3: peso do equipamento vestido (armas/mods, armadura, capacete, cinto
+   * e mochila). Opcional para consumidores/mocks antigos (ausente = 0).
+   */
+  getEquippedWeightKg?(): number;
 }
 
 /** Detecta a porta de mochila em um `InventoryPort` (o InventorySystem real). */
@@ -267,7 +272,7 @@ function cloneGrid(grid: InventoryGrid): InventoryGrid {
 function transferFailureMessage(
   reason: string | undefined,
   direction: 'toBackpack' | 'toContainer',
-  maxCarryLimitKg: number = MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO,
+  maxCarryLimitKg: number = NO_BACKPACK_CARRY_CAPACITY_KG * MAX_WEIGHT_RATIO,
 ): string {
   switch (reason) {
     case 'item-ausente':
@@ -711,8 +716,17 @@ export class Container implements Interactable {
     const beltGrid = port.getBeltGrid?.() ?? null;
     const beltWeightKg = beltGrid ? sumGridWeight(beltGrid, ITEM_DEFS) : 0;
     const maxCarryLimitKg =
-      port.getMaxCarryLimitKg?.() ?? MAX_CARRY_WEIGHT_KG * MAX_WEIGHT_RATIO;
-    const backpackWeightLimitKg = Math.max(0, maxCarryLimitKg - beltWeightKg);
+      port.getMaxCarryLimitKg?.() ??
+      NO_BACKPACK_CARRY_CAPACITY_KG * MAX_WEIGHT_RATIO;
+    const rawEquippedWeightKg = port.getEquippedWeightKg?.() ?? 0;
+    const equippedWeightKg =
+      Number.isFinite(rawEquippedWeightKg) && rawEquippedWeightKg > 0
+        ? rawEquippedWeightKg
+        : 0;
+    const backpackWeightLimitKg = Math.max(
+      0,
+      maxCarryLimitKg - beltWeightKg - equippedWeightKg,
+    );
 
     const result =
       direction === 'toBackpack'

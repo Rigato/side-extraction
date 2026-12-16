@@ -42,21 +42,29 @@ export interface CraftIngredient {
   readonly quantity: number;
 }
 
+/** Saídas especiais que não geram item de inventário (P5.3). */
+export type CraftSpecialOutput = 'pet_drone';
+
 export interface CraftRecipe {
   readonly recipeId: string;
-  readonly outputDefId: ItemId;
+  /** `null` apenas em receitas com `special` (ex.: Pet Drone). */
+  readonly outputDefId: ItemId | null;
   readonly outputQuantity: number;
   readonly ingredients: readonly CraftIngredient[];
   readonly station: CraftStation;
   readonly description: string;
   /** Chave do catálogo para o ícone; a UI usa SVG proporcional se ausente. */
   readonly iconKey: string | null;
+  /** Efeito especial sem item entregue em grade (ex.: desbloqueia o Pet). */
+  readonly special?: CraftSpecialOutput;
 }
 
 /**
- * Tabela da Bancada: 5 munições (9mm/12g/5.56/7.62/40mm), granada, medkit e
- * os 7 mods táticos (incluindo as coronhas leves/pesadas). Custos em unidades
- * de `loot_scrap`/`loot_electronics`/`loot_medsupplies`, todos `stackMax: 1`
+ * Tabela da Bancada: 5 munições (9mm/12g/5.56/7.62/40mm), granada, medkit,
+ * os 7 mods táticos (incluindo as coronhas leves/pesadas), a receita especial
+ * `craft_pet_drone` (P5.3, disponível desde a Ala 1, sem outputDefId) e a
+ * `craft_backpack_expedition` (P5.3). Custos em unidades de
+ * `loot_scrap`/`loot_electronics`/`loot_medsupplies`, todos `stackMax: 1`
  * — cada unidade ocupa uma célula própria na origem e o consumo libera espaço
  * antes da entrega do produto.
  *
@@ -226,6 +234,33 @@ export const CRAFT_RECIPES = [
     description: 'Usina uma coronha pesada com sucata e eletrônicos.',
     iconKey: 'icon_workbench',
   },
+  {
+    recipeId: 'craft_pet_drone',
+    outputDefId: null,
+    outputQuantity: 1,
+    ingredients: [
+      { defId: 'loot_scrap', quantity: 12 },
+      { defId: 'loot_electronics', quantity: 8 },
+      { defId: 'loot_medsupplies', quantity: 4 },
+    ],
+    station: 'workbench',
+    description: "Mini-Drone 'Mula-01' — Cofre Seguro 2×2",
+    iconKey: 'icon_pet_safe',
+    special: 'pet_drone',
+  },
+  {
+    recipeId: 'craft_backpack_expedition',
+    outputDefId: 'equip_backpack_expedition',
+    outputQuantity: 1,
+    ingredients: [
+      { defId: 'loot_scrap', quantity: 14 },
+      { defId: 'loot_electronics', quantity: 10 },
+      { defId: 'loot_medsupplies', quantity: 6 },
+    ],
+    station: 'workbench',
+    description: 'Monta uma Mochila de Expedição (10×7, 42 kg) para extrações longas.',
+    iconKey: 'icon_backpack_expedition',
+  },
 ] as const satisfies readonly CraftRecipe[];
 
 /** ID literal de todas as receitas — usado no contrato do Event Bus. */
@@ -252,7 +287,14 @@ export function validateCraftRecipes(
     if (!Number.isInteger(recipe.outputQuantity) || recipe.outputQuantity <= 0) {
       errors.push(`quantidade de saída inválida: ${recipe.recipeId}`);
     }
-    if (!getItemDef(recipe.outputDefId)) {
+    if (recipe.special !== undefined) {
+      if (recipe.special !== 'pet_drone') {
+        errors.push(`saída especial inválida: ${recipe.recipeId}`);
+      }
+      if (recipe.outputDefId !== null) {
+        errors.push(`receita especial não deve definir outputDefId: ${recipe.recipeId}`);
+      }
+    } else if (!recipe.outputDefId || !getItemDef(recipe.outputDefId)) {
       errors.push(`defId de saída desconhecido: ${recipe.outputDefId}`);
     }
     if (recipe.station !== 'workbench') {
@@ -373,9 +415,20 @@ export interface CraftPlan {
   readonly consume: readonly CraftIngredient[];
   /** Diminuições concretas, Stash antes da Mochila. */
   readonly steps: readonly ConsumptionStep[];
+  /**
+   * Produto entregue em grade; `null` em receitas especiais (sem item novo,
+   * como `craft_pet_drone`).
+   */
   readonly output: CraftIngredient | null;
+  /** Grade de entrega do produto (`null` quando especial/falha). */
   readonly target: CraftTarget | null;
   readonly missing: readonly CraftIngredient[];
+  /**
+   * Ação especial a aplicar pelo backend após consumir os passos:
+   * `'pet_drone'` libera o Cofre Seguro 2×2 (`petUnlocked = true`); `null` em
+   * receitas normais.
+   */
+  readonly special: CraftSpecialOutput | null;
 }
 
 export interface CraftOptions {
@@ -429,17 +482,20 @@ function failedPlan(
   recipe: CraftRecipe | null = null,
   missing: readonly CraftIngredient[] = [],
 ): CraftPlan {
+  const special = recipe?.special ?? null;
   return {
     ok: false,
     reason,
     recipe,
     consume: recipe?.ingredients ?? [],
     steps: [],
-    output: recipe
-      ? { defId: recipe.outputDefId, quantity: recipe.outputQuantity }
-      : null,
+    output:
+      recipe && !special && recipe.outputDefId !== null
+        ? { defId: recipe.outputDefId, quantity: recipe.outputQuantity }
+        : null,
     target: null,
     missing,
+    special,
   };
 }
 
@@ -616,6 +672,26 @@ export function planCraftRecipe(
   const steps = buildConsumptionSteps(effective, simStash, simBackpack);
   applyConsumptionSteps(simStash, simBackpack, steps);
 
+  // Receita especial (P5.3): não entrega item nem exige espaço/peso; o backend
+  // aplica os passos de consumo e depois o efeito `plan.special`.
+  if (recipe.special !== undefined) {
+    return {
+      ok: true,
+      reason: null,
+      recipe,
+      consume: effective,
+      steps,
+      output: null,
+      target: null,
+      missing: [],
+      special: recipe.special,
+    };
+  }
+
+  if (recipe.outputDefId === null) {
+    return failedPlan('unknown-recipe', recipe);
+  }
+
   const output: CraftIngredient = {
     defId: recipe.outputDefId,
     quantity: recipe.outputQuantity,
@@ -626,6 +702,7 @@ export function planCraftRecipe(
     steps,
     output,
     missing: [],
+    special: null,
   };
 
   if (options.stashAvailable !== false) {

@@ -319,7 +319,9 @@ function isCompleteSave(save: SaveData): save is SaveV3 {
  * mochila de entrada é descartada e recriada como kit, então o fallback não
  * importa além de satisfazer o tipo.
  */
-function toCompleteSave(save: SaveData): SaveV3 {
+function toCompleteSave(
+  save: SaveData,
+): SaveV3 & { readonly petUnlocked?: boolean } {
   if (isCompleteSave(save)) {
     return save;
   }
@@ -345,6 +347,10 @@ function toCompleteSave(save: SaveData): SaveV3 {
     ...(save.preRaidBuff === undefined
       ? {}
       : { preRaidBuff: save.preRaidBuff }),
+    // P5.3: preserva o desbloqueio do Pet também no shell legado.
+    ...(save.petUnlocked === undefined
+      ? {}
+      : { petUnlocked: save.petUnlocked }),
   };
 }
 
@@ -626,13 +632,6 @@ export class RaidScene extends Phaser.Scene {
 
     this.player = new Player(this, this.catalog, level.spawn.x, level.spawn.y);
     this.physics.add.collider(this.player, this.platformObjects);
-    // WP1.4: drone companheiro nasce junto do operador, atrás do facing. Sem
-    // collider: não interfere em física, FoW, IA nem determinismo.
-    this.pet = new PetFollower(this, this.catalog, {
-      x: level.spawn.x - PET_SPAWN_OFFSET_X,
-      y: level.spawn.y - PET_SPAWN_OFFSET_Y,
-      facing: 1,
-    });
 
     // v0.4: a porta do cofre e as barricadas entram nos MESMOS arrays de
     // colisão/IA usados por Grapple/Locomotion/Projectile. A porta também é
@@ -761,6 +760,20 @@ export class RaidScene extends Phaser.Scene {
         return false;
       },
     });
+
+    // P5.3: o Mini-Drone ("Mula-01") só existe depois de fabricado na Bancada
+    // (`petUnlocked`). Saves antigos com cofre usado/3×2 são inferidos como
+    // desbloqueados no parse e continuam exibindo o Pet. Sem collider: não
+    // interfere em física, FoW, IA nem determinismo.
+    if (this.inventory.isPetUnlocked()) {
+      this.pet = new PetFollower(this, this.catalog, {
+        x: level.spawn.x - PET_SPAWN_OFFSET_X,
+        y: level.spawn.y - PET_SPAWN_OFFSET_Y,
+        facing: 1,
+      });
+    } else {
+      this.pet = null;
+    }
 
     // WP3.1: consome e aplica o buff pré-raid do Médico (se houver) somente
     // nesta raid; o save é atualizado para `null` no mesmo commit.

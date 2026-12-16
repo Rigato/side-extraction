@@ -31,14 +31,21 @@ function snapshot(value: unknown): string {
 }
 
 describe('crafting — tabela de receitas', () => {
-  it('tem 14 receitas válidas, únicas, todas na Bancada', () => {
-    expect(CRAFT_RECIPES).toHaveLength(14);
+  it('tem 16 receitas válidas, únicas, todas na Bancada', () => {
+    expect(CRAFT_RECIPES).toHaveLength(16);
     expect(validateCraftRecipes(CRAFT_RECIPES)).toEqual([]);
-    expect(new Set(CRAFT_RECIPES.map((recipe) => recipe.recipeId)).size).toBe(14);
-    for (const recipe of CRAFT_RECIPES) {
+    expect(new Set(CRAFT_RECIPES.map((recipe) => recipe.recipeId)).size).toBe(16);
+    const recipes: readonly CraftRecipe[] = CRAFT_RECIPES;
+    for (const recipe of recipes) {
       expect(recipe.station).toBe('workbench');
       expect(recipe.iconKey).not.toBeNull();
-      expect(ITEM_DEFS[recipe.outputDefId]).toBeTruthy();
+      if (recipe.special !== undefined) {
+        expect(recipe.outputDefId, recipe.recipeId).toBeNull();
+        expect(recipe.special, recipe.recipeId).toBe('pet_drone');
+      } else {
+        expect(recipe.outputDefId, recipe.recipeId).not.toBeNull();
+        expect(ITEM_DEFS[recipe.outputDefId as string], recipe.recipeId).toBeTruthy();
+      }
       for (const ingredient of recipe.ingredients) {
         expect(ITEM_DEFS[ingredient.defId]).toBeTruthy();
         expect(Number.isInteger(ingredient.quantity)).toBe(true);
@@ -57,7 +64,9 @@ describe('crafting — tabela de receitas', () => {
       { defId: 'loot_medsupplies', quantity: 2 },
       { defId: 'loot_scrap', quantity: 1 },
     ]);
-    const mods = CRAFT_RECIPES.filter((recipe) => recipe.outputDefId.startsWith('mod_'));
+    const mods = CRAFT_RECIPES.filter((recipe) =>
+      (recipe.outputDefId ?? '').startsWith('mod_'),
+    );
     expect(mods).toHaveLength(7);
     expect(getCraftRecipe('receita-inexistente')).toBeUndefined();
   });
@@ -99,6 +108,61 @@ describe('crafting — tabela de receitas', () => {
       iconKey: null,
     };
     expect(validateCraftRecipes([bad]).length).toBeGreaterThan(0);
+  });
+
+  it('P5.3: valida receita especial com outputDefId null e rejeita combinações inválidas', () => {
+    const special = getCraftRecipe('craft_pet_drone');
+    expect(special).toMatchObject({
+      outputDefId: null,
+      outputQuantity: 1,
+      special: 'pet_drone',
+      iconKey: 'icon_pet_safe',
+    });
+    expect(special?.ingredients).toEqual([
+      { defId: 'loot_scrap', quantity: 12 },
+      { defId: 'loot_electronics', quantity: 8 },
+      { defId: 'loot_medsupplies', quantity: 4 },
+    ]);
+    expect(validateCraftRecipes([special!])).toEqual([]);
+
+    const expedition = getCraftRecipe('craft_backpack_expedition');
+    expect(expedition).toMatchObject({
+      outputDefId: 'equip_backpack_expedition',
+      outputQuantity: 1,
+      iconKey: 'icon_backpack_expedition',
+    });
+    expect(expedition?.ingredients).toEqual([
+      { defId: 'loot_scrap', quantity: 14 },
+      { defId: 'loot_electronics', quantity: 10 },
+      { defId: 'loot_medsupplies', quantity: 6 },
+    ]);
+    expect(expedition?.special).toBeUndefined();
+
+    // Sem special, outputDefId null é inválido.
+    const nullWithoutSpecial: CraftRecipe = {
+      recipeId: 'null-output',
+      outputDefId: null,
+      outputQuantity: 1,
+      ingredients: [{ defId: 'loot_scrap', quantity: 1 }],
+      station: 'workbench',
+      description: '',
+      iconKey: null,
+    };
+    expect(validateCraftRecipes([nullWithoutSpecial]).length).toBeGreaterThan(0);
+
+    // Special com outputDefId preenchido é inválido.
+    const specialWithOutput: CraftRecipe = {
+      ...special!,
+      outputDefId: 'loot_scrap',
+    };
+    expect(validateCraftRecipes([specialWithOutput]).length).toBeGreaterThan(0);
+
+    // Special desconhecido é inválido.
+    const unknownSpecial: CraftRecipe = {
+      ...special!,
+      special: 'unknown' as CraftRecipe['special'],
+    };
+    expect(validateCraftRecipes([unknownSpecial]).length).toBeGreaterThan(0);
   });
 });
 
@@ -284,6 +348,99 @@ describe('crafting — plano atômico', () => {
       maxWeightKg: 0,
     });
     expect(plan).toMatchObject({ ok: false, reason: 'overweight', target: null });
+  });
+
+  it('P5.3: planCraft de craft_pet_drone é ok sem output e sem exigir espaço/peso', () => {
+    const stash = grid(16, 4, [
+      ...Array.from({ length: 12 }, (_, i) =>
+        ({ instance: item(`scrap-${i}`, 'loot_scrap'), x: i, y: 0 }),
+      ),
+      ...Array.from({ length: 4 }, (_, i) =>
+        ({ instance: item(`med-${i}`, 'loot_medsupplies'), x: i, y: 1 }),
+      ),
+      ...Array.from({ length: 8 }, (_, i) =>
+        ({ instance: item(`elec-${i}`, 'loot_electronics'), x: i, y: 2 }),
+      ),
+    ]);
+    const backpack = grid(1, 1);
+    const before = snapshot({ stash, backpack });
+
+    const plan = planCraft('craft_pet_drone', stash, backpack, {
+      stashAvailable: false,
+      beltWeightKg: 0,
+      maxWeightKg: 0,
+    });
+
+    expect(plan).toMatchObject({
+      ok: true,
+      reason: null,
+      output: null,
+      target: null,
+      special: 'pet_drone',
+      missing: [],
+    });
+    expect(plan.consume).toEqual([
+      { defId: 'loot_scrap', quantity: 12 },
+      { defId: 'loot_electronics', quantity: 8 },
+      { defId: 'loot_medsupplies', quantity: 4 },
+    ]);
+    expect(plan.steps).toHaveLength(24);
+    expect(plan.steps.every((step) => step.target === 'stash')).toBe(true);
+    expect(plan.steps.reduce((sum, step) => sum + step.quantity, 0)).toBe(24);
+    expect(snapshot({ stash, backpack })).toBe(before);
+
+    // Aplicação em clones zera os ingredientes consumidos.
+    const simStash = grid(16, 4, stash.items.map((e) => ({
+      instance: { ...e.instance },
+      x: e.x,
+      y: e.y,
+    })));
+    const simBackpack = grid(1, 1);
+    applyConsumptionSteps(simStash, simBackpack, plan.steps);
+    expect(simStash.items).toHaveLength(0);
+    expect(stash.items).toHaveLength(24);
+
+    // Ingredientes faltando ainda bloqueiam a receita especial.
+    expect(planCraft('craft_pet_drone', grid(2, 1), grid(2, 1))).toMatchObject({
+      ok: false,
+      reason: 'missing-ingredients',
+      special: 'pet_drone',
+      missing: [
+        { defId: 'loot_scrap', quantity: 12 },
+        { defId: 'loot_electronics', quantity: 8 },
+        { defId: 'loot_medsupplies', quantity: 4 },
+      ],
+    });
+  });
+
+  it('P5.3: craft_backpack_expedition consome 14 sucata + 10 eletrônicos + 6 suprimentos e entrega o item', () => {
+    const stash = grid(16, 4, [
+      ...Array.from({ length: 14 }, (_, i) =>
+        ({ instance: item(`scrap-${i}`, 'loot_scrap'), x: i, y: 0 }),
+      ),
+      ...Array.from({ length: 6 }, (_, i) =>
+        ({ instance: item(`med-${i}`, 'loot_medsupplies'), x: i, y: 1 }),
+      ),
+      ...Array.from({ length: 10 }, (_, i) =>
+        ({ instance: item(`elec-${i}`, 'loot_electronics'), x: i, y: 2 }),
+      ),
+    ]);
+    const backpack = grid(4, 4);
+    const plan = planCraft('craft_backpack_expedition', stash, backpack);
+
+    expect(plan).toMatchObject({
+      ok: true,
+      reason: null,
+      target: 'stash',
+      special: null,
+      output: { defId: 'equip_backpack_expedition', quantity: 1 },
+    });
+    expect(plan.consume).toEqual([
+      { defId: 'loot_scrap', quantity: 14 },
+      { defId: 'loot_electronics', quantity: 10 },
+      { defId: 'loot_medsupplies', quantity: 6 },
+    ]);
+    expect(plan.steps).toHaveLength(30);
   });
 });
 

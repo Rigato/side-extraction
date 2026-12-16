@@ -9,12 +9,14 @@ import {
   CRAFT_RECIPES,
   availableIngredients,
   planCraft,
+  type CraftRecipe,
+  type CraftRecipeId,
 } from '../../shared/crafting';
 import { emitUiClick } from '../audio/uiSfx';
 import { gameBus } from '../../shared/gameBus';
 import {
+  getBackpackCarryCapacityKg,
   ITEM_DEFS,
-  MAX_CARRY_WEIGHT_KG,
   MAX_WEIGHT_RATIO,
 } from '../../shared/items';
 import { sumGridWeight } from '../../shared/inventoryMath';
@@ -24,10 +26,15 @@ import type { InventoryUiState } from '../../shared/state';
 import {
   CATALOG_ICON_KEYS,
   CatalogIcon,
+  PetSafeGlyph,
   WorkbenchGlyph,
 } from '../components/CraftIcons';
 import { ItemIcon } from '../components/ItemIcon';
-import { resolveItemDef, type ItemDefLookup } from '../inventory/inventoryViewMath';
+import {
+  isPetUnlocked,
+  resolveItemDef,
+  type ItemDefLookup,
+} from '../inventory/inventoryViewMath';
 import { NpcPortrait } from './NpcPortrait';
 
 const FOCUS_RING =
@@ -44,7 +51,8 @@ export interface CraftingPanelProps {
 }
 
 interface RecipeView {
-  readonly recipe: (typeof CRAFT_RECIPES)[number];
+  /** Tipo widenido: as receitas `as const` não declaram `special` nas normais. */
+  readonly recipe: CraftRecipe & { readonly recipeId: CraftRecipeId };
   readonly plan: ReturnType<typeof planCraft>;
 }
 
@@ -57,6 +65,7 @@ interface RecipeView {
  */
 export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
   const lookup = defs ?? ITEM_DEFS;
+  const petUnlocked = isPetUnlocked(state);
   const available = availableIngredients(state.stash, state.backpack);
   // `state.weight.kg` é a carga total (mochila + cinto); subtraímos a mochila
   // para isolar o peso do cinto já considerado pelo backend.
@@ -68,8 +77,12 @@ export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
   // WP3.2: talentos de logística refletem no preview (desconto de custo e
   // capacidade extra de peso) exatamente como no backend.
   const skillMods = skillModifiers(state.progression?.allocated);
-  const maxWeightKg =
-    (MAX_CARRY_WEIGHT_KG + skillMods.maxCarryWeightBonusKg) * MAX_WEIGHT_RATIO;
+  // P5.3: o teto acompanha a capacidade nominal da mochila equipada (8 kg sem
+  // mochila) + bônus de `logistics_capacity`, não mais o 40 kg fixo legado.
+  const backpackDefId = state.loadout.equipment?.backpack?.defId ?? null;
+  const nominalCapacityKg =
+    getBackpackCarryCapacityKg(backpackDefId) + skillMods.maxCarryWeightBonusKg;
+  const maxWeightKg = nominalCapacityKg * MAX_WEIGHT_RATIO;
   const views: RecipeView[] = CRAFT_RECIPES.map((recipe) => ({
     recipe,
     plan: planCraft(recipe.recipeId, state.stash, state.backpack, {
@@ -120,21 +133,39 @@ export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
 
       <ul className="grid max-h-[30rem] gap-1.5 overflow-y-auto pr-1 md:grid-cols-2">
         {views.map(({ recipe, plan }) => {
-          const outputDef = resolveItemDef(lookup, recipe.outputDefId);
-          const outputName = outputDef?.name ?? recipe.outputDefId;
+          const special = recipe.special ?? null;
+          const outputDef = recipe.outputDefId
+            ? resolveItemDef(lookup, recipe.outputDefId)
+            : null;
+          // P5.3: receitas especiais não têm `outputDefId`; o nome vem da
+          // descrição canônica (ex.: "Mini-Drone 'Mula-01' — Cofre Seguro 2×2").
+          const outputName = outputDef?.name
+            ? outputDef.name
+            : special === 'pet_drone'
+              ? "Mini-Drone 'Mula-01'"
+              : (recipe.outputDefId ?? recipe.description);
           const outputLabel = `Fabricar ${outputName} ×${recipe.outputQuantity}`;
-          const missingText = plan.missing.length
-            ? `FALTAM ${plan.missing
-                .map((item) => {
-                  const name = resolveItemDef(lookup, item.defId)?.name ?? item.defId;
-                  return `${item.quantity}× ${name}`;
-                })
-                .join(' · ')}`
-            : plan.reason === 'no-space'
-              ? 'SEM ESPAÇO PARA O PRODUTO'
-              : plan.reason === 'overweight'
-                ? 'PESO EXCEDIDO'
-                : null;
+          const deliveryText = special
+            ? 'libera o Cofre Seguro 2×2'
+            : `entrega em ${plan.target === 'stash' ? 'STASH' : 'MOCHILA'}`;
+          // O Mini-Drone é único: após fabricado, a receita permanece visível
+          // mas travada (o backend também recusa sem consumir materiais).
+          const alreadyCrafted = special === 'pet_drone' && petUnlocked;
+          const canCraft = plan.ok && !alreadyCrafted;
+          const missingText = alreadyCrafted
+            ? 'MINI-DRONE JÁ FABRICADO'
+            : plan.missing.length
+              ? `FALTAM ${plan.missing
+                  .map((item) => {
+                    const name = resolveItemDef(lookup, item.defId)?.name ?? item.defId;
+                    return `${item.quantity}× ${name}`;
+                  })
+                  .join(' · ')}`
+              : plan.reason === 'no-space'
+                ? 'SEM ESPAÇO PARA O PRODUTO'
+                : plan.reason === 'overweight'
+                  ? 'PESO EXCEDIDO'
+                  : null;
 
           return (
             <li
@@ -142,7 +173,18 @@ export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
               className="flex min-w-0 items-start gap-2 border border-line/70 bg-panel-2/40 px-2 py-1.5"
             >
               <span className="tac-grid relative flex h-10 w-10 shrink-0 items-center justify-center border border-line/80">
-                <ItemIcon defId={recipe.outputDefId} size={30} />
+                {special ? (
+                  // Ícone de catálogo com fallback SVG: nenhum path solto.
+                  <CatalogIcon
+                    iconKey={recipe.iconKey ?? CATALOG_ICON_KEYS.petSafe}
+                    alt={outputName}
+                    width={30}
+                    height={30}
+                    fallback={<PetSafeGlyph />}
+                  />
+                ) : (
+                  <ItemIcon defId={recipe.outputDefId} size={30} />
+                )}
               </span>
 
               <div className="min-w-0 flex-1">
@@ -153,6 +195,11 @@ export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
                   {outputName}
                   {recipe.outputQuantity > 1 ? ` ×${recipe.outputQuantity}` : ''}
                 </p>
+                {special && (
+                  <p className="mt-0.5 text-[8px] leading-tight tracking-[0.04em] text-cyan/90">
+                    {recipe.description}
+                  </p>
+                )}
                 <ul className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
                   {(plan.consume.length > 0 ? plan.consume : recipe.ingredients).map((ingredient) => {
                     const have = available[ingredient.defId] ?? 0;
@@ -183,10 +230,10 @@ export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
 
               <button
                 type="button"
-                disabled={!plan.ok}
+                disabled={!canCraft}
                 aria-label={outputLabel}
                 title={
-                  plan.ok
+                  canCraft
                     ? `Consome ${recipe.ingredients
                         .map(
                           (ingredient) =>
@@ -195,17 +242,18 @@ export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
                               ingredient.defId
                             }`,
                         )
-                        .join(' + ')} e entrega em ${
-                        plan.target === 'stash' ? 'STASH' : 'MOCHILA'
-                      }.`
+                        .join(' + ')} e ${deliveryText}.`
                     : (missingText ?? 'Indisponível no momento.')
                 }
                 onClick={() => {
+                  if (!canCraft) {
+                    return;
+                  }
                   emitUiClick(0.6);
                   gameBus.emit('cmd:craftItem', { recipeId: recipe.recipeId });
                 }}
                 className={`${ACTION_BUTTON} ${
-                  plan.ok
+                  canCraft
                     ? 'border-amber/60 text-amber hover:border-amber hover:bg-amber/15'
                     : 'cursor-not-allowed border-line/50 text-muted/45'
                 }`}

@@ -198,11 +198,12 @@ describe('desmontagem em campo — exige Multitool', () => {
     expect(noSpace.belt?.items[0]?.instance.durability).toBe(2);
 
     const heavy = fieldGrids([entry(pistol), entry(tool('tool', 3), 2, 0)]);
+    // Após remover a pistola e entregar 2 sucatas (2 × 1,2 = 2,4) + multitool (0,45): 2,85 kg.
     expect(
-      planFieldDisassembly(pistol, heavy, { beltWeightKg: 0, maxWeightKg: 1.4 }).reason,
+      planFieldDisassembly(pistol, heavy, { beltWeightKg: 0, maxWeightKg: 2.84 }).reason,
     ).toBe('overweight');
     expect(
-      planFieldDisassembly(pistol, heavy, { beltWeightKg: 0, maxWeightKg: 1.5 }).ok,
+      planFieldDisassembly(pistol, heavy, { beltWeightKg: 0, maxWeightKg: 2.85 }).ok,
     ).toBe(true);
   });
 
@@ -309,16 +310,17 @@ describe('desmontagem na Base — gratuita com +20%', () => {
     const pistol = item('pistol', 'weapon_pistol');
     const backpack = grid(4, 4, [entry(pistol, 0, 0)]);
 
+    // Após remover a pistola e entregar 3 sucatas (3 × 1,2 = 3,6 kg).
     const plan = planBaseDisassembly(pistol, { target: 'backpack', grid: backpack }, {
       beltWeightKg: 0,
-      maxWeightKg: 1.5,
+      maxWeightKg: 3.6,
     });
     expect(plan).toMatchObject({ ok: true, target: 'backpack', multitoolCost: 0 });
 
     expect(
       planBaseDisassembly(pistol, { target: 'backpack', grid: backpack }, {
         beltWeightKg: 0,
-        maxWeightKg: 1.4,
+        maxWeightKg: 3.59,
       }).reason,
     ).toBe('overweight');
 
@@ -326,7 +328,7 @@ describe('desmontagem na Base — gratuita com +20%', () => {
     expect(
       planBaseDisassembly(pistol, { target: 'stash', grid: backpack }, {
         beltWeightKg: 0,
-        maxWeightKg: 1.4,
+        maxWeightKg: 3.59,
       }).ok,
     ).toBe(true);
   });

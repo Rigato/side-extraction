@@ -7,6 +7,7 @@ import type { GridItem, ItemInstance } from '../../src/shared/items';
 import { gameBus } from '../../src/shared/gameBus';
 import { InventoryOverlay } from '../../src/ui/inventory/InventoryOverlay';
 import { InventoryWorkspace } from '../../src/ui/inventory/InventoryWorkspace';
+import { PET_SAFE_LOCKED_REASON } from '../../src/ui/inventory/PetSafePanel';
 import { fixedNow, makeGrid, makeInventoryState, makeItem, makeSave } from './helpers';
 
 function setup(
@@ -82,9 +83,10 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
     );
 
     expect(system.getEquipment().backpack).toBeNull();
+    // P5.3: o kit inicial agora usa a Pochete Improvisada (3×3 / 12 kg).
     expect(
       system.getStash().items.some(
-        (entry) => entry.instance.defId === 'equip_backpack_small',
+        (entry) => entry.instance.defId === 'equip_backpack_pouch',
       ),
     ).toBe(true);
   });
@@ -175,7 +177,8 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
     const previousId = system.getEquipment().backpack?.instanceId;
     render(<InventoryOverlay />);
 
-    await user.click(itemCard(/^Mochila Padrão, EQUIP, quantidade 1/));
+    // P5.3: `equip_backpack_basic` agora se chama Mochila Tática.
+    await user.click(itemCard(/^Mochila Tática, EQUIP, quantidade 1/));
     await user.click(screen.getByRole('button', { name: /^Equipar MOCHILA$/i }));
 
     expect(system.getEquipment().backpack?.instanceId).toBe('stash-new-bag');
@@ -210,7 +213,7 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
       message:
         'Só é possível desequipar a mochila no abrigo (stash indisponível durante a incursão).',
     });
-    expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_small');
+    expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_pouch');
     expect(system.getBackpack().items).toHaveLength(0);
   });
 
@@ -511,7 +514,8 @@ describe('InventoryWorkspace — reparo só no Abrigo (WP2.1)', () => {
     render(<InventoryOverlay />);
 
     expect(await screen.findByText('DURABILIDADE')).toBeTruthy();
-    expect(screen.getByText('100/300 · 33%')).toBeTruthy();
+    // P5.3: SMG 300 → 160; 100/160 = 63%.
+    expect(screen.getByText('100/160 · 63%')).toBeTruthy();
     expect(screen.queryByText('REPARO // ABRIGO')).toBeNull();
     expect(screen.queryByRole('button', { name: /Reparar/ })).toBeNull();
     expect(system.getEquippedWeapon()?.durability).toBe(100);
@@ -914,5 +918,61 @@ describe('InventoryWorkspace — vitais do operador em incursão (#2)', () => {
       vitals.compareDocumentPosition(strip) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+});
+
+describe('InventoryWorkspace — cofre do Pet travado pelo backend (P5.3 #3)', () => {
+  function backpackWithScrap() {
+    return makeGrid(3, 3, [
+      { instance: makeItem('p5-scrap', 'loot_scrap'), x: 0, y: 0 },
+    ]);
+  }
+
+  it('sem petUnlocked: GUARDAR NO PET desabilitado, sem RETIRAR e nenhum comando', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:moveSafeItem'][] = [];
+    const unsubscribe = gameBus.on('cmd:moveSafeItem', (payload) =>
+      commands.push(payload),
+    );
+    setup({
+      petUnlocked: false,
+      backpack: backpackWithScrap(),
+      safeGrid: makeGrid(2, 2, [
+        { instance: makeItem('p5-safe-key', 'item_keycard'), x: 0, y: 0 },
+      ]),
+    });
+    render(<InventoryOverlay />);
+
+    expect(document.body.textContent).toContain('COFRE DO PET BLOQUEADO');
+    expect(screen.queryByRole('button', { name: 'RETIRAR DO PET' })).toBeNull();
+
+    await user.click(cardIn(/^MOCHILA,/, /^Sucata,/));
+    const button = screen.getByRole('button', {
+      name: 'GUARDAR NO PET',
+    }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.title).toBe(PET_SAFE_LOCKED_REASON);
+    await user.click(button);
+    expect(commands).toEqual([]);
+    unsubscribe();
+  });
+
+  it('com petUnlocked: guardar no cofre volta a funcionar', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:moveSafeItem'][] = [];
+    const unsubscribe = gameBus.on('cmd:moveSafeItem', (payload) =>
+      commands.push(payload),
+    );
+    setup({ petUnlocked: true, backpack: backpackWithScrap() });
+    render(<InventoryOverlay />);
+
+    await user.click(cardIn(/^MOCHILA,/, /^Sucata,/));
+    const button = screen.getByRole('button', {
+      name: 'GUARDAR NO PET',
+    }) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    await user.click(button);
+    expect(commands).toEqual([{ direction: 'toSafe', instanceId: 'p5-scrap' }]);
+    unsubscribe();
   });
 });

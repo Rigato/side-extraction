@@ -168,8 +168,8 @@ describe('InventorySystem — equipar armadura/cinto/mochila (E3)', () => {
     expect(system.getInventoryUiState().loadout.equipment?.armor?.defId).toBe(
       'equip_body_armor_basic',
     );
-    // Armadura equipada não conta no peso carregado.
-    expect(system.getCarriedWeightKg()).toBeCloseTo(weightBefore, 6);
+    // P5.3: armadura equipada conta no peso carregado (estilo Tarkov).
+    expect(system.getCarriedWeightKg()).toBeCloseTo(weightBefore + 4.0, 6);
 
     expect(vi.mocked(sink.schedule)).toHaveBeenCalledTimes(1);
     const saved = vi.mocked(sink.schedule).mock.calls.at(-1)?.[0];
@@ -177,17 +177,18 @@ describe('InventorySystem — equipar armadura/cinto/mochila (E3)', () => {
     expect(saved?.loadout.equipment?.backpack?.defId).toBe('equip_backpack_basic');
   });
 
-  it('equipa da mochila e reduz o peso carregado', () => {
+  it('equipa da mochila e mantém o peso carregado (armadura vestida conta)', () => {
     const { system } = makeSystem();
     const armorId = idOf(system.getStash(), 'equip_body_armor_basic');
     expect(system.moveItem('stash', 'backpack', armorId)).toBe(true);
-    expect(system.getCarriedWeightKg()).toBeCloseTo(6, 6);
+    // Base 6,7 kg + armadura básica 4,0 kg = 10,7 kg.
+    expect(system.getCarriedWeightKg()).toBeCloseTo(10.7, 6);
 
     expect(system.equipEquipment(armorId, 'armor')).toBe(true);
 
     expect(system.getEquipment().armor?.instanceId).toBe(armorId);
     expect(findEntry(system.getBackpack(), 'equip_body_armor_basic')).toBeUndefined();
-    expect(system.getCarriedWeightKg()).toBeCloseTo(2, 6);
+    expect(system.getCarriedWeightKg()).toBeCloseTo(10.7, 6);
   });
 
   it('recusa slot incompatível e item que não é equipamento sem mutação', () => {
@@ -252,8 +253,9 @@ describe('InventorySystem — equipar armadura/cinto/mochila (E3)', () => {
     for (let y = 0; y < BACKPACK_GRID.h; y += 1) {
       for (let x = 0; x < BACKPACK_GRID.w; x += 1) {
         index += 1;
+        // Cartões 1×1 (0,1 kg): grade cheia sem estourar o teto de peso.
         fullBackpack.push({
-          instance: item(`full-${index}`, 'loot_scrap'),
+          instance: item(`full-${index}`, 'item_keycard'),
           x,
           y,
         });
@@ -321,7 +323,7 @@ describe('InventorySystem — equipar armadura/cinto/mochila (E3)', () => {
       for (let x = 0; x < BACKPACK_GRID.w; x += 1) {
         index += 1;
         fullBackpack.push({
-          instance: item(`full-${index}`, 'loot_scrap'),
+          instance: item(`full-${index}`, 'item_keycard'),
           x,
           y,
         });
@@ -594,7 +596,9 @@ describe('InventorySystem — cinto vestível (3ª grade)', () => {
       }),
     );
     const weight = system.getCarriedWeightKg();
-    expect(weight).toBeCloseTo(system.getBackpackWeightKg() + 0.5, 6);
+    // Mochila 3,0 + sucata do cinto 1,2 + cinto equipado 0,8 + SMG 2,6 + básica 1,1 = 8,7 kg.
+    expect(weight).toBeCloseTo(8.7, 6);
+    expect(weight).toBeCloseTo(system.getBackpackWeightKg() + 1.2 + 0.8 + 2.6 + 1.1, 6);
 
     const summary = system.getInventorySummary();
     expect(summary.weightKg).toBeCloseTo(weight, 6);
@@ -620,8 +624,9 @@ describe('InventorySystem — cinto vestível (3ª grade)', () => {
     });
 
     system.setStashAvailable(true);
-    // 48 kg exatos na mochila + 0,5 kg da sucata no cinto passa do teto.
-    expect(system.addLoot('ammo_12g', 1200)).toBe(true);
+    // 30 kg exatos (base 4,5 + 425×0,06 = 25,5) + 1,2 kg da sucata no cinto
+    // passa do teto de 30 kg da mochila básica.
+    expect(system.addLoot('ammo_12g', 425)).toBe(true);
     expect(system.moveItem('stash', 'belt', 'stash-scrap')).toBe(false);
     expect(toasts.at(-1)?.tone).toBe('warning');
     expect(system.getBeltGrid()?.items).toHaveLength(0);
@@ -746,8 +751,9 @@ describe('InventorySystem — morte E4', () => {
     expect(system.getBeltGrid()).not.toBeNull();
     expect(system.getBeltGrid()?.items).toHaveLength(0);
     expect(system.getBackpack().items).toEqual([]);
-    expect(system.getBackpack().width).toBe(8);
-    expect(system.getBackpack().height).toBe(6);
+    // A morte esvazia usando a grade da mochila básica equipada (6×5 na P5.3).
+    expect(system.getBackpack().width).toBe(6);
+    expect(system.getBackpack().height).toBe(5);
     expect(countInGrid(system.getBackpack(), 'ammo_9mm')).toBe(0);
     expect(countInGrid(system.getBackpack(), 'item_medkit')).toBe(0);
     expect(findEntry(system.getStash(), 'equip_body_armor_basic')).toBeUndefined();
@@ -979,7 +985,8 @@ describe('InventorySystem — capacete/máscara (P2.1)', () => {
     expect(system.getInventoryUiState().loadout.equipment?.helmet?.defId).toBe(
       'equip_helmet_tactical',
     );
-    expect(system.getCarriedWeightKg()).toBeCloseTo(weightBefore, 6);
+    // P5.3: capacete equipado soma 1,2 kg no peso carregado.
+    expect(system.getCarriedWeightKg()).toBeCloseTo(weightBefore + 1.2, 6);
     expect(bus.getInventory()?.loadout.equipment?.helmet?.defId).toBe(
       'equip_helmet_tactical',
     );
@@ -1147,20 +1154,20 @@ describe('InventorySystem — tiers de cinto (P2.1)', () => {
 });
 
 describe('InventorySystem — tiers de mochila (P2.1)', () => {
-  it('mochila grande 10×7 expande a grade preservando conteúdo e devolve a básica', () => {
+  it('mochila grande 8×6 expande a grade preservando conteúdo e devolve a básica', () => {
     const save = saveWith({
       stash: grid(STASH_GRID.w, STASH_GRID.h, [
         { instance: item('bag-large', 'equip_backpack_large'), x: 0, y: 0 },
       ]),
-      backpack: grid(8, 6, [
-        { instance: item('keep-scrap', 'loot_scrap'), x: 7, y: 5 },
+      backpack: grid(6, 5, [
+        { instance: item('keep-scrap', 'loot_scrap'), x: 5, y: 4 },
       ]),
     });
     const { system } = makeSystem(save);
     const previousId = system.getEquipment().backpack?.instanceId;
 
     expect(system.equipEquipment('bag-large', 'backpack')).toBe(true);
-    expect(system.getBackpack()).toMatchObject({ width: 10, height: 7 });
+    expect(system.getBackpack()).toMatchObject({ width: 8, height: 6 });
     expect(
       system.getBackpack().items.some((entry) => entry.instance.instanceId === 'keep-scrap'),
     ).toBe(true);
@@ -1170,18 +1177,19 @@ describe('InventorySystem — tiers de mochila (P2.1)', () => {
     expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_large');
   });
 
-  it('mochila compacta 6×5 recusa downgrade quando o conteúdo não cabe (sem perda)', () => {
-    // 31 itens 1×1 não cabem na grade 6×5 (30 células), mesmo com autoPlace.
-    const tooMany: GridItem[] = Array.from({ length: 31 }, (_, index) => ({
+  it('mochila compacta 5×4 recusa downgrade quando o conteúdo não cabe (sem perda)', () => {
+    // 21 itens 1×1 não cabem na grade 5×4 (20 células), mesmo com autoPlace;
+    // 21 × 1,2 kg + base 4,2 kg fica dentro do teto da mochila grande.
+    const tooMany: GridItem[] = Array.from({ length: 21 }, (_, index) => ({
       instance: item(`far-scrap-${index}`, 'loot_scrap'),
-      x: index % 10,
-      y: Math.floor(index / 10),
+      x: index % 8,
+      y: Math.floor(index / 8),
     }));
     const save = saveWith({
       stash: grid(STASH_GRID.w, STASH_GRID.h, [
         { instance: item('bag-small', 'equip_backpack_small'), x: 0, y: 0 },
       ]),
-      backpack: grid(10, 7, tooMany),
+      backpack: grid(8, 6, tooMany),
       loadout: {
         ...baseSave().loadout,
         equipment: {
@@ -1200,17 +1208,17 @@ describe('InventorySystem — tiers de mochila (P2.1)', () => {
     expect(toasts.at(-1)?.message).toContain('Esvazie a mochila');
     expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_large');
     expect(JSON.stringify(system.getBackpack())).toBe(before);
-    expect(system.getBackpack().items).toHaveLength(31);
+    expect(system.getBackpack().items).toHaveLength(21);
     expect(findEntry(system.getStash(), 'equip_backpack_small')).toBeDefined();
   });
 
-  it('mochila compacta 6×5 aceita downgrade quando o conteúdo cabe', () => {
+  it('mochila compacta 5×4 aceita downgrade quando o conteúdo cabe', () => {
     const save = saveWith({
       stash: grid(STASH_GRID.w, STASH_GRID.h, [
         { instance: item('bag-small-ok', 'equip_backpack_small'), x: 0, y: 0 },
       ]),
-      backpack: grid(10, 7, [
-        { instance: item('near-scrap', 'loot_scrap'), x: 0, y: 0 },
+      backpack: grid(8, 6, [
+        { instance: item('near-scrap', 'loot_scrap'), x: 7, y: 5 },
       ]),
       loadout: {
         ...baseSave().loadout,
@@ -1225,7 +1233,7 @@ describe('InventorySystem — tiers de mochila (P2.1)', () => {
     const { system } = makeSystem(save);
 
     expect(system.equipEquipment('bag-small-ok', 'backpack')).toBe(true);
-    expect(system.getBackpack()).toMatchObject({ width: 6, height: 5 });
+    expect(system.getBackpack()).toMatchObject({ width: 5, height: 4 });
     expect(
       system.getBackpack().items.some(
         (entry) => entry.instance.instanceId === 'near-scrap',
@@ -1245,6 +1253,8 @@ describe('InventorySystem — compra de equipamento/capacete (P2.1)', () => {
     const base = createDefaultSave({ now: FIXED_NOW });
     return {
       ...base,
+      // P5.3: saldo explícito para comprar itens caros no teste do catálogo.
+      credits: 1000,
       stash: grid(STASH_GRID.w, STASH_GRID.h, []),
       backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, []),
       loadout: {
@@ -1259,11 +1269,11 @@ describe('InventorySystem — compra de equipamento/capacete (P2.1)', () => {
     const { system } = makeSystem(shopSave());
 
     expect(system.buyItem('offer_equip_helmet_tactical')).toBe(true);
-    expect(system.getCredits()).toBe(500 - 150);
+    expect(system.getCredits()).toBe(1000 - 420);
     expect(findEntry(system.getStash(), 'equip_helmet_tactical')).toBeDefined();
 
     expect(system.buyItem('offer_equip_body_armor_light')).toBe(true);
-    expect(system.getCredits()).toBe(500 - 150 - 90);
+    expect(system.getCredits()).toBe(1000 - 420 - 180);
     const helmId = idOf(system.getStash(), 'equip_helmet_tactical');
     expect(system.equipEquipment(helmId, 'helmet')).toBe(true);
     expect(system.getEquipment().helmet?.defId).toBe('equip_helmet_tactical');
@@ -1292,13 +1302,14 @@ describe('InventorySystem — compra de equipamento/capacete (P2.1)', () => {
     }
     const { system } = makeSystem(
       shopSave({
+        credits: 5000,
         stash: grid(STASH_GRID.w, STASH_GRID.h, fullStash),
         backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, fullBag),
       }),
     );
 
     expect(system.buyItem('offer_equip_body_armor_heavy')).toBe(false);
-    expect(system.getCredits()).toBe(500);
+    expect(system.getCredits()).toBe(5000);
     expect(system.getStash().items).toHaveLength(STASH_GRID.w * STASH_GRID.h);
     expect(system.getBackpack().items).toHaveLength(BACKPACK_GRID.w * BACKPACK_GRID.h);
   });
@@ -1308,11 +1319,11 @@ describe('InventorySystem — compra de equipamento/capacete (P2.1)', () => {
 /* P5.2/BUG #6 — tryAddLoot com motivo e fallback no cinto                    */
 /* -------------------------------------------------------------------------- */
 
-function fullBackpackScraps(prefix: string): GridItem[] {
+function fullBackpackScraps(prefix: string, defId = 'loot_scrap'): GridItem[] {
   const items: GridItem[] = [];
   for (let y = 0; y < BACKPACK_GRID.h; y += 1) {
     for (let x = 0; x < BACKPACK_GRID.w; x += 1) {
-      items.push({ instance: item(`${prefix}-${x}-${y}`, 'loot_scrap'), x, y });
+      items.push({ instance: item(`${prefix}-${x}-${y}`, defId), x, y });
     }
   }
   return items;
@@ -1332,7 +1343,8 @@ describe('InventorySystem — P5.2/BUG #6 (tryAddLoot + fallback no cinto)', () 
   it('usa o beltGrid como fallback para item 1×1 (ammo_12g) com mochila cheia e cinto livre', () => {
     const { system } = makeSystem(
       saveWithBelt({
-        backpackItems: fullBackpackScraps('bag'),
+        // 48 cartões 1×1 (0,1 kg): grade cheia e peso dentro do teto de 30 kg.
+        backpackItems: fullBackpackScraps('bag', 'item_keycard'),
         beltItems: [],
       }),
     );

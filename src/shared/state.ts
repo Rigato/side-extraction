@@ -166,6 +166,12 @@ export interface InventoryUiState {
   baseWings?: BaseWings;
   /** WP3.1: buff pré-raid ativo comprado no Médico (Ala 3), ou `null`. */
   preRaidBuff?: PreRaidBuff | null;
+  /**
+   * P5.3: Pet/Mini-Drone desbloqueado (cofre seguro 2×2). Opcional apenas
+   * para snapshots/fixtures antigos; o `InventorySystem` sempre publica o
+   * booleano real e a ausência é lida como `false` (bloqueado).
+   */
+  petUnlocked?: boolean;
   weight: {
     kg: number;
     maxKg: number;

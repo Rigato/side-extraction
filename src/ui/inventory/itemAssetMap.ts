@@ -161,6 +161,16 @@ export const ITEM_ASSET_MAP: Readonly<Record<string, ItemAssetEntry>> = {
     key: 'icon_backpack_large',
     path: 'assets/ui/icons/icon_backpack_large.png',
   },
+  equip_backpack_pouch: {
+    defId: 'equip_backpack_pouch',
+    key: 'icon_backpack_pouch',
+    path: 'assets/ui/icons/icon_backpack_pouch.png',
+  },
+  equip_backpack_expedition: {
+    defId: 'equip_backpack_expedition',
+    key: 'icon_backpack_expedition',
+    path: 'assets/ui/icons/icon_backpack_expedition.png',
+  },
   equip_helmet_tactical: {
     defId: 'equip_helmet_tactical',
     key: 'icon_helmet_tactical',

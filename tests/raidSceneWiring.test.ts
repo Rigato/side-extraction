@@ -205,3 +205,33 @@ describe('P5.2 — wiring de hotfixes na RaidScene', () => {
     expect(source).toContain('maxStamina: () => this.locomotion.getMaxStamina(),');
   });
 });
+
+describe('P5.3 — Pet/Mini-Drone condicionado a petUnlocked na RaidScene', () => {
+  it('toCompleteSave propaga petUnlocked para o shell v3 do abandono', () => {
+    const complete = blockBetween(
+      'function toCompleteSave(',
+      '/** Formata um marco do relógio',
+    );
+    expect(complete).toContain('readonly petUnlocked?: boolean');
+    expect(complete).toContain('save.petUnlocked === undefined');
+    expect(complete).toContain('{ petUnlocked: save.petUnlocked }');
+    expect(source).toContain('applyAbandonedRun(toCompleteSave(initialSave))');
+  });
+
+  it('PetFollower só é criado quando inventory.isPetUnlocked(); caso contrário pet=null', () => {
+    const petBlock = blockBetween(
+      '// P5.3: o Mini-Drone',
+      '// WP3.1: consome e aplica o buff pré-raid',
+    );
+    expect(petBlock).toContain('if (this.inventory.isPetUnlocked()) {');
+    expect(petBlock).toContain('this.pet = new PetFollower(this, this.catalog, {');
+    expect(petBlock).toContain('this.pet = null;');
+    expect(petBlock).toMatch(/if \(this\.inventory\.isPetUnlocked\(\)\) \{[\s\S]*new PetFollower/);
+    expect(petBlock).toMatch(/\} else \{\s*this\.pet = null;\s*\}/);
+    // Nenhuma criação antecipada/incondicional do Pet fora do bloco condicional.
+    expect(countOccurrences('new PetFollower(')).toBe(1);
+    expect(source.indexOf('new PetFollower(')).toBeGreaterThan(
+      source.indexOf('if (this.inventory.isPetUnlocked()) {'),
+    );
+  });
+});

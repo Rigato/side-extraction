@@ -262,7 +262,8 @@ describe('applyAbandonedRun — casos de borda', () => {
 
     const result = applyAbandonedRun(save, NOW);
 
-    expect(result.backpack).toEqual({ width: 6, height: 5, items: [] });
+    // P5.3: mochila compacta tem grade interna 5×4.
+    expect(result.backpack).toEqual({ width: 5, height: 4, items: [] });
   });
 });
 
@@ -347,8 +348,9 @@ describe('applyAbandonedRun — save v4 (WP5/5B)', () => {
     }
 
     expect(stored.save.backpack.items).toEqual([]);
-    expect(stored.save.backpack.width).toBe(8);
-    expect(stored.save.backpack.height).toBe(6);
+    // P5.3: a mochila básica equipada define a grade 6×5 ao esvaziar.
+    expect(stored.save.backpack.width).toBe(6);
+    expect(stored.save.backpack.height).toBe(5);
   });
 });
 
@@ -472,13 +474,13 @@ describe('applyAbandonedRun — cofre do Pet (WP1.4)', () => {
 });
 
 
-describe('applyAbandonedRun — mochila de tier P2.1', () => {
-  it('esvazia a mochila na grade 10×7 equipada (sem refill; parse v4 continua válido)', () => {
+describe('applyAbandonedRun — mochila de tier P5.3', () => {
+  it('esvazia a mochila na grade 8×6 equipada (sem refill; parse v4 continua válido)', () => {
     const source = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as SaveV4;
     const withLarge: SaveV4 = {
       ...source,
       raidWasActive: true,
-      backpack: { width: 10, height: 7, items: [] },
+      backpack: { width: 8, height: 6, items: [] },
       loadout: {
         ...source.loadout,
         equipment: {
@@ -499,8 +501,8 @@ describe('applyAbandonedRun — mochila de tier P2.1', () => {
     if (!stored.ok) {
       return;
     }
-    expect(stored.save.backpack.width).toBe(10);
-    expect(stored.save.backpack.height).toBe(7);
+    expect(stored.save.backpack.width).toBe(8);
+    expect(stored.save.backpack.height).toBe(6);
     expect(stored.save.backpack.items).toEqual([]);
     expect(stored.save.loadout.equipment.backpack?.defId).toBe('equip_backpack_large');
     expect(stored.save.loadout.equipment.helmet).toBeNull();
@@ -610,5 +612,60 @@ describe('applyAbandonedRun — P2.1 grids dinâmicos e colisão de ids no cofre
     expect(new Set(backpackIds).size).toBe(backpackIds.length);
     // O cofre sobrevive intacto ao abandono.
     expect(stored.save.safeGrid.items[0]?.instance.defId).toBe('item_keycard');
+  });
+});
+
+describe('applyAbandonedRun — P5.3: petUnlocked preservado', () => {
+  function v4WithPet(petUnlocked: boolean): SaveV4 {
+    const save = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as SaveV4;
+    return {
+      ...save,
+      petUnlocked,
+      raidWasActive: true,
+    };
+  }
+
+  it('preserva petUnlocked=true ao abandonar a run e no round-trip serialize/parse', () => {
+    const source = v4WithPet(true);
+    const recovered = applyAbandonedRun(source as unknown as SaveV3, NOW);
+    expect(recovered.petUnlocked).toBe(true);
+    expect(recovered.backpack.items).toEqual([]);
+
+    const parsed = parseSave(serializeSave(recovered as unknown as SaveV4));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) {
+      return;
+    }
+    expect(parsed.save.petUnlocked).toBe(true);
+    expect(parsed.save.raidWasActive).toBe(false);
+  });
+
+  it('preserva petUnlocked=false explícito mesmo com item no cofre', () => {
+    const source = v4WithPet(false);
+    const locked: SaveV4 = {
+      ...source,
+      safeGrid: {
+        width: 2,
+        height: 2,
+        items: [
+          {
+            instance: { instanceId: 'abandon-safe-key', defId: 'item_keycard', quantity: 1 },
+            x: 0,
+            y: 0,
+          },
+        ],
+      },
+    };
+    const recovered = applyAbandonedRun(locked as unknown as SaveV3, NOW);
+    expect(recovered.petUnlocked).toBe(false);
+    expect(recovered.safeGrid?.items).toHaveLength(1);
+
+    const parsed = parseSave(serializeSave(recovered as unknown as SaveV4));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) {
+      return;
+    }
+    expect(parsed.save.petUnlocked).toBe(false);
+    expect(parsed.save.safeGrid.items).toHaveLength(1);
   });
 });

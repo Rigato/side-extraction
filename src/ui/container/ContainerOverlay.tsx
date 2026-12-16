@@ -5,14 +5,12 @@ import type {
 } from 'react';
 import {
   ITEM_DEFS,
-  MAX_CARRY_WEIGHT_KG,
   MAX_WEIGHT_RATIO,
   type GridItem,
   type GridSize,
   type InventoryGrid as InventoryGridState,
   type ItemCategory,
 } from '../../shared/items';
-import { skillModifiers } from '../../shared/skills';
 import type {
   ContainerUiState,
   InventoryUiState,
@@ -52,6 +50,7 @@ import {
   CONTAINER_MOVE_LABEL,
   CONTAINER_ZONE_LABEL,
   containerDirectionFor,
+  containerInventoryWeightLimits,
   containerMoveCommand,
   dropPreviewFor,
   dropRejectionMessage,
@@ -214,11 +213,10 @@ export function ContainerOverlay({
     emitUiSfx('ui_denied', 0.5);
   };
 
-  // WP3.2: limite de transferência espelha o backend (48 kg + bônus de peso).
-  const transferMaxWeightKg =
-    (MAX_CARRY_WEIGHT_KG +
-      skillModifiers(inventory?.progression?.allocated).maxCarryWeightBonusKg) *
-    MAX_WEIGHT_RATIO;
+  // P5.3: teto pela mochila equipada (8 kg sem mochila) + talento × 1,2,
+  // descontando o equipamento vestido e a grade do cinto — espelho do backend.
+  const weightLimits = containerInventoryWeightLimits(inventory, defs);
+  const transferMaxWeightKg = weightLimits.maxCarryLimitKg;
 
   const planDrop = (
     direction: ContainerDirection,
@@ -237,10 +235,11 @@ export function ContainerOverlay({
       backpack: inventory.backpack,
       pointerCell,
       grabOffset,
-      // O backend valida o peso da GRADE da mochila + o peso do CINTO contra
-      // o teto de 48 kg; `weight.kg` é só para a barra do rodapé.
+      // O backend valida grade da mochila + grade do cinto + equipamento
+      // vestido contra o teto; `weight.kg` é só para a barra do rodapé.
       backpackWeightKg: gridWeightKg(inventory.backpack, defs),
-      beltWeightKg: inventory.belt ? gridWeightKg(inventory.belt.grid, defs) : 0,
+      beltWeightKg: weightLimits.beltWeightKg,
+      equippedWeightKg: weightLimits.equippedWeightKg,
       backpackMaxWeightKg: transferMaxWeightKg,
       defs,
     });
@@ -275,13 +274,14 @@ export function ContainerOverlay({
       container: state.grid,
       backpack: inventory.backpack,
       backpackWeightKg: gridWeightKg(inventory.backpack, defs),
-      beltWeightKg: inventory.belt ? gridWeightKg(inventory.belt.grid, defs) : 0,
+      beltWeightKg: weightLimits.beltWeightKg,
+      equippedWeightKg: weightLimits.equippedWeightKg,
       backpackMaxWeightKg: transferMaxWeightKg,
       defs,
     });
 
     if (plan.kind === 'invalid' || (plan.kind === 'auto' && plan.reason)) {
-      reject(dropRejectionMessage(plan.reason));
+      reject(dropRejectionMessage(plan.reason, transferMaxWeightKg));
       return;
     }
 
@@ -333,7 +333,7 @@ export function ContainerOverlay({
     }
 
     if (plan.kind === 'invalid') {
-      reject(dropRejectionMessage(plan.reason));
+      reject(dropRejectionMessage(plan.reason, transferMaxWeightKg));
       return;
     }
 

@@ -470,6 +470,37 @@ describe('Container (comandos via Event Bus)', () => {
     expect(toasts[0]?.message).toContain('Peso máximo da mochila excedido');
   });
 
+  it('P5.3: desconta o equipamento vestido do teto (mochila vazia pode ficar sem capacidade)', () => {
+    const def = definition('crate_common_1');
+    const toasts: ToastPayload[] = [];
+    const backpack = makeBackpack(emptyBackpack());
+    backpack.getMaxCarryLimitKg = () => 14.4;
+    backpack.getEquippedWeightKg = () => 14.4;
+    const container = makeContainer(def, backpack, (payload) => {
+      toasts.push(payload);
+    });
+    container.open();
+    const before = itemIds(container.loot);
+    const first = container.loot.content[0];
+
+    expect(first).toBeDefined();
+    if (!first) {
+      return;
+    }
+
+    gameBus.emit('cmd:moveContainerItem', {
+      direction: 'toBackpack',
+      instanceId: first.instance.instanceId,
+    });
+
+    expect(backpack.swapCalls).toBe(0);
+    expect(itemIds(container.loot)).toEqual(before);
+    expect(toasts[0]?.tone).toBe('warning');
+    expect(toasts[0]?.message).toContain(
+      'Peso máximo da mochila excedido (14.4 kg)',
+    );
+  });
+
   it('falha sem mutação quando swapBackpackGrid recusa a grade', () => {
     const def = definition('crate_common_1');
     const toasts: ToastPayload[] = [];

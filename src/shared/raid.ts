@@ -291,8 +291,8 @@ export function computeLost(
  * Aplica a política D14 no boot: `raidWasActive === true` significa reload no
  * meio de uma run, então a mochila e o cinto são esvaziados (como na morte),
  * preservando as dimensões das grades. `stash`, `loadout` (armas/equipamento),
- * `safeGrid`, `credits`, `biomeProgress`, `progression`, `baseWings` e
- * `preRaidBuff` são preservados.
+ * `safeGrid`, `credits`, `biomeProgress`, `progression`, `baseWings`,
+ * `preRaidBuff` e `petUnlocked` são preservados.
  *
  * Retorna um save NOVO (não muta a entrada) e zera `raidWasActive`. Sem a flag,
  * devolve o mesmo save sem alterações — o chamador pode usar a função no boot
@@ -314,6 +314,7 @@ export function applyAbandonedRun(
   readonly progression?: Progression;
   readonly baseWings?: BaseWings;
   readonly preRaidBuff?: PreRaidBuff | null;
+  readonly petUnlocked?: boolean;
 } {
   if (!save.raidWasActive) {
     return save;
@@ -339,6 +340,10 @@ export function applyAbandonedRun(
   const preRaidBuff = (
     save as SaveV3 & { readonly preRaidBuff?: PreRaidBuff | null }
   ).preRaidBuff;
+  // P5.3: desbloqueio do Pet também SOBREVIVE ao abandono.
+  const petUnlocked = (
+    save as SaveV3 & { readonly petUnlocked?: boolean }
+  ).petUnlocked;
 
   // P2.1/P5.1: a mochila esvaziada acompanha a grade da mochila equipada
   // (6×5/8×6/10×7); sem equipamento, preserva as dimensões existentes ou cai
@@ -379,5 +384,6 @@ export function applyAbandonedRun(
     ...(progression === undefined ? {} : { progression }),
     ...(baseWings === undefined ? {} : { baseWings }),
     ...(preRaidBuff === undefined ? {} : { preRaidBuff }),
+    ...(petUnlocked === undefined ? {} : { petUnlocked }),
   };
 }

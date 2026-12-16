@@ -46,9 +46,9 @@ function destinations(
 }
 
 describe('economia — constantes e taxas', () => {
-  it('saldo inicial é 500 CR e formatação é determinística', () => {
-    expect(STARTING_CREDITS).toBe(500);
-    expect(formatCredits(500)).toBe('500 CR');
+  it('saldo inicial é 100 CR e formatação é determinística', () => {
+    expect(STARTING_CREDITS).toBe(100);
+    expect(formatCredits(100)).toBe('100 CR');
     expect(formatCredits(0)).toBe('0 CR');
   });
 
@@ -107,11 +107,11 @@ describe('economia — constantes e taxas', () => {
 });
 
 describe('economia — catálogo do comerciante', () => {
-  it('tem as 35 ofertas (15 v0.1 + 18 P2.1 + Passe P3.3 + Multitool P4.7) com IDs únicos e defs conhecidos', () => {
+  it('tem as 36 ofertas (15 v0.1 + 18 P2.1 + Passe P3.3 + Multitool P4.7 + Pochete P5.3) com IDs únicos e defs conhecidos', () => {
     const ids = TRADER_OFFERS.map((offer) => offer.offerId);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(TRADER_OFFERS).toHaveLength(35);
-    expect(new Set(TRADER_OFFERS.map((offer) => offer.defId)).size).toBe(35);
+    expect(TRADER_OFFERS).toHaveLength(36);
+    expect(new Set(TRADER_OFFERS.map((offer) => offer.defId)).size).toBe(36);
 
     for (const offer of TRADER_OFFERS) {
       expect(getItemDef(offer.defId)).toBeDefined();
@@ -152,6 +152,7 @@ describe('economia — catálogo do comerciante', () => {
       'equip_belt_basic',
       'equip_belt_t2',
       'equip_belt_t3',
+      'equip_backpack_pouch',
       'equip_backpack_small',
       'equip_backpack_basic',
       'equip_backpack_large',
@@ -167,8 +168,16 @@ describe('economia — catálogo do comerciante', () => {
       offerId: 'offer_item_multitool',
       defId: 'item_multitool',
       quantity: 1,
-      price: 150,
+      price: 220,
     });
+    expect(getTraderOffer('offer_equip_backpack_pouch')).toMatchObject({
+      offerId: 'offer_equip_backpack_pouch',
+      defId: 'equip_backpack_pouch',
+      quantity: 1,
+      price: 60,
+    });
+    expect(getTraderOffer('offer_equip_backpack_expedition')).toBeUndefined();
+    expect(defs).not.toContain('equip_backpack_expedition');
     expect(getTraderOffer('offer_inexistente')).toBeUndefined();
     for (const offer of TRADER_OFFERS) {
       expect(offer.offerId).toBe(`offer_${offer.defId}`);
@@ -187,20 +196,76 @@ describe('economia — catálogo do comerciante', () => {
     expect(price('equip_gas_mask')).toBeGreaterThan(0);
   });
 
-  it('preço é def.value × quantidade (multiplicador 1)', () => {
-    expect(getTraderOffer('offer_ammo_9mm')?.price).toBe(60);
-    expect(getTraderOffer('offer_ammo_556')?.price).toBe(90);
-    expect(getTraderOffer('offer_ammo_762')?.price).toBe(90);
-    expect(getTraderOffer('offer_ammo_40mm')?.price).toBe(125);
-    expect(getTraderOffer('offer_equip_body_armor_heavy')?.price).toBe(420);
-    expect(getTraderOffer('offer_equip_helmet_tactical')?.price).toBe(150);
-    expect(getTraderOffer('offer_equip_gas_mask')?.price).toBe(170);
-    expect(getTraderOffer('offer_weapon_sniper')?.price).toBe(680);
-    expect(getTraderOffer('offer_ammo_12g')?.price).toBe(60);
-    expect(getTraderOffer('offer_item_medkit')?.price).toBe(60);
-    expect(getTraderOffer('offer_item_grenade')?.price).toBe(80);
-    expect(getTraderOffer('offer_weapon_shotgun')?.price).toBe(450);
-    expect(priceFor('item_inexistente', 1)).toBe(0);
+  it('usa os preços exatos da tabela dedicada P5.3 (sem inflar a venda)', () => {
+    const price = (defId: string): number => getTraderOffer(`offer_${defId}`)?.price ?? -1;
+    // Munição e consumíveis básicos
+    expect(price('ammo_9mm')).toBe(75);
+    expect(price('ammo_12g')).toBe(80);
+    expect(price('ammo_556')).toBe(120);
+    expect(price('ammo_762')).toBe(120);
+    expect(price('ammo_40mm')).toBe(170);
+    expect(price('item_medkit')).toBe(80);
+    expect(price('item_grenade')).toBe(110);
+    expect(price('item_multitool')).toBe(220);
+    expect(price('item_arena_pass')).toBe(350);
+    // Armas
+    expect(price('weapon_pistol')).toBe(240);
+    expect(price('weapon_smg')).toBe(650);
+    expect(price('weapon_carbine')).toBe(950);
+    expect(price('weapon_shotgun')).toBe(1100);
+    expect(price('weapon_rifle')).toBe(1450);
+    expect(price('weapon_sniper')).toBe(2200);
+    expect(price('weapon_grenade_launcher')).toBe(2800);
+    // Mods
+    expect(price('mod_suppressor')).toBe(200);
+    expect(price('mod_compensator')).toBe(180);
+    expect(price('mod_optic')).toBe(190);
+    expect(price('mod_foregrip')).toBe(160);
+    expect(price('mod_extended_mag')).toBe(220);
+    expect(price('mod_stock_light')).toBe(180);
+    expect(price('mod_stock_heavy')).toBe(240);
+    // Armaduras, capacetes e máscara
+    expect(price('equip_body_armor_light')).toBe(180);
+    expect(price('equip_body_armor_basic')).toBe(320);
+    expect(price('equip_body_armor_tactical')).toBe(780);
+    expect(price('equip_body_armor_heavy')).toBe(1650);
+    expect(price('equip_helmet_tactical')).toBe(420);
+    expect(price('equip_gas_mask')).toBe(480);
+    // Cintos e mochilas (expedition não é vendida)
+    expect(price('equip_belt_basic')).toBe(90);
+    expect(price('equip_belt_t2')).toBe(280);
+    expect(price('equip_belt_t3')).toBe(650);
+    expect(price('equip_backpack_pouch')).toBe(60);
+    expect(price('equip_backpack_small')).toBe(260);
+    expect(price('equip_backpack_basic')).toBe(620);
+    expect(price('equip_backpack_large')).toBe(1450);
+    expect(getTraderOffer('offer_equip_backpack_expedition')).toBeUndefined();
+
+    for (const offer of TRADER_OFFERS) {
+      expect(offer.price).toBe(priceFor(offer.defId, offer.quantity));
+      expect(offer.price).toBeGreaterThan(0);
+    }
+  });
+
+  it('priceFor desconhecido, fora da tabela ou quantidade inválida vale zero e arredonda por quantidade', () => {
+    expect(priceFor('item_inexistente', 12)).toBe(0);
+    expect(priceFor('equip_backpack_expedition', 1)).toBe(0);
+    expect(priceFor('item_medkit', 0)).toBe(0);
+    expect(priceFor('item_medkit', -1)).toBe(0);
+    expect(priceFor('item_medkit', 1.5)).toBe(0);
+    expect(priceFor('ammo_9mm', 1)).toBe(1);
+    expect(priceFor('ammo_9mm', 30)).toBe(38);
+    expect(priceFor('ammo_9mm', 60)).toBe(75);
+    expect(priceFor('item_medkit', 3)).toBe(240);
+  });
+
+  it('venda de duráveis não é inflada pela tabela de compra', () => {
+    expect(sellValue('weapon_pistol', 1)).toBe(108);
+    expect(sellValue('weapon_smg', 1)).toBe(192);
+    expect(sellValue('equip_body_armor_light', 1)).toBe(54);
+    expect(sellValue('equip_backpack_pouch', 1)).toBe(21);
+    expect(sellValue('equip_backpack_expedition', 1)).toBe(240);
+    expect(sellValue('item_multitool', 1)).toBe(90);
   });
 });
 
@@ -219,8 +284,8 @@ describe('economia — canAfford / planBuy', () => {
 
     expect(plan.ok).toBe(true);
     expect(plan.target).toBe('stash');
-    expect(plan.cost).toBe(60);
-    expect(plan.remainingCredits).toBe(440);
+    expect(plan.cost).toBe(80);
+    expect(plan.remainingCredits).toBe(420);
     expect(plan.offer?.defId).toBe('item_medkit');
     expect(stash.items).toHaveLength(0); // plano puro não muta
   });
@@ -279,21 +344,21 @@ describe('economia — canAfford / planBuy', () => {
 
   it('planeja compra de equipamento e capacete validando saldo e espaço', () => {
     const stash = grid(12, 8);
-    const armor = planBuy('offer_equip_body_armor_heavy', 500, destinations(stash));
+    const armor = planBuy('offer_equip_body_armor_heavy', 2000, destinations(stash));
     expect(armor.ok).toBe(true);
-    expect(armor.cost).toBe(420);
-    expect(armor.remainingCredits).toBe(80);
+    expect(armor.cost).toBe(1650);
+    expect(armor.remainingCredits).toBe(350);
 
-    const helmet = planBuy('offer_equip_helmet_tactical', 150, destinations(stash));
+    const helmet = planBuy('offer_equip_helmet_tactical', 500, destinations(stash));
     expect(helmet.ok).toBe(true);
-    expect(helmet.cost).toBe(150);
-    expect(helmet.remainingCredits).toBe(0);
+    expect(helmet.cost).toBe(420);
+    expect(helmet.remainingCredits).toBe(80);
 
-    const poor = planBuy('offer_equip_gas_mask', 169, destinations(stash));
+    const poor = planBuy('offer_equip_gas_mask', 479, destinations(stash));
     expect(poor).toMatchObject({ ok: false, reason: 'insufficient-credits', cost: 0 });
 
-    const noSpace = planBuy('offer_equip_body_armor_heavy', 500, destinations(fullGrid(), fullGrid()));
-    expect(noSpace).toMatchObject({ ok: false, reason: 'no-space', cost: 0, remainingCredits: 500 });
+    const noSpace = planBuy('offer_equip_body_armor_heavy', 2000, destinations(fullGrid(), fullGrid()));
+    expect(noSpace).toMatchObject({ ok: false, reason: 'no-space', cost: 0, remainingCredits: 2000 });
   });
 
   it('oferta desconhecida falha antes de checar saldo/espaço', () => {

@@ -1,12 +1,13 @@
 import { clamp } from '../../shared/math';
+import { MAX_WEIGHT_RATIO, NO_BACKPACK_CARRY_CAPACITY_KG } from '../../shared/items';
 import type { WeightBand } from '../../shared/state';
 
 /**
- * Faixas de peso do GDD (plano, seção 9.4).
+ * Faixas de peso do GDD (plano, seção 9.4) + capacidade por mochila (P5.3).
  *
- * `weightRatio` é um número de debug 0..1.2: 1.0 = 100% da capacidade
- * (40 kg). Acima de 1.0 o operador fica sobrecarregado e não pode usar o
- * grappling hook.
+ * `weightRatio` é um número de debug 0..1.2: 1.0 = 100% da capacidade nominal
+ * da mochila equipada (sem mochila = 8 kg; bônus de talento soma em cima).
+ * Acima de 1.0 o operador fica sobrecarregado e não pode usar o grappling hook.
  *
  * O tipo canônico vive em `state.ts` (contrato do snapshot) e é reexportado
  * aqui para consumidores do WeightSystem.
@@ -23,7 +24,8 @@ export interface WeightProfile {
 
 export const WEIGHT_LIMITS = {
   minRatio: 0,
-  maxRatio: 1.2,
+  maxRatio: MAX_WEIGHT_RATIO,
+  /** Capacidade legada (kg) mantida para compatibilidade de exports. */
   maxKg: 40,
 } as const;
 
@@ -110,54 +112,62 @@ export function isGrappleAllowed(ratio: number): boolean {
   return getWeightProfile(ratio).grappleEnabled;
 }
 
+function resolveNominalCapacityKg(baseCapacityKg: number): number {
+  return Number.isFinite(baseCapacityKg) && baseCapacityKg > 0
+    ? baseCapacityKg
+    : NO_BACKPACK_CARRY_CAPACITY_KG;
+}
+
 /**
- * Capacidade nominal efetiva em kg (40 kg + bônus de talento, ex.: +6 kg do
- * `logistics_capacity`). Bônus inválido/negativo é ignorado.
+ * Capacidade nominal efetiva em kg (P5.3): capacidade da mochila equipada
+ * (padrão sem mochila = 8 kg) + bônus de talento (ex.: +6 kg do
+ * `logistics_capacity`). Base inválida cai em 8 kg; bônus inválido/negativo é
+ * ignorado.
  */
-export function effectiveNominalWeightKg(bonusKg = 0): number {
+export function effectiveNominalWeightKg(
+  baseCapacityKg: number = NO_BACKPACK_CARRY_CAPACITY_KG,
+  bonusKg = 0,
+): number {
+  const base = resolveNominalCapacityKg(baseCapacityKg);
   const bonus =
     typeof bonusKg === 'number' && Number.isFinite(bonusKg) && bonusKg > 0
       ? bonusKg
       : 0;
-  return WEIGHT_LIMITS.maxKg + bonus;
+  return base + bonus;
 }
 
-/** Teto absoluto efetivo em kg (nominal × 1,2; 48 kg sem talento). */
-export function effectiveMaxWeightKg(bonusKg = 0): number {
-  return effectiveNominalWeightKg(bonusKg) * WEIGHT_LIMITS.maxRatio;
+/** Teto absoluto efetivo em kg (nominal × 1,2). */
+export function effectiveMaxWeightKg(
+  baseCapacityKg: number = NO_BACKPACK_CARRY_CAPACITY_KG,
+  bonusKg = 0,
+): number {
+  return effectiveNominalWeightKg(baseCapacityKg, bonusKg) * WEIGHT_LIMITS.maxRatio;
 }
 
 /** Peso em kg exibido no HUD: 1.0 = capacidade nominal, saturado nela. */
 export function weightRatioToKg(
   ratio: number,
-  nominalCapacityKg: number = WEIGHT_LIMITS.maxKg,
+  nominalCapacityKg: number = NO_BACKPACK_CARRY_CAPACITY_KG,
 ): number {
-  const capacity =
-    Number.isFinite(nominalCapacityKg) && nominalCapacityKg > 0
-      ? nominalCapacityKg
-      : WEIGHT_LIMITS.maxKg;
+  const capacity = resolveNominalCapacityKg(nominalCapacityKg);
   return Math.min(clampWeightRatio(ratio), 1) * capacity;
 }
 
 /**
  * Converte massa em kg para o ratio de peso: `clamp(kg / capacidade, 0, 1.2)`.
  *
- * Sem bônus: 40 kg ⇒ 1.0 (capacidade nominal) e 48 kg ⇒ 1.2 (teto). Com o
- * talento de +6 kg a capacidade nominal vira 46 kg (1.0) e o teto 55,2 kg.
- * `NaN` cai em 0; infinito satura no limite correspondente.
+ * Sem mochila (capacidade padrão 8 kg): 8 kg ⇒ 1.0 (nominal) e 9,6 kg ⇒ 1.2
+ * (teto). Com a Pochete (12 kg): 12 kg ⇒ 1.0 e 14,4 kg ⇒ 1.2. `NaN` cai em 0;
+ * infinito satura no limite correspondente.
  */
 export function kgToWeightRatio(
   kg: number,
-  nominalCapacityKg: number = WEIGHT_LIMITS.maxKg,
+  nominalCapacityKg: number = NO_BACKPACK_CARRY_CAPACITY_KG,
 ): number {
   if (Number.isNaN(kg)) {
     return WEIGHT_LIMITS.minRatio;
   }
 
-  const capacity =
-    Number.isFinite(nominalCapacityKg) && nominalCapacityKg > 0
-      ? nominalCapacityKg
-      : WEIGHT_LIMITS.maxKg;
-
+  const capacity = resolveNominalCapacityKg(nominalCapacityKg);
   return clamp(kg / capacity, WEIGHT_LIMITS.minRatio, WEIGHT_LIMITS.maxRatio);
 }

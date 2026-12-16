@@ -561,20 +561,65 @@ export function sumGridWeight(
   return total;
 }
 
+/** Equipamentos vestidos no operador que entram no peso carregado (P5.3). */
+export interface EquippedWeightInput {
+  readonly weapons?: readonly (ItemInstance | null | undefined)[];
+  readonly armor?: ItemInstance | null;
+  readonly helmet?: ItemInstance | null;
+  readonly belt?: ItemInstance | null;
+  readonly backpack?: ItemInstance | null;
+}
+
 /**
- * Peso carregado (v0.3.2, E3): mochila + cinto vestível.
+ * Soma o peso dos itens equipados (P5.3): armas (com mods acoplados
+ * recursivamente), armadura, capacete/máscara, cinto e mochila. Entradas
+ * nulas/ausentes são ignoradas.
+ */
+export function equippedWeightKg(
+  equipped: EquippedWeightInput | null | undefined,
+  defs: Readonly<Record<ItemId, ItemDef>> = ITEM_DEFS,
+): number {
+  if (!equipped) {
+    return 0;
+  }
+
+  let total = 0;
+  const add = (instance: ItemInstance | null | undefined): void => {
+    if (instance) {
+      total += itemWeight(instance, defs);
+    }
+  };
+
+  if (equipped.weapons) {
+    for (const weapon of equipped.weapons) {
+      add(weapon);
+    }
+  }
+  add(equipped.armor);
+  add(equipped.helmet);
+  add(equipped.belt);
+  add(equipped.backpack);
+
+  return total;
+}
+
+/**
+ * Peso carregado (P5.3, estilo Tarkov): mochila + cinto vestível + itens
+ * equipados (armas, mods acoplados, armadura, capacete, cinto e mochila).
  *
- * Itens EQUIPADOS (armas, armadura, cinto, mochila) não entram no cálculo,
- * como já acontecia com as armas; o conteúdo do cinto conta como o da
- * mochila. `beltGrid` é `null` quando não há cinto equipado.
+ * O conteúdo do cinto conta como o da mochila; `beltGrid` é `null` quando não
+ * há cinto equipado. O `safeGrid` do Pet não faz parte deste cálculo. Chamadas
+ * antigas com 2 argumentos continuam funcionando (só as duas grades).
  */
 export function carriedWeight(
   backpackGrid: InventoryGrid,
   beltGrid: InventoryGrid | null,
+  equipped?: EquippedWeightInput | null,
+  defs: Readonly<Record<ItemId, ItemDef>> = ITEM_DEFS,
 ): number {
-  const backpack = sumGridWeight(backpackGrid, ITEM_DEFS);
-  const belt = beltGrid ? sumGridWeight(beltGrid, ITEM_DEFS) : 0;
-  return backpack + belt;
+  const backpack = sumGridWeight(backpackGrid, defs);
+  const belt = beltGrid ? sumGridWeight(beltGrid, defs) : 0;
+  return backpack + belt + equippedWeightKg(equipped, defs);
 }
 
 /* ------------------------------------------------------------------------ */

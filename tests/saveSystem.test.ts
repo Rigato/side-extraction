@@ -60,6 +60,7 @@ function makeSave(
     progression: createDefaultProgression(),
     baseWings: createDefaultBaseWings(),
     preRaidBuff: null,
+    petUnlocked: false,
   };
 }
 
@@ -201,8 +202,11 @@ describe('parseSave / serializeSave', () => {
     expect(parsed.save).toEqual(save);
     expect(parsed.save.version).toBe(4);
     expect(parsed.save.stash.items).toEqual([]);
-    expect(parsed.save.backpack).toMatchObject({ width: 6, height: 5 });
+    // P5.3: Pochete 3×3, Pet bloqueado e 100 CR.
+    expect(parsed.save.backpack).toMatchObject({ width: 3, height: 3 });
     expect(parsed.save.backpack.items).toHaveLength(3);
+    expect(parsed.save.petUnlocked).toBe(false);
+    expect(parsed.save.credits).toBe(STARTING_CREDITS);
     expect(
       parsed.save.backpack.items
         .filter((entry) => entry.instance.defId === 'item_medkit')
@@ -216,10 +220,10 @@ describe('parseSave / serializeSave', () => {
     expect(parsed.save.loadout.weapons[0]?.defId).toBe('weapon_pistol');
     expect(parsed.save.loadout.weapons[1]).toBeNull();
     expect(parsed.save.loadout.activeIndex).toBe(0);
-    expect(loadoutEquipBackpack(parsed.save)).toBe('equip_backpack_small');
+    expect(loadoutEquipBackpack(parsed.save)).toBe('equip_backpack_pouch');
   });
 
-  it('round-trip do save padrão P5.1 não viola stackMax de medkit', () => {
+  it('round-trip do save padrão P5.3 não viola stackMax de medkit', () => {
     const save = createDefaultSave({ now: FIXED_NOW });
     const parsed = parseSave(serializeSave(save));
 
@@ -545,13 +549,15 @@ describe('SaveSystem — carga e recuperação', () => {
     expect(save.loadout.weapons[0]?.defId).toBe('weapon_pistol');
     expect(save.loadout.weapons[1]).toBeNull();
     expect(save.loadout.activeIndex).toBe(0);
-    expect(loadoutEquipBackpack(save)).toBe('equip_backpack_small');
-    expect(save.backpack?.width).toBe(6);
-    expect(save.backpack?.height).toBe(5);
+    expect(loadoutEquipBackpack(save)).toBe('equip_backpack_pouch');
+    expect(save.backpack?.width).toBe(3);
+    expect(save.backpack?.height).toBe(3);
     expect(save.backpack?.items).toHaveLength(3);
     expect(save.belt).toEqual({ width: 3, height: 1, items: [] });
     expect(save.safeGrid).toEqual({ width: 2, height: 2, items: [] });
     expect(save.credits).toBe(STARTING_CREDITS);
+    expect(save.credits).toBe(100);
+    expect(save.petUnlocked).toBe(false);
     expect(storage.getItem(SAVE_STORAGE_KEY)).toBeNull();
   });
 
@@ -956,7 +962,7 @@ describe('Integração InventorySystem + SaveSystem', () => {
 
     expect(inventoryA.getCredits()).toBe(STARTING_CREDITS);
     expect(inventoryA.buyItem('offer_item_medkit')).toBe(true);
-    expect(inventoryA.getCredits()).toBe(STARTING_CREDITS - 60);
+    expect(inventoryA.getCredits()).toBe(STARTING_CREDITS - 80);
     inventoryA.saveNow();
 
     const busB = new GameBus();
@@ -968,8 +974,8 @@ describe('Integração InventorySystem + SaveSystem', () => {
       now: FIXED_NOW,
     });
 
-    expect(inventoryB.getCredits()).toBe(STARTING_CREDITS - 60);
-    expect(inventoryB.getInventoryUiState().credits).toBe(STARTING_CREDITS - 60);
+    expect(inventoryB.getCredits()).toBe(STARTING_CREDITS - 80);
+    expect(inventoryB.getInventoryUiState().credits).toBe(STARTING_CREDITS - 80);
   });
 });
 
@@ -980,7 +986,8 @@ describe('SaveSystem — cofre do Pet entre sessões (WP1.4)', () => {
     const savesA = new SaveSystem({ storage, bus: busA, now: FIXED_NOW });
     const inventoryA = new InventorySystem({
       bus: busA,
-      initialSave: savesA.load(),
+      // P5.3: Pet liberado no perfil de teste (o bloqueio tem cobertura própria).
+      initialSave: { ...savesA.load(), petUnlocked: true },
       saveSink: savesA,
       now: FIXED_NOW,
     });
@@ -1007,6 +1014,8 @@ describe('SaveSystem — cofre do Pet entre sessões (WP1.4)', () => {
     expect(
       inventoryB.getSafeGrid().items.map((entry) => entry.instance.defId),
     ).toEqual(['item_medkit']);
+    expect(inventoryB.isPetUnlocked()).toBe(true);
+    expect(inventoryB.createSaveData().petUnlocked).toBe(true);
     expect(inventoryB.createSaveData().safeGrid?.width).toBe(2);
     expect(inventoryB.createSaveData().safeGrid?.height).toBe(2);
 
@@ -1022,11 +1031,13 @@ describe('SaveSystem — cofre do Pet entre sessões (WP1.4)', () => {
     const loaded = system.load();
 
     expect(loaded.safeGrid).toEqual({ width: 2, height: 2, items: [] });
+    expect(loaded.petUnlocked).toBe(false);
     const raw = JSON.parse(storage.getItem(SAVE_STORAGE_KEY) ?? '{}') as Record<
       string,
       unknown
     >;
     expect(raw['safeGrid']).toEqual({ width: 2, height: 2, items: [] });
+    expect(raw['petUnlocked']).toBe(false);
   });
 
   it('persiste itens 1×2 no cofre 2×2 entre sessões', () => {
@@ -1035,7 +1046,7 @@ describe('SaveSystem — cofre do Pet entre sessões (WP1.4)', () => {
     const savesA = new SaveSystem({ storage, bus: busA, now: FIXED_NOW });
     const inventoryA = new InventorySystem({
       bus: busA,
-      initialSave: savesA.load(),
+      initialSave: { ...savesA.load(), petUnlocked: true },
       saveSink: savesA,
       now: FIXED_NOW,
     });
@@ -1090,13 +1101,15 @@ describe('SaveSystem — cofre do Pet entre sessões (WP1.4)', () => {
     ];
     const raw = JSON.parse(serializeSave(makeSave())) as Record<string, unknown>;
     raw['safeGrid'] = { width: 2, height: 1, items: legacyItems };
+    // Save antigo não tinha `petUnlocked`: precisa ser inferido pelo cofre.
+    delete raw['petUnlocked'];
     storage.setItem(SAVE_STORAGE_KEY, JSON.stringify(raw));
 
     const loaded = system.load();
 
-    // A promoção acontece no parse (a versão lógica já é 4, então o SaveSystem
-    // não regrava imediatamente); o próximo save persiste a grade 2×2.
+    // P5.3: save antigo com itens no cofre (sem `petUnlocked`) infere Pet liberado.
     expect(loaded.safeGrid).toEqual({ width: 2, height: 2, items: legacyItems });
+    expect(loaded.petUnlocked).toBe(true);
     expect(system.saveNow(loaded)).toBe(true);
 
     const stored = JSON.parse(storage.getItem(SAVE_STORAGE_KEY) ?? '{}') as Record<
@@ -1104,6 +1117,7 @@ describe('SaveSystem — cofre do Pet entre sessões (WP1.4)', () => {
       unknown
     >;
     expect(stored['safeGrid']).toEqual({ width: 2, height: 2, items: legacyItems });
+    expect(stored['petUnlocked']).toBe(true);
   });
 });
 
@@ -1255,7 +1269,7 @@ describe('HARD RESET — todas as chaves de save/run, defaults e áudio preserva
         now: FIXED_NOW,
       });
       expect(inventory.buyItem('offer_item_medkit')).toBe(true);
-      expect(inventory.getCredits()).toBe(STARTING_CREDITS - 60);
+      expect(inventory.getCredits()).toBe(STARTING_CREDITS - 80);
       if (inRaid) {
         inventory.setStashAvailable(false);
         inventory.setRaidWasActive(true);
@@ -1272,8 +1286,8 @@ describe('HARD RESET — todas as chaves de save/run, defaults e áudio preserva
       expect(inventory.getCredits()).toBe(STARTING_CREDITS);
       expect(inventory.getStash().items).toEqual([]);
       expect(inventory.getBackpack().items).toHaveLength(3);
-      expect(inventory.getBackpack().width).toBe(6);
-      expect(inventory.getBackpack().height).toBe(5);
+      expect(inventory.getBackpack().width).toBe(3);
+      expect(inventory.getBackpack().height).toBe(3);
       expect(inventory.getBackpack().items.map((entry) => entry.instance.defId).sort()).toEqual([
         'ammo_9mm',
         'item_medkit',
@@ -1281,13 +1295,14 @@ describe('HARD RESET — todas as chaves de save/run, defaults e áudio preserva
       ]);
       expect(inventory.getBeltGrid()).toBeNull();
       expect(inventory.getSafeGrid()).toEqual({ width: 2, height: 2, items: [] });
+      expect(inventory.isPetUnlocked()).toBe(false);
       expect(inventory.getWeaponSlots()[0]?.defId).toBe('weapon_pistol');
       expect(inventory.getWeaponSlots()[1]).toBeNull();
       expect(inventory.getActiveWeaponSlot()).toBe(0);
       expect(inventory.getEquipment().armor).toBeNull();
       expect(inventory.getEquipment().helmet).toBeNull();
       expect(inventory.getEquipment().belt).toBeNull();
-      expect(inventory.getEquipment().backpack?.defId).toBe('equip_backpack_small');
+      expect(inventory.getEquipment().backpack?.defId).toBe('equip_backpack_pouch');
       expect(inventory.getRaidWasActive()).toBe(false);
       expect(toasts.at(-1)).toMatchObject({ tone: 'success' });
       expect(toasts.at(-1)?.message).toContain('HARD RESET');
@@ -1303,12 +1318,13 @@ describe('HARD RESET — todas as chaves de save/run, defaults e áudio preserva
       }).load();
       expect(reloaded.credits).toBe(STARTING_CREDITS);
       expect(reloaded.stash.items).toEqual([]);
-      expect(reloaded.backpack).toMatchObject({ width: 6, height: 5 });
+      expect(reloaded.backpack).toMatchObject({ width: 3, height: 3 });
       expect(reloaded.backpack?.items).toHaveLength(3);
       expect(reloaded.safeGrid).toEqual({ width: 2, height: 2, items: [] });
+      expect(reloaded.petUnlocked).toBe(false);
       expect(reloaded.loadout.weapons[0]?.defId).toBe('weapon_pistol');
       expect(reloaded.loadout.weapons[1]).toBeNull();
-      expect(reloaded.loadout.equipment?.backpack?.defId).toBe('equip_backpack_small');
+      expect(reloaded.loadout.equipment?.backpack?.defId).toBe('equip_backpack_pouch');
       expect(reloadToasts).toHaveLength(0);
     }
   });
@@ -1323,7 +1339,7 @@ describe('F1 — loadout equipado no Abrigo sobrevive ao flush + nova run', () =
       instanceId: 'base-new-sniper',
       defId: 'weapon_sniper',
       quantity: 1,
-      durability: 77,
+      durability: 50, // P5.3: maxDurability do sniper é 60
       mods: {
         stock: { instanceId: 'base-mod-stock', defId: 'mod_stock_light', quantity: 1 },
       },
@@ -1378,7 +1394,7 @@ describe('F1 — loadout equipado no Abrigo sobrevive ao flush + nova run', () =
     const [slot0, slot1] = inventoryB.getWeaponSlots();
     expect(slot0?.instanceId).toBe('base-new-sniper');
     expect(slot0?.defId).toBe('weapon_sniper');
-    expect(slot0?.durability).toBe(77);
+    expect(slot0?.durability).toBe(50);
     expect(slot0?.mods?.stock?.defId).toBe('mod_stock_light');
     expect(slot1?.instanceId).toBe('base-new-rifle');
     expect(slot1?.defId).toBe('weapon_rifle');
@@ -1499,6 +1515,8 @@ describe('F1 — loadout equipado no Abrigo sobrevive ao flush + nova run', () =
         },
       ],
     });
+    // P5.3: save antigo com itens no cofre e sem petUnlocked infere liberado.
+    expect(loaded.petUnlocked).toBe(true);
   });
 });
 
@@ -1562,25 +1580,40 @@ describe('saveSystem — Base 2D: alas, cofre 3×2 e buff (WP3.1)', () => {
     const bus = new GameBus();
     const saves = new SaveSystem({ storage, bus, now: FIXED_NOW });
     const base = createDefaultSave({ now: FIXED_NOW });
+    // P5.3: custos novos (Ala2 10 scrap+3 elec; Ala3 12 scrap+8 elec+6 med;
+    // upgrade 4 elec: total 22 scrap, 15 elec, 6 med; CR 1.200+3.200+900+250=5.550).
+    const resources: StashItem[] = [];
+    for (let index = 0; index < 22; index += 1) {
+      resources.push({
+        instance: { instanceId: `s-scrap-${index}`, defId: 'loot_scrap', quantity: 1 },
+        x: index % 12,
+        y: Math.floor(index / 12),
+      });
+    }
+    for (let index = 0; index < 15; index += 1) {
+      resources.push({
+        instance: { instanceId: `s-elec-${index}`, defId: 'loot_electronics', quantity: 1 },
+        x: index < 12 ? index : index - 12,
+        y: index < 12 ? 2 : 4,
+      });
+    }
+    for (let index = 0; index < 6; index += 1) {
+      resources.push({
+        instance: { instanceId: `s-med-${index}`, defId: 'loot_medsupplies', quantity: 1 },
+        x: index,
+        y: 6,
+      });
+    }
     const initial = {
       ...base,
-      credits: 5000,
+      petUnlocked: true,
+      credits: 6000,
       stash: {
         width: 12,
         height: 8,
-        items: [
-          { instance: { instanceId: 's-scrap-1', defId: 'loot_scrap', quantity: 1 }, x: 0, y: 0 },
-          { instance: { instanceId: 's-scrap-2', defId: 'loot_scrap', quantity: 1 }, x: 1, y: 0 },
-          { instance: { instanceId: 's-scrap-3', defId: 'loot_scrap', quantity: 1 }, x: 2, y: 0 },
-          { instance: { instanceId: 's-scrap-4', defId: 'loot_scrap', quantity: 1 }, x: 3, y: 0 },
-          { instance: { instanceId: 's-elec-1', defId: 'loot_electronics', quantity: 1 }, x: 4, y: 0 },
-          { instance: { instanceId: 's-elec-2', defId: 'loot_electronics', quantity: 1 }, x: 5, y: 0 },
-          { instance: { instanceId: 's-elec-3', defId: 'loot_electronics', quantity: 1 }, x: 6, y: 0 },
-          { instance: { instanceId: 's-med-1', defId: 'loot_medsupplies', quantity: 1 }, x: 7, y: 0 },
-          { instance: { instanceId: 's-med-2', defId: 'loot_medsupplies', quantity: 1 }, x: 8, y: 0 },
-        ],
+        items: resources,
       },
-      backpack: { width: 8, height: 6, items: [] },
+      backpack: { width: 6, height: 5, items: [] },
     };
     const inventory = new InventorySystem({
       bus,
@@ -1589,6 +1622,11 @@ describe('saveSystem — Base 2D: alas, cofre 3×2 e buff (WP3.1)', () => {
       now: FIXED_NOW,
     });
 
+    expect(
+      inventory
+        .getStash()
+        .items.filter((entry) => entry.instance.defId === 'loot_scrap'),
+    ).toHaveLength(22);
     expect(inventory.unlockBaseWing(2)).toBe(true);
     expect(inventory.unlockBaseWing(3)).toBe(true);
     expect(inventory.upgradeDroneSafe()).toBe(true);
@@ -1601,7 +1639,8 @@ describe('saveSystem — Base 2D: alas, cofre 3×2 e buff (WP3.1)', () => {
     expect(loaded.baseWings).toEqual({ unlocked: [1, 2, 3] });
     expect(loaded.preRaidBuff).toEqual({ kind: 'resistance' });
     expect(loaded.safeGrid).toMatchObject({ width: 3, height: 2 });
-    expect(loaded.credits).toBe(5000 - 400 - 900 - 150 - 120);
+    expect(loaded.petUnlocked).toBe(true);
+    expect(loaded.credits).toBe(6000 - 1200 - 3200 - 900 - 250);
 
     const reloaded = new InventorySystem({
       bus,
@@ -1611,6 +1650,7 @@ describe('saveSystem — Base 2D: alas, cofre 3×2 e buff (WP3.1)', () => {
     });
     expect(reloaded.getBaseWings()).toEqual({ unlocked: [1, 2, 3] });
     expect(reloaded.getSafeGrid()).toMatchObject({ width: 3, height: 2 });
+    expect(reloaded.isPetUnlocked()).toBe(true);
     expect(reloaded.getPreRaidBuff()).toEqual({ kind: 'resistance' });
     expect(reloaded.consumePreRaidBuff()).toEqual({ kind: 'resistance' });
     expect(reloaded.createSaveData().preRaidBuff).toBeNull();
@@ -1638,5 +1678,94 @@ describe('saveSystem — Base 2D: alas, cofre 3×2 e buff (WP3.1)', () => {
     >;
     expect(stored['baseWings']).toEqual({ unlocked: [1] });
     expect(stored['preRaidBuff']).toBeNull();
+  });
+});
+
+describe('P5.3 — craft_pet_drone e persistência do petUnlocked entre sessões', () => {
+  it('fabrica o Mini-Drone no abrigo, grava petUnlocked=true e o cofre funciona após reload', () => {
+    const storage = new MemoryStorage();
+    const busA = new GameBus();
+    const savesA = new SaveSystem({ storage, bus: busA, now: FIXED_NOW });
+    const materials: StashItem[] = [];
+    for (let index = 0; index < 12; index += 1) {
+      materials.push({
+        instance: {
+          instanceId: `pet-scrap-${index}`,
+          defId: 'loot_scrap',
+          quantity: 1,
+        },
+        x: index,
+        y: 0,
+      });
+    }
+    for (let index = 0; index < 8; index += 1) {
+      materials.push({
+        instance: {
+          instanceId: `pet-elec-${index}`,
+          defId: 'loot_electronics',
+          quantity: 1,
+        },
+        x: index,
+        y: 1,
+      });
+    }
+    for (let index = 0; index < 4; index += 1) {
+      materials.push({
+        instance: {
+          instanceId: `pet-med-${index}`,
+          defId: 'loot_medsupplies',
+          quantity: 1,
+        },
+        x: index,
+        y: 3,
+      });
+    }
+    const initial: SaveData = {
+      ...createDefaultSave({ now: FIXED_NOW }),
+      stash: { width: 12, height: 8, items: materials },
+    };
+
+    const inventoryA = new InventorySystem({
+      bus: busA,
+      initialSave: initial,
+      saveSink: savesA,
+      now: FIXED_NOW,
+    });
+    expect(inventoryA.isPetUnlocked()).toBe(false);
+    expect(inventoryA.craftItem('craft_pet_drone')).toBe(true);
+    expect(inventoryA.isPetUnlocked()).toBe(true);
+    expect(inventoryA.getSafeGrid()).toEqual({ width: 2, height: 2, items: [] });
+    inventoryA.saveNow();
+    inventoryA.dispose();
+    savesA.dispose();
+
+    const raw = JSON.parse(storage.getItem(SAVE_STORAGE_KEY) ?? '{}') as Record<
+      string,
+      unknown
+    >;
+    expect(raw['petUnlocked']).toBe(true);
+    expect(raw['safeGrid']).toEqual({ width: 2, height: 2, items: [] });
+
+    const busB = new GameBus();
+    const savesB = new SaveSystem({ storage, bus: busB, now: FIXED_NOW });
+    const loaded = savesB.load();
+    expect(loaded.petUnlocked).toBe(true);
+    const inventoryB = new InventorySystem({
+      bus: busB,
+      initialSave: loaded,
+      saveSink: savesB,
+      now: FIXED_NOW,
+    });
+    expect(inventoryB.isPetUnlocked()).toBe(true);
+    const medkit = inventoryB
+      .getBackpack()
+      .items.find((item) => item.instance.defId === 'item_medkit');
+    expect(medkit).toBeDefined();
+    expect(
+      inventoryB.moveSafeItem('toSafe', medkit?.instance.instanceId ?? ''),
+    ).toBe(true);
+    expect(inventoryB.getSafeGrid().items).toHaveLength(1);
+    inventoryB.dispose();
+    savesB.dispose();
   });
 });

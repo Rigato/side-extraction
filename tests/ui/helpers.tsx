@@ -71,6 +71,10 @@ export function makeInventoryState(
     },
     stashAvailable: true,
     credits: STARTING_CREDITS,
+    // P5.3: o campo é aditivo e `undefined/false` significa BLOQUEADO na UI.
+    // Os fluxos legados de cofre dos fixtures presumem o Mini-Drone fabricado;
+    // testes de bloqueio devem passar `petUnlocked: false` explicitamente.
+    petUnlocked: true,
     weight: { kg: 3.4, maxKg: 48, ratio: 3.4 / 48, band: 'light' },
     ...overrides,
   };

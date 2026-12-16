@@ -14,6 +14,7 @@ import { formatCredits } from '../../shared/economy';
 import { emitUiClick } from '../audio/uiSfx';
 import { inventoryCommands } from '../hooks/useInventory';
 import type { InventoryUiState } from '../../shared/state';
+import { isPetUnlocked } from '../inventory/inventoryViewMath';
 import { NpcPortrait } from './NpcPortrait';
 
 const FOCUS_RING =
@@ -114,6 +115,8 @@ export function ExpansionPanel({ state, className }: ExpansionPanelProps) {
   const safeHeight = state.safeGrid?.height ?? 2;
   const upgraded = safeWidth === 3 && safeHeight === 2;
   const wing3 = isWingUnlocked(wings, 3);
+  /** P5.3: sem Mini-Drone fabricado o cofre não existe — upgrade travado. */
+  const petUnlocked = isPetUnlocked(state);
   const droneCost = DRONE_SAFE_UPGRADE_COST;
   const droneCheck = checkBaseCost(
     droneCost,
@@ -121,7 +124,8 @@ export function ExpansionPanel({ state, className }: ExpansionPanelProps) {
     state.stash,
     state.backpack,
   );
-  const droneDisabled = !wing3 || upgraded || !droneCheck.affordable;
+  const droneDisabled =
+    !wing3 || !petUnlocked || upgraded || !droneCheck.affordable;
   const discountPercent = Math.round(
     (1 - baseRepairCraftCostMultiplier(wings)) * 100,
   );
@@ -223,25 +227,30 @@ export function ExpansionPanel({ state, className }: ExpansionPanelProps) {
           </div>
           <p className="mt-1 text-[9px] leading-relaxed tracking-[0.06em] text-muted">
             Expande o cofre do drone de 2×2 para 3×2 preservando os itens e as
-            regras atuais (nunca aceita armas). Requer Ala 3 desbloqueada.
+            regras atuais (nunca aceita armas). Requer Ala 3 desbloqueada e
+            Mini-Drone fabricado na Bancada.
           </p>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
             <span
               className={`text-[9px] tracking-[0.12em] ${
                 upgraded
                   ? 'text-cyan'
-                  : !wing3 || !droneCheck.affordable
+                  : !wing3 || !petUnlocked || !droneCheck.affordable
                     ? 'text-rust'
                     : 'text-muted'
               }`}
             >
               {upgraded
                 ? 'ESTADO: COFRE EXPANDIDO (3×2)'
-                : `${wing3 ? '' : 'REQUER ALA 3 · '}CUSTO: ${formatBaseCost(droneCost)}${
-                    wing3 && !droneCheck.affordable
-                      ? ` · ${shortfallLabel(droneCost, credits, state) ?? 'requisitos insuficientes'}`
-                      : ''
-                  }`}
+                : !wing3
+                  ? `REQUER ALA 3 · CUSTO: ${formatBaseCost(droneCost)}`
+                  : !petUnlocked
+                    ? `REQUER MINI-DRONE FABRICADO · CUSTO: ${formatBaseCost(droneCost)}`
+                    : `CUSTO: ${formatBaseCost(droneCost)}${
+                        !droneCheck.affordable
+                          ? ` · ${shortfallLabel(droneCost, credits, state) ?? 'requisitos insuficientes'}`
+                          : ''
+                      }`}
             </span>
             {!upgraded && (
               <button
@@ -251,11 +260,16 @@ export function ExpansionPanel({ state, className }: ExpansionPanelProps) {
                 title={
                   !wing3
                     ? 'Desbloqueie a Ala 3 primeiro.'
-                    : !droneCheck.affordable
-                      ? 'Saldo ou eletrônicos insuficientes.'
-                      : `Debita ${formatBaseCost(droneCost)} e expande o cofre para 3×2.`
+                    : !petUnlocked
+                      ? 'Fabrique o Mini-Drone na Bancada para liberar o cofre.'
+                      : !droneCheck.affordable
+                        ? 'Saldo ou eletrônicos insuficientes.'
+                        : `Debita ${formatBaseCost(droneCost)} e expande o cofre para 3×2.`
                 }
                 onClick={() => {
+                  if (droneDisabled) {
+                    return;
+                  }
                   emitUiClick(0.7);
                   inventoryCommands.upgradeDroneSafe();
                 }}

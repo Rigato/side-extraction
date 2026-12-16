@@ -45,6 +45,7 @@ function makeSave(options: {
   const base = createDefaultSave({ now: () => NOW });
   return {
     ...base,
+    petUnlocked: (options.safe?.length ?? 0) > 0 ? true : base.petUnlocked,
     credits: options.credits ?? 500,
     backpack: grid(8, 6, options.backpack ?? []),
     safeGrid: grid(2, 2, options.safe ?? []),

@@ -29,6 +29,18 @@ const catalog = JSON.parse(
 const mapped = Object.values(ITEM_ASSET_MAP);
 const defIds = Object.keys(ITEM_DEFS);
 
+/**
+ * Chaves referenciadas pelo mapa cujo PNG/lote ainda não foi publicado no
+ * catálogo. Igual à exceção histórica de `icon_arena_pass`: o itemAssetMap é
+ * contrato de código e a UI cai no fallback geométrico até o Antigravity
+ * publicar o lote. Nunca marcar `available` artificialmente.
+ */
+const PENDING_CATALOG_KEYS: ReadonlySet<string> = new Set([
+  'icon_arena_pass',
+  'icon_backpack_pouch',
+  'icon_backpack_expedition',
+]);
+
 function catalogAsset(key: string): CatalogAsset {
   const asset = catalog.assets[key];
   expect(asset, `chave ausente no catálogo: ${key}`).toBeTruthy();
@@ -36,9 +48,9 @@ function catalogAsset(key: string): CatalogAsset {
 }
 
 describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
-  it('mapeia os 40 defIds canônicos, sem sobra nem falta', () => {
-    expect(defIds).toHaveLength(40);
-    expect(mapped).toHaveLength(40);
+  it('mapeia os 42 defIds canônicos, sem sobra nem falta', () => {
+    expect(defIds).toHaveLength(42);
+    expect(mapped).toHaveLength(42);
     expect(new Set(mapped.map((entry) => entry.defId))).toEqual(new Set(defIds));
   });
 
@@ -47,9 +59,9 @@ describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
       const entry = itemAssetEntry(defId) as ItemAssetEntry | null;
       expect(entry, `defId sem arte: ${defId}`).not.toBeNull();
 
-      // `icon_arena_pass` é asset P3: pode ainda não existir no catálogo (160);
-      // a UI cai no fallback SVG sem quebrar.
-      if (entry!.key === 'icon_arena_pass' && !catalog.assets[entry!.key]) {
+      // Lotes pendentes (arena_pass P3, mochilas P5.3): a UI cai no fallback
+      // SVG sem quebrar; o teste não inventa `available` para essas chaves.
+      if (PENDING_CATALOG_KEYS.has(entry!.key) && !catalog.assets[entry!.key]) {
         continue;
       }
       const asset = catalogAsset(entry!.key);
@@ -73,12 +85,12 @@ describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
     expect(catalogAsset('icon_multitool').available).toBe(true);
   });
 
-  it('as 26 entradas de ui/icons são HD 3× de 96×96 e os itens de arma/mods existem', () => {
+  it('as 28 entradas de ui/icons são HD 3× de 96×96 e os itens de arma/mods existem', () => {
     const icons = mapped.filter((entry) => entry.path.startsWith('assets/ui/icons/'));
-    expect(icons).toHaveLength(26);
+    expect(icons).toHaveLength(28);
 
     for (const entry of icons) {
-      if (entry.key === 'icon_arena_pass' && !catalog.assets[entry.key]) {
+      if (PENDING_CATALOG_KEYS.has(entry.key) && !catalog.assets[entry.key]) {
         continue;
       }
       const asset = catalogAsset(entry.key);
@@ -112,6 +124,25 @@ describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
       const entry = itemAssetEntry(defId);
       expect(entry, defId).toMatchObject({ defId, key, path });
       expect(catalogAsset(key).path).toBe(path);
+    }
+  });
+
+  it('P5.3: mochilas nova e craftável apontam para as chaves de ícone pendentes', () => {
+    const expected: ReadonlyArray<readonly [string, string, string]> = [
+      ['equip_backpack_pouch', 'icon_backpack_pouch', 'assets/ui/icons/icon_backpack_pouch.png'],
+      ['equip_backpack_expedition', 'icon_backpack_expedition', 'assets/ui/icons/icon_backpack_expedition.png'],
+    ];
+    for (const [defId, key, path] of expected) {
+      expect(ITEM_DEFS[defId], defId).toBeDefined();
+      expect(itemAssetEntry(defId), defId).toMatchObject({ defId, key, path });
+      expect(ITEM_DEFS[defId]?.equipment?.backpackGrid, defId).toEqual(
+        defId === 'equip_backpack_pouch' ? { w: 3, h: 3 } : { w: 10, h: 7 },
+      );
+      expect(ITEM_DEFS[defId]?.grid, defId).toEqual({ w: 1, h: 1 });
+      // Catálogo ainda não publicou a arte: fallback obrigatório na UI.
+      if (!catalog.assets[key]) {
+        expect(PENDING_CATALOG_KEYS.has(key)).toBe(true);
+      }
     }
   });
 

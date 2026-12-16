@@ -279,10 +279,10 @@ export const BIOMES: Readonly<Record<BiomeId, BiomeDefinition>> = {
     hazardProps: [],
     ambientFxKeys: ['fx_mall_glass_shatter'],
     unlock: {
-      extractions: 1,
-      costCr: 500,
+      extractions: 3,
+      costCr: 1800,
       mode: 'either',
-      label: 'Extraia 1 vez ou pague 500 CR',
+      label: 'Extraia 3 vezes ou pague 1.800 CR',
     },
     spawnFlags: {
       scavengers: true,
@@ -352,10 +352,10 @@ export const BIOMES: Readonly<Record<BiomeId, BiomeDefinition>> = {
     hazardProps: ['prop_water_electrified_1', 'prop_water_electrified_2'],
     ambientFxKeys: ['fx_anomaly_electric_1', 'fx_anomaly_electric_2'],
     unlock: {
-      extractions: 2,
-      costCr: 1200,
+      extractions: 7,
+      costCr: 4200,
       mode: 'either',
-      label: 'Extraia 2 vezes ou pague 1.200 CR',
+      label: 'Extraia 7 vezes ou pague 4.200 CR',
     },
     spawnFlags: {
       scavengers: true,
@@ -434,10 +434,10 @@ export const BIOMES: Readonly<Record<BiomeId, BiomeDefinition>> = {
     hazardProps: ['fx_gas_cloud_1', 'fx_gas_cloud_2'],
     ambientFxKeys: ['fx_gas_cloud_1', 'fx_gas_cloud_2'],
     unlock: {
-      extractions: 3,
-      costCr: 2500,
+      extractions: 12,
+      costCr: 8500,
       mode: 'either',
-      label: 'Extraia 3 vezes ou pague 2.500 CR',
+      label: 'Extraia 12 vezes ou pague 8.500 CR',
     },
     spawnFlags: {
       scavengers: false,
@@ -644,9 +644,9 @@ export function biomeUnlockView(
 }
 
 /**
- * Registra UMA extração bemsucedida. Devolve um novo progresso, já com toda
- * bioma cujo limiar foi atingido adicionado a `unlocked` (1 → mall,
- * 2 → metro, 3 → labs). Nunca muta a entrada.
+ * Registra UMA extração bemsucedida. Devolve um novo progresso, já com todo
+ * bioma cujo limiar foi atingido adicionado a `unlocked` (3 → mall,
+ * 7 → metro, 12 → labs). Nunca muta a entrada.
  */
 export function withExtractionRecorded(progress: BiomeProgress): BiomeProgress {
   return normalizeBiomeProgress({

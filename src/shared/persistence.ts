@@ -46,7 +46,7 @@ import {
 } from './biomes';
 import {
   BACKPACK_GRID,
-  BACKPACK_GRID_SMALL,
+  BACKPACK_GRID_POUCH,
   BELT_GRID,
   ITEM_DEFS,
   SAFE_GRID,
@@ -233,6 +233,11 @@ export interface SaveV4 {
   readonly baseWings: BaseWings;
   /** WP3.1: buff pré-raid do Médico (consumido ao iniciar a próxima raid). */
   readonly preRaidBuff: PreRaidBuff | null;
+  /**
+   * P5.3: Pet/Drone desbloqueado (cofre seguro 2×2). Aditivo na v4; ausente
+   * em saves antigos ⇒ inferido pelo `safeGrid` (itens ou 3×2).
+   */
+  readonly petUnlocked: boolean;
 }
 
 /**
@@ -260,6 +265,7 @@ export type SaveData = Omit<
   | 'progression'
   | 'baseWings'
   | 'preRaidBuff'
+  | 'petUnlocked'
 > & {
   readonly version: number;
   readonly backpack?: SerializedGrid;
@@ -277,6 +283,11 @@ export type SaveData = Omit<
   readonly baseWings?: BaseWings;
   /** WP3.1: ausente em saves/writers antigos ⇒ sem buff pré-raid. */
   readonly preRaidBuff?: PreRaidBuff | null;
+  /**
+   * P5.3: ausente em saves/writers antigos ⇒ inferido pelo safeGrid (itens
+   * presentes ou dimensões 3×2 ⇒ `true`; senão `false`).
+   */
+  readonly petUnlocked?: boolean;
   readonly loadout: SerializedLoadoutV2 &
     Partial<Pick<SerializedLoadoutV4, 'equipment'>>;
 };
@@ -441,9 +452,9 @@ export interface DefaultEquipmentOptions {
   /** IDs já usados em grades/loadout; o equipamento nunca os repete. */
   readonly takenIds?: ReadonlySet<string>;
   /**
-   * Mochila equipada (default legado `equip_backpack_basic`, 8×6). A migração
+   * Mochila equipada (default legado `equip_backpack_basic`). A migração
    * v1..v3→v4 e fallbacks v4 mantêm o básico; `createDefaultSave` usa
-   * `equip_backpack_small` (6×5).
+   * `equip_backpack_pouch` (P5.3).
    */
   readonly backpackDefId?: ItemId;
 }
@@ -828,12 +839,34 @@ function parseBeltGrid(
 }
 
 /**
- * Valida a mochila persistida conforme a grade da mochila equipada (6×5/8×6/10×7).
+ * Grades de mochila gravadas por saves antigos (antes da P5.3), quando cada
+ * tier tinha uma dimensão interna diferente da atual:
+ * - `equip_backpack_basic`: 8×6 (padrão legado);
+ * - `equip_backpack_small`: 6×5;
+ * - `equip_backpack_large`: 10×7.
  *
- * Como no cinto, uma grade legada com dimensões conhecidas mas de outro tier
- * (ex.: writer antigo que omitia `backpack` e caía no padrão 8×6 com mochila
- * compacta/grande equipada) é validada no tamanho original e promovida se
- * todos os itens couberem no tamanho alvo. Qualquer outra dimensão é rejeitada.
+ * Um save legado pode ter o def novo com a grade antiga (ex.: basic 8×6 vs.
+ * alvo atual 6×5). Validamos os itens nas dimensões ORIGINAIS e preservamos a
+ * grade sem encolher nem descartar itens; a promoção só é feita quando os
+ * writers atuais gravam a grade exata do def.
+ */
+function isKnownLegacyBackpackGrid(width: number, height: number): boolean {
+  return (
+    (width === BACKPACK_GRID.w && height === BACKPACK_GRID.h) ||
+    (width === 6 && height === 5) ||
+    (width === 10 && height === 7)
+  );
+}
+
+/**
+ * Valida a mochila persistida conforme a grade da mochila equipada
+ * (3×3/5×4/6×5/8×6/10×7).
+ *
+ * P5.3: grades legadas conhecidas (8×6, 6×5, 10×7) são aceitas mesmo que
+ * difiram do `backpackGrid` atual do def (ex.: `equip_backpack_basic` legado
+ * em 8×6), validadas no tamanho original e preservadas exatamente como estão
+ * para round-trip seguro. Grades novas usam a dimensão do def (ex.: pouch
+ * 3×3); qualquer outra dimensão divergente é rejeitada.
  */
 function parseBackpackGrid(
   raw: unknown,
@@ -842,51 +875,21 @@ function parseBackpackGrid(
 ): Parsed<SerializedGrid> {
   const rawWidth = isRecord(raw) ? raw['width'] : undefined;
   const rawHeight = isRecord(raw) ? raw['height'] : undefined;
-  // Migração restrita à grade padrão 8×6 gravada por writer legado que
-  // omitia `backpack` com mochila compacta/grande equipada.
   const matchesTarget = rawWidth === target.w && rawHeight === target.h;
-  const legacyDefault =
-    rawWidth === BACKPACK_GRID.w && rawHeight === BACKPACK_GRID.h;
   let validateWidth = target.w;
   let validateHeight = target.h;
   if (
     typeof rawWidth === 'number' &&
     typeof rawHeight === 'number' &&
-    (matchesTarget || legacyDefault)
+    Number.isInteger(rawWidth) &&
+    Number.isInteger(rawHeight) &&
+    (matchesTarget || isKnownLegacyBackpackGrid(rawWidth, rawHeight))
   ) {
     validateWidth = rawWidth;
     validateHeight = rawHeight;
   }
 
-  const gridResult = parseGrid(
-    raw,
-    validateWidth,
-    validateHeight,
-    'save.backpack',
-    seenIds,
-  );
-  if (!gridResult.ok) {
-    return gridResult;
-  }
-
-  if (validateWidth === target.w && validateHeight === target.h) {
-    return gridResult;
-  }
-
-  if (!gridItemsFitIn(gridResult.value.items, target.w, target.h)) {
-    return fail(
-      `save.backpack: itens não cabem na grade ${target.w}×${target.h} da mochila equipada`,
-    );
-  }
-
-  return {
-    ok: true,
-    value: {
-      width: target.w,
-      height: target.h,
-      items: gridResult.value.items,
-    },
-  };
+  return parseGrid(raw, validateWidth, validateHeight, 'save.backpack', seenIds);
 }
 
 /**
@@ -1328,6 +1331,42 @@ function parsePreRaidBuff(raw: unknown): Parsed<PreRaidBuff | null> {
 }
 
 /**
+ * P5.3: inferência de `petUnlocked` para saves/writers legados sem o campo.
+ * Jogadores antigos que já usavam o cofre (itens salvos) ou o expandiram
+ * (3×2) não podem ser trancados; os demais nascem bloqueados.
+ */
+function inferPetUnlockedFromSafeGrid(safeGrid: SerializedGrid | undefined): boolean {
+  if (!safeGrid) {
+    return false;
+  }
+  if (safeGrid.items.length > 0) {
+    return true;
+  }
+  return (
+    safeGrid.width === SAFE_GRID_UPGRADED.w &&
+    safeGrid.height === SAFE_GRID_UPGRADED.h
+  );
+}
+
+/**
+ * P5.3: `petUnlocked` é aditivo em TODAS as versões. Campo ausente ⇒ infere
+ * pelo `safeGrid` já parseado; presente precisa ser booleano (corrupção caso
+ * contrário). Valor explícito é sempre preservado.
+ */
+function parsePetUnlocked(
+  raw: unknown,
+  safeGrid: SerializedGrid,
+): Parsed<boolean> {
+  if (raw === undefined) {
+    return { ok: true, value: inferPetUnlockedFromSafeGrid(safeGrid) };
+  }
+  if (typeof raw !== 'boolean') {
+    return fail(`save.petUnlocked: booleano esperado (${String(raw)})`);
+  }
+  return { ok: true, value: raw };
+}
+
+/**
  * Migração v1/v2/v3→v4 (E5): stash aditiva + equipamento padrão.
  *
  * A mochila básica entra EQUIPADA (preserva a experiência 8×6), armadura/
@@ -1347,6 +1386,7 @@ function buildMigratedSave(
   progression: Progression,
   baseWings: BaseWings,
   preRaidBuff: PreRaidBuff | null,
+  petUnlocked: boolean,
   seenIds: Set<string>,
 ): SaveV4 {
   const migratedStash = ensureStashEquipment(stash, seenIds);
@@ -1366,6 +1406,7 @@ function buildMigratedSave(
     progression,
     baseWings,
     preRaidBuff,
+    petUnlocked,
   };
 }
 
@@ -1436,6 +1477,13 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
     safeGrid = safeResult.value;
   }
 
+  // P5.3: `petUnlocked` é aditivo em todas as versões; a inferência depende
+  // do `safeGrid` já parseado (itens presentes ou 3×2 ⇒ true).
+  const petUnlockedResult = parsePetUnlocked(raw['petUnlocked'], safeGrid);
+  if (!petUnlockedResult.ok) {
+    return petUnlockedResult;
+  }
+
   if (version === 1) {
     const legacyLoadout = parseLoadoutV1(raw['loadout'], seenIds);
     if (!legacyLoadout.ok) {
@@ -1456,6 +1504,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         progressionResult.value,
         baseWingsResult.value,
         preRaidBuffResult.value,
+        petUnlockedResult.value,
         seenIds,
       ),
     };
@@ -1481,6 +1530,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         progressionResult.value,
         baseWingsResult.value,
         preRaidBuffResult.value,
+        petUnlockedResult.value,
         seenIds,
       ),
     };
@@ -1553,6 +1603,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
         progressionResult.value,
         baseWingsResult.value,
         preRaidBuffResult.value,
+        petUnlockedResult.value,
         seenIds,
       ),
     };
@@ -1584,6 +1635,7 @@ function parseSaveValue(raw: unknown): Parsed<SaveV4> {
       progression: progressionResult.value,
       baseWings: baseWingsResult.value,
       preRaidBuff: preRaidBuffResult.value,
+      petUnlocked: petUnlockedResult.value,
     },
   };
 }
@@ -1686,21 +1738,6 @@ export function serializeSave(save: SaveData): string {
     : undefined;
   const beltSlots = equippedBeltDef?.equipment?.beltSlots ?? BELT_GRID.w;
 
-  const normalizeBackpack = (grid: SerializedGrid): SerializedGrid => {
-    if (grid.width === backpackSize.w && grid.height === backpackSize.h) {
-      return grid;
-    }
-    const isLegacyDefault =
-      grid.width === BACKPACK_GRID.w && grid.height === BACKPACK_GRID.h;
-    if (
-      !isLegacyDefault ||
-      !gridItemsFitIn(grid.items, backpackSize.w, backpackSize.h)
-    ) {
-      return grid;
-    }
-    return { width: backpackSize.w, height: backpackSize.h, items: grid.items };
-  };
-
   const normalizeBelt = (grid: SerializedGrid): SerializedGrid => {
     if (grid.width === beltSlots && grid.height === BELT_GRID.h) {
       return grid;
@@ -1715,8 +1752,11 @@ export function serializeSave(save: SaveData): string {
     return { width: beltSlots, height: BELT_GRID.h, items: grid.items };
   };
 
+  // P5.3: a grade da mochila é preservada exatamente como recebida — inclusive
+  // grades legadas (8×6/6×5/10×7) diferentes do alvo atual do def. Encolher
+  // aqui quebraria o round-trip de saves antigos com itens fora da grade nova.
   const backpack = save.backpack
-    ? normalizeBackpack(save.backpack)
+    ? save.backpack
     : createDefaultBackpack({ takenIds, grid: backpackSize });
   const belt = save.belt ? normalizeBelt(save.belt) : createEmptyBelt(beltSlots);
   const safeGrid = normalizeSerializedSafeGrid(save.safeGrid);
@@ -1732,6 +1772,10 @@ export function serializeSave(save: SaveData): string {
     save.baseWings ?? createDefaultBaseWings(),
   );
   const preRaidBuff = normalizePreRaidBuff(save.preRaidBuff);
+  // P5.3: writers legados sem `petUnlocked` herdam a mesma inferência do
+  // parse (itens no safeGrid ou 3×2 ⇒ true); valor explícito é preservado.
+  const petUnlocked =
+    save.petUnlocked ?? inferPetUnlockedFromSafeGrid(safeGrid);
 
   return JSON.stringify({
     ...save,
@@ -1746,6 +1790,7 @@ export function serializeSave(save: SaveData): string {
     progression,
     baseWings,
     preRaidBuff,
+    petUnlocked,
   });
 }
 
@@ -1757,9 +1802,10 @@ export interface DefaultSaveOptions {
 }
 
 /**
- * Save padrão (P5.1): stash VAZIA, pistola equipada, mochila compacta
- * (`equip_backpack_small`, grade 6×5) com o kit inicial (2× medkit + 120× 9mm),
- * cinto e cofre do Pet vazios e créditos iniciais.
+ * Save padrão (P5.3): stash VAZIA, pistola equipada, Pochete Improvisada
+ * (`equip_backpack_pouch`, grade 3×3, 12 kg) com o kit inicial (2× medkit +
+ * 120× 9mm), cinto e cofre do Pet vazios, Pet bloqueado (`petUnlocked: false`)
+ * e créditos iniciais.
  */
 export function createDefaultSave(options: DefaultSaveOptions = {}): SaveV4 {
   const makeId =
@@ -1783,7 +1829,7 @@ export function createDefaultSave(options: DefaultSaveOptions = {}): SaveV4 {
   const backpack = createDefaultBackpack({
     nextInstanceId: makeId,
     takenIds: usedIds,
-    grid: BACKPACK_GRID_SMALL,
+    grid: BACKPACK_GRID_POUCH,
   });
   // `createDefaultBackpack` usa uma cópia interna de `takenIds`; registre os
   // ids do kit antes de gerar o equipamento para não haver colisão.
@@ -1793,7 +1839,7 @@ export function createDefaultSave(options: DefaultSaveOptions = {}): SaveV4 {
   const equipment = createDefaultEquipment({
     nextInstanceId: makeId,
     takenIds: usedIds,
-    backpackDefId: 'equip_backpack_small',
+    backpackDefId: 'equip_backpack_pouch',
   });
   const now = options.now ? options.now() : new Date();
 
@@ -1811,5 +1857,6 @@ export function createDefaultSave(options: DefaultSaveOptions = {}): SaveV4 {
     progression: createDefaultProgression(),
     baseWings: createDefaultBaseWings(),
     preRaidBuff: null,
+    petUnlocked: false,
   };
 }

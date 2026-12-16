@@ -367,8 +367,12 @@ describe('InventorySystem — P5.1 regra estrita do Equipamento Básico', () => 
   } = {}): SaveData {
     const base = createDefaultSave({ now: FIXED_NOW });
     const hasBeltItems = (options.belt?.length ?? 0) > 0;
+    // P5.3: um cofre com itens só é acessível se o Pet estiver liberado
+    // (saves antigos com safeGrid preenchido inferem petUnlocked=true no parse).
+    const hasSafeItems = (options.safeGrid?.length ?? 0) > 0;
     return {
       ...base,
+      petUnlocked: hasSafeItems ? true : base.petUnlocked,
       stash: {
         width: STASH_GRID.w,
         height: STASH_GRID.h,
@@ -448,6 +452,7 @@ describe('InventorySystem — P5.1 regra estrita do Equipamento Básico', () => 
           strictSave({ safeGrid: [gridItem('med-safe', 'item_medkit')] }),
         medkitsInBackpack: 0,
       },
+      // P5.3: sem petUnlocked (Pet bloqueado) o safeGrid não é consultado nem mutado.
     ];
 
     for (const testCase of cases) {

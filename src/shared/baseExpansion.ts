@@ -8,14 +8,15 @@
  *
  * Decisões documentadas:
  * - Ala 1 (Abrigo Inicial) sempre desbloqueada.
- * - Ala 2 (Oficina & Arsenal): 400 CR + 4 Sucata. Bônus persistente escolhido:
- *   −10% no custo de reparo e crafting (multiplicativo com o talento
- *   `logistics_discount`, aplicado no backend e nos previews da UI).
- * - Ala 3 (Ala Médica, Doca do Drone & Portão da Arena): 900 CR +
- *   2 Eletrônicos + 2 Suprimentos médicos. Libera Médico/Armário Médico,
- *   Especialista em Drones/Doca e o Portão da Arena.
- * - Upgrade do cofre do Drone (2×2 → 3×2): exige Ala 3 + 150 CR + 1 Eletrônico.
- * - Buff pré-raid do Médico: 120 CR por raid; `max_hp` (+15 HP máximo) ou
+ * - Ala 2 (Oficina & Arsenal): 1.200 CR + 10 Sucata + 3 Eletrônicos. Bônus
+ *   persistente escolhido: −10% no custo de reparo e crafting (multiplicativo
+ *   com o talento `logistics_discount`, aplicado no backend e nos previews da
+ *   UI).
+ * - Ala 3 (Ala Médica, Doca do Drone & Portão da Arena): 3.200 CR +
+ *   12 Sucata + 8 Eletrônicos + 6 Suprimentos médicos. Libera Médico/Armário
+ *   Médico, Especialista em Drones/Doca e o Portão da Arena.
+ * - Upgrade do cofre do Drone (2×2 → 3×2): exige Ala 3 + 900 CR + 4 Eletrônicos.
+ * - Buff pré-raid do Médico: 250 CR por raid; `max_hp` (+15 HP máximo) ou
  *   `resistance` (+10% resistência = dano recebido ×0,9). Um buff por vez,
  *   persistido em `preRaidBuff` e consumido ao iniciar a próxima raid.
  */
@@ -42,22 +43,26 @@ export interface BaseCost {
 
 export const BASE_WING_COSTS: Readonly<Record<2 | 3, BaseCost>> = {
   2: {
-    credits: 400,
-    items: [{ defId: 'loot_scrap', quantity: 4 }],
+    credits: 1200,
+    items: [
+      { defId: 'loot_scrap', quantity: 10 },
+      { defId: 'loot_electronics', quantity: 3 },
+    ],
   },
   3: {
-    credits: 900,
+    credits: 3200,
     items: [
-      { defId: 'loot_electronics', quantity: 2 },
-      { defId: 'loot_medsupplies', quantity: 2 },
+      { defId: 'loot_scrap', quantity: 12 },
+      { defId: 'loot_electronics', quantity: 8 },
+      { defId: 'loot_medsupplies', quantity: 6 },
     ],
   },
 };
 
 /** WP3.1: custo do upgrade do cofre do Especialista em Drones. */
 export const DRONE_SAFE_UPGRADE_COST: BaseCost = {
-  credits: 150,
-  items: [{ defId: 'loot_electronics', quantity: 1 }],
+  credits: 900,
+  items: [{ defId: 'loot_electronics', quantity: 4 }],
 };
 
 export const BASE_WING_DEFINITIONS: Readonly<
@@ -178,7 +183,7 @@ export interface PreRaidBuff {
   readonly kind: PreRaidBuffKind;
 }
 
-export const MEDIC_BUFF_COST_CR = 120;
+export const MEDIC_BUFF_COST_CR = 250;
 
 export interface PreRaidBuffDef {
   readonly kind: PreRaidBuffKind;
@@ -315,7 +320,7 @@ export function checkBaseCost(
   };
 }
 
-/** Rótulo curto de custo: `400 CR + 4× Sucata`. */
+/** Rótulo curto de custo: `1.200 CR + 10× Sucata + 3× Eletrônicos`. */
 export function formatBaseCost(cost: BaseCost): string {
   const parts = [formatCredits(cost.credits)];
   for (const item of cost.items) {

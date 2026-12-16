@@ -178,11 +178,26 @@ describe('metadados dos biomas', () => {
     }
   });
 
-  it('declara requisito de desbloqueio sugerido (extrações ou CR)', () => {
+  it('declara requisito de desbloqueio P5.3 (3/7/12 extrações ou 1.800/4.200/8.500 CR)', () => {
     expect(unlockForBiome('industrial')).toMatchObject({ extractions: 0, costCr: 0, mode: 'free' });
-    expect(unlockForBiome('mall')).toMatchObject({ extractions: 1, costCr: 500, mode: 'either' });
-    expect(unlockForBiome('metro')).toMatchObject({ extractions: 2, costCr: 1200, mode: 'either' });
-    expect(unlockForBiome('labs')).toMatchObject({ extractions: 3, costCr: 2500, mode: 'either' });
+    expect(unlockForBiome('mall')).toMatchObject({
+      extractions: 3,
+      costCr: 1800,
+      mode: 'either',
+      label: 'Extraia 3 vezes ou pague 1.800 CR',
+    });
+    expect(unlockForBiome('metro')).toMatchObject({
+      extractions: 7,
+      costCr: 4200,
+      mode: 'either',
+      label: 'Extraia 7 vezes ou pague 4.200 CR',
+    });
+    expect(unlockForBiome('labs')).toMatchObject({
+      extractions: 12,
+      costCr: 8500,
+      mode: 'either',
+      label: 'Extraia 12 vezes ou pague 8.500 CR',
+    });
     for (const biome of ['mall', 'metro', 'labs'] as const) {
       const unlock = unlockForBiome(biome);
       expect(unlock.extractions).toBeGreaterThan(0);
@@ -190,7 +205,9 @@ describe('metadados dos biomas', () => {
       expect(unlock.mode).toBe('either');
       expect(unlock.label.length).toBeGreaterThan(0);
     }
-    expect(BIOMES.labs.unlock.label).toContain('3 vezes');
+    expect(BIOMES.mall.unlock.label).toContain('3 vezes');
+    expect(BIOMES.metro.unlock.label).toContain('7 vezes');
+    expect(BIOMES.labs.unlock.label).toContain('12 vezes');
   });
 
   it('declara população/arquétipos/loot por bioma e flags de spawn coerentes', () => {

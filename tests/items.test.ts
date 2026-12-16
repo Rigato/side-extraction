@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BACKPACK_GRID,
+  BACKPACK_GRID_BASIC,
+  BACKPACK_GRID_EXPEDITION,
+  BACKPACK_GRID_LARGE,
+  BACKPACK_GRID_POUCH,
+  BACKPACK_GRID_SMALL,
   ITEM_DEFS,
+  NO_BACKPACK_CARRY_CAPACITY_KG,
+  getBackpackCarryCapacityKg,
   getItemDef,
   isStackable,
   requireItemDef,
@@ -13,7 +21,9 @@ const EXPECTED_IDS = [
   'ammo_762',
   'ammo_9mm',
   'equip_backpack_basic',
+  'equip_backpack_expedition',
   'equip_backpack_large',
+  'equip_backpack_pouch',
   'equip_backpack_small',
   'equip_belt_basic',
   'equip_belt_t2',
@@ -50,7 +60,7 @@ const EXPECTED_IDS = [
 ] as const;
 
 describe('ITEM_DEFS', () => {
-  it('contém exatamente os 40 itens (29 do P2.0 + 9 P2.1 + Passe P3.3 + Multitool P4.7)', () => {
+  it('contém exatamente os 42 itens (40 anteriores + Pochete e Expedição P5.3)', () => {
     expect(Object.keys(ITEM_DEFS).sort()).toEqual([...EXPECTED_IDS]);
   });
 
@@ -229,32 +239,32 @@ describe('ITEM_DEFS', () => {
     expect(requireItemDef('ammo_9mm')).toMatchObject({
       category: 'ammo',
       grid: { w: 1, h: 1 },
-      weightKg: 0.01,
+      weightKg: 0.015,
       stackMax: 120,
       ammoType: '9mm',
     });
     expect(requireItemDef('ammo_12g')).toMatchObject({
       category: 'ammo',
       grid: { w: 1, h: 1 },
-      weightKg: 0.04,
+      weightKg: 0.06,
       stackMax: 40,
       ammoType: '12g',
     });
     expect(requireItemDef('ammo_556')).toMatchObject({
       category: 'ammo',
-      weightKg: 0.015,
+      weightKg: 0.025,
       stackMax: 90,
       ammoType: '5.56',
     });
     expect(requireItemDef('ammo_762')).toMatchObject({
       category: 'ammo',
-      weightKg: 0.025,
+      weightKg: 0.035,
       stackMax: 60,
       ammoType: '7.62',
     });
     expect(requireItemDef('ammo_40mm')).toMatchObject({
       category: 'ammo',
-      weightKg: 0.25,
+      weightKg: 0.35,
       stackMax: 10,
       ammoType: '40mm',
     });
@@ -287,13 +297,13 @@ describe('ITEM_DEFS', () => {
       equipment: { slot: 'belt', beltSlots: 3 },
     });
     expect(requireItemDef('equip_backpack_basic')).toMatchObject({
-      name: 'Mochila Padrão',
+      name: 'Mochila Tática',
       category: 'equipment',
-      grid: { w: 2, h: 2 },
-      weightKg: 1.0,
+      grid: { w: 1, h: 1 },
+      weightKg: 1.1,
       stackMax: 1,
       value: 40,
-      equipment: { slot: 'backpack', backpackGrid: { w: 8, h: 6 } },
+      equipment: { slot: 'backpack', backpackGrid: { w: 6, h: 5 }, carryCapacityKg: 25 },
     });
   });
 
@@ -320,7 +330,7 @@ describe('ITEM_DEFS', () => {
     expect(requireItemDef('equip_body_armor_basic').equipment?.damageReduction).toBe(0.25);
   });
 
-  it('define cintos T2/T3 (4/5 slots) e mochilas compacta/grande (6×5 / 10×7)', () => {
+  it('define cintos T2/T3 (4/5 slots)', () => {
     expect(requireItemDef('equip_belt_t2')).toMatchObject({
       category: 'equipment',
       equipment: { slot: 'belt', beltSlots: 4 },
@@ -329,15 +339,82 @@ describe('ITEM_DEFS', () => {
       category: 'equipment',
       equipment: { slot: 'belt', beltSlots: 5 },
     });
-    expect(requireItemDef('equip_backpack_small')).toMatchObject({
-      category: 'equipment',
-      equipment: { slot: 'backpack', backpackGrid: { w: 6, h: 5 } },
-    });
-    expect(requireItemDef('equip_backpack_large')).toMatchObject({
-      category: 'equipment',
-      equipment: { slot: 'backpack', backpackGrid: { w: 10, h: 7 } },
-    });
-    expect(requireItemDef('equip_backpack_basic').equipment?.backpackGrid).toEqual({ w: 8, h: 6 });
+  });
+
+  it('P5.3: define os 5 tiers de mochila (1×1 guardada, grades internas, capacidade, peso e valor)', () => {
+    const tiers = [
+      {
+        defId: 'equip_backpack_pouch',
+        name: 'Pochete Improvisada',
+        grid: { w: 3, h: 3 },
+        capacity: 12,
+        weightKg: 0.4,
+        value: 35,
+      },
+      {
+        defId: 'equip_backpack_small',
+        name: 'Mochila Compacta',
+        grid: { w: 5, h: 4 },
+        capacity: 18,
+        weightKg: 0.7,
+        value: 30,
+      },
+      {
+        defId: 'equip_backpack_basic',
+        name: 'Mochila Tática',
+        grid: { w: 6, h: 5 },
+        capacity: 25,
+        weightKg: 1.1,
+        value: 40,
+      },
+      {
+        defId: 'equip_backpack_large',
+        name: 'Mochila de Carga',
+        grid: { w: 8, h: 6 },
+        capacity: 33,
+        weightKg: 1.6,
+        value: 190,
+      },
+      {
+        defId: 'equip_backpack_expedition',
+        name: 'Mochila de Expedição',
+        grid: { w: 10, h: 7 },
+        capacity: 42,
+        weightKg: 2.2,
+        value: 400,
+      },
+    ] as const;
+
+    for (const tier of tiers) {
+      const def = requireItemDef(tier.defId);
+      expect(def, tier.defId).toMatchObject({
+        name: tier.name,
+        category: 'equipment',
+        grid: { w: 1, h: 1 },
+        weightKg: tier.weightKg,
+        stackMax: 1,
+        value: tier.value,
+        equipment: {
+          slot: 'backpack',
+          backpackGrid: tier.grid,
+          carryCapacityKg: tier.capacity,
+        },
+      });
+      expect(getBackpackCarryCapacityKg(tier.defId), tier.defId).toBe(tier.capacity);
+      expect(def.maxDurability).toBeUndefined();
+    }
+
+    expect(BACKPACK_GRID_POUCH).toEqual({ w: 3, h: 3 });
+    expect(BACKPACK_GRID_SMALL).toEqual({ w: 5, h: 4 });
+    expect(BACKPACK_GRID_BASIC).toEqual({ w: 6, h: 5 });
+    expect(BACKPACK_GRID_LARGE).toEqual({ w: 8, h: 6 });
+    expect(BACKPACK_GRID_EXPEDITION).toEqual({ w: 10, h: 7 });
+    expect(BACKPACK_GRID).toEqual({ w: 8, h: 6 });
+    expect(NO_BACKPACK_CARRY_CAPACITY_KG).toBe(8);
+    expect(getBackpackCarryCapacityKg(undefined)).toBe(8);
+    expect(getBackpackCarryCapacityKg(null)).toBe(8);
+    expect(getBackpackCarryCapacityKg('def_inexistente')).toBe(8);
+    expect(getBackpackCarryCapacityKg('equip_body_armor_basic')).toBe(8);
   });
 
   it('define capacete tático e máscara de gás no slot helmet com gasResistance', () => {
@@ -359,25 +436,25 @@ describe('ITEM_DEFS', () => {
     );
   });
 
-  it('define o loot com valores da seção 7.1', () => {
+  it('define o loot com valores da seção 7.1 e pesos recalibrados P5.3', () => {
     expect(requireItemDef('loot_scrap')).toMatchObject({
       category: 'loot',
       grid: { w: 1, h: 1 },
-      weightKg: 0.5,
+      weightKg: 1.2,
       stackMax: 1,
       value: 10,
     });
     expect(requireItemDef('loot_electronics')).toMatchObject({
       category: 'loot',
       grid: { w: 1, h: 2 },
-      weightKg: 0.8,
+      weightKg: 1.4,
       stackMax: 1,
       value: 35,
     });
     expect(requireItemDef('loot_medsupplies')).toMatchObject({
       category: 'loot',
       grid: { w: 1, h: 1 },
-      weightKg: 0.4,
+      weightKg: 0.8,
       stackMax: 1,
       value: 20,
     });

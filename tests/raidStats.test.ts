@@ -31,7 +31,7 @@ function gridItem(instance: ItemInstance, x = 0, y = 0): GridItem {
 /**
  * Mochila de fixture: arma com dois mods, duas pilhas de 9mm, sucata e medkit.
  *
- * Peso: 3,25 (SMG + mods) + 0,60 + 0,45 + 0,50 + 0,90 = 5,70 kg.
+ * Peso (P5.3): 3,25 (SMG + mods) + 0,90 (60×9mm×0,015) + 0,675 (45×9mm×0,015) + 1,20 + 0,90 = 6,925 kg.
  * Valor: 455 (SMG + mods) + 60 + 45 + 10 + 60 = 630.
  * Instâncias: 5 (as pilhas de 9mm contam uma cada).
  */
@@ -58,7 +58,7 @@ describe('computeCarried — extração', () => {
 
   it('soma peso com quantidade de pilha e mods acoplados', () => {
     const carried = computeCarried(backpackItems());
-    expect(carried.weightKg).toBeCloseTo(5.7, 10);
+    expect(carried.weightKg).toBeCloseTo(6.925, 10);
   });
 
   it('soma valor com quantidade de pilha e mods acoplados', () => {

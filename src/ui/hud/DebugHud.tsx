@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import type { CatalogStatus } from '../../shared/assets';
 import { gameBus } from '../../shared/gameBus';
-import { ITEM_DEFS } from '../../shared/items';
+import { ITEM_DEFS, NO_BACKPACK_CARRY_CAPACITY_KG } from '../../shared/items';
 import { resolveMode, type GameMode } from '../../shared/routes';
 import type { GameState, GrapplePhase } from '../../shared/state';
 import { ItemIcon } from '../components/ItemIcon';
@@ -21,7 +21,7 @@ import { WeaponPanel } from './WeaponPanel';
 
 const FALLBACK_MAX_HP = 100;
 const FALLBACK_MAX_STAMINA = 100;
-const FALLBACK_MAX_WEIGHT_KG = 40;
+const FALLBACK_MAX_WEIGHT_KG = NO_BACKPACK_CARRY_CAPACITY_KG;
 const SPRINT_WEIGHT_BLOCK_RATIO = 0.95;
 const BELT_SLOTS = 3;
 

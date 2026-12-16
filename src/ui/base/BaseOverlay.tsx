@@ -19,7 +19,7 @@ import { useGameState } from '../hooks/useGameState';
 import { inventoryCommands, useInventory } from '../hooks/useInventory';
 import { InventoryWorkspace } from '../inventory/InventoryWorkspace';
 import { HardResetAction } from '../inventory/HardResetAction';
-import type { ItemDefLookup } from '../inventory/inventoryViewMath';
+import { isPetUnlocked, type ItemDefLookup } from '../inventory/inventoryViewMath';
 import { emitUiClick } from '../audio/uiSfx';
 import { AudioControls } from '../hud/AudioControls';
 import { ThinWeightBar } from '../inventory/ThinWeightBar';
@@ -107,6 +107,8 @@ export function BaseOverlay({
 }: BaseOverlayProps) {
   const hookState = useInventory();
   const state = stateOverride === undefined ? hookState : stateOverride;
+  /** P5.3: ausência/false do campo aditivo ⇒ Pet bloqueado. */
+  const petUnlocked = isPetUnlocked(state);
   const snapshot = useGameState();
   const defs = defsOverride ?? ITEM_DEFS;
   const dialogRef = useFocusTrap<HTMLElement>();
@@ -232,17 +234,26 @@ export function BaseOverlay({
             <TerminalBadge>
               STASH {summary.stashItems} · MOCHILA {summary.backpackItems}
             </TerminalBadge>
-            <TerminalBadge
-              tone="cyan"
-              title="Cofre seguro do pet: o conteúdo sobrevive à morte."
-            >
-              COFRE PET {state?.safeGrid?.items.length ?? 0}/
-              {Math.max(
-                0,
-                (state?.safeGrid?.width ?? SAFE_GRID.w) *
-                  (state?.safeGrid?.height ?? SAFE_GRID.h),
-              )}
-            </TerminalBadge>
+            {petUnlocked ? (
+              <TerminalBadge
+                tone="cyan"
+                title="Cofre seguro do pet: o conteúdo sobrevive à morte."
+              >
+                COFRE PET {state?.safeGrid?.items.length ?? 0}/
+                {Math.max(
+                  0,
+                  (state?.safeGrid?.width ?? SAFE_GRID.w) *
+                    (state?.safeGrid?.height ?? SAFE_GRID.h),
+                )}
+              </TerminalBadge>
+            ) : (
+              <TerminalBadge
+                tone="rust"
+                title="FABRIQUE O MINI-DRONE NA BANCADA PARA LIBERAR O COFRE SEGURO (2×2)."
+              >
+                COFRE PET BLOQUEADO
+              </TerminalBadge>
+            )}
           </>
         }
         actions={

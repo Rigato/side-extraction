@@ -289,9 +289,11 @@ describe('BaseOverlay — REPARAR (WP2.1)', () => {
       commands.push(payload);
     });
     const base = makeInventoryState();
+    // P5.3: SMG agora tem maxDurability 160; 27/160 = 17% (desgaste crítico)
+    // e mantém o custo canônico de 160 CR (0,83125 × 320 × 0,6 = 160).
     const damagedWeapon = {
       ...makeItem('ui-weapon', 'weapon_smg'),
-      durability: 50,
+      durability: 27,
     };
     const state = makeInventoryState({
       loadout: {
@@ -311,7 +313,7 @@ describe('BaseOverlay — REPARAR (WP2.1)', () => {
 
     render(<BaseOverlay state={state} seed={null} />);
 
-    expect(await screen.findByText('50/300 · 17%')).toBeTruthy();
+    expect(await screen.findByText('27/160 · 17%')).toBeTruthy();
     expect(screen.getByText('DESGASTE CRÍTICO · DISPERSÃO ×1,5')).toBeTruthy();
     expect(screen.getByText('REPARO // ABRIGO')).toBeTruthy();
 
@@ -360,7 +362,8 @@ describe('BaseOverlay — Bancada (WP1.3)', () => {
     expect(screen.getByRole('region', { name: 'Bancada' })).toBeTruthy();
     expect(screen.getByText(/RECURSOS: STASH \+ MOCHILA/)).toBeTruthy();
     expect(screen.getByText('Granada', { exact: false })).toBeTruthy();
-    expect(screen.queryAllByRole('button', { name: /^Fabricar / })).toHaveLength(14);
+    // P5.3: 14 receitas legadas + craft_pet_drone + craft_backpack_expedition.
+    expect(screen.queryAllByRole('button', { name: /^Fabricar / })).toHaveLength(16);
   });
 
   it('FABRICAR desabilitado sem recursos (1 sucata no fixture)', async () => {
@@ -399,6 +402,59 @@ describe('BaseOverlay — Bancada (WP1.3)', () => {
     await user.click(button);
 
     expect(commands).toEqual([{ recipeId: 'craft_ammo_9mm' }]);
+    unsubscribe();
+  });
+
+  it('P5.3: 16 receitas incluem o Mini-Drone especial e a Mochila de Expedição', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:craftItem'][] = [];
+    const unsubscribe = gameBus.on('cmd:craftItem', (payload) =>
+      commands.push(payload),
+    );
+
+    const materials: Array<{ instance: ReturnType<typeof makeItem>; x: number; y: number }> = [];
+    const add = (defId: string, count: number, startY: number) => {
+      for (let index = 0; index < count; index += 1) {
+        materials.push({
+          instance: makeItem(`p5-${defId}-${index}`, defId),
+          x: index % 12,
+          y: startY + Math.floor(index / 12) * 2,
+        });
+      }
+    };
+    add('loot_scrap', 12, 0); // 0..11 em y=0
+    add('loot_electronics', 8, 2); // 1×2: y=2/3
+    add('loot_medsupplies', 4, 4);
+
+    render(
+      <BaseOverlay
+        state={makeInventoryState({
+          stash: makeGrid(12, 8, materials),
+          backpack: makeGrid(8, 6, []),
+          petUnlocked: false,
+          baseWings: { unlocked: [1] },
+        })}
+        seed={null}
+      />,
+    );
+    await user.click(screen.getByRole('tab', { name: 'BANCADA' }));
+
+    expect(screen.queryAllByRole('button', { name: /^Fabricar / })).toHaveLength(16);
+    expect(screen.getByText("Mini-Drone 'Mula-01'")).toBeTruthy();
+    expect(screen.getByText("Mini-Drone 'Mula-01' — Cofre Seguro 2×2")).toBeTruthy();
+    expect(screen.getByText('Mochila de Expedição')).toBeTruthy();
+    // Ícone da receita especial cai no SVG quando a chave não está publicada.
+    expect(
+      screen.getByRole('img', { name: 'Cofre seguro do companion' }).tagName,
+    ).toBe('svg');
+
+    const drone = screen.getByRole('button', {
+      name: "Fabricar Mini-Drone 'Mula-01' ×1",
+    }) as HTMLButtonElement;
+    expect(drone.disabled).toBe(false);
+    expect(drone.textContent).toContain('FABRICAR');
+    await user.click(drone);
+    expect(commands).toEqual([{ recipeId: 'craft_pet_drone' }]);
     unsubscribe();
   });
 });
@@ -512,6 +568,61 @@ describe('BaseOverlay — cofre do Pet (WP1.4)', () => {
   });
 });
 
+describe('BaseOverlay — cofre do Pet bloqueado (P5.3 #3)', () => {
+  it('badge do cabeçalho mostra COFRE PET BLOQUEADO com a instrução da Bancada', () => {
+    render(<BaseOverlay state={makeInventoryState({ petUnlocked: false })} seed={null} />);
+
+    const badge = screen.getByTitle(
+      'FABRIQUE O MINI-DRONE NA BANCADA PARA LIBERAR O COFRE SEGURO (2×2).',
+    );
+    expect(badge.textContent).toContain('COFRE PET BLOQUEADO');
+    expect(screen.queryByText('COFRE PET (SEGURO)')).toBeNull();
+  });
+
+  it('com o Mini-Drone fabricado o badge volta a mostrar o contador do cofre', () => {
+    render(<BaseOverlay state={makeInventoryState({ petUnlocked: true })} seed={null} />);
+
+    expect(screen.getByText(/COFRE PET 0\/4/)).toBeTruthy();
+    expect(document.body.textContent).toContain('COFRE PET (SEGURO)');
+  });
+
+  it('upgrade 3×2 travado sem petUnlocked mesmo com Ala 3 e recursos; nenhum cmd é emitido', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:upgradeDroneSafe'][] = [];
+    const unsubscribe = gameBus.on('cmd:upgradeDroneSafe', (payload) =>
+      commands.push(payload),
+    );
+
+    render(
+      <BaseOverlay
+        state={expansionState({
+          petUnlocked: false,
+          baseWings: { unlocked: [1, 2, 3] },
+        })}
+        seed={null}
+        initialPanel="expansion"
+      />,
+    );
+
+    const button = screen.getByRole('button', {
+      name: 'Expandir cofre do drone para 3×2',
+    }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute('title')).toBe(
+      'Fabrique o Mini-Drone na Bancada para liberar o cofre.',
+    );
+    expect(document.body.textContent).toContain(
+      'REQUER MINI-DRONE FABRICADO · CUSTO: 900 CR + 4× Eletrônicos',
+    );
+    expect(document.body.textContent).toContain(
+      'Requer Ala 3 desbloqueada e Mini-Drone fabricado na Bancada.',
+    );
+    await user.click(button);
+    expect(commands).toEqual([]);
+    unsubscribe();
+  });
+});
+
 
 describe('BaseOverlay — P2.1 tiers, capacete e novas receitas', () => {
   it('mostra o slot vazio CAPACETE na faixa de equipamento', () => {
@@ -561,7 +672,7 @@ describe('BaseOverlay — P2.1 tiers, capacete e novas receitas', () => {
     render(<BaseOverlay state={makeInventoryState()} seed={null} />);
     await user.click(screen.getByRole('tab', { name: 'COMERCIANTE' }));
 
-    expect(screen.getByText('35 OFERTAS')).toBeTruthy();
+    expect(screen.getByText('36 OFERTAS')).toBeTruthy();
     expect(screen.getByText('Máscara de Gás')).toBeTruthy();
   });
 });
@@ -596,7 +707,8 @@ describe('BaseOverlay — F1 equipar armas novas nos dois slots e iniciar a run'
       instanceId: 'ui-base-sniper',
       defId: 'weapon_sniper',
       quantity: 1,
-      durability: 64,
+      // P5.3: a Sniper caiu de 120 para 60; 64 seria durabilidade inválida no save.
+      durability: 44,
       mods: {
         stock: {
           instanceId: 'ui-base-mod-stock',
@@ -616,6 +728,10 @@ describe('BaseOverlay — F1 equipar armas novas nos dois slots e iniciar a run'
         { instance: sniper, x: 0, y: 0 },
         { instance: rifle, x: 6, y: 0 },
       ]),
+      // P5.3: a mochila equipada no loadout deste fixture é a Compacta (5×4);
+      // o save padrão traz a Pochete (3×3). Alinhar as duas evita rejeição do
+      // validador de persistência (dimensão divergente da mochila equipada).
+      backpack: makeGrid(5, 4, []),
       loadout: {
         weapons: [
           makeItem('ui-base-old-smg', 'weapon_smg'),
@@ -669,7 +785,7 @@ describe('BaseOverlay — F1 equipar armas novas nos dois slots e iniciar a run'
     expect(slot0).toMatchObject({
       instanceId: 'ui-base-sniper',
       defId: 'weapon_sniper',
-      durability: 64,
+      durability: 44,
     });
     expect(slot0?.mods?.stock?.defId).toBe('mod_stock_light');
     expect(slot1).toMatchObject({
@@ -738,12 +854,13 @@ describe('BaseOverlay — seletor de destino (WP2.3)', () => {
     expect(labs.disabled).toBe(true);
 
     expect(document.body.textContent).toContain('LIVRE DESDE O INÍCIO');
-    expect(document.body.textContent).toContain('Extraia 1×');
-    expect(document.body.textContent).toContain('Extraia 2×');
+    // P5.3: 3/7/12 extrações ou 1.800/4.200/8.500 CR.
     expect(document.body.textContent).toContain('Extraia 3×');
-    expect(document.body.textContent).toContain('500 CR');
-    expect(document.body.textContent).toContain('1200 CR');
-    expect(document.body.textContent).toContain('2500 CR');
+    expect(document.body.textContent).toContain('Extraia 7×');
+    expect(document.body.textContent).toContain('Extraia 12×');
+    expect(document.body.textContent).toContain('1800 CR');
+    expect(document.body.textContent).toContain('4200 CR');
+    expect(document.body.textContent).toContain('8500 CR');
   });
 
   it('seleciona um destino desbloqueado e emite cmd:startRun { biome }', async () => {
@@ -783,13 +900,14 @@ describe('BaseOverlay — seletor de destino (WP2.3)', () => {
     const commands: GameEventMap['cmd:unlockBiome'][] = [];
     gameBus.on('cmd:unlockBiome', (payload) => commands.push(payload));
 
-    renderWith(createDefaultBiomeProgress(), 1000);
+    // P5.3: Shopping custa 1.800 CR (cobre com 2.000); Metrô, 4.200 CR.
+    renderWith(createDefaultBiomeProgress(), 2000);
 
     const mall = screen.getByRole('button', {
-      name: 'Desbloquear Shopping Soterrado por 500 CR',
+      name: 'Desbloquear Shopping Soterrado por 1800 CR',
     }) as HTMLButtonElement;
     const metro = screen.getByRole('button', {
-      name: 'Desbloquear Metrô / Túneis Alagados por 1200 CR',
+      name: 'Desbloquear Metrô / Túneis Alagados por 4200 CR',
     }) as HTMLButtonElement;
     expect(mall.disabled).toBe(false);
     expect(metro.disabled).toBe(true);
@@ -806,7 +924,7 @@ describe('BaseOverlay — seletor de destino (WP2.3)', () => {
     }) as HTMLButtonElement;
     expect(mall.disabled).toBe(false);
     expect(screen.queryByRole('button', {
-      name: 'Desbloquear Shopping Soterrado por 500 CR',
+      name: 'Desbloquear Shopping Soterrado por 1800 CR',
     })).toBeNull();
     expect(document.body.textContent).toContain('SETORES 2/4 · EXTRAÇÕES 0');
   });
@@ -891,18 +1009,28 @@ describe('BaseOverlay — Árvore de Talentos (WP3.2)', () => {
 });
 
 function expansionState(overrides: Parameters<typeof makeInventoryState>[0] = {}) {
+  // P5.3: Ala2 = 1.200 CR + 10 sucata + 3 eletrônicos; Ala3 = 3.200 CR +
+  // 12 sucata + 8 eletrônicos + 6 médicos. Material suficiente para ambas.
+  const materials = [
+    ...Array.from({ length: 22 }, (_, index) => ({
+      instance: makeItem(`mat-scrap-${index + 1}`, 'loot_scrap'),
+      x: index % 12,
+      y: Math.floor(index / 12),
+    })),
+    ...Array.from({ length: 11 }, (_, index) => ({
+      instance: makeItem(`mat-elec-${index + 1}`, 'loot_electronics'),
+      x: index % 12,
+      y: 2 + Math.floor(index / 12) * 2,
+    })),
+    ...Array.from({ length: 6 }, (_, index) => ({
+      instance: makeItem(`mat-med-${index + 1}`, 'loot_medsupplies'),
+      x: index,
+      y: 4,
+    })),
+  ];
   return makeInventoryState({
-    credits: 1500,
-    stash: makeGrid(12, 8, [
-      { instance: makeItem('mat-scrap-1', 'loot_scrap'), x: 0, y: 0 },
-      { instance: makeItem('mat-scrap-2', 'loot_scrap'), x: 1, y: 0 },
-      { instance: makeItem('mat-scrap-3', 'loot_scrap'), x: 2, y: 0 },
-      { instance: makeItem('mat-scrap-4', 'loot_scrap'), x: 3, y: 0 },
-      { instance: makeItem('mat-elec-1', 'loot_electronics'), x: 0, y: 2 },
-      { instance: makeItem('mat-elec-2', 'loot_electronics'), x: 1, y: 2 },
-      { instance: makeItem('mat-med-1', 'loot_medsupplies'), x: 2, y: 2 },
-      { instance: makeItem('mat-med-2', 'loot_medsupplies'), x: 3, y: 2 },
-    ]),
+    credits: 5000,
+    stash: makeGrid(12, 8, materials),
     backpack: makeGrid(8, 6, []),
     baseWings: { unlocked: [1] },
     preRaidBuff: null,
@@ -922,9 +1050,11 @@ describe('BaseOverlay — Construção da Base (WP3.1)', () => {
     await user.click(screen.getByRole('tab', { name: 'CONSTRUÇÃO' }));
     expect(screen.getByRole('tab', { name: 'CONSTRUÇÃO' }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('region', { name: 'Construção da Base' })).toBeTruthy();
-    expect(document.body.textContent).toContain('CUSTO: 400 CR + 4× Sucata');
     expect(document.body.textContent).toContain(
-      '900 CR + 2× Eletrônicos + 2× Suprimentos médicos',
+      'CUSTO: 1200 CR + 10× Sucata + 3× Eletrônicos',
+    );
+    expect(document.body.textContent).toContain(
+      '3200 CR + 12× Sucata + 8× Eletrônicos + 6× Suprimentos médicos',
     );
     expect(document.body.textContent).toContain('−10% no custo de reparo e fabricação');
 
@@ -957,8 +1087,8 @@ describe('BaseOverlay — Construção da Base (WP3.1)', () => {
     expect(screen.getByRole('tab', { name: 'CONSTRUÇÃO' }).getAttribute('aria-selected')).toBe('true');
     const wing2 = screen.getByRole('button', { name: /Desbloquear ALA 2/ }) as HTMLButtonElement;
     expect(wing2.disabled).toBe(true);
-    expect(document.body.textContent).toContain('faltam 300 CR');
-    expect(document.body.textContent).toContain('faltam 4× Sucata');
+    expect(document.body.textContent).toContain('faltam 1100 CR');
+    expect(document.body.textContent).toContain('faltam 10× Sucata');
     await user.click(wing2);
     expect(commands).toEqual([]);
     unsubscribe();
@@ -984,11 +1114,14 @@ describe('BaseOverlay — Construção da Base (WP3.1)', () => {
     render(
       <BaseOverlay
         state={expansionState({
-          credits: 500,
+          credits: 1000,
           baseWings: { unlocked: [1, 2, 3] },
           safeGrid: makeGrid(2, 2, []),
           stash: makeGrid(12, 8, [
             { instance: makeItem('mat-elec-1', 'loot_electronics'), x: 0, y: 0 },
+            { instance: makeItem('mat-elec-2', 'loot_electronics'), x: 1, y: 0 },
+            { instance: makeItem('mat-elec-3', 'loot_electronics'), x: 2, y: 0 },
+            { instance: makeItem('mat-elec-4', 'loot_electronics'), x: 3, y: 0 },
           ]),
         })}
         seed={null}
@@ -999,7 +1132,7 @@ describe('BaseOverlay — Construção da Base (WP3.1)', () => {
       name: 'Expandir cofre do drone para 3×2',
     }) as HTMLButtonElement;
     expect(button.disabled).toBe(false);
-    expect(document.body.textContent).toContain('CUSTO: 150 CR + 1× Eletrônicos');
+    expect(document.body.textContent).toContain('CUSTO: 900 CR + 4× Eletrônicos');
     await user.click(button);
     expect(commands).toEqual([undefined]);
     unsubscribe();
@@ -1049,7 +1182,7 @@ describe('BaseOverlay — Ala Médica (WP3.1)', () => {
     expect(screen.getByRole('region', { name: 'Ala Médica' })).toBeTruthy();
     expect(screen.getByRole('img', { name: 'Retrato do médico' })).toBeTruthy();
     expect(document.body.textContent).toContain('SEM BUFF ATIVO');
-    expect(document.body.textContent).toContain('120 CR');
+    expect(document.body.textContent).toContain('250 CR');
 
     await user.click(screen.getByRole('button', { name: 'ATENDIMENTO MÉDICO' }));
     await user.click(screen.getByRole('button', { name: 'Comprar +15 HP MÁXIMO' }));

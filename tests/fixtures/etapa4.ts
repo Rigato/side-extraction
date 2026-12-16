@@ -198,6 +198,7 @@ export const SAVE_V4_FIXTURE: SaveV4 = {
   progression: createDefaultProgression(),
   baseWings: createDefaultBaseWings(),
   preRaidBuff: null,
+  petUnlocked: false,
 };
 
 /** Nomes de slot na ordem canônica (útil em asserts). */

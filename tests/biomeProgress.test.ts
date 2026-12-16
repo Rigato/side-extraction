@@ -84,28 +84,47 @@ describe('WP2.3 — helpers puros de desbloqueio', () => {
     expect(isBiomeUnlocked(createDefaultBiomeProgress(), 'industrial')).toBe(true);
   });
 
-  it('limiares 1/2/3 com custos 500/1200/2500 CR', () => {
-    expect(unlockForBiome('mall')).toMatchObject({ extractions: 1, costCr: 500 });
-    expect(unlockForBiome('metro')).toMatchObject({ extractions: 2, costCr: 1200 });
-    expect(unlockForBiome('labs')).toMatchObject({ extractions: 3, costCr: 2500 });
-    expect(BIOMES.labs.unlock.label).toContain('3 vezes');
+  it('limiares 3/7/12 com custos 1.800/4.200/8.500 CR', () => {
+    expect(unlockForBiome('mall')).toMatchObject({ extractions: 3, costCr: 1800 });
+    expect(unlockForBiome('metro')).toMatchObject({ extractions: 7, costCr: 4200 });
+    expect(unlockForBiome('labs')).toMatchObject({ extractions: 12, costCr: 8500 });
+    expect(BIOMES.mall.unlock.label).toContain('3 vezes');
+    expect(BIOMES.metro.unlock.label).toContain('7 vezes');
+    expect(BIOMES.labs.unlock.label).toContain('12 vezes');
   });
 
-  it('extrações desbloqueiam mall → metro → labs nos limiares', () => {
+  it('extrações desbloqueiam mall (3) → metro (7) → labs (12)', () => {
     let progress = createDefaultBiomeProgress();
     expectUnlocked(progress, ['industrial']);
 
-    progress = withExtractionRecorded(progress);
-    expect(progress.extractions).toBe(1);
-    expectUnlocked(progress, ['industrial', 'mall']);
+    for (let extraction = 1; extraction <= 3; extraction += 1) {
+      progress = withExtractionRecorded(progress);
+      expect(progress.extractions).toBe(extraction);
+      expectUnlocked(
+        progress,
+        extraction < 3 ? ['industrial'] : ['industrial', 'mall'],
+      );
+    }
 
-    progress = withExtractionRecorded(progress);
-    expect(progress.extractions).toBe(2);
-    expectUnlocked(progress, ['industrial', 'mall', 'metro']);
+    for (let extraction = 4; extraction <= 7; extraction += 1) {
+      progress = withExtractionRecorded(progress);
+      expect(progress.extractions).toBe(extraction);
+      expectUnlocked(
+        progress,
+        extraction < 7 ? ['industrial', 'mall'] : ['industrial', 'mall', 'metro'],
+      );
+    }
 
-    progress = withExtractionRecorded(progress);
-    expect(progress.extractions).toBe(3);
-    expectUnlocked(progress, ['industrial', 'mall', 'metro', 'labs']);
+    for (let extraction = 8; extraction <= 12; extraction += 1) {
+      progress = withExtractionRecorded(progress);
+      expect(progress.extractions).toBe(extraction);
+      expectUnlocked(
+        progress,
+        extraction < 12
+          ? ['industrial', 'mall', 'metro']
+          : ['industrial', 'mall', 'metro', 'labs'],
+      );
+    }
 
     // Não muta a entrada.
     expect(createDefaultBiomeProgress().extractions).toBe(0);
@@ -113,29 +132,34 @@ describe('WP2.3 — helpers puros de desbloqueio', () => {
 
   it('falta de extração e custo são calculados a partir do progresso', () => {
     const progress = createDefaultBiomeProgress();
-    expect(remainingExtractionsForBiome(progress, 'mall')).toBe(1);
-    expect(remainingExtractionsForBiome(progress, 'labs')).toBe(3);
-    expect(remainingExtractionsForBiome({ extractions: 3, unlocked: ['industrial'] }, 'labs')).toBe(0);
+    expect(remainingExtractionsForBiome(progress, 'mall')).toBe(3);
+    expect(remainingExtractionsForBiome(progress, 'metro')).toBe(7);
+    expect(remainingExtractionsForBiome(progress, 'labs')).toBe(12);
+    expect(remainingExtractionsForBiome({ extractions: 7, unlocked: ['industrial'] }, 'labs')).toBe(5);
+    expect(remainingExtractionsForBiome({ extractions: 12, unlocked: ['industrial'] }, 'labs')).toBe(0);
     expect(isBiomeUnlocked(progress, 'labs')).toBe(false);
     expect(isBiomeUnlocked(withBiomeUnlocked(progress, 'labs'), 'labs')).toBe(true);
   });
 
   it('normalização inclui industrial, deduplica e reflete limiares atingidos', () => {
     expect(
-      normalizeBiomeProgress({ extractions: 2, unlocked: ['metro', 'metro'] }),
-    ).toEqual({ extractions: 2, unlocked: ['industrial', 'mall', 'metro'] });
+      normalizeBiomeProgress({ extractions: 7, unlocked: ['metro', 'metro'] }),
+    ).toEqual({ extractions: 7, unlocked: ['industrial', 'mall', 'metro'] });
+    expect(
+      normalizeBiomeProgress({ extractions: 12, unlocked: [] }),
+    ).toEqual({ extractions: 12, unlocked: ['industrial', 'mall', 'metro', 'labs'] });
   });
 });
 
 describe('WP2.3 — cmd:unlockBiome (backend)', () => {
   it('paga, desbloqueia e persiste atomicamente', () => {
-    const { system, bus, sink, toasts } = makeSystem(createDefaultBiomeProgress(), 1000);
+    const { system, bus, sink, toasts } = makeSystem(createDefaultBiomeProgress(), 2000);
 
     bus.emit('cmd:unlockBiome', { biome: 'mall' });
 
     expect(system.getBiomeProgress().extractions).toBe(0);
     expect(system.getBiomeProgress().unlocked).toEqual(['industrial', 'mall']);
-    expect(system.getInventoryUiState().credits).toBe(500);
+    expect(system.getInventoryUiState().credits).toBe(200);
     expect(sink.saves.length).toBeGreaterThan(0);
     expect(sink.saves.at(-1)?.biomeProgress?.unlocked).toEqual(['industrial', 'mall']);
     expect(toasts.some((toast) => toast.tone === 'success' && /Acesso liberado/.test(toast.message))).toBe(true);
@@ -184,33 +208,28 @@ describe('WP2.3 — cmd:unlockBiome (backend)', () => {
 });
 
 describe('WP2.3 — progresso por extração no Inventário', () => {
-  it('run:ended extracted incrementa e libera nos limiares 1/2/3', () => {
+  it('run:ended extracted incrementa e libera nos limiares 3/7/12', () => {
     const { system, bus, sink } = makeSystem();
 
-    emitRunEnd(bus, 'extracted', 'extraction');
-    expect(system.getBiomeProgress()).toEqual({
-      extractions: 1,
-      unlocked: ['industrial', 'mall'],
-    });
-
-    emitRunEnd(bus, 'extracted', 'extraction');
-    expect(system.getBiomeProgress().unlocked).toEqual([
-      'industrial',
-      'mall',
-      'metro',
-    ]);
-
-    emitRunEnd(bus, 'extracted', 'extraction');
-    expect(system.getBiomeProgress().unlocked).toEqual([
-      'industrial',
-      'mall',
-      'metro',
-      'labs',
-    ]);
+    for (let count = 1; count <= 12; count += 1) {
+      emitRunEnd(bus, 'extracted', 'extraction');
+      const expectedUnlocked =
+        count < 3
+          ? ['industrial']
+          : count < 7
+            ? ['industrial', 'mall']
+            : count < 12
+              ? ['industrial', 'mall', 'metro']
+              : ['industrial', 'mall', 'metro', 'labs'];
+      expect(system.getBiomeProgress()).toEqual({
+        extractions: count,
+        unlocked: expectedUnlocked,
+      });
+    }
 
     // Publicado na UI e gravado no save.
     expect(bus.getInventory()?.biomeProgress).toEqual(system.getBiomeProgress());
-    expect(sink.saves.at(-1)?.biomeProgress?.extractions).toBe(3);
+    expect(sink.saves.at(-1)?.biomeProgress?.extractions).toBe(12);
   });
 
   it('morte e timeout NÃO incrementam', () => {
@@ -232,8 +251,9 @@ describe('WP2.3 — progresso por extração no Inventário', () => {
 
   it('roundtrip: progresso após extração sobrevive a save/load', () => {
     const { system, bus } = makeSystem();
-    emitRunEnd(bus, 'extracted', 'extraction');
-    emitRunEnd(bus, 'extracted', 'extraction');
+    for (let count = 0; count < 7; count += 1) {
+      emitRunEnd(bus, 'extracted', 'extraction');
+    }
 
     const parsed = parseSave(serializeSave(system.createSaveData()));
     expect(parsed.ok).toBe(true);
@@ -241,7 +261,7 @@ describe('WP2.3 — progresso por extração no Inventário', () => {
       return;
     }
     expect(parsed.save.biomeProgress).toEqual({
-      extractions: 2,
+      extractions: 7,
       unlocked: ['industrial', 'mall', 'metro'],
     });
 

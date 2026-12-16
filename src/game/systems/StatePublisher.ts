@@ -6,7 +6,10 @@ import {
   normalizeDangerPhase,
   type DangerPhase,
 } from '../../shared/dangerPhase';
-import { BACKPACK_GRID, MAX_CARRY_WEIGHT_KG } from '../../shared/items';
+import {
+  BACKPACK_GRID,
+  NO_BACKPACK_CARRY_CAPACITY_KG,
+} from '../../shared/items';
 import type {
   BossHudState,
   GameState,
@@ -190,10 +193,11 @@ export class StatePublisher {
       return provided;
     }
 
-    // Fallback de compatibilidade: sem inventário injetado, deriva do ratio.
+    // Fallback de compatibilidade: sem inventário injetado, deriva do ratio
+    // e usa a capacidade sem mochila equipada (P5.3: 8 kg).
     return {
       weightKg: weightRatioToKg(weightRatio),
-      maxWeightKg: MAX_CARRY_WEIGHT_KG,
+      maxWeightKg: NO_BACKPACK_CARRY_CAPACITY_KG,
       usedSlots: 0,
       totalSlots: BACKPACK_GRID.w * BACKPACK_GRID.h,
       itemCount: 0,

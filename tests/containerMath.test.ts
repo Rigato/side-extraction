@@ -285,7 +285,7 @@ describe('moveOrSwapBetweenGrids — peso do destino', () => {
       to,
       instanceId: MEDSUPPLIES.instanceId,
       toMaxWeightKg: 48,
-      // 47,7 kg + 0,4 kg = 48,1 kg > 48 kg.
+      // 47,7 kg + 0,8 kg (medsupplies) = 48,5 kg > 48 kg.
       fromItemsWeight: (grid) => (grid === to ? 47.7 : 0),
     });
 
@@ -305,7 +305,7 @@ describe('moveOrSwapBetweenGrids — peso do destino', () => {
       to,
       instanceId: MEDSUPPLIES.instanceId,
       toMaxWeightKg: 48,
-      fromItemsWeight: (grid) => (grid === to ? 47.6 : 0),
+      fromItemsWeight: (grid) => (grid === to ? 47.2 : 0),
     });
 
     expect(result.ok).toBe(true);
@@ -324,7 +324,7 @@ describe('moveOrSwapBetweenGrids — peso do destino', () => {
       x: 0,
       y: 0,
       toMaxWeightKg: 48,
-      // 48,1 kg − 0,5 kg (sai) + 0,4 kg (entra) = 48,0 kg.
+      // 48,1 kg − 1,2 kg (sai) + 0,8 kg (entra) = 47,7 kg.
       fromItemsWeight: (grid) => (grid === to ? 48.1 : 0),
     });
 
@@ -348,8 +348,8 @@ describe('moveOrSwapBetweenGrids — peso do destino', () => {
       x: 0,
       y: 0,
       toMaxWeightKg: 48,
-      // 47,8 kg − 0,5 kg + 0,8 kg = 48,1 kg.
-      fromItemsWeight: (grid) => (grid === to ? 47.8 : 0),
+      // 47,9 kg − 1,2 kg + 1,4 kg = 48,1 kg.
+      fromItemsWeight: (grid) => (grid === to ? 47.9 : 0),
     });
 
     expect(result).toEqual({ ok: false, reason: 'peso-excedido' });
@@ -484,14 +484,14 @@ describe('moveOrSwapBetweenGrids — empilhamento (WP0.2)', () => {
   it('limita o merge pelo peso do destino', () => {
     const from = makeGrid(4, 3, [ammo('box-9mm', 'ammo_9mm', 100, 1, 1)]);
     const to = makeGrid(8, 6, [ammo('bag-9mm', 'ammo_9mm', 90, 2, 2)]);
-    // 90 × 0,01 = 0,9 kg já no destino; teto 1,0 kg deixa 10 unidades.
+    // 90 × 0,015 = 1,35 kg já no destino; teto 1,5 kg deixa 10 unidades (0,15 kg).
     const result = moveOrSwapBetweenGrids({
       from,
       to,
       instanceId: 'box-9mm',
       x: 2,
       y: 2,
-      toMaxWeightKg: 1,
+      toMaxWeightKg: 1.5,
     });
 
     expect(result.ok).toBe(true);
@@ -526,8 +526,8 @@ describe('moveOrSwapBetweenGrids — empilhamento (WP0.2)', () => {
       from,
       to,
       instanceId: 'box-9mm',
-      // 0,9 kg + 0,01/uni: 1,0 kg deixa 10 unidades.
-      toMaxWeightKg: 1,
+      // 1,35 kg + 0,015/uni: 1,5 kg deixa 10 unidades.
+      toMaxWeightKg: 1.5,
     });
 
     expect(result.ok).toBe(true);

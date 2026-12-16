@@ -224,13 +224,13 @@ describe('WP2.1 — novas armas, calibres e lança-granadas', () => {
   });
 
   it('define maxDurability por classe em ITEM_DEFS para todas as armas', () => {
-    expect(requireItemDef('weapon_pistol').maxDurability).toBe(200);
-    expect(requireItemDef('weapon_smg').maxDurability).toBe(300);
-    expect(requireItemDef('weapon_shotgun').maxDurability).toBe(220);
-    expect(requireItemDef('weapon_carbine').maxDurability).toBe(260);
-    expect(requireItemDef('weapon_rifle').maxDurability).toBe(280);
-    expect(requireItemDef('weapon_sniper').maxDurability).toBe(120);
-    expect(requireItemDef('weapon_grenade_launcher').maxDurability).toBe(80);
+    expect(requireItemDef('weapon_pistol').maxDurability).toBe(110);
+    expect(requireItemDef('weapon_smg').maxDurability).toBe(160);
+    expect(requireItemDef('weapon_shotgun').maxDurability).toBe(100);
+    expect(requireItemDef('weapon_carbine').maxDurability).toBe(130);
+    expect(requireItemDef('weapon_rifle').maxDurability).toBe(140);
+    expect(requireItemDef('weapon_sniper').maxDurability).toBe(60);
+    expect(requireItemDef('weapon_grenade_launcher').maxDurability).toBe(35);
 
     for (const id of Object.keys(WEAPON_DEFS)) {
       expect(ITEM_DEFS[id]?.maxDurability, id).toBeGreaterThan(0);

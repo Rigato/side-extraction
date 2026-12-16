@@ -5,8 +5,10 @@
  * `InventoryPort` e executa os comandos `cmd:*` de inventário do Event Bus.
  *
  * Regras centrais:
- * - Peso carregado = mochila + cinto; aceita até 40 kg (ratio 1,0) e rejeita
- *   acima de 48 kg (ratio 1,2).
+ * - Peso carregado (P5.3, estilo Tarkov) = mochila + cinto + equipamento
+ *   vestido (armas/mods, armadura, capacete, cinto e mochila). O `safeGrid` é
+ *   isento. Aceita até a capacidade nominal da mochila (ratio 1,0) e rejeita
+ *   acima de 1,2× (sem mochila: 8 kg / 9,6 kg).
  * - Loot/pickup entra por `addLoot` (funde pilhas); dividir usa `splitStack`
  *   na matemática pura.
  * - Morte (E4) perde a mochila e o conteúdo do cinto (kit inicial volta) e
@@ -77,6 +79,7 @@ import {
   addCraftOutput,
   applyConsumptionSteps,
   formatDisassemblyYield,
+  getCraftRecipe,
   planCraft,
   type CraftFailure,
 } from '../../shared/crafting';
@@ -110,6 +113,7 @@ import {
   KEYCARD_ITEM_ID,
   SAFE_GRID,
   SAFE_GRID_UPGRADED,
+  getBackpackCarryCapacityKg,
   getItemDef,
 } from '../../shared/items';
 import type {
@@ -129,6 +133,7 @@ import {
   canPlace,
   canPlaceInBelt,
   carriedWeight,
+  equippedWeightKg,
   findItem,
   itemAtCell,
   itemWeight,
@@ -140,6 +145,7 @@ import {
   sortGrid as sortGridPure,
   stackMergeRoom,
   sumGridWeight,
+  type EquippedWeightInput,
 } from '../../shared/inventoryMath';
 import type { SaveData } from '../../shared/persistence';
 import {
@@ -212,6 +218,19 @@ const EQUIPMENT_SLOTS: readonly EquipmentSlotId[] = [
   'backpack',
 ];
 const WEIGHT_EPSILON = 1e-9;
+const PET_SAFE_LOCKED_MESSAGE =
+  'Cofre do Pet bloqueado: fabrique o Mini-Drone na Bancada.';
+const PET_UPGRADE_LOCKED_MESSAGE =
+  'Fabrique o Mini-Drone na Bancada antes de expandir o cofre.';
+
+/** Overrides do estado candidato de equipamento para simulações de peso. */
+interface EquippedWeightOverride {
+  readonly weapons?: readonly (ItemInstance | null | undefined)[];
+  readonly armor?: ItemInstance | null;
+  readonly helmet?: ItemInstance | null;
+  readonly belt?: ItemInstance | null;
+  readonly backpack?: ItemInstance | null;
+}
 
 function emptyWeaponSlot(): WeaponSlotHud {
   return {
@@ -391,6 +410,8 @@ export class InventorySystem implements InventoryPort {
    * morte/abandono.
    */
   private safeGrid: InventoryGrid;
+  /** P5.3: Pet/Mini-Drone desbloqueado; bloqueado até fabricar na Bancada. */
+  private petUnlocked = false;
   private weapons: [ItemInstance | null, ItemInstance | null];
   private activeIndex: WeaponSlotIndex;
   /** WP0.4: saldo de CR; persistido junto do inventário e publicado na UI. */
@@ -467,6 +488,7 @@ export class InventorySystem implements InventoryPort {
     // campo cai numa grade 2×2 vazia. `items` do formato serializado é
     // readonly — a desserialização abaixo devolve a grade mutável do sistema.
     this.safeGrid = this.loadSafeGrid(initialSave);
+    this.petUnlocked = initialSave.petUnlocked ?? false;
 
     for (const entry of this.stash.items) {
       this.collectInstanceIds(entry.instance);
@@ -773,7 +795,7 @@ export class InventorySystem implements InventoryPort {
       return { ok: false, reason: 'no_space' };
     }
 
-    if (this.exceedsWeightLimit(carriedWeight(simulated, simulatedBelt))) {
+    if (this.exceedsWeightLimit(this.carriedWeightWith(simulated, simulatedBelt))) {
       return { ok: false, reason: 'overweight' };
     }
 
@@ -1022,9 +1044,9 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * Unidades que o destino aceita pelo peso carregado (48 kg) num MERGE.
-   * Só restringe quando o item sai da stash para mochila/cinto; entre grades
-   * carregadas o peso total não muda.
+   * Unidades que o destino aceita pelo peso carregado (teto efetivo da
+   * mochila equipada) num MERGE. Só restringe quando o item sai da stash para
+   * mochila/cinto; entre grades carregadas o peso total não muda.
    */
   private mergeWeightCapacity(from: ContainerId, to: ContainerId, def: ItemDef): number {
     if (from !== 'stash' || to === 'stash') {
@@ -1200,8 +1222,21 @@ export class InventorySystem implements InventoryPort {
       }
     }
 
-    if (this.exceedsWeightLimit(carriedWeight(workingBackpack, workingBelt))) {
-      this.toast('warning', this.weightLimitMessage());
+    const candidateEquipment: EquipmentState = {
+      armor: slot === 'armor' ? entry.instance : this.equipment.armor,
+      helmet: slot === 'helmet' ? entry.instance : this.equipment.helmet,
+      belt: slot === 'belt' ? entry.instance : this.equipment.belt,
+      backpack: slot === 'backpack' ? entry.instance : this.equipment.backpack,
+    };
+    const candidateBackpack =
+      slot === 'backpack' ? entry.instance : this.equipment.backpack;
+    if (
+      this.exceedsWeightLimit(
+        this.carriedWeightWith(workingBackpack, workingBelt, candidateEquipment),
+        candidateBackpack,
+      )
+    ) {
+      this.toast('warning', this.weightLimitMessage(candidateBackpack));
       return false;
     }
 
@@ -1260,7 +1295,18 @@ export class InventorySystem implements InventoryPort {
     const canUseBackpack = slot !== 'backpack' && this.equipment.backpack !== null;
 
     if (canUseBackpack) {
-      const backpackCandidate = this.storeInGrid('backpack', item, this.backpack);
+      const unequippedEquipment = this.getEquippedWeightInput({
+        armor: slot === 'armor' ? null : this.equipment.armor,
+        helmet: slot === 'helmet' ? null : this.equipment.helmet,
+        belt: slot === 'belt' ? null : this.equipment.belt,
+        backpack: this.equipment.backpack,
+      });
+      const backpackCandidate = this.storeInGrid(
+        'backpack',
+        item,
+        this.backpack,
+        unequippedEquipment,
+      );
       if (backpackCandidate) {
         this.backpack = backpackCandidate;
         this.finishUnequip(slot, name, weightBefore);
@@ -1375,6 +1421,7 @@ export class InventorySystem implements InventoryPort {
             ? 1
             : this.activeIndex);
 
+    const weightBefore = this.getCarriedWeightKg();
     const previousWeapon = this.weapons[target];
     const sourceContainer: 'backpack' | 'stash' = fromBackpack ? 'backpack' : 'stash';
     const sourceGrid = fromBackpack ? this.backpack : this.stash;
@@ -1385,22 +1432,29 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
+    // P5.3: a arma nova entra EQUIPADA — o estado candidato já a conta no peso
+    // (e a anterior deixa de contar enquanto volta para uma grade).
+    const candidateWeapons: [ItemInstance | null, ItemInstance | null] = [
+      target === 0 ? entry.instance : this.weapons[0],
+      target === 1 ? entry.instance : this.weapons[1],
+    ];
+    const candidateEquipped = this.getEquippedWeightInput({
+      weapons: candidateWeapons,
+    });
+
+    let sameGrid: InventoryGrid | null = null;
     let previousTarget: 'backpack' | 'stash' | null = null;
     let otherGrid: InventoryGrid | null = null;
 
     if (previousWeapon) {
-      const sameContainer = this.storeWeaponIfPossible(
+      // Reatribui porque o helper devolve uma grade clonada já com a arma.
+      sameGrid = this.storeWeaponIfPossible(
         sourceContainer,
         previousWeapon,
         simulatedSource,
+        candidateEquipped,
       );
-      if (sameContainer) {
-        // Reatribui porque o helper devolve uma grade clonada já com a arma.
-        if (fromBackpack) {
-          this.backpack = sameContainer;
-        } else {
-          this.stash = sameContainer;
-        }
+      if (sameGrid) {
         previousTarget = sourceContainer;
       } else {
         const fallbackContainer: 'backpack' | 'stash' = fromBackpack
@@ -1421,6 +1475,7 @@ export class InventorySystem implements InventoryPort {
           fallbackContainer,
           previousWeapon,
           fallbackGrid,
+          candidateEquipped,
         );
 
         if (!stored) {
@@ -1437,28 +1492,42 @@ export class InventorySystem implements InventoryPort {
     }
 
     // Só comita depois de todas as simulações darem certo (atomicidade).
-    if (previousTarget === sourceContainer) {
-      // A grade de origem já foi atribuída acima.
-    } else {
-      if (fromBackpack) {
-        this.backpack = simulatedSource;
-      } else {
-        this.stash = simulatedSource;
-      }
-
-      if (otherGrid) {
+    let nextBackpack = fromBackpack ? simulatedSource : this.backpack;
+    let nextStash = fromBackpack ? this.stash : simulatedSource;
+    if (previousWeapon) {
+      if (previousTarget === sourceContainer && sameGrid) {
         if (fromBackpack) {
-          this.stash = otherGrid;
+          nextBackpack = sameGrid;
         } else {
-          this.backpack = otherGrid;
+          nextStash = sameGrid;
+        }
+      } else if (otherGrid) {
+        if (fromBackpack) {
+          nextStash = otherGrid;
+        } else {
+          nextBackpack = otherGrid;
         }
       }
     }
 
+    if (
+      this.exceedsWeightLimit(
+        this.carriedWeightWith(nextBackpack, this.beltGrid, {
+          weapons: candidateWeapons,
+        }),
+      )
+    ) {
+      this.toast('warning', this.weightLimitMessage());
+      return false;
+    }
+
+    this.backpack = nextBackpack;
+    this.stash = nextStash;
     this.weapons[target] = entry.instance;
     this.activeIndex = target;
 
-    const weightChanged = fromBackpack || previousTarget === 'backpack';
+    const weightChanged =
+      Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
     this.commit(weightChanged, true);
     return true;
   }
@@ -1480,10 +1549,19 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
+    const weightBefore = this.getCarriedWeightKg();
+    const candidateWeapons: [ItemInstance | null, ItemInstance | null] = [
+      target === 0 ? null : this.weapons[0],
+      target === 1 ? null : this.weapons[1],
+    ];
+    const candidateEquipped = this.getEquippedWeightInput({
+      weapons: candidateWeapons,
+    });
     const backpackCandidate = this.storeWeaponIfPossible(
       'backpack',
       weapon,
       this.backpack,
+      candidateEquipped,
     );
     if (backpackCandidate) {
       this.backpack = backpackCandidate;
@@ -1491,7 +1569,9 @@ export class InventorySystem implements InventoryPort {
       if (this.activeIndex === target) {
         this.activeIndex = resolveActiveIndex(this.weapons, this.activeIndex);
       }
-      this.commit(true, true);
+      const weightChanged =
+        Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+      this.commit(weightChanged, true);
       return true;
     }
 
@@ -1501,6 +1581,7 @@ export class InventorySystem implements InventoryPort {
         'stash',
         weapon,
         this.stash,
+        candidateEquipped,
       );
       if (stashCandidate) {
         this.stash = stashCandidate;
@@ -1508,7 +1589,9 @@ export class InventorySystem implements InventoryPort {
         if (this.activeIndex === target) {
           this.activeIndex = resolveActiveIndex(this.weapons, this.activeIndex);
         }
-        this.commit(false, true);
+        const weightChanged =
+          Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+        this.commit(weightChanged, true);
         return true;
       }
 
@@ -1594,6 +1677,7 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
+    const weightBefore = this.getCarriedWeightKg();
     const previousMod = weapon.mods?.[slot] ?? null;
     const simulated = cloneGrid(this.backpack);
 
@@ -1612,7 +1696,22 @@ export class InventorySystem implements InventoryPort {
       }
     }
 
-    if (this.exceedsWeightLimit(carriedWeight(simulated, this.beltGrid))) {
+    const candidateMods: Partial<Record<EquipSlot, ItemInstance>> = {
+      ...(weapon.mods ?? {}),
+      [slot]: entry.instance,
+    };
+    const candidateWeapon: ItemInstance = { ...weapon, mods: candidateMods };
+    const candidateWeapons: [ItemInstance | null, ItemInstance | null] = [
+      this.activeIndex === 0 ? candidateWeapon : this.weapons[0],
+      this.activeIndex === 1 ? candidateWeapon : this.weapons[1],
+    ];
+    if (
+      this.exceedsWeightLimit(
+        this.carriedWeightWith(simulated, this.beltGrid, {
+          weapons: candidateWeapons,
+        }),
+      )
+    ) {
       this.toast('warning', this.weightLimitMessage());
       return false;
     }
@@ -1632,9 +1731,11 @@ export class InventorySystem implements InventoryPort {
     mods[slot] = entry.instance;
     weapon.mods = mods;
 
-    // O loadout sempre muda; o peso da mochila muda se o mod saiu dela ou se
-    // o mod anterior voltou para ela.
-    this.commit(backpackEntry !== undefined || previousMod !== null, true);
+    // P5.3: mods acoplados contam no peso equipado — notifica só se o total
+    // carregado realmente mudou (ex.: mod vindo da stash passa a contar).
+    const weightChanged =
+      Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+    this.commit(weightChanged, true);
     return true;
   }
 
@@ -1656,9 +1757,21 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
+    const weightBefore = this.getCarriedWeightKg();
     const simulated = cloneGrid(this.backpack);
+    const candidateMods: Partial<Record<EquipSlot, ItemInstance>> = {
+      ...(weapon.mods ?? {}),
+    };
+    delete candidateMods[slot];
+    const candidateWeapon: ItemInstance = { ...weapon, mods: candidateMods };
+    const candidateWeapons: [ItemInstance | null, ItemInstance | null] = [
+      this.activeIndex === 0 ? candidateWeapon : this.weapons[0],
+      this.activeIndex === 1 ? candidateWeapon : this.weapons[1],
+    ];
     const projectedWeight =
-      carriedWeight(simulated, this.beltGrid) + itemWeight(mod, ITEM_DEFS);
+      this.carriedWeightWith(simulated, this.beltGrid, {
+        weapons: candidateWeapons,
+      }) + itemWeight(mod, ITEM_DEFS);
     if (this.exceedsWeightLimit(projectedWeight)) {
       this.toast('warning', this.weightLimitMessage());
       return false;
@@ -1675,7 +1788,9 @@ export class InventorySystem implements InventoryPort {
     delete mods[slot];
     weapon.mods = mods;
 
-    this.commit(true, true);
+    const weightChanged =
+      Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+    this.commit(weightChanged, true);
     return true;
   }
 
@@ -1777,6 +1892,11 @@ export class InventorySystem implements InventoryPort {
    * falha preserva as duas grades exatamente como estavam.
    */
   moveSafeItem(direction: 'toSafe' | 'fromSafe', instanceId: string): boolean {
+    if (!this.petUnlocked) {
+      this.toast('warning', PET_SAFE_LOCKED_MESSAGE);
+      return false;
+    }
+
     if (direction === 'toSafe') {
       return this.storeInSafe(instanceId);
     }
@@ -1794,6 +1914,11 @@ export class InventorySystem implements InventoryPort {
    * atual 2×2/3×2 e nunca arma) e que não estejam equipados.
    */
   private storeInSafe(instanceId: string): boolean {
+    if (!this.petUnlocked) {
+      this.toast('warning', PET_SAFE_LOCKED_MESSAGE);
+      return false;
+    }
+
     const entry = findItem(this.backpack, instanceId);
     if (!entry) {
       this.toast('warning', 'Só é possível guardar itens da mochila no cofre do pet.');
@@ -1842,10 +1967,16 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * Cofre → mochila. Exige mochila equipada (a grade 8×6), respeita o teto de
-   * 48 kg e funde pilhas compatíveis (munição) antes de alocar célula nova.
+   * Cofre → mochila. Exige mochila equipada, respeita o teto efetivo de peso
+   * (capacidade da mochila × 1,2) e funde pilhas compatíveis (munição) antes
+   * de alocar célula nova.
    */
   private retrieveFromSafe(instanceId: string): boolean {
+    if (!this.petUnlocked) {
+      this.toast('warning', PET_SAFE_LOCKED_MESSAGE);
+      return false;
+    }
+
     const entry = findItem(this.safeGrid, instanceId);
     if (!entry) {
       this.toast('error', 'Item não encontrado no cofre do pet.');
@@ -1873,7 +2004,7 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
-    if (this.exceedsWeightLimit(carriedWeight(simBackpack, this.beltGrid))) {
+    if (this.exceedsWeightLimit(this.carriedWeightWith(simBackpack, this.beltGrid))) {
       this.toast('warning', this.weightLimitMessage());
       return false;
     }
@@ -2314,6 +2445,13 @@ export class InventorySystem implements InventoryPort {
    * e custa 150 CR + 1 Eletrônico; itens existentes preservam as coordenadas.
    */
   upgradeDroneSafe(): boolean {
+    // P5.3: o cofre do Pet precisa existir (Mini-Drone fabricado) antes de
+    // qualquer expansão 2×2 → 3×2, mesmo com Ala 3/créditos/materiais.
+    if (!this.petUnlocked) {
+      this.toast('warning', PET_UPGRADE_LOCKED_MESSAGE);
+      return false;
+    }
+
     if (!isWingUnlocked(this.baseWings, 3)) {
       this.toast(
         'warning',
@@ -2697,7 +2835,7 @@ export class InventorySystem implements InventoryPort {
       const grantedTotals = new Map<ItemId, number>();
       const convertedTotals = new Map<ItemId, number>();
       let totalCredits = reward.credits;
-      let carriedKg = carriedWeight(simBackpack, this.beltGrid);
+      let carriedKg = this.carriedWeightWith(simBackpack, this.beltGrid);
       const maxCarryKg = this.getMaxCarryLimitKg();
 
       for (const item of reward.items) {
@@ -2760,7 +2898,8 @@ export class InventorySystem implements InventoryPort {
       };
 
       weightChanged =
-        carriedWeight(simBackpack, this.beltGrid) > carriedWeight(this.backpack, this.beltGrid) + WEIGHT_EPSILON;
+        this.carriedWeightWith(simBackpack, this.beltGrid) >
+        this.carriedWeightWith(this.backpack, this.beltGrid) + WEIGHT_EPSILON;
       this.stash = simStash;
       this.backpack = simBackpack;
       this.credits += totalCredits;
@@ -2905,6 +3044,18 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
+    // P5.3: o Mini-Drone é único — recusa antes de qualquer validação/consumo.
+    if (
+      getCraftRecipe(recipeId)?.special === 'pet_drone' &&
+      this.petUnlocked
+    ) {
+      this.toast(
+        'info',
+        'Mini-Drone Mula-01 já foi fabricado: Cofre Seguro 2×2 já está liberado.',
+      );
+      return false;
+    }
+
     const simStash = cloneGrid(this.stash);
     const simBackpack = cloneGrid(this.backpack);
     const plan = planCraft(recipeId, simStash, simBackpack, {
@@ -2914,7 +3065,40 @@ export class InventorySystem implements InventoryPort {
       costMultiplier: this.getRepairCraftCostMultiplier(),
     });
 
-    if (!plan.ok || !plan.recipe || !plan.output || !plan.target) {
+    if (!plan.ok || !plan.recipe) {
+      this.craftFailureToast(recipeId, plan.reason);
+      return false;
+    }
+
+    // P5.3: receita especial do Mini-Drone ("Mula-01") — sem item novo nem
+    // espaço/peso; desbloqueia o Pet e garante o cofre seguro 2×2 vazio.
+    if (plan.special === 'pet_drone') {
+      if (this.petUnlocked) {
+        this.toast(
+          'info',
+          'Mini-Drone Mula-01 já foi fabricado: Cofre Seguro 2×2 já está liberado.',
+        );
+        return false;
+      }
+
+      applyConsumptionSteps(simStash, simBackpack, plan.steps);
+      this.petUnlocked = true;
+      // O cofre já nasce 2×2 vazio no save padrão; itens/conteúdo legados
+      // eventualmente presentes nunca são apagados ao liberar o Pet.
+      const specialWeightChanged = plan.steps.some(
+        (step) => step.target === 'backpack',
+      );
+      this.stash = simStash;
+      this.backpack = simBackpack;
+      this.commit(specialWeightChanged, true);
+      this.toast(
+        'success',
+        'Mini-Drone Mula-01 fabricado: Cofre Seguro 2×2 liberado!',
+      );
+      return true;
+    }
+
+    if (!plan.output || !plan.target) {
       this.craftFailureToast(recipeId, plan.reason);
       return false;
     }
@@ -3045,7 +3229,8 @@ export class InventorySystem implements InventoryPort {
     const grids = {
       backpack: this.backpack,
       belt: this.beltGrid,
-      safeGrid: this.safeGrid,
+      // P5.3: cofre bloqueado não fornece multitool nem é alterado.
+      safeGrid: this.petUnlocked ? this.safeGrid : null,
     };
     const plan = planFieldDisassembly(entry.instance, grids, options);
     if (!plan.ok || !plan.grids || !plan.yield) {
@@ -3061,7 +3246,9 @@ export class InventorySystem implements InventoryPort {
     if (this.beltGrid) {
       this.beltGrid = plan.grids.belt;
     }
-    this.safeGrid = plan.grids.safeGrid ?? this.safeGrid;
+    if (this.petUnlocked) {
+      this.safeGrid = plan.grids.safeGrid ?? this.safeGrid;
+    }
     this.commit(true, true);
 
     if (broken) {
@@ -3454,7 +3641,10 @@ export class InventorySystem implements InventoryPort {
     return amount - remaining;
   }
 
-  /** Peso fora da mochila (cinto) usado pelas simulações de WP1.3. */
+  /**
+   * Peso fora da mochila (cinto + equipamento vestido), usado pelas simulações
+   * de craft/desmontagem.
+   */
   private beltWeightKg(): number {
     return Math.max(0, this.getCarriedWeightKg() - this.getBackpackWeightKg());
   }
@@ -3542,14 +3732,17 @@ export class InventorySystem implements InventoryPort {
       if (this.beltGrid) {
         available += countDefInGrid(this.beltGrid, defId);
       }
-      available += countDefInGrid(this.safeGrid, defId);
+      // P5.3: cofre bloqueado não é listado nem consumido.
+      if (this.petUnlocked) {
+        available += countDefInGrid(this.safeGrid, defId);
+      }
       if (available < amount) {
         continue;
       }
 
       const simulatedBackpack = cloneGrid(this.backpack);
       const simulatedBelt = this.beltGrid ? cloneGrid(this.beltGrid) : null;
-      const simulatedSafe = cloneGrid(this.safeGrid);
+      const simulatedSafe = this.petUnlocked ? cloneGrid(this.safeGrid) : null;
       let remaining = amount;
 
       const takenBackpack = this.consumeDefFromGrid(
@@ -3563,7 +3756,7 @@ export class InventorySystem implements InventoryPort {
         takenBelt = this.consumeDefFromGrid(simulatedBelt, defId, remaining);
         remaining -= takenBelt;
       }
-      if (remaining > 0) {
+      if (remaining > 0 && simulatedSafe) {
         const takenSafe = this.consumeDefFromGrid(
           simulatedSafe,
           defId,
@@ -3579,7 +3772,9 @@ export class InventorySystem implements InventoryPort {
       if (simulatedBelt) {
         this.beltGrid = simulatedBelt;
       }
-      this.safeGrid = simulatedSafe;
+      if (simulatedSafe) {
+        this.safeGrid = simulatedSafe;
+      }
       const carriedChanged = takenBackpack > 0 || takenBelt > 0;
       this.commit(carriedChanged, true);
       return defId;
@@ -3648,12 +3843,14 @@ export class InventorySystem implements InventoryPort {
       this.hasAnyWeaponInGrid(this.backpack) ||
       this.hasAnyWeaponInGrid(this.beltGrid) ||
       this.hasAnyWeaponInGrid(this.stash) ||
-      this.hasAnyWeaponInGrid(this.safeGrid)
+      (this.petUnlocked && this.hasAnyWeaponInGrid(this.safeGrid))
     );
   }
 
   private allOwnedGrids(): readonly (InventoryGrid | null | undefined)[] {
-    return [this.backpack, this.beltGrid, this.stash, this.safeGrid];
+    return this.petUnlocked
+      ? [this.backpack, this.beltGrid, this.stash, this.safeGrid]
+      : [this.backpack, this.beltGrid, this.stash];
   }
 
   private countAmmoInAllGrids(): number {
@@ -3832,8 +4029,9 @@ export class InventorySystem implements InventoryPort {
   /**
    * RESET SAVE / HARD RESET: apaga todas as chaves de save do perfil no
    * storage (via `SaveSink.reset`, incluindo auxiliares de save/run; áudio é
-   * preservado) e rearma o estado em memória do zero: 500 CR, stash/mochila
-   * padrão, safeGrid 2×2 vazio, loadout/equipamento default.
+   * preservado) e rearma o estado em memória do zero: `STARTING_CREDITS`,
+   * stash/mochila padrão (Pochete 3×3), safeGrid 2×2 vazio, Pet bloqueado e
+   * loadout/equipamento default.
    */
   resetSave(): void {
     this.saveSink?.reset();
@@ -3933,12 +4131,14 @@ export class InventorySystem implements InventoryPort {
     // WP3.1: reset também volta à Ala 1 e limpa o buff pré-raid.
     this.baseWings = createDefaultBaseWings();
     this.preRaidBuff = null;
+    // P5.3: reset rearma o Pet bloqueado (default dos saves novos).
+    this.petUnlocked = defaults.petUnlocked;
     this.weaponWearCarry.clear();
 
     this.commit(true, false);
     this.toast(
       'success',
-      'HARD RESET concluído: perfil limpo — 500 CR, stash, mochila, cofre, loadout e biomas padrão restaurados.',
+      `HARD RESET concluído: perfil limpo — ${formatCredits(STARTING_CREDITS)}, stash, mochila, cofre, loadout e biomas padrão restaurados.`,
     );
   }
 
@@ -3987,7 +4187,7 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
-    if (this.exceedsWeightLimit(carriedWeight(validated, this.beltGrid))) {
+    if (this.exceedsWeightLimit(this.carriedWeightWith(validated, this.beltGrid))) {
       return false;
     }
 
@@ -4011,14 +4211,61 @@ export class InventorySystem implements InventoryPort {
     return cloneEquipment(this.equipment);
   }
 
+  /**
+   * P5.3: peso do equipamento vestido (armas/mods, armadura, capacete, cinto
+   * e mochila). Consumido pelo Container para espelhar a validação de peso.
+   */
+  getEquippedWeightKg(): number {
+    return equippedWeightKg(this.getEquippedWeightInput());
+  }
+
   /** Peso só da grade da mochila (sem o cinto). */
   getBackpackWeightKg(): number {
     return sumGridWeight(this.backpack, ITEM_DEFS);
   }
 
-  /** Peso carregado: mochila + cinto (E3). Equipados não contam. */
+  /**
+   * Monta a entrada de peso equipado para `carriedWeight` (P5.3, estilo
+   * Tarkov), aplicando overrides do estado CANDIDATO quando informados.
+   */
+  private getEquippedWeightInput(
+    overrides: EquippedWeightOverride = {},
+  ): EquippedWeightInput {
+    return {
+      weapons: overrides.weapons ?? this.weapons,
+      armor:
+        overrides.armor !== undefined ? overrides.armor : this.equipment.armor,
+      helmet:
+        overrides.helmet !== undefined
+          ? overrides.helmet
+          : this.equipment.helmet,
+      belt: overrides.belt !== undefined ? overrides.belt : this.equipment.belt,
+      backpack:
+        overrides.backpack !== undefined
+          ? overrides.backpack
+          : this.equipment.backpack,
+    };
+  }
+
+  /** Peso carregado com estado de equipamento candidato (simulações). */
+  private carriedWeightWith(
+    backpack: InventoryGrid,
+    beltGrid: InventoryGrid | null,
+    equippedOverrides?: EquippedWeightOverride,
+  ): number {
+    return carriedWeight(
+      backpack,
+      beltGrid,
+      this.getEquippedWeightInput(equippedOverrides),
+    );
+  }
+
+  /**
+   * Peso carregado (P5.3): mochila + cinto + equipamento vestido (armas com
+   * mods, armadura, capacete, cinto e mochila equipados). `safeGrid` isento.
+   */
   getCarriedWeightKg(): number {
-    return carriedWeight(this.backpack, this.beltGrid);
+    return this.carriedWeightWith(this.backpack, this.beltGrid);
   }
 
   getWeightRatio(): number {
@@ -4028,16 +4275,28 @@ export class InventorySystem implements InventoryPort {
     );
   }
 
-  /** Capacidade nominal efetiva em kg (40 kg + bônus de talento). */
+  /**
+   * Capacidade nominal efetiva (P5.3): `carryCapacityKg` da mochila equipada
+   * (sem mochila = 8 kg) + bônus de talento (ex.: +6 kg `logistics_capacity`).
+   */
   getMaxCarryWeightKg(): number {
     return effectiveNominalWeightKg(
+      getBackpackCarryCapacityKg(this.equipment.backpack?.defId),
       this.getSkillModifiers().maxCarryWeightBonusKg,
     );
   }
 
-  /** Teto absoluto efetivo em kg (nominal × 1,2; 48 kg sem talento). */
+  /** Teto absoluto efetivo em kg (nominal × 1,2). */
   getMaxCarryLimitKg(): number {
-    return effectiveMaxWeightKg(this.getSkillModifiers().maxCarryWeightBonusKg);
+    return effectiveMaxWeightKg(
+      getBackpackCarryCapacityKg(this.equipment.backpack?.defId),
+      this.getSkillModifiers().maxCarryWeightBonusKg,
+    );
+  }
+
+  /** P5.3: `true` quando o Mini-Drone foi fabricado e o cofre 2×2 liberado. */
+  isPetUnlocked(): boolean {
+    return this.petUnlocked;
   }
 
   getInventorySummary(): InventorySummary {
@@ -4107,6 +4366,7 @@ export class InventorySystem implements InventoryPort {
       progression: this.getProgression(),
       baseWings: this.getBaseWings(),
       preRaidBuff: this.getPreRaidBuff(),
+      petUnlocked: this.petUnlocked,
       weight: {
         kg: weightKg,
         maxKg: maxWeightKg,
@@ -4265,6 +4525,7 @@ export class InventorySystem implements InventoryPort {
       progression: this.getProgression(),
       baseWings: this.getBaseWings(),
       preRaidBuff: this.getPreRaidBuff(),
+      petUnlocked: this.petUnlocked,
       loadout: {
         weapons: [
           this.weapons[0] ? cloneInstance(this.weapons[0]) : null,
@@ -4434,13 +4695,16 @@ export class InventorySystem implements InventoryPort {
     container: 'backpack' | 'stash',
     instance: ItemInstance,
     baseGrid: InventoryGrid,
+    equippedOverride?: EquippedWeightInput,
   ): InventoryGrid | null {
     const simulated = cloneGrid(baseGrid);
     const stored = cloneInstance(instance);
 
     if (container === 'backpack') {
+      const equipped = equippedOverride ?? this.getEquippedWeightInput();
       const projectedWeight =
-        carriedWeight(simulated, this.beltGrid) + itemWeight(stored, ITEM_DEFS);
+        carriedWeight(simulated, this.beltGrid, equipped) +
+        itemWeight(stored, ITEM_DEFS);
       if (this.exceedsWeightLimit(projectedWeight)) {
         return null;
       }
@@ -4607,12 +4871,15 @@ export class InventorySystem implements InventoryPort {
     container: 'backpack' | 'stash',
     instance: ItemInstance,
     baseGrid: InventoryGrid,
+    equippedOverride?: EquippedWeightInput,
   ): InventoryGrid | null {
     const simulated = cloneGrid(baseGrid);
 
     if (container === 'backpack') {
+      const equipped = equippedOverride ?? this.getEquippedWeightInput();
       const projectedWeight =
-        carriedWeight(simulated, this.beltGrid) + itemWeight(instance, ITEM_DEFS);
+        carriedWeight(simulated, this.beltGrid, equipped) +
+        itemWeight(instance, ITEM_DEFS);
       if (this.exceedsWeightLimit(projectedWeight)) {
         return null;
       }
@@ -4683,14 +4950,31 @@ export class InventorySystem implements InventoryPort {
     return quantity - remaining;
   }
 
-  private weightLimitMessage(): string {
-    return `Peso máximo da mochila excedido (${this.getMaxCarryLimitKg()} kg).`;
+  private weightLimitMessage(candidateBackpack?: ItemInstance | null): string {
+    const limit =
+      candidateBackpack === undefined
+        ? this.getMaxCarryLimitKg()
+        : effectiveMaxWeightKg(
+            getBackpackCarryCapacityKg(candidateBackpack?.defId),
+            this.getSkillModifiers().maxCarryWeightBonusKg,
+          );
+    return `Peso máximo da mochila excedido (${limit} kg).`;
   }
 
-  private exceedsWeightLimit(weightKg: number): boolean {
+  private exceedsWeightLimit(
+    weightKg: number,
+    candidateBackpack?: ItemInstance | null,
+  ): boolean {
     // Comparar a massa antes do clamp: kgToWeightRatio satura em 1,2 e
-    // esconderia qualquer excesso acima do teto efetivo (48 kg sem talento).
-    return weightKg > this.getMaxCarryLimitKg() + WEIGHT_EPSILON;
+    // esconderia qualquer excesso acima do teto efetivo (nominal × 1,2).
+    const limit =
+      candidateBackpack === undefined
+        ? this.getMaxCarryLimitKg()
+        : effectiveMaxWeightKg(
+            getBackpackCarryCapacityKg(candidateBackpack?.defId),
+            this.getSkillModifiers().maxCarryWeightBonusKg,
+          );
+    return weightKg > limit + WEIGHT_EPSILON;
   }
 
   private commit(weightChanged: boolean, persist: boolean): void {

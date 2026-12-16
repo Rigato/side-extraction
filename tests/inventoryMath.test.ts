@@ -5,6 +5,7 @@ import {
   canPlace,
   canPlaceInBelt,
   carriedWeight,
+  equippedWeightKg,
   findItem,
   itemAtCell,
   mergeInstanceIntoGrid,
@@ -348,9 +349,9 @@ describe('carriedWeight (v0.3.2)', () => {
     expect(placeItem(backpack, makeItem('item_medkit'), 1, 0)).toBe(true);
     expect(placeItem(belt, makeItem('ammo_9mm', 50), 0, 0)).toBe(true);
 
-    // 0,5 (sucata) + 0,9 (medkit) + 0,5 (50×9mm) = 1,9 kg.
-    expect(carriedWeight(backpack, belt)).toBeCloseTo(1.9, 6);
-    expect(carriedWeight(backpack, null)).toBeCloseTo(1.4, 6);
+    // 1,2 (sucata) + 0,9 (medkit) + 0,75 (50×9mm×0,015) = 2,85 kg.
+    expect(carriedWeight(backpack, belt)).toBeCloseTo(2.85, 6);
+    expect(carriedWeight(backpack, null)).toBeCloseTo(2.1, 6);
   });
 
   it('conta o mods acoplados como no peso da grade', () => {
@@ -362,6 +363,49 @@ describe('carriedWeight (v0.3.2)', () => {
 
     expect(placeItem(backpack, weapon, 0, 0)).toBe(true);
     expect(carriedWeight(backpack, null)).toBeCloseTo(2.85, 6);
+  });
+
+  it('P5.3: soma equipamento vestido (armas com mods, armadura, capacete, cinto e mochila)', () => {
+    const backpack = makeGrid(4, 4);
+    const beltGrid = makeGrid(3, 1);
+    expect(placeItem(backpack, makeItem('ammo_9mm', 120), 0, 0)).toBe(true); // 1,8
+    expect(placeItem(backpack, makeItem('item_medkit'), 1, 0)).toBe(true); // 0,9
+    expect(placeItem(beltGrid, makeItem('loot_scrap'), 0, 0)).toBe(true); // 1,2
+
+    const suppressor = makeItem('mod_suppressor'); // 0,4
+    suppressor.mods = { optic: makeItem('mod_optic') }; // 0,25 aninhado
+    const pistol = makeItem('weapon_pistol'); // 1,2
+    pistol.mods = { muzzle: suppressor, optic: makeItem('mod_optic') }; // +0,25
+    const armor = makeItem('equip_body_armor_basic'); // 4,0
+    const helmet = makeItem('equip_helmet_tactical'); // 1,2
+    const belt = makeItem('equip_belt_basic'); // 0,8
+    const bag = makeItem('equip_backpack_pouch'); // 0,4
+
+    const equipped = { weapons: [pistol, null], armor, helmet, belt, backpack: bag };
+    // Arma 1,2 + 0,4 + 0,25 + 0,25 = 2,1; resto 4,0 + 1,2 + 0,8 + 0,4 = 6,4.
+    expect(equippedWeightKg(equipped)).toBeCloseTo(8.5, 6);
+    expect(equippedWeightKg(null)).toBe(0);
+    expect(equippedWeightKg({})).toBe(0);
+
+    // Grades 2,7 + 1,2 = 3,9; equipado 8,5; total 12,4 kg.
+    expect(carriedWeight(backpack, beltGrid, equipped)).toBeCloseTo(12.4, 6);
+    // Chamada de 2 args continua somando só as grades.
+    expect(carriedWeight(backpack, beltGrid)).toBeCloseTo(3.9, 6);
+    // Equipado nulo/ausente não altera.
+    expect(carriedWeight(backpack, beltGrid, null)).toBeCloseTo(3.9, 6);
+  });
+
+  it('P5.3: safeGrid do Pet não participa do carriedWeight', () => {
+    const backpack = makeGrid(4, 4);
+    const belt = makeGrid(3, 1);
+    expect(placeItem(backpack, makeItem('item_medkit'), 0, 0)).toBe(true); // 0,9
+    const safeGrid = makeGrid(2, 2);
+    expect(placeItem(safeGrid, makeItem('loot_electronics'), 0, 0)).toBe(true); // 1,4 no cofre
+
+    const equipped = { weapons: [makeItem('weapon_pistol')] }; // 1,2
+    // 0,9 (mochila) + 1,2 (pistola equipada); o eletrônico do safeGrid fica isento.
+    expect(carriedWeight(backpack, belt, equipped)).toBeCloseTo(2.1, 6);
+    expect(carriedWeight(backpack, null)).toBeCloseTo(0.9, 6);
   });
 });
 

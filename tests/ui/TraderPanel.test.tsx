@@ -52,15 +52,16 @@ describe('TraderPanel — comerciante (WP0.4)', () => {
       <TraderPanel credits={79} stash={emptyStash()} backpack={emptyBackpack()} />,
     );
 
+    // P5.3: Granada subiu de 80 para 110 CR (80 CR agora é o Medkit).
     expect(screen.getByText('Granada')).toBeTruthy();
-    expect(screen.getByText('80 CR')).toBeTruthy();
+    expect(screen.getByText('110 CR')).toBeTruthy();
     expect(
       (screen.getByRole('button', { name: /Comprar Granada/ }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
 
     rerender(
-      <TraderPanel credits={80} stash={emptyStash()} backpack={emptyBackpack()} />,
+      <TraderPanel credits={110} stash={emptyStash()} backpack={emptyBackpack()} />,
     );
     expect(
       (screen.getByRole('button', { name: /Comprar Granada/ }) as HTMLButtonElement)
@@ -221,9 +222,16 @@ describe('TraderPanel — catálogo P2.1 (tiers e capacetes)', () => {
     ]) {
       expect(screen.getByText(name), name).toBeTruthy();
     }
-    expect(screen.getByText('35 OFERTAS')).toBeTruthy();
+    expect(screen.getByText('36 OFERTAS')).toBeTruthy();
     expect(screen.getByText('420 CR')).toBeTruthy();
     expect(screen.getByText('190 CR')).toBeTruthy();
+    // P5.3: Pochete Improvisada entra no catálogo; Expedição não é vendida.
+    expect(screen.getByText('Pochete Improvisada')).toBeTruthy();
+    expect(screen.getByText('60 CR')).toBeTruthy();
+    expect(screen.queryByText('Mochila de Expedição')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Comprar Pochete Improvisada ×1 por 60 CR' }),
+    ).toBeTruthy();
   });
 
   it('COMPRAR capacete publica cmd:buyItem com offerId do capacete', async () => {

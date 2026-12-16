@@ -72,6 +72,8 @@ export interface EquipmentDef {
   readonly beltSlots?: number;
   /** Mochila: grade de armazenamento que ela fornece ao ser equipada. */
   readonly backpackGrid?: GridSize;
+  /** Mochila: capacidade nominal de peso do operador em kg (P5.3). */
+  readonly carryCapacityKg?: number;
   /**
    * Capacete/máscara: fração de resistência a gás tóxico (0,85 = 85%).
    * Reservado para os hazards/biomas futuros (WP2.3) — o combate ignora.
@@ -128,14 +130,20 @@ export interface InventoryGrid {
   items: GridItem[];
 }
 
-/** Mochila: grade 8×6, limite de 40 kg (ratio 1,0). */
+/**
+ * Mochila: grade legada/padrão 8×6 (usada em migrações). As grades por tier
+ * da P5.3 estão em `BACKPACK_GRID_POUCH/SMALL/BASIC/LARGE/EXPEDITION`.
+ */
 export const BACKPACK_GRID: GridSize = { w: 8, h: 6 };
 
 /** Stash: grade 12×8, sem limite prático de peso no v0.2. */
 export const STASH_GRID: GridSize = { w: 12, h: 8 };
 
-/** Capacidade da mochila em kg para ratio 1,0. */
+/** Capacidade legada da mochila em kg para ratio 1,0 (P5.3 usa a capacidade da mochila). */
 export const MAX_CARRY_WEIGHT_KG = 40;
+
+/** Capacidade nominal sem mochila equipada (P5.3): 8 kg. */
+export const NO_BACKPACK_CARRY_CAPACITY_KG = 8;
 
 /** Ratio máximo aceito pelo WeightSystem (48 kg). */
 export const MAX_WEIGHT_RATIO = 1.2;
@@ -153,9 +161,12 @@ export const BELT_SLOTS_BASIC = 3;
 export const BELT_SLOTS_T2 = 4;
 export const BELT_SLOTS_T3 = 5;
 
-/** Grades das mochilas: pequena (6×5), padrão (8×6) e grande (10×7). */
-export const BACKPACK_GRID_SMALL: GridSize = { w: 6, h: 5 };
-export const BACKPACK_GRID_LARGE: GridSize = { w: 10, h: 7 };
+/** Grades das mochilas P5.3: pochete (3×3), compacta (5×4), tática (6×5), carga (8×6) e expedição (10×7). */
+export const BACKPACK_GRID_POUCH: GridSize = { w: 3, h: 3 };
+export const BACKPACK_GRID_SMALL: GridSize = { w: 5, h: 4 };
+export const BACKPACK_GRID_BASIC: GridSize = { w: 6, h: 5 };
+export const BACKPACK_GRID_LARGE: GridSize = { w: 8, h: 6 };
+export const BACKPACK_GRID_EXPEDITION: GridSize = { w: 10, h: 7 };
 
 /** Capacete tático: redução de dano/crítico (~8%). */
 export const HELMET_TACTICAL_REDUCTION = 0.08;
@@ -239,7 +250,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 1.2,
     stackMax: 1,
     value: 180,
-    maxDurability: 200,
+    maxDurability: 110,
   },
   weapon_smg: {
     id: 'weapon_smg',
@@ -249,7 +260,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 2.6,
     stackMax: 1,
     value: 320,
-    maxDurability: 300,
+    maxDurability: 160,
   },
   weapon_shotgun: {
     id: 'weapon_shotgun',
@@ -259,7 +270,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 4.4,
     stackMax: 1,
     value: 450,
-    maxDurability: 220,
+    maxDurability: 100,
   },
   weapon_carbine: {
     id: 'weapon_carbine',
@@ -271,7 +282,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 3.1,
     stackMax: 1,
     value: 380,
-    maxDurability: 260,
+    maxDurability: 130,
   },
   weapon_rifle: {
     id: 'weapon_rifle',
@@ -283,7 +294,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 3.8,
     stackMax: 1,
     value: 520,
-    maxDurability: 280,
+    maxDurability: 140,
   },
   weapon_sniper: {
     id: 'weapon_sniper',
@@ -295,7 +306,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 5.4,
     stackMax: 1,
     value: 680,
-    maxDurability: 120,
+    maxDurability: 60,
   },
   weapon_grenade_launcher: {
     id: 'weapon_grenade_launcher',
@@ -307,7 +318,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 6.8,
     stackMax: 1,
     value: 750,
-    maxDurability: 80,
+    maxDurability: 35,
   },
   mod_suppressor: {
     id: 'mod_suppressor',
@@ -447,7 +458,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 4.0,
     stackMax: 1,
     value: 60,
-    maxDurability: 180,
+    maxDurability: 105,
     equipment: {
       slot: 'armor',
       damageReduction: BODY_ARMOR_BASIC_REDUCTION,
@@ -462,7 +473,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 2.5,
     stackMax: 1,
     value: 90,
-    maxDurability: 150,
+    maxDurability: 85,
     equipment: {
       slot: 'armor',
       damageReduction: BODY_ARMOR_LIGHT_REDUCTION,
@@ -477,7 +488,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 5.0,
     stackMax: 1,
     value: 220,
-    maxDurability: 220,
+    maxDurability: 135,
     equipment: {
       slot: 'armor',
       damageReduction: BODY_ARMOR_TACTICAL_REDUCTION,
@@ -492,7 +503,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 9.0,
     stackMax: 1,
     value: 420,
-    maxDurability: 300,
+    maxDurability: 180,
     equipment: {
       slot: 'armor',
       damageReduction: BODY_ARMOR_HEAVY_REDUCTION,
@@ -539,45 +550,79 @@ const ITEM_DEFINITIONS = {
       beltSlots: BELT_SLOTS_T3,
     },
   },
+  equip_backpack_pouch: {
+    id: 'equip_backpack_pouch',
+    name: 'Pochete Improvisada',
+    description: 'Pochete leve de 3×3 com capacidade de 12 kg para o início da jornada.',
+    category: 'equipment',
+    grid: { w: 1, h: 1 },
+    weightKg: 0.4,
+    stackMax: 1,
+    value: 35,
+    equipment: {
+      slot: 'backpack',
+      backpackGrid: { ...BACKPACK_GRID_POUCH },
+      carryCapacityKg: 12,
+    },
+  },
   equip_backpack_basic: {
     id: 'equip_backpack_basic',
-    name: 'Mochila Padrão',
+    name: 'Mochila Tática',
+    description: 'Mochila tática de 6×5 com capacidade de 25 kg.',
     category: 'equipment',
-    grid: { w: 2, h: 2 },
-    weightKg: 1.0,
+    grid: { w: 1, h: 1 },
+    weightKg: 1.1,
     stackMax: 1,
     value: 40,
     equipment: {
       slot: 'backpack',
-      backpackGrid: { w: 8, h: 6 },
+      backpackGrid: { ...BACKPACK_GRID_BASIC },
+      carryCapacityKg: 25,
     },
   },
   equip_backpack_small: {
     id: 'equip_backpack_small',
     name: 'Mochila Compacta',
-    description: 'Mochila leve de 6×5 para cargas enxutas.',
+    description: 'Mochila leve de 5×4 com capacidade de 18 kg para cargas enxutas.',
     category: 'equipment',
-    grid: { w: 2, h: 2 },
+    grid: { w: 1, h: 1 },
     weightKg: 0.7,
     stackMax: 1,
     value: 30,
     equipment: {
       slot: 'backpack',
       backpackGrid: { ...BACKPACK_GRID_SMALL },
+      carryCapacityKg: 18,
     },
   },
   equip_backpack_large: {
     id: 'equip_backpack_large',
     name: 'Mochila de Carga',
-    description: 'Mochila grande de 10×7 para extrações longas.',
+    description: 'Mochila grande de 8×6 com capacidade de 33 kg para extrações longas.',
     category: 'equipment',
-    grid: { w: 3, h: 2 },
+    grid: { w: 1, h: 1 },
     weightKg: 1.6,
     stackMax: 1,
     value: 190,
     equipment: {
       slot: 'backpack',
       backpackGrid: { ...BACKPACK_GRID_LARGE },
+      carryCapacityKg: 33,
+    },
+  },
+  equip_backpack_expedition: {
+    id: 'equip_backpack_expedition',
+    name: 'Mochila de Expedição',
+    description: 'Mochila de expedição de 10×7 com capacidade de 42 kg; não vendida no Comerciante.',
+    category: 'equipment',
+    grid: { w: 1, h: 1 },
+    weightKg: 2.2,
+    stackMax: 1,
+    value: 400,
+    equipment: {
+      slot: 'backpack',
+      backpackGrid: { ...BACKPACK_GRID_EXPEDITION },
+      carryCapacityKg: 42,
     },
   },
   equip_helmet_tactical: {
@@ -589,7 +634,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 1.2,
     stackMax: 1,
     value: 150,
-    maxDurability: 120,
+    maxDurability: 70,
     equipment: {
       slot: 'helmet',
       damageReduction: HELMET_TACTICAL_REDUCTION,
@@ -604,7 +649,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 0.9,
     stackMax: 1,
     value: 170,
-    maxDurability: 100,
+    maxDurability: 60,
     equipment: {
       slot: 'helmet',
       damageReduction: GAS_MASK_REDUCTION,
@@ -616,7 +661,7 @@ const ITEM_DEFINITIONS = {
     name: 'Munição 9mm',
     category: 'ammo',
     grid: { w: 1, h: 1 },
-    weightKg: 0.01,
+    weightKg: 0.015,
     stackMax: 120,
     value: 1,
     ammoType: '9mm',
@@ -626,7 +671,7 @@ const ITEM_DEFINITIONS = {
     name: 'Munição 12g',
     category: 'ammo',
     grid: { w: 1, h: 1 },
-    weightKg: 0.04,
+    weightKg: 0.06,
     stackMax: 40,
     value: 3,
     ammoType: '12g',
@@ -636,7 +681,7 @@ const ITEM_DEFINITIONS = {
     name: 'Munição 5.56',
     category: 'ammo',
     grid: { w: 1, h: 1 },
-    weightKg: 0.015,
+    weightKg: 0.025,
     stackMax: 90,
     value: 2,
     ammoType: '5.56',
@@ -646,7 +691,7 @@ const ITEM_DEFINITIONS = {
     name: 'Munição 7.62',
     category: 'ammo',
     grid: { w: 1, h: 1 },
-    weightKg: 0.025,
+    weightKg: 0.035,
     stackMax: 60,
     value: 3,
     ammoType: '7.62',
@@ -656,7 +701,7 @@ const ITEM_DEFINITIONS = {
     name: 'Munição 40mm',
     category: 'ammo',
     grid: { w: 1, h: 1 },
-    weightKg: 0.25,
+    weightKg: 0.35,
     stackMax: 10,
     value: 25,
     ammoType: '40mm',
@@ -666,7 +711,7 @@ const ITEM_DEFINITIONS = {
     name: 'Sucata',
     category: 'loot',
     grid: { w: 1, h: 1 },
-    weightKg: 0.5,
+    weightKg: 1.2,
     stackMax: 1,
     value: 10,
   },
@@ -675,7 +720,7 @@ const ITEM_DEFINITIONS = {
     name: 'Eletrônicos',
     category: 'loot',
     grid: { w: 1, h: 2 },
-    weightKg: 0.8,
+    weightKg: 1.4,
     stackMax: 1,
     value: 35,
   },
@@ -684,7 +729,7 @@ const ITEM_DEFINITIONS = {
     name: 'Suprimentos médicos',
     category: 'loot',
     grid: { w: 1, h: 1 },
-    weightKg: 0.4,
+    weightKg: 0.8,
     stackMax: 1,
     value: 20,
   },
@@ -719,4 +764,17 @@ export function requireItemDef(
 /** Um item só empilha quando `stackMax > 1`. */
 export function isStackable(def: ItemDef): boolean {
   return def.stackMax > 1;
+}
+
+/**
+ * Capacidade nominal de peso do operador pela mochila informada.
+ * Sem mochila (ou defId desconhecido/não-mochila) = `NO_BACKPACK_CARRY_CAPACITY_KG` (8 kg).
+ */
+export function getBackpackCarryCapacityKg(
+  defId: string | null | undefined,
+): number {
+  if (!defId) {
+    return NO_BACKPACK_CARRY_CAPACITY_KG;
+  }
+  return getItemDef(defId)?.equipment?.carryCapacityKg ?? NO_BACKPACK_CARRY_CAPACITY_KG;
 }

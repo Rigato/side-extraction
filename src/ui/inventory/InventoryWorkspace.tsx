@@ -38,7 +38,7 @@ import { DragGhost } from './DragGhost';
 import { InventoryGrid, type CellPreview } from './InventoryGrid';
 import { ItemDetails, type RepairActionView } from './ItemDetails';
 import { OperatorVitals, type OperatorVitalsData } from './OperatorVitals';
-import { PetSafePanel } from './PetSafePanel';
+import { PET_SAFE_LOCKED_REASON, PetSafePanel } from './PetSafePanel';
 import { StoragePanel } from './StoragePanel';
 import { ThinWeightBar } from './ThinWeightBar';
 import {
@@ -55,6 +55,7 @@ import {
   formatWeightKg,
   hasBackpackEquipped,
   instanceWeightKg,
+  isPetUnlocked,
   isSameCell,
   itemFootprint,
   modSlotForDef,
@@ -257,6 +258,8 @@ export function InventoryWorkspace({
   const beltGrid = beltStorageGrid(state);
   const beltAvailable = beltGrid !== null;
   const safeGrid = safeStorageGrid(state);
+  /** P5.3: ausência/false = bloqueado (estrito; saves novos começam travados). */
+  const petUnlocked = isPetUnlocked(state);
   const backpackEquipped = hasBackpackEquipped(state.loadout);
   const equipment = resolveEquipment(state.loadout);
   const activeWeapon = activeLoadoutWeapon(state.loadout);
@@ -320,6 +323,15 @@ export function InventoryWorkspace({
       return inBackpack || inBelt ? current : null;
     });
   }, [stashAvailable, state.backpack, beltGrid]);
+
+  // Travar o cofre do Pet (Mini-Drone ainda não fabricado) limpa uma seleção
+  // que só existia nele e impede que ela reapareça em snapshots posteriores.
+  useEffect(() => {
+    if (petUnlocked) {
+      return;
+    }
+    setSelection((current) => (current?.kind === 'safe' ? null : current));
+  }, [petUnlocked]);
 
   /** Grade sob o ponteiro (via `elementFromPoint`, imune ao pointer capture). */
   const findGridAtPoint = (
@@ -545,7 +557,7 @@ export function InventoryWorkspace({
         break;
       }
     }
-  } else if (selection?.kind === 'safe') {
+  } else if (selection?.kind === 'safe' && petUnlocked) {
     const entry = findGridItem(safeGrid, selection.instanceId);
     if (entry) {
       resolved = {
@@ -603,6 +615,11 @@ export function InventoryWorkspace({
   const safeStore =
     resolved?.kind === 'container' && resolved.container === 'backpack'
       ? (() => {
+          // P5.3: com o Pet bloqueado a ação existe apenas como aviso — nunca
+          // habilitada, mesmo que a grade publicada ainda tenha espaço.
+          if (!petUnlocked) {
+            return { enabled: false, reason: PET_SAFE_LOCKED_REASON };
+          }
           if (
             !safeAcceptsInstance(resolved.item, defs, {
               w: safeGrid.width,
@@ -637,7 +654,7 @@ export function InventoryWorkspace({
         })()
       : null;
 
-  const safeItemSelected = resolved?.kind === 'safe';
+  const safeItemSelected = petUnlocked && resolved?.kind === 'safe';
 
   /**
    * WP2.1: reparo disponível no Abrigo para itens duráveis na Stash, Mochila
@@ -942,8 +959,11 @@ export function InventoryWorkspace({
     emitUiSfx('ui_drop', 0.7);
   };
 
-  /** WP1.4: guarda a instância selecionada da mochila no cofre do pet. */
+  /** WP1.4/P5.3: guarda a instância selecionada da mochila no cofre do pet. */
   const handleStoreInSafe = () => {
+    if (!petUnlocked) {
+      return;
+    }
     if (!resolved || resolved.kind !== 'container' || resolved.container !== 'backpack') {
       return;
     }
@@ -951,8 +971,11 @@ export function InventoryWorkspace({
     emitUiSfx('ui_drop', 0.7);
   };
 
-  /** WP1.4: retira a instância selecionada do cofre para a mochila. */
+  /** WP1.4/P5.3: retira a instância selecionada do cofre para a mochila. */
   const handleRetrieveFromSafe = () => {
+    if (!petUnlocked) {
+      return;
+    }
     if (!resolved || resolved.kind !== 'safe') {
       return;
     }
@@ -961,6 +984,9 @@ export function InventoryWorkspace({
   };
 
   const handleSelectSafeItem = (item: GridItem) => {
+    if (!petUnlocked) {
+      return;
+    }
     if (pointerDrag.consumeClickSuppression()) {
       return;
     }
@@ -1175,7 +1201,9 @@ export function InventoryWorkspace({
       selectedInstanceId={
         resolved?.kind === 'safe' ? resolved.item.instanceId : null
       }
-      onSelectItem={handleSelectSafeItem}
+      onSelectItem={petUnlocked ? handleSelectSafeItem : undefined}
+      locked={!petUnlocked}
+      lockedReason={PET_SAFE_LOCKED_REASON}
     />
   );
 

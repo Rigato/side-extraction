@@ -5,6 +5,9 @@ import type { GameEventMap } from '../../src/shared/events';
 import { gameBus } from '../../src/shared/gameBus';
 import { ITEM_DEFS } from '../../src/shared/items';
 import { ItemDetails, type RepairActionView } from '../../src/ui/inventory/ItemDetails';
+import {
+  PET_SAFE_LOCKED_REASON,
+} from '../../src/ui/inventory/PetSafePanel';
 import { makeItem } from './helpers';
 
 function details(instanceId: string, defId: 'weapon_pistol' | 'weapon_smg') {
@@ -151,7 +154,8 @@ describe('ItemDetails — WP2.1 calibre, 5 slots de mod e fallback de ícone', (
 
 describe('ItemDetails — durabilidade e reparo (WP2.1)', () => {
   it('mostra barra/percentual de durabilidade e alerta abaixo de 25% na arma', () => {
-    const weapon = { ...makeItem('dur-pistol', 'weapon_pistol'), durability: 40 };
+    // P5.3: pistola 200 → 110; 20/110 = 18% mantém o alerta de desgaste crítico.
+    const weapon = { ...makeItem('dur-pistol', 'weapon_pistol'), durability: 20 };
     render(
       <ItemDetails
         item={{ instance: weapon, x: 0, y: 0 }}
@@ -160,11 +164,11 @@ describe('ItemDetails — durabilidade e reparo (WP2.1)', () => {
     );
 
     expect(screen.getByText('DURABILIDADE')).toBeTruthy();
-    expect(screen.getByText('40/200 · 20%')).toBeTruthy();
+    expect(screen.getByText('20/110 · 18%')).toBeTruthy();
     expect(screen.getByText('DESGASTE CRÍTICO · DISPERSÃO ×1,5')).toBeTruthy();
     const meter = screen.getByRole('meter', { name: 'Durabilidade' });
-    expect(meter.getAttribute('aria-valuenow')).toBe('40');
-    expect(meter.getAttribute('aria-valuemax')).toBe('200');
+    expect(meter.getAttribute('aria-valuenow')).toBe('20');
+    expect(meter.getAttribute('aria-valuemax')).toBe('110');
   });
 
   it('mostra alerta de proteção zerada em armadura com durabilidade 0', () => {
@@ -180,7 +184,7 @@ describe('ItemDetails — durabilidade e reparo (WP2.1)', () => {
     );
 
     expect(screen.getByText('DURABILIDADE')).toBeTruthy();
-    expect(screen.getByText('0/180 · 0%')).toBeTruthy();
+    expect(screen.getByText('0/105 · 0%')).toBeTruthy();
     expect(screen.getByText('PROTEÇÃO ZERADA — REPARE NO ABRIGO')).toBeTruthy();
   });
 
@@ -191,7 +195,7 @@ describe('ItemDetails — durabilidade e reparo (WP2.1)', () => {
     const repair: RepairActionView = {
       full: false,
       current: 100,
-      max: 200,
+      max: 110,
       creditsCost: 54,
       scrapCost: 3,
       creditsAvailable: 100,
@@ -210,7 +214,7 @@ describe('ItemDetails — durabilidade e reparo (WP2.1)', () => {
     );
 
     expect(screen.getByText('REPARO // ABRIGO')).toBeTruthy();
-    expect(screen.getByText('100/200 · 50%')).toBeTruthy();
+    expect(screen.getByText('100/110 · 91%')).toBeTruthy();
     expect(screen.getByText(/SALDO 100 CR · SUCATA 3×/)).toBeTruthy();
 
     const creditsButton = screen.getByRole('button', {
@@ -239,8 +243,8 @@ describe('ItemDetails — durabilidade e reparo (WP2.1)', () => {
         def={ITEM_DEFS.weapon_pistol}
         repair={{
           full: true,
-          current: 200,
-          max: 200,
+          current: 110,
+          max: 110,
           creditsCost: 0,
           scrapCost: 0,
           creditsAvailable: 100,
@@ -272,7 +276,7 @@ describe('ItemDetails — durabilidade e reparo (WP2.1)', () => {
         repair={{
           full: false,
           current: 100,
-          max: 200,
+          max: 110,
           creditsCost: 54,
           scrapCost: 3,
           creditsAvailable: 10,
@@ -291,6 +295,66 @@ describe('ItemDetails — durabilidade e reparo (WP2.1)', () => {
     }) as HTMLButtonElement;
     expect(poorCredits.disabled).toBe(true);
     expect(poorScrap.disabled).toBe(true);
+  });
+});
+
+describe('ItemDetails — cofre do Pet bloqueado (P5.3 #3)', () => {
+  it('GUARDAR NO PET desabilitado exibe a instrução e nunca dispara a ação', async () => {
+    const user = userEvent.setup();
+    const onStore = vi.fn();
+    render(
+      <ItemDetails
+        item={{ instance: makeItem('locked-scrap', 'loot_scrap'), x: 0, y: 0 }}
+        def={ITEM_DEFS.loot_scrap}
+        container="backpack"
+        safeStore={{ enabled: false, reason: PET_SAFE_LOCKED_REASON }}
+        onStoreInSafe={onStore}
+      />,
+    );
+
+    expect(document.body.textContent).toContain('COFRE PET // SEGURO');
+    const button = screen.getByRole('button', {
+      name: 'GUARDAR NO PET',
+    }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute('title')).toBe(PET_SAFE_LOCKED_REASON);
+    expect(screen.getByText(PET_SAFE_LOCKED_REASON)).toBeTruthy();
+    await user.click(button);
+    expect(onStore).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'RETIRAR DO PET' })).toBeNull();
+  });
+
+  it('com o Pet liberado preserva GUARDAR NO PET e RETIRAR DO PET', async () => {
+    const user = userEvent.setup();
+    const onStore = vi.fn();
+    const onRetrieve = vi.fn();
+    const { rerender } = render(
+      <ItemDetails
+        item={{ instance: makeItem('unlocked-scrap', 'loot_scrap'), x: 0, y: 0 }}
+        def={ITEM_DEFS.loot_scrap}
+        container="backpack"
+        safeStore={{ enabled: true, reason: 'Guardar o item no cofre seguro do pet.' }}
+        onStoreInSafe={onStore}
+      />,
+    );
+    const button = screen.getByRole('button', {
+      name: 'GUARDAR NO PET',
+    }) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    await user.click(button);
+    expect(onStore).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ItemDetails
+        item={{ instance: makeItem('safe-key', 'item_keycard'), x: 0, y: 0 }}
+        def={ITEM_DEFS.item_keycard}
+        container={null}
+        safeItem
+        onRetrieveFromSafe={onRetrieve}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'RETIRAR DO PET' }));
+    expect(onRetrieve).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -12,8 +12,10 @@
  *   (duráveis: arma/mod/equipamento; consumo: munição/consumível/explosivo).
  *   `item_keycard` NUNCA é vendável — o plano pede preservá-lo (inclusive no
  *   `VENDER TODO LOOT`).
- * - Compra: catálogo fixo `TRADER_OFFERS`. Preço = `def.value × quantidade`
- *   (multiplicador 1,0): o "spread" do comerciante fica na recompra a 60%.
+ * - Compra: catálogo fixo `TRADER_OFFERS`, com preços de compra próprios em
+ *   `TRADER_BUY_PRICES` (tabela dedicada P5.3, por unidade). Os valores de
+ *   venda continuam ancorados em `def.value` (loot 100%, demais 60%) e não
+ *   são alterados por esta tabela.
  * - `planBuy` valida saldo E espaço ANTES de qualquer débito. Destino:
  *   Stash primeiro; Mochila se a Stash não comportar. Pilhas existentes são
  *   consideradas (merge antes de alocar célula nova) e o peso carregado é
@@ -37,7 +39,7 @@ import type {
 } from './items';
 
 /** Saldo inicial de todo save (migração retrocompatível). */
-export const STARTING_CREDITS = 500;
+export const STARTING_CREDITS = 100;
 
 /** Fração de `def.value` paga por itens não-loot na venda. */
 export const DURABLE_SELL_RATE = 0.6;
@@ -45,7 +47,11 @@ export const DURABLE_SELL_RATE = 0.6;
 /** Fração de `def.value` paga por itens `loot` na venda. */
 export const LOOT_SELL_RATE = 1;
 
-/** Multiplicador do preço de compra sobre `def.value × quantidade`. */
+/**
+ * Multiplicador legado do preço de compra sobre `def.value × quantidade`.
+ * Mantido exportado por compatibilidade; a cobrança atual usa a tabela
+ * dedicada `TRADER_BUY_PRICES` (P5.3), que já incorpora os ajustes de preço.
+ */
 export const TRADER_PRICE_MULTIPLIER = 1;
 
 /** Arredondamento determinístico das transações (sem dependência de locale). */
@@ -118,8 +124,60 @@ export function canAfford(credits: number, price: number): boolean {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Catálogo fixo do comerciante (v0.1)                                         */
+/* Catálogo fixo do comerciante (v0.1 + P5.3)                                  */
 /* -------------------------------------------------------------------------- */
+
+/**
+ * Preços de compra do Comerciante por **unidade** (P5.3, tabela dedicada).
+ *
+ * Mantidos separados de `def.value` para que a venda (loot 100%, duráveis 60%)
+ * e o custo de reparo continuem ancorados em `def.value` sem inflacionar a
+ * revenda de equipamentos. `equip_backpack_expedition` não é vendida.
+ */
+export const TRADER_BUY_PRICES: Readonly<Record<string, number>> = {
+  // Munição e consumíveis básicos
+  ammo_9mm: 75 / 60,
+  ammo_12g: 80 / 20,
+  ammo_556: 120 / 45,
+  ammo_762: 120 / 30,
+  ammo_40mm: 170 / 5,
+  item_medkit: 80,
+  item_grenade: 110,
+  item_multitool: 220,
+  item_arena_pass: 350,
+  // Armas
+  weapon_pistol: 240,
+  weapon_smg: 650,
+  weapon_carbine: 950,
+  weapon_shotgun: 1100,
+  weapon_rifle: 1450,
+  weapon_sniper: 2200,
+  weapon_grenade_launcher: 2800,
+  // Mods
+  mod_suppressor: 200,
+  mod_compensator: 180,
+  mod_optic: 190,
+  mod_foregrip: 160,
+  mod_extended_mag: 220,
+  mod_stock_light: 180,
+  mod_stock_heavy: 240,
+  // Armaduras, capacetes e máscara
+  equip_body_armor_light: 180,
+  equip_body_armor_basic: 320,
+  equip_body_armor_tactical: 780,
+  equip_body_armor_heavy: 1650,
+  equip_helmet_tactical: 420,
+  equip_gas_mask: 480,
+  // Cintos
+  equip_belt_basic: 90,
+  equip_belt_t2: 280,
+  equip_belt_t3: 650,
+  // Mochilas (expedition não é vendida)
+  equip_backpack_pouch: 60,
+  equip_backpack_small: 260,
+  equip_backpack_basic: 620,
+  equip_backpack_large: 1450,
+};
 
 export interface TraderOffer {
   /** ID estável do comando `cmd:buyItem`. */
@@ -131,17 +189,21 @@ export interface TraderOffer {
 }
 
 /**
- * Preço determinístico derivado da tabela canônica (`def.value × quantidade`).
- * Mantido como função pura para que ofertas novas não precisem de número
- * digitado à mão — e para os testes conferirem a derivação.
+ * Preço determinístico unitário da tabela dedicada de compra:
+ * `round(preçoUnitário × quantidade)`. DefId desconhecido, fora da tabela ou
+ * quantidade inválida devolvem 0.
  */
 export function priceFor(defId: ItemId, quantity: number): number {
-  const def = getItemDef(defId);
-  if (!def || !Number.isInteger(quantity) || quantity <= 0) {
+  if (!getItemDef(defId) || !Number.isInteger(quantity) || quantity <= 0) {
     return 0;
   }
 
-  return roundCredits(def.value * quantity * TRADER_PRICE_MULTIPLIER);
+  const unitPrice = TRADER_BUY_PRICES[defId];
+  if (typeof unitPrice !== 'number' || !Number.isFinite(unitPrice) || unitPrice <= 0) {
+    return 0;
+  }
+
+  return roundCredits(unitPrice * quantity * TRADER_PRICE_MULTIPLIER);
 }
 
 function offer(defId: ItemId, quantity: number): TraderOffer {
@@ -156,12 +218,11 @@ function offer(defId: ItemId, quantity: number): TraderOffer {
 /**
  * Catálogo do comerciante: 15 ofertas da v0.1 + 18 do P2.1 (4 armas, 3
  * calibres, 2 coronhas, 3 armaduras de tier, 2 cintos, 2 mochilas e 2
- * capacetes/máscara) + 1 do WP3.3 (Passe da Arena, 350 CR) + 1 do WP4.7
- * (Multitool Tática, 150 CR). 35 ofertas.
+ * capacetes/máscara) + 1 do WP3.3 (Passe da Arena) + 1 do WP4.7 (Multitool
+ * Tática) + 1 da P5.3 (Pochete Improvisada). 36 ofertas; a Mochila de
+ * Expedição não é vendida no Comerciante.
  *
- * Preço = `def.value × quantidade × TRADER_PRICE_MULTIPLIER` (1,0). A
- * progressão de preço vem do `value` crescente dos itens (armadura pesada,
- * sniper, lança-granadas e munição 40mm são os mais caros).
+ * Preços vêm de `TRADER_BUY_PRICES` (tabela própria da P5.3).
  */
 export const TRADER_OFFERS: readonly TraderOffer[] = [
   offer('ammo_9mm', 60),
@@ -192,6 +253,7 @@ export const TRADER_OFFERS: readonly TraderOffer[] = [
   offer('equip_belt_basic', 1),
   offer('equip_belt_t2', 1),
   offer('equip_belt_t3', 1),
+  offer('equip_backpack_pouch', 1),
   offer('equip_backpack_small', 1),
   offer('equip_backpack_basic', 1),
   offer('equip_backpack_large', 1),
@@ -199,8 +261,8 @@ export const TRADER_OFFERS: readonly TraderOffer[] = [
   offer('equip_gas_mask', 1),
   // WP3.3: ingresso da Arena de Sobrevivência (alto valor, 350 CR).
   offer('item_arena_pass', 1),
-  // WP4.7: Multitool Tática (150 CR) — ferramenta de 3 cargas para desmontar
-  // itens em campo; na Base a desmontagem é gratuita com +20%.
+  // WP4.7: Multitool Tática (ferramenta de 3 cargas para desmontar itens em
+  // campo; na Base a desmontagem é gratuita com +20%).
   offer(MULTITOOL_ITEM_ID, 1),
 ];
 

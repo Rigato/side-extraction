@@ -11,6 +11,11 @@ import {
   kgToWeightRatio,
   weightRatioToKg,
 } from '../src/game/systems/WeightSystem';
+import {
+  NO_BACKPACK_CARRY_CAPACITY_KG,
+  getBackpackCarryCapacityKg,
+  type ItemId,
+} from '../src/shared/items';
 
 /** Bases P5.2: walk 270 px/s e pulo -770 px/s (antes 360 / -1050). */
 const RUN_SPEED = 270;
@@ -112,21 +117,60 @@ describe('clampWeightRatio', () => {
   });
 });
 
-describe('weightRatioToKg', () => {
-  it('converte 1,0 em 40 kg e satura o excedente', () => {
+describe('peso P5.3 — capacidade base 8 kg, bônus +6 kg e teto ×1,2', () => {
+  it('sem mochila usa 8 kg nominais e 9,6 kg de teto; kgToWeightRatio usa 8 por padrão', () => {
+    expect(NO_BACKPACK_CARRY_CAPACITY_KG).toBe(8);
+    expect(effectiveNominalWeightKg()).toBe(8);
+    expect(effectiveMaxWeightKg()).toBeCloseTo(9.6, 10);
+    expect(kgToWeightRatio(0)).toBe(0);
+    expect(kgToWeightRatio(4)).toBe(0.5);
+    expect(kgToWeightRatio(8)).toBe(1);
+    expect(kgToWeightRatio(9.6)).toBeCloseTo(1.2, 10);
+    expect(kgToWeightRatio(20)).toBe(1.2);
     expect(weightRatioToKg(0)).toBe(0);
-    expect(weightRatioToKg(0.5)).toBe(20);
-    expect(weightRatioToKg(1)).toBe(40);
-    expect(weightRatioToKg(1.2)).toBe(40);
+    expect(weightRatioToKg(0.5)).toBe(4);
+    expect(weightRatioToKg(1)).toBe(8);
+    expect(weightRatioToKg(1.2)).toBe(8);
   });
 
-  it('respeita a capacidade nominal efetiva (+6 kg do talento)', () => {
-    expect(effectiveNominalWeightKg()).toBe(40);
-    expect(effectiveNominalWeightKg(6)).toBe(46);
-    expect(effectiveMaxWeightKg()).toBe(48);
-    expect(effectiveMaxWeightKg(6)).toBeCloseTo(55.2, 10);
-    expect(weightRatioToKg(1, 46)).toBe(46);
-    expect(weightRatioToKg(1.2, 46)).toBe(46);
-    expect(kgToWeightRatio(46, 46)).toBe(1);
+  it('talento logistics_capacity soma +6 kg: 8→14 nominal e 16,8 de teto', () => {
+    expect(effectiveNominalWeightKg(8, 6)).toBe(14);
+    expect(effectiveMaxWeightKg(8, 6)).toBeCloseTo(16.8, 10);
+    expect(kgToWeightRatio(14, effectiveNominalWeightKg(8, 6))).toBe(1);
+    expect(kgToWeightRatio(16.8, 14)).toBeCloseTo(1.2, 10);
+    expect(weightRatioToKg(1, 14)).toBe(14);
+    expect(weightRatioToKg(1.2, 14)).toBe(14);
+  });
+
+  it('capacidade por mochila: 12/18/25/33/42 kg e teto ×1,2', () => {
+    const capacities: Array<[ItemId, number]> = [
+      ['equip_backpack_pouch', 12],
+      ['equip_backpack_small', 18],
+      ['equip_backpack_basic', 25],
+      ['equip_backpack_large', 33],
+      ['equip_backpack_expedition', 42],
+    ];
+    for (const [defId, capacity] of capacities) {
+      expect(getBackpackCarryCapacityKg(defId), defId).toBe(capacity);
+      expect(effectiveNominalWeightKg(capacity), defId).toBe(capacity);
+      expect(effectiveMaxWeightKg(capacity), defId).toBeCloseTo(capacity * 1.2, 10);
+      expect(kgToWeightRatio(capacity, capacity), defId).toBe(1);
+      expect(kgToWeightRatio(capacity * 1.2, capacity), defId).toBeCloseTo(1.2, 10);
+    }
+    // Pochete 12 kg + talento +6 = 18 kg nominais / 21,6 kg de teto.
+    expect(effectiveNominalWeightKg(12, 6)).toBe(18);
+    expect(effectiveMaxWeightKg(12, 6)).toBeCloseTo(21.6, 10);
+  });
+
+  it('base inválida cai em 8 kg e bônus inválido/negativo é ignorado', () => {
+    expect(effectiveNominalWeightKg(0)).toBe(8);
+    expect(effectiveNominalWeightKg(-4)).toBe(8);
+    expect(effectiveNominalWeightKg(Number.NaN)).toBe(8);
+    expect(effectiveNominalWeightKg(8, -3)).toBe(8);
+    expect(effectiveNominalWeightKg(8, Number.NaN)).toBe(8);
+    expect(effectiveNominalWeightKg(12, Number.POSITIVE_INFINITY)).toBe(12);
+    expect(kgToWeightRatio(8, 0)).toBe(1);
+    expect(kgToWeightRatio(8, -10)).toBe(1);
+    expect(weightRatioToKg(1, 0)).toBe(8);
   });
 });

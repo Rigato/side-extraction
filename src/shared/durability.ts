@@ -15,8 +15,8 @@
  * - Redução de dano de armadura/capacete escala LINEARMENTE com a razão de
  *   durabilidade (0 = sem redução). Cada golpe absorvido desgasta a peça na
  *   proporção da redução efetiva que ela forneceu, aplicando
- *   `ARMOR_WEAR_PER_ABSORBED_DAMAGE` (1 ponto por dano absorvido), com mínimo
- *   de 1 ponto por peça que contribuiu e `ceil` determinístico.
+ *   `ARMOR_WEAR_PER_ABSORBED_DAMAGE` (1,6 ponto por dano absorvido), com
+ *   mínimo de 1 ponto por peça que contribuiu e `ceil` determinístico.
  * - Reparo (Abrigo):
  *   * créditos: `max(1, ceil(fraçãoFaltante × def.value × 0,6))` CR;
  *   * sucata: `ceil(1 + fraçãoFaltante × 3)` unidades de `loot_scrap`.
@@ -36,7 +36,7 @@ export const LOW_DURABILITY_SPREAD_MULTIPLIER = 1.5;
 export const WEAPON_DURABILITY_WEAR_PER_SHOT = 1;
 
 /** Durabilidade consumida por unidade de dano absorvido pela peça. */
-export const ARMOR_WEAR_PER_ABSORBED_DAMAGE = 1;
+export const ARMOR_WEAR_PER_ABSORBED_DAMAGE = 1.6;
 
 /** Fatores determinísticos do custo de reparo. */
 export const REPAIR_CREDITS_FACTOR = 0.6;

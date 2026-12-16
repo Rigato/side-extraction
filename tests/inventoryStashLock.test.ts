@@ -334,7 +334,8 @@ describe('InventorySystem — loadout com a stash travada', () => {
     const pistolId = stashId(system, 'weapon_pistol');
 
     expect(system.moveItem('stash', 'backpack', pistolId)).toBe(true);
-    expect(system.addLoot('loot_scrap', 42)).toBe(true);
+    // 42 cartões 1×1 fecham a mochila 8×6 ao lado da pistola (2 células) sem estourar o peso.
+    expect(system.addLoot('item_keycard', 42)).toBe(true);
     system.setStashAvailable(false);
 
     expect(system.equipWeapon(pistolId, 0)).toBe(false);
@@ -352,7 +353,8 @@ describe('InventorySystem — loadout com a stash travada', () => {
     const { system, bus } = makeSystem();
     const toasts = captureToasts(bus);
 
-    expect(system.addLoot('loot_scrap', 44)).toBe(true);
+    // 44 cartões 1×1 completam as 44 células livres da mochila 8×6.
+    expect(system.addLoot('item_keycard', 44)).toBe(true);
     system.setStashAvailable(false);
 
     expect(system.unequipWeapon()).toBe(false);
@@ -405,8 +407,8 @@ describe('InventorySystem — consumo e grants com a stash travada', () => {
     const { system, bus } = makeSystem();
     const toasts = captureToasts(bus);
 
-    // 1150 × 0,04 kg + 2 kg do kit = 48 kg: mochila no teto de peso.
-    expect(system.addLoot('ammo_12g', 1150)).toBe(true);
+    // Base 6,7 + 388×0,06 = 29,98 kg: mochila básica no teto de 30 kg.
+    expect(system.addLoot('ammo_12g', 388)).toBe(true);
     const stashMedkitsBefore = countStash(system, 'item_medkit');
     system.setStashAvailable(false);
 

@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { ITEM_DEFS } from '../../src/shared/items';
 import type { WeaponHudState, WeaponSlotHud } from '../../src/shared/state';
 import { WeaponPanel } from '../../src/ui/hud/WeaponPanel';
 
@@ -124,5 +125,17 @@ describe('WeaponPanel — durabilidade (WP2.1)', () => {
     render(<WeaponPanel weapon={withDurability(undefined, undefined)} />);
     expect(screen.queryByText('DURABILIDADE')).toBeNull();
     expect(screen.queryByRole('meter', { name: 'Durabilidade da arma' })).toBeNull();
+  });
+
+  it('P5.3: usa a durabilidade máxima reduzida da tabela canônica', () => {
+    const sniperMax = ITEM_DEFS.weapon_sniper?.maxDurability ?? 60;
+    expect(sniperMax).toBe(60);
+    render(<WeaponPanel weapon={withDurability(12, sniperMax)} />);
+
+    expect(screen.getByText('12/60 · 20%')).toBeTruthy();
+    expect(screen.getByText('DESGASTE CRÍTICO · DISPERSÃO ×1,5')).toBeTruthy();
+    const meter = screen.getByRole('meter', { name: 'Durabilidade da arma' });
+    expect(meter.getAttribute('aria-valuenow')).toBe('12');
+    expect(meter.getAttribute('aria-valuemax')).toBe('60');
   });
 });

@@ -142,6 +142,7 @@ describe('InventorySystem — desmontagem em campo com Multitool (WP4.7)', () =>
   it('Multitool no safeGrid do Pet: a carga é gasta no cofre', () => {
     const { system } = setup(
       {
+        petUnlocked: true,
         backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, [
           item('field-pistol', 'weapon_pistol'),
         ]),
@@ -155,6 +156,25 @@ describe('InventorySystem — desmontagem em campo com Multitool (WP4.7)', () =>
       system.getSafeGrid().items.find((e) => e.instance.defId === 'item_multitool')?.instance.durability,
     ).toBe(2);
     expect(count(system.getBackpack().items, 'loot_scrap')).toBe(2);
+  });
+
+  it('Multitool no safeGrid do Pet bloqueado (petUnlocked=false) não é usado', () => {
+    const { system, toasts } = setup(
+      {
+        backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, [
+          item('field-pistol', 'weapon_pistol'),
+        ]),
+        safeGrid: grid(2, 2, [item('safe-tool', 'item_multitool', 0, 0, 1, 3)]),
+      },
+      true,
+    );
+
+    expect(system.disassembleItem('field-pistol')).toBe(false);
+    expect(toasts.at(-1)?.message).toContain('REQUER MULTITOOL');
+    expect(
+      system.getSafeGrid().items.find((e) => e.instance.defId === 'item_multitool')?.instance.durability,
+    ).toBe(3);
+    expect(count(system.getBackpack().items, 'loot_scrap')).toBe(0);
   });
 
   it('última carga: a ferramenta quebra, sai da grade e o toast explica', () => {
@@ -180,6 +200,7 @@ describe('InventorySystem — desmontagem em campo com Multitool (WP4.7)', () =>
   it('sem espaço no destino recusa sem remover nada (ferramenta intacta)', () => {
     const { system, toasts } = setup(
       {
+        petUnlocked: true,
         backpack: grid(2, 1, [
           item('field-pistol', 'weapon_pistol', 0, 0),
           item('field-key', 'item_keycard', 1, 0),

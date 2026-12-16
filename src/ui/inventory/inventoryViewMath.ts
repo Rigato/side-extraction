@@ -1220,6 +1220,24 @@ export function hasBeltStorage(state: BeltStorageView | null | undefined): boole
 /* Cofre do Pet (WP1.4)                                                       */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * P5.3: o cofre do Pet só existe depois que o Mini-Drone é fabricado na
+ * Bancada. A checagem é estritamente `=== true`: `false` e `undefined`
+ * (snapshots/fixtures antigos, antes do campo aditivo) significam BLOQUEADO.
+ *
+ * O parâmetro é `unknown` de propósito: o campo `petUnlocked` é aditivo e pode
+ * ainda não constar no tipo `InventoryUiState` enquanto a frente de
+ * persistência não é integrada; a leitura defensiva mantém a UI compilável nos
+ * dois estados.
+ */
+export function isPetUnlocked(state: unknown): boolean {
+  return (
+    typeof state === 'object' &&
+    state !== null &&
+    (state as { readonly petUnlocked?: unknown }).petUnlocked === true
+  );
+}
+
 /** Visão mínima necessária para resolver o cofre publicado. */
 export interface SafeStorageView {
   readonly safeGrid?: InventoryGrid;
