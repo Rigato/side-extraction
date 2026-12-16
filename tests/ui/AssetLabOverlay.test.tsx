@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { validateCatalog } from '../../src/game/assets/catalogValidator';
 import { modCatalogKey } from '../../src/game/entities/weapons/weaponMountResolution';
@@ -117,7 +118,9 @@ function publishRealCatalog(): void {
   gameBus.publishCatalog({ catalog, fallbackKeys: [], failedKeys: [] });
 }
 
-describe('Asset Lab — cards das 7 chaves P1', () => {
+// Renderizar o catálogo real (200 cards) em jsdom é lento num runner de 2 vCPUs:
+// timeout explícito evita flakiness nos testes com múltiplos cliques.
+describe('Asset Lab — cards das 7 chaves P1', { timeout: 20_000 }, () => {
   it('publica um card por chave, com dimensão lógica legível', () => {
     publishRealCatalog();
     render(<AssetLabOverlay />);
@@ -255,8 +258,9 @@ describe('Asset Lab — cards das 7 chaves P1', () => {
     }
   });
 
-  it('expõe os novos previews de facção/rig P2-B no controle FACÇÃO', () => {
+  it('expõe os novos previews de facção/rig P2-B no controle FACÇÃO', async () => {
     publishRealCatalog();
+    const user = userEvent.setup({ delay: null });
     const calls: GameEventMap['debug:setFaction'][] = [];
     const unsubscribe = gameBus.on('debug:setFaction', (payload) => {
       calls.push(payload);
@@ -271,7 +275,7 @@ describe('Asset Lab — cards das 7 chaves P1', () => {
         ['BRUTE', 'mutant_brute'],
         ['BOSS', 'boss_warden'],
       ] as const) {
-        fireEvent.click(screen.getByRole('button', { name: label }));
+        await user.click(screen.getByRole('button', { name: label }));
         expect(calls.at(-1)).toEqual({ faction });
       }
     } finally {
@@ -296,9 +300,10 @@ describe('Asset Lab — cards das 7 chaves P1', () => {
   });
 });
 
-describe('Asset Lab — presets de mod canônicos', () => {
-  it('OFF/KIT/COMP/STOCK emitem defIds de MOD_DEFS, incluindo o 5º slot stock', () => {
+describe('Asset Lab — presets de mod canônicos', { timeout: 20_000 }, () => {
+  it('OFF/KIT/COMP/STOCK emitem defIds de MOD_DEFS, incluindo o 5º slot stock', async () => {
     publishRealCatalog();
+    const user = userEvent.setup({ delay: null });
     const calls: GameEventMap['debug:setWeaponMods'][] = [];
     const unsubscribe = gameBus.on('debug:setWeaponMods', (payload) => {
       calls.push(payload);
@@ -307,7 +312,7 @@ describe('Asset Lab — presets de mod canônicos', () => {
     try {
       render(<AssetLabOverlay />);
       for (const preset of LAB_MOD_PRESET_ORDER) {
-        fireEvent.click(
+        await user.click(
           screen.getByRole('button', { name: LAB_MOD_PRESET_LABEL[preset] }),
         );
       }
