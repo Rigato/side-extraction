@@ -195,6 +195,19 @@ describe('ContainerOverlay — fast move Caixa ↔ Mochila (WP4.6)', () => {
     const inventory = makeInventoryState({
       backpack: makeGrid(8, 6, items),
       belt: null,
+      loadout: {
+        weapon: makeItem('inv-heavy-weapon', 'weapon_smg'),
+        weapons: [makeItem('inv-heavy-weapon', 'weapon_smg'), null],
+        activeIndex: 0,
+        equipment: {
+          // P5.8: com o slot `armor` ocupado o item pesado não auto-equipa e
+          // segue o fluxo normal Caixa → Mochila, validando a rejeição de peso.
+          armor: makeItem('inv-heavy-armor', 'equip_body_armor_basic'),
+          helmet: null,
+          belt: null,
+          backpack: makeItem('inv-heavy-backpack', 'equip_backpack_basic'),
+        },
+      },
       weight: { kg: 54, maxKg: 48, ratio: 54 / 48, band: 'overloaded' },
     });
     render(

@@ -250,6 +250,21 @@ export interface BackpackGridPort {
     containerGrid: InventoryGrid,
     request: GameEventMap['cmd:unequipToContainer'],
   ): ContainerTransferResult;
+  /**
+   * P5.8/WP1: `true` quando há mochila equipada. Opcional para mocks/portas
+   * antigas; quando ausente o Container assume `true` (comportamento legado).
+   */
+  hasEquippedBackpack?(): boolean;
+  /**
+   * P5.8/WP1: `true` quando o slot de equipamento informado está vazio.
+   * Opcional para mocks/portas antigas (ausente = não tenta auto-equip).
+   */
+  hasFreeEquipmentSlot?(slot: EquipmentSlotId): boolean;
+  /**
+   * P5.8/WP1: primeiro slot de arma livre (`0`/`1`) ou `null` se ambos estão
+   * ocupados. Opcional para mocks/portas antigas (ausente = sem slot livre).
+   */
+  getFreeWeaponSlot?(): WeaponSlotIndex | null;
 }
 
 /** Detecta a porta de mochila em um `InventoryPort` (o InventorySystem real). */
@@ -776,6 +791,22 @@ export class Container implements Interactable {
     // Grades de trabalho: o conteúdo do container e a mochila nunca são
     // mutados antes do commit (o swap do WP1 valida a grade final).
     const containerGrid = this.loot.gridSnapshot();
+
+    // P5.8/WP1: antes de qualquer transferência para a mochila, equipamento
+    // com slot correspondente vazio (ou arma com slot livre quando não há
+    // mochila) é equipado diretamente da caixa; sem mochila e sem slot livre,
+    // recusa sem mutar o container (nunca usa a grade fantasma).
+    if (direction === 'toBackpack') {
+      const autoEquipResult = this.tryAutoEquipMove(
+        port,
+        containerGrid,
+        instanceId,
+      );
+      if (autoEquipResult) {
+        return autoEquipResult;
+      }
+    }
+
     const backpackGrid = cloneGrid(port.getBackpackGrid());
 
     // O WP1 revalida com mochila + CINTO. Espelhamos o mesmo teto aqui
@@ -859,6 +890,68 @@ export class Container implements Interactable {
     this.publish();
 
     return { ok: true };
+  }
+
+  /**
+   * P5.8/WP1: decide se `toBackpack` deve virar auto-equip (equipamento com
+   * slot vazio, ou arma/equipamento com slot livre quando não há mochila) ou
+   * ser recusado com toast claro sem tocar no container. Devolve `null` para
+   * seguir o fluxo normal de transferência para a mochila.
+   */
+  private tryAutoEquipMove(
+    port: BackpackGridPort,
+    containerGrid: InventoryGrid,
+    instanceId: string,
+  ): MoveOrSwapResult | null {
+    const source = containerGrid.items.find(
+      (item) => item.instance.instanceId === instanceId,
+    );
+    if (!source) {
+      return null;
+    }
+
+    const def = ITEM_DEFS[source.instance.defId];
+    if (!def) {
+      return null;
+    }
+
+    const hasBackpack =
+      typeof port.hasEquippedBackpack === 'function'
+        ? port.hasEquippedBackpack()
+        : true;
+    const canEquip = typeof port.equipFromContainer === 'function';
+
+    if (def.category === 'equipment' && def.equipment && canEquip) {
+      const slot = def.equipment.slot;
+      const slotFree =
+        typeof port.hasFreeEquipmentSlot === 'function'
+          ? port.hasFreeEquipmentSlot(slot)
+          : false;
+      if (slotFree) {
+        return this.equipFromContainer(instanceId, undefined, slot)
+          ? { ok: true }
+          : { ok: false, reason: 'equipamento-recusado' };
+      }
+    }
+
+    if (!hasBackpack) {
+      if (def.category === 'weapon' && canEquip) {
+        const weaponSlot =
+          typeof port.getFreeWeaponSlot === 'function'
+            ? port.getFreeWeaponSlot()
+            : null;
+        if (weaponSlot !== null && weaponSlot !== undefined) {
+          return this.equipFromContainer(instanceId, weaponSlot, undefined)
+            ? { ok: true }
+            : { ok: false, reason: 'arma-recusada' };
+        }
+      }
+
+      this.toast('warning', 'Equipe uma mochila antes de guardar itens.');
+      return { ok: false, reason: 'sem-mochila' };
+    }
+
+    return null;
   }
 
   /**

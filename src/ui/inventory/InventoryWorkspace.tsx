@@ -1600,12 +1600,66 @@ export function InventoryWorkspace({
    * No TAB (`allowFastMove=false`) o gesto não faz nada.
    */
   const handleFastMove = (source: WorkspaceGridId, instanceId: string) => {
+    // P5.8: resolve o item de origem e sua definição para decidir entre
+    // auto-equip (slot vazio) e o fast-move normal da grade.
+    const sourceGrid =
+      source === 'container'
+        ? containerGrid
+        : source === 'stash'
+          ? state.stash
+          : null;
+    const sourceEntry = sourceGrid ? findGridItem(sourceGrid, instanceId) : null;
+    const sourceDef = sourceEntry
+      ? resolveItemDef(defs, sourceEntry.instance.defId)
+      : null;
+    const autoEquipSlot =
+      sourceDef?.category === 'equipment' && sourceDef.equipment
+        ? sourceDef.equipment.slot
+        : null;
+    const emptyWeaponSlot: WeaponSlotIndex | null =
+      sourceDef?.category === 'weapon'
+        ? state.loadout.weapons?.[0] == null
+          ? 0
+          : state.loadout.weapons?.[1] == null
+            ? 1
+            : null
+        : null;
+
     // P5.7: com a Caixa aberta, Ctrl/Cmd+Clique alterna Caixa ↔ Mochila
     // mesmo na raid (o overlay de saque sempre permite esse fast-move).
     if (
       containerState &&
       (source === 'container' || source === 'backpack')
     ) {
+      if (source === 'container') {
+        // P5.8: auto-equip quando o slot correspondente está vazio (mesmo sem
+        // mochila equipada); nunca cai na grade fantasma.
+        if (autoEquipSlot && equipment[autoEquipSlot] === null) {
+          fastMoveAtRef.current = Date.now();
+          setSelection({ kind: 'equipment', slot: autoEquipSlot });
+          containerCommands.equipFromContainer(
+            instanceId,
+            undefined,
+            autoEquipSlot,
+          );
+          emitUiSfx('ui_drop', 0.7);
+          return;
+        }
+        if (emptyWeaponSlot !== null) {
+          fastMoveAtRef.current = Date.now();
+          setSelection({ kind: 'weapon', index: emptyWeaponSlot });
+          containerCommands.equipFromContainer(instanceId, emptyWeaponSlot);
+          emitUiSfx('ui_drop', 0.7);
+          return;
+        }
+        // Item comum ou slot ocupado sem mochila equipada: o backend recusaria
+        // `toBackpack` contra a grade oculta; avisa localmente sem emitir.
+        if (!backpackEquipped || equipment.backpack === null) {
+          reject('Equipe uma mochila antes de guardar itens.');
+          return;
+        }
+      }
+
       const direction =
         source === 'container' ? 'toBackpack' : 'toContainer';
       const limits = containerInventoryWeightLimits(state, defs);
@@ -1645,6 +1699,25 @@ export function InventoryWorkspace({
     if (!stashAvailable && (source === 'stash' || target === 'stash')) {
       reject('Essa grade não está acessível agora.');
       return;
+    }
+
+    // P5.8: Cinto/Stash → slot vazio equipa em vez de mover para a mochila.
+    // Respeita `allowFastMove` e a disponibilidade da Stash acima.
+    if (source === 'stash') {
+      if (autoEquipSlot && equipment[autoEquipSlot] === null) {
+        fastMoveAtRef.current = Date.now();
+        setSelection({ kind: 'equipment', slot: autoEquipSlot });
+        inventoryCommands.equipEquipment(instanceId, autoEquipSlot);
+        emitUiSfx('ui_drop', 0.7);
+        return;
+      }
+      if (emptyWeaponSlot !== null) {
+        fastMoveAtRef.current = Date.now();
+        setSelection({ kind: 'weapon', index: emptyWeaponSlot });
+        inventoryCommands.equipWeapon(instanceId, emptyWeaponSlot);
+        emitUiSfx('ui_drop', 0.7);
+        return;
+      }
     }
 
     fastMoveAtRef.current = Date.now();

@@ -300,6 +300,11 @@ interface LootAdditionPlan {
   readonly newInstances: readonly ItemInstance[];
   /** Slot livre escolhido para auto-equip de arma (quando houve sobra). */
   readonly autoEquipSlot: WeaponSlotIndex | null;
+  /**
+   * P5.8/WP1: slot de equipamento vazio escolhido para auto-equip imediato
+   * (mochila/armadura/capacete/cinto). `null` quando não houve auto-equip.
+   */
+  readonly autoEquipEquipmentSlot: EquipmentSlotId | null;
   /** `true` se já havia arma na mão antes do auto-equip (preserva o ativo). */
   readonly keepActiveWeapon: boolean;
   /** Modelo opcional (P5.6) para preservar durability/mods no commit. */
@@ -1034,6 +1039,7 @@ export class InventorySystem implements InventoryPort {
       simulatedBelt: null,
       newInstances: [],
       autoEquipSlot: null,
+      autoEquipEquipmentSlot: null,
       keepActiveWeapon: false,
       template: template ? cloneInstance(template) : null,
       ...overrides,
@@ -1042,6 +1048,21 @@ export class InventorySystem implements InventoryPort {
     const def = getItemDef(defId);
     if (!def || !Number.isInteger(quantity) || quantity <= 0) {
       return emptyPlan({ def: def ?? null });
+    }
+
+    // P5.8/WP1: equipamento com slot correspondente vazio tem precedência
+    // sobre mochila/cinto (inclusive quando não há mochila equipada). A
+    // simulação valida peso com o candidato vestido e o bônus de capacidade
+    // do próprio equipamento; se não couber, o chamador recebe `overweight`
+    // em vez de `no_backpack`.
+    const autoEquipEquipmentSlot = this.resolveLootEquipmentAutoEquipSlot(def);
+    if (autoEquipEquipmentSlot !== null) {
+      return this.planLootEquipmentAutoEquip(
+        def,
+        quantity,
+        autoEquipEquipmentSlot,
+        template,
+      );
     }
 
     const hasBackpack = this.equipment.backpack !== null;
@@ -1132,7 +1153,196 @@ export class InventorySystem implements InventoryPort {
       simulatedBelt,
       newInstances,
       autoEquipSlot,
+      autoEquipEquipmentSlot: null,
       keepActiveWeapon: this.weapons[this.activeIndex] !== null,
+      template: template ? cloneInstance(template) : null,
+    };
+  }
+
+  /**
+   * P5.8/WP1: slot de equipamento elegível para auto-equip imediato do loot,
+   * ou `null` se o item não é equipamento vestível, o slot já está ocupado ou
+   * a definição não fornece a estrutura necessária (grade de mochila).
+   */
+  private resolveLootEquipmentAutoEquipSlot(
+    def: ItemDef,
+  ): EquipmentSlotId | null {
+    if (def.category !== 'equipment' || !def.equipment) {
+      return null;
+    }
+
+    const slot = def.equipment.slot;
+    if (!isEquipmentSlotId(slot) || this.equipment[slot] !== null) {
+      return null;
+    }
+
+    if (slot === 'backpack') {
+      const grid = def.equipment.backpackGrid;
+      if (
+        !grid ||
+        !Number.isInteger(grid.w) ||
+        !Number.isInteger(grid.h) ||
+        grid.w <= 0 ||
+        grid.h <= 0
+      ) {
+        return null;
+      }
+    }
+
+    if (slot === 'belt') {
+      const slots = def.equipment.beltSlots ?? BELT_GRID.w;
+      if (!Number.isInteger(slots) || slots <= 0) {
+        return null;
+      }
+    }
+
+    return slot;
+  }
+
+  /**
+   * P5.8/WP1: simula o auto-equip de equipamento vestível no slot vazio sem
+   * mutar estado/IDs. A primeira unidade é absorvida pelo slot equipado; o
+   * excedente (se `quantity > 1`) tenta as grades resultantes já com o bônus
+   * de capacidade do equipamento candidato.
+   */
+  private planLootEquipmentAutoEquip(
+    def: ItemDef,
+    quantity: number,
+    slot: EquipmentSlotId,
+    template?: ItemInstance,
+  ): LootAdditionPlan {
+    const candidate = template
+      ? cloneInstance(template)
+      : { instanceId: '', defId: def.id, quantity: 1 };
+    candidate.quantity = 1;
+
+    const candidateEquipment: EquipmentState = {
+      armor: slot === 'armor' ? candidate : this.equipment.armor,
+      helmet: slot === 'helmet' ? candidate : this.equipment.helmet,
+      belt: slot === 'belt' ? candidate : this.equipment.belt,
+      backpack: slot === 'backpack' ? candidate : this.equipment.backpack,
+    };
+
+    let simulatedBackpack: InventoryGrid | null;
+    if (slot === 'backpack') {
+      const grid = def.equipment?.backpackGrid;
+      if (!grid) {
+        return {
+          def,
+          structuralDestination: false,
+          maxByWeight: 0,
+          target: 0,
+          absorbed: 0,
+          simulatedBackpack: null,
+          simulatedBelt: null,
+          newInstances: [],
+          autoEquipSlot: null,
+          autoEquipEquipmentSlot: null,
+          keepActiveWeapon: false,
+          template: template ? cloneInstance(template) : null,
+        };
+      }
+      simulatedBackpack = { width: grid.w, height: grid.h, items: [] };
+    } else if (this.equipment.backpack !== null) {
+      simulatedBackpack = cloneGrid(this.backpack);
+    } else {
+      simulatedBackpack = null;
+    }
+
+    let simulatedBelt: InventoryGrid | null;
+    if (slot === 'belt') {
+      const slots = def.equipment?.beltSlots ?? BELT_GRID.w;
+      simulatedBelt = { width: slots, height: 1, items: [] };
+    } else {
+      simulatedBelt = this.beltGrid ? cloneGrid(this.beltGrid) : null;
+    }
+
+    // Sem mochila equipada não há grade a preservar, mas o peso atual ainda
+    // inclui `this.backpack` (mesma convenção de `getCarriedWeightKg`).
+    const candidateWeight = this.carriedWeightWith(
+      simulatedBackpack ?? this.backpack,
+      simulatedBelt,
+      candidateEquipment,
+    );
+    const limitKg = this.getCarryLimitKgForCandidate(candidateEquipment);
+    const maxByWeight =
+      candidateWeight > limitKg + WEIGHT_EPSILON
+        ? 0
+        : def.weightKg > 0
+          ? 1 +
+            Math.max(
+              0,
+              Math.floor(
+                (limitKg - candidateWeight + WEIGHT_EPSILON) / def.weightKg,
+              ),
+            )
+          : Number.POSITIVE_INFINITY;
+
+    if (maxByWeight <= 0) {
+      return {
+        def,
+        structuralDestination: true,
+        maxByWeight: 0,
+        target: 0,
+        absorbed: 0,
+        simulatedBackpack: null,
+        simulatedBelt: null,
+        newInstances: [],
+        autoEquipSlot: null,
+        autoEquipEquipmentSlot: slot,
+        keepActiveWeapon: false,
+        template: template ? cloneInstance(template) : null,
+      };
+    }
+
+    const target = Math.min(quantity, maxByWeight);
+    const newInstances: ItemInstance[] = [];
+    let draftSequence = 0;
+    const draftOptions: AddQuantityGridOptions = {
+      allocateId: () => `__draft-${draftSequence++}`,
+      onInstancePlaced: (placed) => {
+        newInstances.push(placed);
+      },
+      ...(template ? { template } : {}),
+    };
+
+    // A primeira unidade ocupa o slot de equipamento; o restante (se houver)
+    // usa as grades resultantes, já com a nova capacidade de carga.
+    let remaining = target - 1;
+    if (remaining > 0 && simulatedBackpack) {
+      remaining = this.addQuantityToGrid(
+        simulatedBackpack,
+        def.id,
+        remaining,
+        draftOptions,
+      );
+    }
+    if (
+      remaining > 0 &&
+      simulatedBelt &&
+      def.grid.w === 1 &&
+      def.grid.h === 1
+    ) {
+      remaining = this.addQuantityToGrid(
+        simulatedBelt,
+        def.id,
+        remaining,
+        draftOptions,
+      );
+    }
+
+    return {
+      def,
+      structuralDestination: true,
+      maxByWeight,
+      target,
+      absorbed: target - remaining,
+      simulatedBackpack,
+      simulatedBelt,
+      newInstances,
+      autoEquipSlot: null,
+      autoEquipEquipmentSlot: slot,
+      keepActiveWeapon: false,
       template: template ? cloneInstance(template) : null,
     };
   }
@@ -1168,6 +1378,24 @@ export class InventorySystem implements InventoryPort {
       }
     }
 
+    if (plan.autoEquipEquipmentSlot !== null) {
+      let equipped: ItemInstance;
+      if (plan.template) {
+        equipped = cloneInstance(plan.template);
+        equipped.quantity = 1;
+        // P5.6/WP1: preserva o ID original quando livre e remapeia colisões
+        // (inclusive mods aninhados) via `createInstanceId` só no commit.
+        this.remapCollidingIds(equipped, new Set<string>(), new Set<string>());
+      } else {
+        equipped = {
+          instanceId: this.createInstanceId(),
+          defId: plan.def.id,
+          quantity: 1,
+        };
+      }
+      this.equipment[plan.autoEquipEquipmentSlot] = equipped;
+    }
+
     if (plan.simulatedBackpack && this.equipment.backpack !== null) {
       this.backpack = plan.simulatedBackpack;
     }
@@ -1175,7 +1403,12 @@ export class InventorySystem implements InventoryPort {
       this.beltGrid = plan.simulatedBelt;
     }
 
-    this.commit(true, plan.autoEquipSlot !== null);
+    const autoEquipped =
+      plan.autoEquipSlot !== null || plan.autoEquipEquipmentSlot !== null;
+    this.commit(true, autoEquipped);
+    if (plan.autoEquipEquipmentSlot !== null) {
+      this.toast('success', `Equipado: ${plan.def.name}.`);
+    }
   }
 
   /**
@@ -5626,6 +5859,11 @@ export class InventorySystem implements InventoryPort {
    * o save.
    */
   swapBackpackGrid(next: InventoryGrid): boolean {
+    // P5.8/WP1: nunca aceitar itens numa grade fantasma sem mochila equipada.
+    if (this.equipment.backpack === null && next.items.length > 0) {
+      return false;
+    }
+
     if (
       !Number.isInteger(next.width) ||
       !Number.isInteger(next.height) ||
@@ -5672,6 +5910,31 @@ export class InventorySystem implements InventoryPort {
   /** Equipamento vestível equipado (cópia; nunca `undefined`). */
   getEquipment(): EquipmentState {
     return cloneEquipment(this.equipment);
+  }
+
+  /**
+   * P5.8/WP1: indica se há mochila equipada. Consumido pelo Container para
+   * evitar depositar itens na grade fantasma quando o slot está vazio.
+   */
+  hasEquippedBackpack(): boolean {
+    return this.equipment.backpack !== null;
+  }
+
+  /**
+   * P5.8/WP1: indica se o slot de equipamento informado está vazio (sem
+   * substituir o item equipado). Usado pelo Container para auto-equip de
+   * equipamento vindo da caixa.
+   */
+  hasFreeEquipmentSlot(slot: EquipmentSlotId): boolean {
+    return isEquipmentSlotId(slot) && this.equipment[slot] === null;
+  }
+
+  /**
+   * P5.8/WP1: primeiro slot de arma livre (`weapons[0]`, depois `weapons[1]`),
+   * ou `null` quando ambos estão ocupados.
+   */
+  getFreeWeaponSlot(): WeaponSlotIndex | null {
+    return this.weapons[0] === null ? 0 : this.weapons[1] === null ? 1 : null;
   }
 
   /**

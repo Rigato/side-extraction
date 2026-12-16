@@ -1142,10 +1142,18 @@ describe('P5.6 (f) — LootPickup/LootSystem com droppedInstance', () => {
     expect(collectedWeapon?.mods?.optic?.defId).toBe('mod_optic');
 
     expect(loot.collect(armorPickup)).toBe(true);
-    const collectedArmor = target.system
-      .getBackpack()
-      .items.find((gridEntry) => gridEntry.instance.defId === 'equip_body_armor_basic');
-    expect(collectedArmor?.instance.durability).toBe(42);
+    // P5.8: slot `armor` vazio ⇒ a armadura coletada é auto-equipada
+    // preservando durability, em vez de ir para a mochila.
+    const collectedArmor = target.system.getEquipment().armor;
+    expect(collectedArmor?.defId).toBe('equip_body_armor_basic');
+    expect(collectedArmor?.durability).toBe(42);
+    expect(
+      target.system
+        .getBackpack()
+        .items.some(
+          (gridEntry) => gridEntry.instance.defId === 'equip_body_armor_basic',
+        ),
+    ).toBe(false);
     expect(loot.getPickupCount()).toBe(0);
   });
 });
