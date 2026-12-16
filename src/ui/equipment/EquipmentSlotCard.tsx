@@ -1,3 +1,4 @@
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { ItemDef } from '../../shared/items';
 import { ItemIcon } from '../components/ItemIcon';
 import { ITEM_CATEGORY_TONE } from '../inventory/ItemCard';
@@ -16,6 +17,16 @@ export interface EquipmentSlotCardProps {
   defs?: ItemDefLookup;
   selected?: boolean;
   onSelect?: (entry: EquipmentStripEntry) => void;
+  /**
+   * P5.7/WP2: pointerdown em card preenchido (botão primário), para iniciar o
+   * drag a partir do EquipmentStrip. Não previne o clique normal.
+   */
+  onSlotPointerDown?: (
+    entry: EquipmentStripEntry,
+    event: ReactPointerEvent<HTMLElement>,
+  ) => void;
+  /** P5.7/WP2: card sob hover de drop compatível (`data-drop-highlight="true"`). */
+  highlighted?: boolean;
   className?: string;
 }
 
@@ -64,6 +75,8 @@ export function EquipmentSlotCard({
   defs,
   selected = false,
   onSelect,
+  onSlotPointerDown,
+  highlighted = false,
   className,
 }: EquipmentSlotCardProps) {
   const item = entry.item;
@@ -96,21 +109,40 @@ export function EquipmentSlotCard({
   return (
     <button
       type="button"
+      data-drop-weapon-slot={
+        entry.kind === 'weapon' && entry.weaponIndex !== null
+          ? entry.weaponIndex
+          : undefined
+      }
+      data-drop-equipment-slot={
+        entry.kind === 'wearable' && entry.slot !== null
+          ? entry.slot
+          : undefined
+      }
+      data-drop-highlight={highlighted ? 'true' : undefined}
       onClick={() => onSelect?.(entry)}
+      onPointerDown={(event) => {
+        if (!item || event.button !== 0) {
+          return;
+        }
+        onSlotPointerDown?.(entry, event);
+      }}
       aria-pressed={selected}
       aria-label={ariaLabel}
       title={item ? `${name} · ${weightLabel}${summary ? ` · ${summary}` : ''}` : `Slot vazio — ${emptyHint}`}
       className={`group/slot relative flex min-w-0 flex-col overflow-hidden border p-1.5 text-left transition-colors ${FOCUS_RING} ${
         isWeapon ? 'min-h-[6rem]' : 'min-h-[7rem]'
       } ${
-        selected
-          ? 'border-cyan bg-cyan/[0.06] ring-1 ring-cyan'
-          : item
-            ? `${tone?.border ?? 'border-line'} ${
-                tone?.background ?? 'bg-void/40'
-              } hover:border-ink/60`
-            : 'border-dashed border-line bg-void/30 hover:border-ink/50'
-      } ${entry.active && !selected ? 'ring-1 ring-amber/40' : ''} ${
+        highlighted
+          ? 'border-cyan bg-cyan/[0.1] ring-2 ring-cyan'
+          : selected
+            ? 'border-cyan bg-cyan/[0.06] ring-1 ring-cyan'
+            : item
+              ? `${tone?.border ?? 'border-line'} ${
+                  tone?.background ?? 'bg-void/40'
+                } hover:border-ink/60`
+              : 'border-dashed border-line bg-void/30 hover:border-ink/50'
+      } ${entry.active && !selected && !highlighted ? 'ring-1 ring-amber/40' : ''} ${
         className ?? ''
       }`}
     >

@@ -20,6 +20,11 @@ export interface DragGhostProps {
   readonly weightLabel: string;
   readonly footprintLabel: string;
   readonly kind: DropKind | 'neutral';
+  /**
+   * P5.7: ponteiro fora da moldura durante a raid — o drop vira "largar no
+   * chão". O ghost troca a tag/borda para o aviso âmbar/vermelho.
+   */
+  readonly dropToGround?: boolean;
 }
 
 const KIND_STYLE: Record<
@@ -54,8 +59,11 @@ export function DragGhost({
   weightLabel,
   footprintLabel,
   kind,
+  dropToGround = false,
 }: DragGhostProps) {
-  const style = KIND_STYLE[kind];
+  const style = dropToGround
+    ? { border: 'border-rust', text: 'text-amber', tag: 'LARGAR NO CHÃO' }
+    : KIND_STYLE[kind];
   const tone = category
     ? ITEM_CATEGORY_TONE[category]
     : { border: 'border-line', text: 'text-muted', background: 'bg-panel-2', accent: 'bg-line-hi/50' };
@@ -97,10 +105,20 @@ export function DragGhost({
           <span className="shrink-0 text-muted">{footprintLabel}</span>
         </div>
 
-        <p className={`mt-1 border-t border-line/70 pt-0.5 text-[8px] tracking-[0.18em] ${style.text}`}>
-          {style.tag}
-        </p>
+        {!dropToGround && (
+          <p className={`mt-1 border-t border-line/70 pt-0.5 text-[8px] tracking-[0.18em] ${style.text}`}>
+            {style.tag}
+          </p>
+        )}
       </div>
+
+      {dropToGround && (
+        <span
+          className={`pointer-events-none absolute -bottom-5 left-0 whitespace-nowrap border border-rust bg-void/95 px-1.5 py-0.5 text-[8px] leading-none tracking-[0.16em] shadow-[0_2px_8px_rgba(0,0,0,0.6)] ${style.text}`}
+        >
+          {style.tag}
+        </span>
+      )}
     </div>
   );
 }

@@ -90,7 +90,17 @@ export interface GameEventMap {
     y?: number;
   };
   'cmd:equipWeapon': { instanceId: string; slot?: WeaponSlotIndex };
-  'cmd:unequipWeapon': { slot?: WeaponSlotIndex };
+  /**
+   * P5.7: `to`/`x`/`y` opcionais levam a arma para a célula exata do destino
+   * (ou `autoPlace` quando `x`/`y` forem omitidos); sem eles mantém o fluxo
+   * legado mochila → stash.
+   */
+  'cmd:unequipWeapon': {
+    slot?: WeaponSlotIndex;
+    to?: ContainerId;
+    x?: number;
+    y?: number;
+  };
   /**
    * WP1 P5.6: larga (raid) ou descarta (base) a arma equipada no slot.
    * Na raid a instância completa (durability/mods) vai para `inventory:itemDropped`.
@@ -102,15 +112,76 @@ export interface GameEventMap {
    * O backend valida o `EquipmentDef` e a `stashAvailable`.
    */
   'cmd:equipEquipment': { instanceId: string; slot: EquipmentSlotId };
-  /** Desequipa o item vestível do slot, devolvendo-o à mochila (WP1). */
-  'cmd:unequipEquipment': { slot: EquipmentSlotId };
+  /**
+   * P5.7: `to`/`x`/`y` opcionais escolhem o container e a célula exata de
+   * destino; omitidos preservam o comportamento legado (mochila → stash).
+   */
+  'cmd:unequipEquipment': {
+    slot: EquipmentSlotId;
+    to?: ContainerId;
+    x?: number;
+    y?: number;
+  };
   /**
    * WP1 P5.6: larga (raid) ou descarta (base) o equipamento vestível do slot.
    * Mochila/cinto com conteúdo derrubam também seus itens na raid.
    */
   'cmd:dropEquippedEquipment': { slot: EquipmentSlotId };
-  'cmd:attachMod': { instanceId: string; slot: EquipSlot };
-  'cmd:detachMod': { slot: EquipSlot };
+  /**
+   * P5.7: `weaponSlot` opcional escolhe a arma alvo (default: arma ativa)
+   * sem trocar a seleção/ativa no backend.
+   */
+  'cmd:attachMod': {
+    instanceId: string;
+    slot: EquipSlot;
+    weaponSlot?: WeaponSlotIndex;
+  };
+  /**
+   * P5.7: desacopla o mod da arma alvo (default ativa) para `to` (ou mochila)
+   * na célula exata `x`/`y` quando informados.
+   */
+  'cmd:detachMod': {
+    slot: EquipSlot;
+    weaponSlot?: WeaponSlotIndex;
+    to?: ContainerId;
+    x?: number;
+    y?: number;
+  };
+  /**
+   * P5.7: na raid (`!stashAvailable`) desacopla o mod da arma alvo e emite
+   * `inventory:itemDropped`; na Base descarta permanentemente sem evento.
+   */
+  'cmd:dropMod': {
+    slot: EquipSlot;
+    weaponSlot?: WeaponSlotIndex;
+  };
+  /**
+   * P5.7: equipa arma/vestível vindo da caixa aberta diretamente no slot
+   * indicado; se o slot estiver ocupado, o item anterior volta à caixa (ou
+   * mochila como fallback) atomicamente. Falha = caixa e inventário intactos.
+   */
+  'cmd:equipFromContainer': {
+    instanceId: string;
+    weaponSlot?: WeaponSlotIndex;
+    equipmentSlot?: EquipmentSlotId;
+  };
+  /**
+   * P5.7: desequipa arma/vestível do operador direto para a caixa aberta na
+   * célula `x`/`y` (ou `autoPlace` quando omitidos), atomicamente.
+   */
+  'cmd:unequipToContainer':
+    | {
+        kind: 'weapon';
+        slot: WeaponSlotIndex;
+        x?: number;
+        y?: number;
+      }
+    | {
+        kind: 'equipment';
+        slot: EquipmentSlotId;
+        x?: number;
+        y?: number;
+      };
   'cmd:useItem': { instanceId: string };
   /**
    * Transferência container ↔ mochila nas duas direções, com swap atômico na

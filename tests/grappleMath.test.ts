@@ -68,14 +68,15 @@ describe('GRAPPLE', () => {
     expect(GRAPPLE.gravity).toBe(2200);
     expect(GRAPPLE.angularDamping).toBe(0.35);
     expect(GRAPPLE.maxOmega).toBe(6.0);
-    expect(GRAPPLE.releaseJumpMultiplier).toBe(1.22);
+    expect(GRAPPLE.releaseJumpMultiplier).toBe(1.05);
   });
 
-  it('P5.4 #2: releaseJumpMultiplier 1.22 eleva o salto hookado em ~+70% sobre 0.72', () => {
-    expect(GRAPPLE.releaseJumpMultiplier).toBe(1.22);
-    // 0,72 × 1,70 = 1,224 → arredondado para 1,22.
-    expect(GRAPPLE.releaseJumpMultiplier).toBeCloseTo(0.72 * 1.7, 2);
+  it('P5.7: releaseJumpMultiplier 1.05 mantém o salto hookado ágil sem ficar apelão', () => {
+    expect(GRAPPLE.releaseJumpMultiplier).toBe(1.05);
+    // -770 × 1,05 = -808,5 px/s (≈ 3,09 tiles em peso leve).
+    expect(-770 * GRAPPLE.releaseJumpMultiplier).toBeCloseTo(-808.5, 6);
     expect(GRAPPLE.releaseJumpMultiplier).toBeGreaterThan(1);
+    expect(GRAPPLE.releaseJumpMultiplier).toBeLessThan(1.22);
   });
 
   it('mantém o novo alcance e recolhimento dentro das faixas aceitáveis', () => {

@@ -1,3 +1,4 @@
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { EquipmentSlotId, ItemDef } from '../../shared/items';
 import type { WeaponSlotIndex } from '../../shared/state';
 import { ITEM_DEFS } from '../../shared/items';
@@ -9,6 +10,11 @@ import {
   type LoadoutEquipmentView,
 } from '../inventory/inventoryViewMath';
 import { EquipmentSlotCard } from './EquipmentSlotCard';
+
+/** P5.7/WP2: slot do EquipmentStrip sob hover de drop compatível. */
+export type EquipmentDropHighlight =
+  | { readonly kind: 'weapon'; readonly slot: WeaponSlotIndex }
+  | { readonly kind: 'equipment'; readonly slot: EquipmentSlotId };
 
 export interface EquipmentStripProps {
   loadout: LoadoutEquipmentView | null;
@@ -24,6 +30,20 @@ export interface EquipmentStripProps {
   onSelectWeapon?: (index: WeaponSlotIndex) => void;
   /** Clique em ARMADURA/CAPACETE/CINTO/MOCHILA: seleciona o slot nos detalhes. */
   onSelectEquipment?: (slot: EquipmentSlotId) => void;
+  /**
+   * P5.7/WP2: pointerdown em card preenchido (botão primário), para iniciar o
+   * drag de arma/vestível a partir do EquipmentStrip. Clique normal (select)
+   * continua intacto.
+   */
+  onSlotPointerDown?: (
+    entry: EquipmentStripEntry,
+    event: ReactPointerEvent<HTMLElement>,
+  ) => void;
+  /**
+   * P5.7/WP2: slot sob hover de drag compatível; o card correspondente recebe
+   * `data-drop-highlight="true"` e destaque ciano.
+   */
+  dropHighlight?: EquipmentDropHighlight | null;
   className?: string;
 }
 
@@ -41,6 +61,8 @@ export function EquipmentStrip({
   selectedWeaponIndex = null,
   onSelectWeapon,
   onSelectEquipment,
+  onSlotPointerDown,
+  dropHighlight = null,
   className,
 }: EquipmentStripProps) {
   const defs = defsOverride ?? ITEM_DEFS;
@@ -65,6 +87,11 @@ export function EquipmentStrip({
       entry.kind === 'weapon'
         ? entry.weaponIndex !== null && selectedWeaponIndex === entry.weaponIndex
         : entry.slot !== null && selectedEquipmentSlot === entry.slot;
+    const highlighted =
+      dropHighlight !== null &&
+      (dropHighlight.kind === 'weapon'
+        ? entry.kind === 'weapon' && entry.weaponIndex === dropHighlight.slot
+        : entry.kind === 'wearable' && entry.slot === dropHighlight.slot);
 
     return (
       <EquipmentSlotCard
@@ -73,7 +100,9 @@ export function EquipmentStrip({
         def={def}
         defs={defs}
         selected={selected}
+        highlighted={highlighted}
         onSelect={handleSelect}
+        onSlotPointerDown={onSlotPointerDown}
       />
     );
   };

@@ -90,19 +90,19 @@ describe('resolveJumpVelocity — P5.2 (pulo Opção B, -770 px/s)', () => {
     ).toBeCloseTo(-770 * 0.65, 6);
   });
 
-  it('pulo ancorado aplica o multiplicador releaseJumpMultiplier (1.22×, +70% sobre 0.72)', () => {
-    expect(GRAPPLE.releaseJumpMultiplier).toBe(1.22);
-    // Valores exatos do contrato P5.4 #2.
+  it('pulo ancorado aplica o multiplicador releaseJumpMultiplier (1.05×)', () => {
+    expect(GRAPPLE.releaseJumpMultiplier).toBe(1.05);
+    // Valores exatos do contrato P5.7 (-770 × 1,05 = -808,5 px/s).
     expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 1, true)).toBeCloseTo(
-      -939.4,
+      -808.5,
       6,
     );
     expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 0.78, true)).toBeCloseTo(
-      -732.732,
+      -630.63,
       6,
     );
     expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 0.78, true)).toBeCloseTo(
-      -770 * 0.78 * 1.22,
+      -770 * 0.78 * 1.05,
       6,
     );
 
@@ -119,10 +119,10 @@ describe('resolveJumpVelocity — P5.2 (pulo Opção B, -770 px/s)', () => {
     expect(ratio).toBeCloseTo(GRAPPLE.releaseJumpMultiplier, 6);
   });
 
-  it('o pulo hookado adiciona +48,84% de altura (h proporcional a v²)', () => {
-    expect(GRAPPLE.releaseJumpMultiplier ** 2 - 1).toBeCloseTo(0.4884, 4);
-    expect(1.22 ** 2 - 1).toBeCloseTo(0.4884, 4);
-    // P5.4 #2: agora é bônus de altura, não mais redução.
+  it('o pulo hookado adiciona +10,25% de altura (h proporcional a v²)', () => {
+    expect(GRAPPLE.releaseJumpMultiplier ** 2 - 1).toBeCloseTo(0.1025, 4);
+    expect(1.05 ** 2 - 1).toBeCloseTo(0.1025, 4);
+    // P5.7: bônus suave de altura, não mais redução nem o antigo 1,22.
     expect(GRAPPLE.releaseJumpMultiplier ** 2).toBeGreaterThan(1);
   });
 });

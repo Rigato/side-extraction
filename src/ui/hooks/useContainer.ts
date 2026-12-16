@@ -1,7 +1,12 @@
 import { useSyncExternalStore } from 'react';
 import type { GameEventMap } from '../../shared/events';
 import { gameBus } from '../../shared/gameBus';
-import type { ContainerUiState, InventoryUiState } from '../../shared/state';
+import type { EquipmentSlotId } from '../../shared/items';
+import type {
+  ContainerUiState,
+  InventoryUiState,
+  WeaponSlotIndex,
+} from '../../shared/state';
 import type { ContainerDirection } from '../container/containerViewMath';
 
 const subscribeContainer = (onStoreChange: () => void) =>
@@ -95,6 +100,29 @@ export const containerCommands = {
     }
 
     gameBus.emit('cmd:moveContainerItem', payload);
+  },
+
+  /** P5.7: equipa arma/vestível da caixa aberta no slot indicado. */
+  equipFromContainer(
+    instanceId: string,
+    weaponSlot?: WeaponSlotIndex,
+    equipmentSlot?: EquipmentSlotId,
+  ): void {
+    const payload: GameEventMap['cmd:equipFromContainer'] = { instanceId };
+    if (weaponSlot !== undefined) {
+      payload.weaponSlot = weaponSlot;
+    }
+    if (equipmentSlot !== undefined) {
+      payload.equipmentSlot = equipmentSlot;
+    }
+    gameBus.emit('cmd:equipFromContainer', payload);
+  },
+
+  /** P5.7: desequipa arma/vestível do operador direto para a caixa aberta. */
+  unequipToContainer(
+    payload: GameEventMap['cmd:unequipToContainer'],
+  ): void {
+    gameBus.emit('cmd:unequipToContainer', payload);
   },
 
   closeContainer(): void {

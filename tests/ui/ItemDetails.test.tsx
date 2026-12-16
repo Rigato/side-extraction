@@ -416,8 +416,8 @@ describe('ItemDetails — WP2.1 carga de demolição (PLANTAR)', () => {
 });
 
 
-describe('ItemDetails — slots de mod suportados por arma (P5.2 #4)', () => {
-  it('pistola mostra CORONHA/UNDERBARREL como N/A desabilitados e ainda acopla OPTIC', async () => {
+describe('ItemDetails — slots de mod suportados por arma (P5.7)', () => {
+  it('pistola omite CORONHA/UNDERBARREL (zero N/A), mostra 0/3 MODS e acopla OPTIC', async () => {
     const user = userEvent.setup();
     const weapon = makeItem('details-pistol-ui', 'weapon_pistol');
     const optic = makeItem('details-pistol-optic', 'mod_optic');
@@ -434,26 +434,25 @@ describe('ItemDetails — slots de mod suportados por arma (P5.2 #4)', () => {
       />,
     );
 
-    const stockButton = screen.getByRole('button', {
-      name: 'Slot CORONHA indisponível nesta arma',
-    }) as HTMLButtonElement;
-    const underbarrelButton = screen.getByRole('button', {
-      name: 'Slot UNDERBARREL indisponível nesta arma',
-    }) as HTMLButtonElement;
-    expect(stockButton.disabled).toBe(true);
-    expect(underbarrelButton.disabled).toBe(true);
-    expect(stockButton.textContent).toContain('N/A');
-    expect(underbarrelButton.textContent).toContain('N/A');
+    expect(screen.getByText('0/3 MODS')).toBeTruthy();
+    expect(
+      screen.queryByRole('button', {
+        name: 'Slot CORONHA indisponível nesta arma',
+      }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('button', {
+        name: 'Slot UNDERBARREL indisponível nesta arma',
+      }),
+    ).toBeNull();
+    expect(screen.queryByText('N/A')).toBeNull();
     expect(
       screen.queryByRole('button', { name: 'Acoplar em CORONHA' }),
     ).toBeNull();
     expect(
       screen.queryByRole('button', { name: 'Acoplar em UNDERBARREL' }),
     ).toBeNull();
-
-    fireEvent.click(stockButton);
-    fireEvent.click(underbarrelButton);
-    expect(attached).toEqual([]);
+    expect(screen.getAllByRole('button', { name: /^Acoplar em / })).toHaveLength(3);
 
     for (const label of ['MUZZLE', 'OPTIC', 'MAGAZINE']) {
       expect(
@@ -467,7 +466,7 @@ describe('ItemDetails — slots de mod suportados por arma (P5.2 #4)', () => {
     await user.click(opticButton);
     expect(attached).toEqual(['optic']);
 
-    // Mesmo com uma coronha em mãos, o slot continua N/A e nunca vira ACOPLAR.
+    // Mesmo com uma coronha em mãos, o slot não existe na UI e nunca vira ACOPLAR.
     rerender(
       <ItemDetails
         item={{ instance: weapon, x: 0, y: 0 }}
@@ -479,16 +478,14 @@ describe('ItemDetails — slots de mod suportados por arma (P5.2 #4)', () => {
         onAttachMod={(slot) => attached.push(slot)}
       />,
     );
-    const stillUnavailable = screen.getByRole('button', {
-      name: 'Slot CORONHA indisponível nesta arma',
-    }) as HTMLButtonElement;
-    expect(stillUnavailable.disabled).toBe(true);
     expect(
       screen.queryByRole('button', { name: 'Acoplar em CORONHA' }),
     ).toBeNull();
+    expect(screen.getAllByRole('button', { name: /^Acoplar em / })).toHaveLength(3);
+    expect(screen.queryByText('N/A')).toBeNull();
   });
 
-  it('painel ACOPLAR NA ARMA ATIVA marca slots não suportados como N/A com title/aria-label', async () => {
+  it('painel ACOPLAR NA ARMA ATIVA filtra slots suportados (pistola: 3 botões, zero N/A)', async () => {
     const user = userEvent.setup();
     const weapon = makeItem('details-pistol-panel', 'weapon_pistol');
     const optic = makeItem('details-panel-optic', 'mod_optic');
@@ -506,25 +503,20 @@ describe('ItemDetails — slots de mod suportados por arma (P5.2 #4)', () => {
     expect(screen.getByText('ACOPLAR NA ARMA ATIVA')).toBeTruthy();
     expect(screen.getByText('Pistola 9mm')).toBeTruthy();
 
-    const stockButton = screen.getByRole('button', {
-      name: 'N/A · CORONHA não suportado por Pistola 9mm',
-    }) as HTMLButtonElement;
-    const underbarrelButton = screen.getByRole('button', {
-      name: 'N/A · UNDERBARREL não suportado por Pistola 9mm',
-    }) as HTMLButtonElement;
-    expect(stockButton.disabled).toBe(true);
-    expect(underbarrelButton.disabled).toBe(true);
-    expect(stockButton.textContent).toContain('N/A');
-    expect(stockButton.getAttribute('title')).toBe(
-      'N/A · CORONHA não suportado por Pistola 9mm',
-    );
-    expect(underbarrelButton.getAttribute('title')).toBe(
-      'N/A · UNDERBARREL não suportado por Pistola 9mm',
-    );
+    expect(
+      screen.queryByRole('button', {
+        name: 'N/A · CORONHA não suportado por Pistola 9mm',
+      }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('button', {
+        name: 'N/A · UNDERBARREL não suportado por Pistola 9mm',
+      }),
+    ).toBeNull();
+    expect(screen.queryByText('N/A')).toBeNull();
 
-    fireEvent.click(stockButton);
-    fireEvent.click(underbarrelButton);
-    expect(attached).toEqual([]);
+    const panelButtons = screen.getAllByRole('button', { name: /^(Acoplar em|Incompatível:)/ });
+    expect(panelButtons).toHaveLength(3);
 
     const opticButton = screen.getByRole('button', {
       name: 'Acoplar em OPTIC',
@@ -540,7 +532,7 @@ describe('ItemDetails — slots de mod suportados por arma (P5.2 #4)', () => {
     expect(incompatibleButtons.every((button) => button.disabled)).toBe(true);
   });
 
-  it('mod legado acoplado em slot não suportado continua removível pela coroanha da pistola', async () => {
+  it('mod legado acoplado em slot não suportado continua removível pela coronha da pistola', async () => {
     const user = userEvent.setup();
     const weapon = {
       ...makeItem('details-legacy-pistol', 'weapon_pistol'),
@@ -560,7 +552,8 @@ describe('ItemDetails — slots de mod suportados por arma (P5.2 #4)', () => {
       />,
     );
 
-    expect(screen.getByText('1/5 MODS')).toBeTruthy();
+    // Pistola suporta 3 slots; o mod legado ocupa 1 e continua contado.
+    expect(screen.getByText('1/3 MODS')).toBeTruthy();
     expect(
       screen.queryByRole('button', { name: 'Acoplar em CORONHA' }),
     ).toBeNull();
@@ -571,6 +564,32 @@ describe('ItemDetails — slots de mod suportados por arma (P5.2 #4)', () => {
     expect(removeStock.textContent).toContain('REMOVER');
     await user.click(removeStock);
     expect(detached).toEqual(['stock']);
+  });
+
+  it('shotgun/sniper/GL mostram 4/4/2 slots e zero botões N/A no ACOPLAR', () => {
+    const cases = [
+      { defId: 'weapon_shotgun', mods: 4 },
+      { defId: 'weapon_sniper', mods: 4 },
+      { defId: 'weapon_grenade_launcher', mods: 2 },
+    ] as const;
+    for (const entry of cases) {
+      const weapon = makeItem(`details-${entry.defId}`, entry.defId);
+      const { unmount } = render(
+        <ItemDetails
+          item={{ instance: weapon, x: 0, y: 0 }}
+          def={ITEM_DEFS[entry.defId]}
+          equippedWeapon={weapon}
+          equipped
+          weaponIsActive
+        />,
+      );
+      expect(screen.getByText(`0/${entry.mods} MODS`)).toBeTruthy();
+      expect(
+        screen.getAllByRole('button', { name: /^(Acoplar em|Slot .* indisponível)/ }),
+      ).toHaveLength(entry.mods);
+      expect(screen.queryByText('N/A')).toBeNull();
+      unmount();
+    }
   });
 });
 

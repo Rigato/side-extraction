@@ -31,7 +31,7 @@ import {
   moveOrSwapBetweenGrids,
   type MoveOrSwapResult,
 } from '../../shared/containerMath';
-import type { ToastPayload } from '../../shared/events';
+import type { GameEventMap, ToastPayload } from '../../shared/events';
 import { gameBus } from '../../shared/gameBus';
 import {
   autoPlace,
@@ -43,6 +43,7 @@ import {
   ITEM_DEFS,
   NO_BACKPACK_CARRY_CAPACITY_KG,
   MAX_WEIGHT_RATIO,
+  type EquipmentSlotId,
   type EquipSlot,
   type GridItem,
   type GridSize,
@@ -65,7 +66,11 @@ import {
 } from '../../shared/lootCrateProfile';
 import type { InventoryPort } from '../../shared/ports';
 import { mulberry32 } from '../../shared/rng';
-import type { ContainerUiState, Vec2 } from '../../shared/state';
+import type {
+  ContainerUiState,
+  Vec2,
+  WeaponSlotIndex,
+} from '../../shared/state';
 import { getGameBootContext } from '../assets/bootstrap';
 import {
   crateBasePoint,
@@ -184,6 +189,19 @@ export const CONTAINER_DEFINITIONS = [
  * é congelado e os WPs da Onda 1 são disjuntos). O `swapBackpackGrid` publica
  * `inventory:state` no commit normal; o handler só publica `container:state`.
  */
+/**
+ * Resultado aditivo das transações Caixa ↔ Equipamento (P5.7): em sucesso
+ * devolve a grade final da caixa (o inventário já foi commitado); em falha
+ * devolve o toast claro e NADA foi mutado em caixa/inventário.
+ */
+export type ContainerTransferResult =
+  | { readonly ok: true; readonly grid: InventoryGrid }
+  | {
+      readonly ok: false;
+      readonly tone: ToastPayload['tone'];
+      readonly message: string;
+    };
+
 export interface BackpackGridPort {
   /** Cópia da grade da mochila (o Container nunca muta esta referência). */
   getBackpackGrid(): InventoryGrid;
@@ -210,6 +228,28 @@ export interface BackpackGridPort {
    * Opcional para consumidores/mocks antigos.
    */
   tryEquipWeaponFromLoot?(instance: ItemInstance): boolean;
+  /**
+   * P5.7: equipa item da grade da caixa no slot indicado, devolvendo o
+   * substituído para a caixa (ou mochila fallback) atomicamente. O método
+   * NÃO publica `container:state`; o Container aplica `result.grid` e publica.
+   */
+  equipFromContainer?(
+    containerGrid: InventoryGrid,
+    instanceId: string,
+    target: {
+      readonly weaponSlot?: WeaponSlotIndex;
+      readonly equipmentSlot?: EquipmentSlotId;
+    },
+  ): ContainerTransferResult;
+  /**
+   * P5.7: desequipa arma/equipamento do operador direto para a grade da
+   * caixa (célula exata ou autoPlace), atomicamente. O Container aplica
+   * `result.grid` e publica `container:state`.
+   */
+  unequipToContainer?(
+    containerGrid: InventoryGrid,
+    request: GameEventMap['cmd:unequipToContainer'],
+  ): ContainerTransferResult;
 }
 
 /** Detecta a porta de mochila em um `InventoryPort` (o InventorySystem real). */
@@ -612,6 +652,24 @@ export class Container implements Interactable {
         }
         this.close();
       }),
+      // P5.7: Caixa ↔ EquipmentStrip. Só a caixa aberta responde e orquestra
+      // a transação pelo contrato opcional de `BackpackGridPort`.
+      gameBus.on('cmd:equipFromContainer', (payload) => {
+        if (this.destroyed || !this.isOpen) {
+          return;
+        }
+        this.equipFromContainer(
+          payload?.instanceId,
+          payload?.weaponSlot,
+          payload?.equipmentSlot,
+        );
+      }),
+      gameBus.on('cmd:unequipToContainer', (payload) => {
+        if (this.destroyed || !this.isOpen) {
+          return;
+        }
+        this.unequipToContainer(payload);
+      }),
     );
   }
 
@@ -801,6 +859,84 @@ export class Container implements Interactable {
     this.publish();
 
     return { ok: true };
+  }
+
+  /**
+   * P5.7: equipa direto da caixa aberta no slot de arma/equipamento indicado.
+   * A validação/mutação atômica vive no `InventorySystem` (porta opcional);
+   * o Container só aplica a grade final devolvida e publica `container:state`
+   * (o inventário já republicou `inventory:state` no commit). Em falha nada
+   * muda e o toast claro usa o `onToast` do Container.
+   */
+  equipFromContainer(
+    instanceId: string,
+    weaponSlot?: WeaponSlotIndex,
+    equipmentSlot?: EquipmentSlotId,
+  ): boolean {
+    if (this.destroyed || !this.isOpen) {
+      return false;
+    }
+
+    const port = this.backpackPort;
+    if (!port || typeof port.equipFromContainer !== 'function') {
+      this.toast('error', 'Inventário indisponível para equipar da caixa.');
+      return false;
+    }
+
+    if (typeof instanceId !== 'string' || instanceId.length === 0) {
+      this.toast('error', 'Item não encontrado na caixa.');
+      return false;
+    }
+
+    const result = port.equipFromContainer(
+      this.loot.gridSnapshot(),
+      instanceId,
+      { weaponSlot, equipmentSlot },
+    );
+    if (!result.ok) {
+      this.toast(result.tone, result.message);
+      return false;
+    }
+
+    this.loot.replaceContent(result.grid);
+    this.publish();
+    return true;
+  }
+
+  /**
+   * P5.7: desequipa arma/equipamento do operador direto para a caixa aberta,
+   * na célula `x`/`y` ou autoPlace. Mesmo contrato atômico de
+   * `equipFromContainer`; publica `container:state` após o commit do
+   * inventário e faz toast de falha sem mutar nenhum dos dois lados.
+   */
+  unequipToContainer(payload: GameEventMap['cmd:unequipToContainer']): boolean {
+    if (this.destroyed || !this.isOpen) {
+      return false;
+    }
+
+    const port = this.backpackPort;
+    if (!port || typeof port.unequipToContainer !== 'function') {
+      this.toast('error', 'Inventário indisponível para desequipar na caixa.');
+      return false;
+    }
+
+    if (!payload || typeof payload !== 'object') {
+      this.toast('error', 'Pedido de desequipamento inválido.');
+      return false;
+    }
+
+    const result = port.unequipToContainer(
+      this.loot.gridSnapshot(),
+      payload,
+    );
+    if (!result.ok) {
+      this.toast(result.tone, result.message);
+      return false;
+    }
+
+    this.loot.replaceContent(result.grid);
+    this.publish();
+    return true;
   }
 
   /** WP2.2: rolagens restantes no container (para a IA de looting). */

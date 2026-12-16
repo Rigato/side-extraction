@@ -791,7 +791,7 @@ describe('InventoryWorkspace — slots de mod por arma (P5.2 #4)', () => {
     };
   }
 
-  it('pistola renderiza CORONHA/UNDERBARREL como N/A e não emite attach em clique/duplo clique incompatível', async () => {
+  it('pistola omite CORONHA/UNDERBARREL (zero N/A) e não emite attach em duplo clique incompatível', async () => {
     const user = userEvent.setup();
     const { system } = setup({
       loadout: pistolLoadout(),
@@ -813,16 +813,18 @@ describe('InventoryWorkspace — slots de mod por arma (P5.2 #4)', () => {
     );
 
     const details = screen.getByRole('region', { name: 'Item e detalhes' });
-    const stockSocket = within(details).getByRole('button', {
-      name: 'Slot CORONHA indisponível nesta arma',
-    }) as HTMLButtonElement;
-    const underbarrelSocket = within(details).getByRole('button', {
-      name: 'Slot UNDERBARREL indisponível nesta arma',
-    }) as HTMLButtonElement;
-    expect(stockSocket.disabled).toBe(true);
-    expect(underbarrelSocket.disabled).toBe(true);
-    expect(stockSocket.textContent).toContain('N/A');
-    expect(underbarrelSocket.textContent).toContain('N/A');
+    expect(within(details).getByText('0/3 MODS')).toBeTruthy();
+    expect(
+      within(details).queryByRole('button', {
+        name: 'Slot CORONHA indisponível nesta arma',
+      }),
+    ).toBeNull();
+    expect(
+      within(details).queryByRole('button', {
+        name: 'Slot UNDERBARREL indisponível nesta arma',
+      }),
+    ).toBeNull();
+    expect(within(details).queryByText('N/A')).toBeNull();
     expect(
       within(details).queryByRole('button', { name: 'Acoplar em CORONHA' }),
     ).toBeNull();
@@ -834,14 +836,25 @@ describe('InventoryWorkspace — slots de mod por arma (P5.2 #4)', () => {
         within(details).getByRole('button', { name: `Acoplar em ${label}` }),
       ).toBeTruthy();
     }
+    expect(
+      within(details).getAllByRole('button', { name: /^Acoplar em / }),
+    ).toHaveLength(3);
 
-    // Painel ACOPLAR NA ARMA ATIVA do mod em mãos também bloqueia o slot.
+    // Painel ACOPLAR NA ARMA ATIVA do mod em mãos filtra só slots suportados.
     await user.click(cardIn(/^MOCHILA,/, /^Coronha Leve, MOD/));
-    const naStock = within(details).getByRole('button', {
-      name: 'N/A · CORONHA não suportado por Pistola 9mm',
-    }) as HTMLButtonElement;
-    expect(naStock.disabled).toBe(true);
-    fireEvent.click(naStock);
+    expect(
+      within(details).queryByRole('button', {
+        name: 'N/A · CORONHA não suportado por Pistola 9mm',
+      }),
+    ).toBeNull();
+    expect(within(details).queryByText('N/A')).toBeNull();
+    const modPanelButtons = within(details).getAllByRole('button', {
+      name: /^(Acoplar em|Incompatível:)/,
+    });
+    expect(modPanelButtons).toHaveLength(3);
+    for (const button of modPanelButtons) {
+      fireEvent.click(button);
+    }
     expect(attachCommands).toEqual([]);
 
     // Duplo clique em mod de slot incompatível recusa sem emitir cmd:attachMod.
@@ -863,7 +876,7 @@ describe('InventoryWorkspace — slots de mod por arma (P5.2 #4)', () => {
       { instanceId: 'ws-mod-optic', slot: 'optic' },
     ]);
     expect(system.getAttachedMods().optic?.defId).toBe('mod_optic');
-    expect(screen.getByText('1/5 MODS')).toBeTruthy();
+    expect(screen.getByText('1/3 MODS')).toBeTruthy();
   });
 
   it('mod legado acoplado em slot incompatível aparece com REMOVER e pode ser removido', async () => {
@@ -881,7 +894,7 @@ describe('InventoryWorkspace — slots de mod por arma (P5.2 #4)', () => {
     await user.click(
       screen.getByRole('button', { name: /^ARMA 1: Pistola 9mm/ }),
     );
-    expect(screen.getByText('2/5 MODS')).toBeTruthy();
+    expect(screen.getByText('2/3 MODS')).toBeTruthy();
 
     const removeStock = screen.getByRole('button', {
       name: 'Remover CORONHA',
@@ -897,10 +910,12 @@ describe('InventoryWorkspace — slots de mod por arma (P5.2 #4)', () => {
     expect(system.getAttachedMods().underbarrel?.defId).toBe('mod_foregrip');
 
     const details = screen.getByRole('region', { name: 'Item e detalhes' });
-    const stockNow = within(details).getByRole('button', {
-      name: 'Slot CORONHA indisponível nesta arma',
-    }) as HTMLButtonElement;
-    expect(stockNow.disabled).toBe(true);
+    expect(
+      within(details).queryByRole('button', {
+        name: 'Slot CORONHA indisponível nesta arma',
+      }),
+    ).toBeNull();
+    expect(within(details).queryByText('N/A')).toBeNull();
     expect(
       screen.getByRole('button', { name: 'Remover UNDERBARREL' }),
     ).toBeTruthy();

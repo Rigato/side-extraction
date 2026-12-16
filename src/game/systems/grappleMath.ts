@@ -45,11 +45,11 @@ export const GRAPPLE = {
    * Multiplicador do pulo disparado enquanto a corda está ancorada (P5.4 #2).
    * Aplicado EXCLUSIVAMENTE no solto do grapple via `resolveJumpVelocity`;
    * o pulo normal do chão mantém 100% da velocidade do perfil de peso.
-   * Era 0,72 (redutor do WP0.1) e foi elevado em +70%: `0,72 × 1,70 = 1,224`
-   * → `1,22` (`-770 × 1,22 = -939,4 px/s`), recompensando o Grappling Hook
-   * como ferramenta de mobilidade vertical.
+   * Era 0,72 (redutor do WP0.1), foi elevado para `1,22` na P5.4 e ajustado
+   * suavemente para `1,05` na P5.7 (`-770 × 1,05 = -808,5 px/s`), mantendo o
+   * Grappling Hook útil na mobilidade vertical sem ficar apelão.
    */
-  releaseJumpMultiplier: 1.22,
+  releaseJumpMultiplier: 1.05,
   color: 0x4fd1c5,
 } as const;
 

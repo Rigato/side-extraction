@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import {
   getItemDurability,
   getItemMaxDurability,
@@ -33,6 +34,7 @@ import {
   EQUIP_SLOT_ORDER,
   EQUIP_SLOT_SHORT,
   WEARABLE_SLOT_LABEL,
+  allowedModSlotsForWeapon,
   attachedModCount,
   containerLabel,
   equipmentSlotForDef,
@@ -54,8 +56,11 @@ export interface ItemDetailsProps {
   /** Item selecionado. `null` mostra o placeholder (nunca redimensiona). */
   item: GridItem | null;
   def?: ItemDef | null;
-  /** Container de origem (grade). `null` para item equipado. */
-  container?: ContainerId | null;
+  /**
+   * Container de origem (grade). `null` para item equipado.
+   * P5.7: `'container'` identifica item da Caixa aberta na raid.
+   */
+  container?: ContainerId | 'container' | null;
   /** Origem usada pelo `DiscardAction`; padrão é `container`. */
   from?: ContainerId;
   defs?: ItemDefLookup;
@@ -77,14 +82,31 @@ export interface ItemDetailsProps {
    * antigo `LoadoutPanel` (seleciona o mod, clica no slot).
    */
   modInHands?: ItemInstance | null;
-  /** Destinos de MOVER contextuais, na ordem dos botões. */
-  moveTargets?: readonly ContainerId[];
-  onMove?: (to: ContainerId) => void;
+  /**
+   * Destinos de MOVER contextuais, na ordem dos botões. P5.7: aceita
+   * `'container'` (Caixa aberta) como destino adicional.
+   */
+  moveTargets?: readonly (ContainerId | 'container')[];
+  onMove?: (to: ContainerId | 'container') => void;
   onEquip?: (slot?: WeaponSlotIndex) => void;
   onEquipEquipment?: (slot: EquipmentSlotId) => void;
   onUse?: () => void;
   onAttachMod?: (slot: EquipSlot) => void;
   onDetachMod?: (slot: EquipSlot) => void;
+  /**
+   * P5.7/WP2: pointerdown em socket de mod OCUPADO da WeaponBench, para iniciar
+   * o drag do mod acoplado. Só dispara para botão primário; o clique seco no
+   * botão REMOVER continua funcionando como fallback.
+   */
+  onModSocketPointerDown?: (
+    slot: EquipSlot,
+    event: ReactPointerEvent<HTMLElement>,
+  ) => void;
+  /**
+   * P5.7/WP2: socket de mod sob hover de um drag compatível. O socket
+   * correspondente recebe `data-drop-highlight="true"` e destaque visual.
+   */
+  dropHighlightModSlot?: EquipSlot | null;
   /** Desequipa a arma selecionada. */
   onUnequip?: () => void;
   /** Desequipa armadura/cinto/mochila (v0.3.2). */
@@ -257,6 +279,8 @@ function WeaponBench({
   defs,
   onAttachMod,
   onDetachMod,
+  onModSocketPointerDown,
+  dropHighlightModSlot = null,
 }: {
   weapon: ItemInstance;
   itemDef?: ItemDef | null;
@@ -266,16 +290,22 @@ function WeaponBench({
   defs: ItemDefLookup;
   onAttachMod?: (slot: EquipSlot) => void;
   onDetachMod?: (slot: EquipSlot) => void;
+  onModSocketPointerDown?: (
+    slot: EquipSlot,
+    event: ReactPointerEvent<HTMLElement>,
+  ) => void;
+  dropHighlightModSlot?: EquipSlot | null;
 }) {
   const bench = buildWeaponBench(weapon);
   const weaponDef = getWeaponDef(weapon.defId);
+  const supportedSlotCount = bench?.supportedSlotCount ?? socketViews.length;
 
   return (
     <div className="space-y-2 border-t border-line pt-2">
       <div className="flex items-baseline justify-between gap-2">
         <p className="text-[8px] tracking-[0.2em] text-muted">BANCADA // ARMA</p>
         <span className="shrink-0 text-[8px] tracking-[0.1em] text-muted/80">
-          {attachedModCount(weapon)}/5 MODS
+          {attachedModCount(weapon)}/{supportedSlotCount} MODS
         </span>
       </div>
 
@@ -321,30 +351,25 @@ function WeaponBench({
         <div className="absolute inset-x-1.5 bottom-1.5 flex items-center gap-1">
           {socketViews.map((view) => {
             const mod = view.mod;
-            const unavailable = !view.supported && !mod;
             return (
               <span
                 key={view.slot}
                 title={
                   mod
                     ? (resolveItemDef(defs, mod.defId)?.name ?? mod.defId)
-                    : unavailable
-                      ? `${view.label} indisponível nesta arma`
-                      : `${view.label} vazio`
+                    : `${view.label} vazio`
                 }
                 className={`flex h-5 w-5 items-center justify-center border ${
-                  unavailable
-                    ? 'border-line/30 bg-void/20 opacity-50'
-                    : mod
-                      ? 'border-cyan/50 bg-void/80'
-                      : 'border-dashed border-line/60 bg-void/40'
+                  mod
+                    ? 'border-cyan/50 bg-void/80'
+                    : 'border-dashed border-line/60 bg-void/40'
                 }`}
               >
                 {mod ? (
                   <ItemIcon defId={mod.defId} size={14} />
                 ) : (
                   <span className="text-[7px] text-muted/60">
-                    {unavailable ? 'N/A' : view.short.slice(0, 1)}
+                    {view.short.slice(0, 1)}
                   </span>
                 )}
               </span>
@@ -361,24 +386,44 @@ function WeaponBench({
           const attachedName = view.mod
             ? (resolveItemDef(defs, view.mod.defId)?.name ?? view.mod.defId)
             : null;
-          const na = view.action === 'N/A';
+          const highlighted = dropHighlightModSlot === view.slot;
           const actionDisabled =
             !view.enabled ||
-            na ||
             (view.action === 'detach' ? !onDetachMod : !onAttachMod);
-          const buttonLabel = na
-            ? `Slot ${view.label} indisponível nesta arma`
-            : view.action === 'detach'
+          const buttonLabel =
+            view.action === 'detach'
               ? `Remover ${view.label}`
               : `Acoplar em ${view.label}`;
 
           return (
             <div
               key={view.slot}
-              className={`flex min-w-0 items-center gap-1.5 border p-1 ${
-                view.mod
-                  ? 'border-cyan/35 bg-cyan/[0.04]'
-                  : 'border-line/70 bg-void/25'
+              data-drop-mod-slot={view.slot}
+              data-drop-highlight={highlighted ? 'true' : undefined}
+              onPointerDown={(event) => {
+                if (
+                  event.button !== 0 ||
+                  !view.mod ||
+                  !onModSocketPointerDown
+                ) {
+                  return;
+                }
+                // O botão interno (REMOVER/ACOPLAR) continua sendo um alvo de
+                // clique seco; o arraste parte do card/ícone do mod.
+                if (
+                  event.target instanceof Element &&
+                  event.target.closest('button')
+                ) {
+                  return;
+                }
+                onModSocketPointerDown(view.slot, event);
+              }}
+              className={`flex min-w-0 items-center gap-1.5 border p-1 transition-colors ${
+                highlighted
+                  ? 'border-cyan bg-cyan/[0.12] ring-1 ring-cyan'
+                  : view.mod
+                    ? 'border-cyan/35 bg-cyan/[0.04]'
+                    : 'border-line/70 bg-void/25'
               }`}
             >
               <span
@@ -431,7 +476,7 @@ function WeaponBench({
                       : 'border-cyan/50 text-cyan hover:bg-cyan/10'
                 }`}
               >
-                {view.action === 'detach' ? 'REMOVER' : na ? 'N/A' : 'ACOPLAR'}
+                {view.action === 'detach' ? 'REMOVER' : 'ACOPLAR'}
               </button>
             </div>
           );
@@ -512,6 +557,8 @@ export function ItemDetails({
   onUse,
   onAttachMod,
   onDetachMod,
+  onModSocketPointerDown,
+  dropHighlightModSlot = null,
   onUnequip,
   onUnequipEquipment,
   inRaid = false,
@@ -546,7 +593,8 @@ export function ItemDetails({
     safeStore && safeStore.reason !== PET_SAFE_LOCKED_REASON ? safeStore : null;
   const name = def?.name ?? item?.instance.defId ?? '';
   const footprint = itemFootprint(def);
-  const discardFrom: ContainerId = from ?? container ?? 'backpack';
+  const discardFrom: ContainerId =
+    from ?? (container && container !== 'container' ? container : 'backpack');
   const isWeapon = modsVisibleForDef(def);
   const wearableSlot = equipmentSlotForDef(def);
   const isEquippedWearable =
@@ -574,12 +622,17 @@ export function ItemDetails({
     ? modSocketViews({ weapon, weaponIsActive, modInHands })
     : [];
   const attachedCount = isWeapon ? attachedModCount(weapon) : 0;
+  const supportedSlotCount = isWeapon
+    ? weapon
+      ? allowedModSlotsForWeapon(weapon).length
+      : socketViews.length
+    : 0;
   const heldModName = modInHands
     ? (resolveItemDef(defs, modInHands.defId)?.name ?? modInHands.defId)
     : null;
   const modHint = !weaponIsActive
     ? 'SÓ A ARMA ATIVA RECEBE MODS · ATIVE O SLOT NA FAIXA'
-    : attachedCount >= EQUIP_SLOT_ORDER.length
+    : attachedCount >= supportedSlotCount && supportedSlotCount > 0
       ? 'TODOS OS SLOTS OCUPADOS'
       : heldModName
         ? `MOD EM MÃOS: ${heldModName} · CLIQUE EM ACOPLAR`
@@ -635,7 +688,7 @@ export function ItemDetails({
       : safeItem
         ? 'NO COFRE PET'
         : container
-          ? `EM ${containerLabel(container)}`
+          ? `EM ${container === 'container' ? 'CAIXA' : containerLabel(container)}`
           : 'NA MOCHILA';
 
   return (
@@ -696,6 +749,8 @@ export function ItemDetails({
               defs={defs}
               onAttachMod={onAttachMod}
               onDetachMod={onDetachMod}
+              onModSocketPointerDown={onModSocketPointerDown}
+              dropHighlightModSlot={dropHighlightModSlot}
             />
           ) : (
             <>
@@ -781,62 +836,71 @@ export function ItemDetails({
                   {activeWeaponName ?? 'SEM ARMA ATIVA'}
                 </p>
               </div>
-              <div className="mt-1.5 grid grid-cols-5 gap-1">
-                {EQUIP_SLOT_ORDER.map((slot) => {
-                  const supported = weaponAllowsSlot(equippedWeapon, slot);
-                  const compatible = slotAcceptsMod(
-                    slot,
-                    item.instance.defId,
-                    undefined,
-                    equippedWeapon,
-                  );
-                  const enabled = Boolean(
-                    equippedWeapon !== null && onAttachMod !== undefined && compatible,
-                  );
-                  const currentMod = equippedWeapon?.mods?.[slot] ?? null;
-                  const currentName = currentMod
-                    ? (resolveItemDef(defs, currentMod.defId)?.name ?? currentMod.defId)
-                    : null;
-                  const title = !equippedWeapon
-                    ? 'Equipe uma arma antes de acoplar mods.'
-                    : !supported
-                      ? `N/A · ${EQUIP_SLOT_LABEL[slot]} não suportado por ${
-                          activeWeaponName ?? 'esta arma'
-                        }`
-                      : !compatible
-                        ? `Incompatível: o mod é ${
-                            modSlot ? EQUIP_SLOT_LABEL[modSlot] : 'desconhecido'
-                          }.`
-                        : currentName
-                          ? `Substituir ${EQUIP_SLOT_LABEL[slot]} (${currentName})`
-                          : `Acoplar em ${EQUIP_SLOT_LABEL[slot]}`;
+              {(() => {
+                const attachSlots = EQUIP_SLOT_ORDER.filter((slot) =>
+                  weaponAllowsSlot(equippedWeapon, slot),
+                );
+                if (attachSlots.length === 0) {
+                  return null;
+                }
 
-                  return (
-                    <button
-                      key={slot}
-                      type="button"
-                      disabled={!enabled}
-                      onClick={() => {
-                        if (enabled) {
-                          onAttachMod(slot);
-                        }
-                      }}
-                      title={title}
-                      aria-label={title}
-                      className={`flex flex-col items-center gap-0.5 border px-1 py-1 text-[8px] tracking-[0.06em] transition-colors ${FOCUS_RING} ${
-                        enabled
-                          ? 'border-cyan/50 text-cyan hover:bg-cyan/10'
-                          : 'cursor-not-allowed border-line bg-void/30 text-muted/75'
-                      }`}
-                    >
-                      <span>{supported ? EQUIP_SLOT_SHORT[slot] : 'N/A'}</span>
-                      <span className="text-[7px] opacity-80">
-                        {!supported ? 'N/A' : currentMod ? 'OCUP' : 'LIVRE'}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                return (
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {attachSlots.map((slot) => {
+                      const compatible = slotAcceptsMod(
+                        slot,
+                        item.instance.defId,
+                        undefined,
+                        equippedWeapon,
+                      );
+                      const enabled = Boolean(
+                        equippedWeapon !== null &&
+                          onAttachMod !== undefined &&
+                          compatible,
+                      );
+                      const currentMod = equippedWeapon?.mods?.[slot] ?? null;
+                      const currentName = currentMod
+                        ? (resolveItemDef(defs, currentMod.defId)?.name ??
+                          currentMod.defId)
+                        : null;
+                      const title = !equippedWeapon
+                        ? 'Equipe uma arma antes de acoplar mods.'
+                        : !compatible
+                          ? `Incompatível: o mod é ${
+                              modSlot ? EQUIP_SLOT_LABEL[modSlot] : 'desconhecido'
+                            }.`
+                          : currentName
+                            ? `Substituir ${EQUIP_SLOT_LABEL[slot]} (${currentName})`
+                            : `Acoplar em ${EQUIP_SLOT_LABEL[slot]}`;
+
+                      return (
+                        <button
+                          key={slot}
+                          type="button"
+                          disabled={!enabled}
+                          onClick={() => {
+                            if (enabled) {
+                              onAttachMod(slot);
+                            }
+                          }}
+                          title={title}
+                          aria-label={title}
+                          className={`flex min-w-[2.5rem] flex-1 flex-col items-center gap-0.5 border px-1 py-1 text-[8px] tracking-[0.06em] transition-colors ${FOCUS_RING} ${
+                            enabled
+                              ? 'border-cyan/50 text-cyan hover:bg-cyan/10'
+                              : 'cursor-not-allowed border-line bg-void/30 text-muted/75'
+                          }`}
+                        >
+                          <span>{EQUIP_SLOT_SHORT[slot]}</span>
+                          <span className="text-[7px] opacity-80">
+                            {currentMod ? 'OCUP' : 'LIVRE'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
               {!equippedWeapon ? (
                 <p className="mt-1 text-[8px] leading-relaxed text-muted/85">
                   Sem arma equipada para receber o mod.
@@ -864,7 +928,8 @@ export function ItemDetails({
                     onClick={() => onMove(target)}
                     className={`w-full ${PRIMARY_ACTION}`}
                   >
-                    MOVER PARA {containerLabel(target)}
+                    MOVER PARA{' '}
+                    {target === 'container' ? 'CAIXA' : containerLabel(target)}
                   </button>
                 ))}
 

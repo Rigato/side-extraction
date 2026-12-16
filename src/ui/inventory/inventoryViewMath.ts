@@ -1386,13 +1386,17 @@ export interface ModSocketView {
   /** Mod acoplado neste socket, quando houver. */
   readonly mod: ItemInstance | null;
   /**
-   * A arma suporta este slot (`allowedModSlots`). `false` ⇒ nunca acopla;
-   * um mod legado ainda pode ser removido (`action: 'detach'`).
+   * A arma suporta este slot (`allowedModSlots`). `false` só aparece para um
+   * mod LEGADO já acoplado, que continua removível (`action: 'detach'`).
    */
   readonly supported: boolean;
   /** O mod em mãos encaixa neste socket? */
   readonly compatible: boolean;
-  /** Ação oferecida: desacoplar, acoplar ou `N/A` (slot não suportado). */
+  /**
+   * Ação oferecida: desacoplar ou acoplar. `'N/A'` permanece no tipo por
+   * compatibilidade, mas `modSocketViews` não emite mais slots não suportados
+   * vazios (eles são omitidos da lista).
+   */
   readonly action: 'attach' | 'detach' | 'N/A';
   readonly enabled: boolean;
   /** Motivo/instrução curta (vazio quando habilitada). */
@@ -1405,99 +1409,86 @@ export interface ModSocketView {
  * Regras (espelham o backend): socket ocupado ⇒ DESACOPLAR; socket vazio ⇒
  * ACOPLAR o mod em mãos, se ele encaixar; só a arma ATIVA é alterável, porque
  * `cmd:attachMod`/`cmd:detachMod` não recebem alvo.
+ *
+ * Slots não suportados e vazios são OMITIDOS da lista (a UI não mostra cards nem
+ * badges `'N/A'`). Um slot não suportado que ainda tenha um mod LEGADO acoplado
+ * permanece na lista com `supported: false` e `action: 'detach'`, para permitir
+ * o desacoplamento. Sem arma (ou arma sem mods legados) a lista é vazia.
  */
 export function modSocketViews(
   input: ModSocketInput,
 ): readonly ModSocketView[] {
   const { weapon } = input;
+  if (!weapon) {
+    return [];
+  }
+
   const weaponIsActive = input.weaponIsActive ?? true;
   const mods = input.mods ?? MOD_DEFS;
   const modInHands = input.modInHands ?? null;
   const heldSlot = modInHands ? modSlotForDef(modInHands.defId, mods) : null;
   const allowed = allowedModSlotsForWeapon(weapon);
+  const views: ModSocketView[] = [];
 
-  return EQUIP_SLOT_ORDER.map((slot) => {
+  for (const slot of EQUIP_SLOT_ORDER) {
     const label = EQUIP_SLOT_LABEL[slot];
     const short = EQUIP_SLOT_SHORT[slot];
-    const mod = weapon?.mods?.[slot] ?? null;
-    const supported = weapon !== null && allowed.includes(slot);
-
-    // Sem arma: mantém o texto/reason históricos (a UI desabilita tudo).
-    if (!weapon) {
-      return {
-        slot,
-        label,
-        short,
-        mod: null,
-        supported: false,
-        compatible: heldSlot === slot,
-        action: 'attach' as const,
-        enabled: false,
-        reason: 'SEM ARMA',
-      };
-    }
+    const mod = weapon.mods?.[slot] ?? null;
+    const supported = allowed.includes(slot);
 
     /**
      * Slot fora de `allowedModSlots` (ex.: coronha da pistola, carregador da
-     * escopeta, underbarrel do sniper). Um mod LEGADO acoplado continua
-     * removível; acoplar outro nunca é oferecido.
+     * escopeta, underbarrel do sniper). Vazio ⇒ omitido (zero `'N/A'`). Um mod
+     * LEGADO acoplado continua removível; acoplar outro nunca é oferecido.
      */
     if (!supported) {
-      if (mod) {
-        return {
-          slot,
-          label,
-          short,
-          mod,
-          supported: false,
-          compatible: false,
-          action: 'detach' as const,
-          enabled: weaponIsActive,
-          reason: !weaponIsActive
-            ? 'SÓ A ARMA ATIVA DESACOPLA'
-            : `REMOVER ${label} · SLOT NÃO SUPORTADO`,
-        };
+      if (!mod) {
+        continue;
       }
 
-      return {
+      views.push({
         slot,
         label,
         short,
-        mod: null,
+        mod,
         supported: false,
         compatible: false,
-        action: 'N/A' as const,
-        enabled: false,
-        reason: 'SLOT NÃO SUPORTADO POR ESTA ARMA',
-      };
+        action: 'detach',
+        enabled: weaponIsActive,
+        reason: !weaponIsActive
+          ? 'SÓ A ARMA ATIVA DESACOPLA'
+          : `REMOVER ${label} · SLOT NÃO SUPORTADO`,
+      });
+      continue;
     }
 
     if (mod) {
       const enabled = Boolean(weaponIsActive);
-      return {
+      views.push({
         slot,
         label,
         short,
         mod,
         supported: true,
         compatible: false,
-        action: 'detach' as const,
+        action: 'detach',
         enabled,
         reason: !weaponIsActive ? 'SÓ A ARMA ATIVA DESACOPLA' : `REMOVER ${label}`,
-      };
+      });
+      continue;
     }
 
     const compatible = heldSlot === slot;
     const enabled = Boolean(weaponIsActive && compatible);
 
-    return {
+    views.push({
       slot,
       label,
       short,
       mod: null,
       supported: true,
       compatible,
-      action: 'attach' as const,
+      action: 'attach',
       enabled,
       reason: !weaponIsActive
         ? 'SÓ A ARMA ATIVA RECEBE MODS'
@@ -1506,7 +1497,9 @@ export function modSocketViews(
           : !compatible
             ? 'INCOMPATÍVEL COM O MOD EM MÃOS'
             : `ACOPLAR ${label}`,
-    };
-  });
+    });
+  }
+
+  return views;
 }
 

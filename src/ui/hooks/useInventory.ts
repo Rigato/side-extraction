@@ -53,10 +53,26 @@ export const inventoryCommands = {
     gameBus.emit('cmd:equipWeapon', payload);
   },
 
-  unequipWeapon(slot?: WeaponSlotIndex): void {
+  /**
+   * P5.7: `to`/`x`/`y` opcionais levam a arma para a célula exata do destino
+   * (ou `autoPlace` quando omitidos); sem eles mantém o fluxo legado.
+   */
+  unequipWeapon(
+    slot?: WeaponSlotIndex,
+    to?: ContainerId,
+    x?: number,
+    y?: number,
+  ): void {
     const payload: GameEventMap['cmd:unequipWeapon'] = {};
     if (slot !== undefined) {
       payload.slot = slot;
+    }
+    if (to !== undefined) {
+      payload.to = to;
+    }
+    if (x !== undefined && y !== undefined) {
+      payload.x = x;
+      payload.y = y;
     }
     gameBus.emit('cmd:unequipWeapon', payload);
   },
@@ -81,9 +97,25 @@ export const inventoryCommands = {
     gameBus.emit('cmd:equipEquipment', { instanceId, slot });
   },
 
-  /** Desequipa o item vestível do slot; o backend devolve para a mochila. */
-  unequipEquipment(slot: EquipmentSlotId): void {
-    gameBus.emit('cmd:unequipEquipment', { slot });
+  /**
+   * Desequipa o item vestível do slot. `to`/`x`/`y` opcionais escolhem a grade
+   * e a célula exata; omitidos mantêm o fluxo legado (mochila).
+   */
+  unequipEquipment(
+    slot: EquipmentSlotId,
+    to?: ContainerId,
+    x?: number,
+    y?: number,
+  ): void {
+    const payload: GameEventMap['cmd:unequipEquipment'] = { slot };
+    if (to !== undefined) {
+      payload.to = to;
+    }
+    if (x !== undefined && y !== undefined) {
+      payload.x = x;
+      payload.y = y;
+    }
+    gameBus.emit('cmd:unequipEquipment', payload);
   },
 
   /**
@@ -94,12 +126,56 @@ export const inventoryCommands = {
     gameBus.emit('cmd:dropEquippedEquipment', { slot });
   },
 
-  attachMod(instanceId: string, slot: EquipSlot): void {
-    gameBus.emit('cmd:attachMod', { instanceId, slot });
+  /** P5.7: `weaponSlot` opcional escolhe a arma alvo sem trocar a ativa. */
+  attachMod(
+    instanceId: string,
+    slot: EquipSlot,
+    weaponSlot?: WeaponSlotIndex,
+  ): void {
+    const payload: GameEventMap['cmd:attachMod'] = { instanceId, slot };
+    if (weaponSlot !== undefined) {
+      payload.weaponSlot = weaponSlot;
+    }
+    gameBus.emit('cmd:attachMod', payload);
   },
 
-  detachMod(slot: EquipSlot): void {
-    gameBus.emit('cmd:detachMod', { slot });
+  /**
+   * P5.7: `to`/`x`/`y` opcionais desacoplam para a grade/célula exata;
+   * omitidos mantêm o fluxo legado (mochila).
+   */
+  detachMod(
+    slot: EquipSlot,
+    weaponSlot?: WeaponSlotIndex,
+    to?: ContainerId,
+    x?: number,
+    y?: number,
+  ): void {
+    const payload: GameEventMap['cmd:detachMod'] = { slot };
+    if (weaponSlot !== undefined) {
+      payload.weaponSlot = weaponSlot;
+    }
+    if (to !== undefined) {
+      payload.to = to;
+    }
+    if (x !== undefined && y !== undefined) {
+      payload.x = x;
+      payload.y = y;
+    }
+    gameBus.emit('cmd:detachMod', payload);
+  },
+
+  /** P5.7: na raid desacopla e larga o mod no chão; na Base descarta. */
+  dropMod(slot: EquipSlot, weaponSlot?: WeaponSlotIndex): void {
+    const payload: GameEventMap['cmd:dropMod'] = { slot };
+    if (weaponSlot !== undefined) {
+      payload.weaponSlot = weaponSlot;
+    }
+    gameBus.emit('cmd:dropMod', payload);
+  },
+
+  /** Descarta/larga uma instância completa de uma grade do operador. */
+  discardItem(from: ContainerId, instanceId: string): void {
+    gameBus.emit('cmd:discardItem', { from, instanceId });
   },
 
   useItem(instanceId: string): void {

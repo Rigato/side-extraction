@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { SAFE_GRID } from '../../shared/items';
 import type { InventoryUiState } from '../../shared/state';
 import { TerminalBadge, TerminalFrame } from '../components/TerminalFrame';
@@ -57,6 +57,14 @@ export function InventoryOverlay({
    */
   const snapshot = useGameState();
   const dialogRef = useFocusTrap<HTMLElement>();
+  const frameRef = useRef<HTMLElement | null>(null);
+  const attachFrameRef = useCallback(
+    (node: HTMLElement | null) => {
+      frameRef.current = node;
+      dialogRef(node);
+    },
+    [dialogRef],
+  );
   const autoCellSize = useResponsiveCellSize();
   const size = cellSize ?? autoCellSize;
   const [confirmReset, setConfirmReset] = useState(false);
@@ -114,7 +122,7 @@ export function InventoryOverlay({
       }`}
     >
       <TerminalFrame
-        frameRef={dialogRef}
+        frameRef={attachFrameRef}
         role="dialog"
         ariaModal
         ariaLabel="Inventário"
@@ -243,6 +251,7 @@ export function InventoryOverlay({
           stashAvailable={stashAvailable}
           vitals={vitals}
           allowUse
+          frameRef={frameRef}
         />
       </TerminalFrame>
     </div>

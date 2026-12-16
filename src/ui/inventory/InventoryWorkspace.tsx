@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent } from 'react';
+import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { formatDisassemblyYield } from '../../shared/crafting';
 import {
   baseDisassemblyYield,
@@ -27,12 +27,22 @@ import { planQuickStack } from '../../shared/quickStack';
 import { baseRepairCraftCostMultiplier } from '../../shared/baseExpansion';
 import { skillModifiers } from '../../shared/skills';
 import type {
+  ContainerUiState,
   InventoryUiState,
   WeaponSlotIndex,
 } from '../../shared/state';
 import { emitUiClick, emitUiSfx } from '../audio/uiSfx';
 import { inventoryCommands } from '../hooks/useInventory';
-import { EquipmentStrip } from '../equipment/EquipmentStrip';
+import { containerCommands } from '../hooks/useContainer';
+import {
+  containerInventoryWeightLimits,
+  dropRejectionMessage,
+  planFastContainerMove,
+} from '../container/containerViewMath';
+import {
+  EquipmentStrip,
+  type EquipmentDropHighlight,
+} from '../equipment/EquipmentStrip';
 import { OperatorPreview } from '../equipment/OperatorPreview';
 import { DragGhost } from './DragGhost';
 import { InventoryGrid, type CellPreview } from './InventoryGrid';
@@ -45,11 +55,15 @@ import {
   activeLoadoutWeapon,
   beltAcceptsInstance,
   beltStorageGrid,
+  canPlaceFootprint,
+  clampItemCell,
   EQUIP_SLOT_LABEL,
+  EQUIP_SLOT_ORDER,
   findEquippedSlotIndex,
   findFreePlacement,
   findGridItem,
   formatWeightKg,
+  gridWeightKg,
   hasBackpackEquipped,
   instanceWeightKg,
   isPetUnlocked,
@@ -65,9 +79,11 @@ import {
   resolveItemDef,
   safeAcceptsInstance,
   safeStorageGrid,
+  slotAcceptsMod,
   weaponAllowsSlot,
   type Cell,
   type DropProbeResult,
+  type EquipmentStripEntry,
   type ItemDefLookup,
 } from './inventoryViewMath';
 import { usePointerDrag, type DragSession } from './usePointerDrag';
@@ -112,8 +128,21 @@ export interface InventoryWorkspaceProps {
    * backend também exige fora de raid e stash destravada.
    */
   allowRepair?: boolean;
+  /**
+   * P5.7: Grade da Caixa aberta integrada ao Workspace (raid). Quando presente,
+   * renderiza o painel CAIXA e habilita seleção/drag/fast-move com a mochila.
+   */
+  containerState?: ContainerUiState | null;
+  /**
+   * P5.7: nó da moldura (`TerminalFrame`) para detectar pointer fora durante o
+   * arraste na raid (= largar no chão).
+   */
+  frameRef?: RefObject<HTMLElement | null>;
   className?: string;
 }
+
+/** Grade de item do Workspace: grades do inventário + Caixa aberta. */
+type WorkspaceGridId = ContainerId | 'container';
 
 /** Referência estável da seleção; o item é re-resolvido a cada snapshot. */
 type SelectionRef =
@@ -122,9 +151,8 @@ type SelectionRef =
   | { readonly kind: 'weapon'; readonly index: WeaponSlotIndex }
   | { readonly kind: 'equipment'; readonly slot: EquipmentSlotId };
 
-interface InventoryDragMeta {
+interface DragMetaBase {
   readonly instanceId: string;
-  readonly source: ContainerId;
   readonly defId: string;
   readonly name: string;
   readonly category: ItemCategory | null;
@@ -133,10 +161,34 @@ interface InventoryDragMeta {
   readonly weightLabel: string;
 }
 
+type InventoryDragMeta =
+  | (DragMetaBase & {
+      readonly origin: 'grid';
+      readonly source: WorkspaceGridId;
+    })
+  | (DragMetaBase & {
+      readonly origin: 'weaponSlot';
+      readonly weaponSlot: WeaponSlotIndex;
+    })
+  | (DragMetaBase & {
+      readonly origin: 'equipmentSlot';
+      readonly equipmentSlot: EquipmentSlotId;
+    })
+  | (DragMetaBase & {
+      readonly origin: 'modSocket';
+      readonly modSlot: EquipSlot;
+      readonly weaponSlot: WeaponSlotIndex;
+    });
+
 interface DropTarget {
-  readonly container: ContainerId;
+  readonly container: WorkspaceGridId;
   readonly probe: DropProbeResult;
 }
+
+type SlotDropTarget =
+  | { readonly kind: 'weaponSlot'; readonly slot: WeaponSlotIndex }
+  | { readonly kind: 'equipmentSlot'; readonly slot: EquipmentSlotId }
+  | { readonly kind: 'modSocket'; readonly slot: EquipSlot };
 
 interface Rejection {
   readonly id: number;
@@ -148,7 +200,7 @@ type ResolvedSelection =
       readonly kind: 'container';
       readonly item: ItemInstance;
       readonly def: ItemDef | null;
-      readonly container: ContainerId;
+      readonly container: WorkspaceGridId;
       readonly weaponIndex: null;
       readonly slot: null;
     }
@@ -202,19 +254,118 @@ function countGridDefQuantity(
   );
 }
 
-function gridFor(
-  state: InventoryUiState,
-  container: ContainerId,
-  beltGrid: InventoryGridState | null,
-): InventoryGridState | null {
-  switch (container) {
-    case 'stash':
-      return state.stash;
-    case 'backpack':
-      return state.backpack;
-    case 'belt':
-      return beltGrid;
+function isEquipmentSlotValue(
+  value: string | null | undefined,
+): value is EquipmentSlotId {
+  return (
+    value === 'armor' ||
+    value === 'helmet' ||
+    value === 'belt' ||
+    value === 'backpack'
+  );
+}
+
+function isEquipSlotValue(value: string | null | undefined): value is EquipSlot {
+  return (
+    typeof value === 'string' &&
+    (EQUIP_SLOT_ORDER as readonly string[]).includes(value)
+  );
+}
+
+/** Alvo de slot (EquipmentStrip ou socket de mod) sob o ponteiro. */
+function findSlotTargetAtPoint(
+  clientX: number,
+  clientY: number,
+): SlotDropTarget | null {
+  if (typeof document.elementFromPoint !== 'function') {
+    return null;
   }
+  const element = document.elementFromPoint(clientX, clientY);
+  if (!(element instanceof Element)) {
+    return null;
+  }
+
+  const weaponElement = element.closest<HTMLElement>('[data-drop-weapon-slot]');
+  if (weaponElement) {
+    const raw = weaponElement.dataset.dropWeaponSlot;
+    if (raw === '0' || raw === '1') {
+      return { kind: 'weaponSlot', slot: raw === '0' ? 0 : 1 };
+    }
+  }
+
+  const equipmentElement = element.closest<HTMLElement>(
+    '[data-drop-equipment-slot]',
+  );
+  if (equipmentElement) {
+    const raw = equipmentElement.dataset.dropEquipmentSlot;
+    if (isEquipmentSlotValue(raw)) {
+      return { kind: 'equipmentSlot', slot: raw };
+    }
+  }
+
+  const modElement = element.closest<HTMLElement>('[data-drop-mod-slot]');
+  if (modElement) {
+    const raw = modElement.dataset.dropModSlot;
+    if (isEquipSlotValue(raw)) {
+      return { kind: 'modSocket', slot: raw };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Ponteiro fora da moldura? Usa o retângulo quando o layout existe e cai para
+ * `elementFromPoint`/`contains` no jsdom (onde o rect costuma ser zero).
+ */
+function isPointerOutsideFrame(
+  frame: HTMLElement | null,
+  clientX: number,
+  clientY: number,
+): boolean {
+  if (!frame) {
+    return false;
+  }
+
+  const rect = frame.getBoundingClientRect();
+  if (rect.width > 0 && rect.height > 0) {
+    return (
+      clientX < rect.left ||
+      clientX > rect.right ||
+      clientY < rect.top ||
+      clientY > rect.bottom
+    );
+  }
+
+  if (typeof document.elementFromPoint === 'function') {
+    const element = document.elementFromPoint(clientX, clientY);
+    return !(element instanceof Node && frame.contains(element));
+  }
+
+  return false;
+}
+
+/** Arma selecionada na bancada (apenas quando está equipada num slot real). */
+function benchWeaponTargetFor(
+  state: InventoryUiState,
+  selection: SelectionRef | null,
+): { readonly weapon: ItemInstance; readonly weaponSlot: WeaponSlotIndex } | null {
+  if (selection?.kind !== 'weapon') {
+    return null;
+  }
+  const weapon =
+    state.loadout.weapons[selection.index] ??
+    (selection.index === state.loadout.activeIndex
+      ? activeLoadoutWeapon(state.loadout)
+      : null);
+  if (!weapon) {
+    return null;
+  }
+  const weaponSlot = findEquippedSlotIndex(state.loadout, weapon.instanceId);
+  if (weaponSlot === null) {
+    return null;
+  }
+  return { weapon, weaponSlot };
 }
 
 /**
@@ -241,6 +392,8 @@ export function InventoryWorkspace({
   allowFastMove = false,
   disassemblyMode = 'field',
   allowRepair = false,
+  containerState = null,
+  frameRef,
   className,
 }: InventoryWorkspaceProps) {
   const defs = defsOverride ?? ITEM_DEFS;
@@ -254,6 +407,19 @@ export function InventoryWorkspace({
   const stashAvailable = stashAvailableOverride ?? state.stashAvailable ?? true;
   const beltGrid = beltStorageGrid(state);
   const beltAvailable = beltGrid !== null;
+  const containerGrid = containerState?.grid ?? null;
+  const gridFor = (container: WorkspaceGridId): InventoryGridState | null => {
+    switch (container) {
+      case 'stash':
+        return state.stash;
+      case 'backpack':
+        return state.backpack;
+      case 'belt':
+        return beltGrid;
+      case 'container':
+        return containerGrid;
+    }
+  };
   const safeGrid = safeStorageGrid(state);
   /** P5.3: ausência/false = bloqueado (estrito; saves novos começam travados). */
   const petUnlocked = isPetUnlocked(state);
@@ -261,6 +427,7 @@ export function InventoryWorkspace({
   const equipment = resolveEquipment(state.loadout);
   const activeWeapon = activeLoadoutWeapon(state.loadout);
   const activeWeaponSlot = state.loadout.activeIndex;
+  const inRaid = !stashAvailable;
 
   const [selection, setSelection] = useState<SelectionRef | null>(null);
   /** WP2/P5.5: seleção inicial da arma ativa roda só uma vez, na montagem. */
@@ -288,6 +455,10 @@ export function InventoryWorkspace({
    */
   const [heldModId, setHeldModId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
+  const [equipmentHighlight, setEquipmentHighlight] =
+    useState<EquipmentDropHighlight | null>(null);
+  const [modSocketHighlight, setModSocketHighlight] =
+    useState<EquipSlot | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);
   const rejectionId = useRef(0);
   /** Suprime o clique de seleção que segue um fast-move (mesmo gesto). */
@@ -323,9 +494,35 @@ export function InventoryWorkspace({
       const inBelt = beltGrid
         ? findGridItem(beltGrid, current.instanceId) !== null
         : false;
-      return inBackpack || inBelt ? current : null;
+      const inContainer = containerGrid
+        ? findGridItem(containerGrid, current.instanceId) !== null
+        : false;
+      return inBackpack || inBelt || inContainer ? current : null;
     });
-  }, [stashAvailable, state.backpack, beltGrid]);
+  }, [stashAvailable, state.backpack, beltGrid, containerGrid]);
+
+  // Fechar a caixa limpa uma seleção que só existia nela.
+  useEffect(() => {
+    if (containerGrid) {
+      return;
+    }
+
+    setSelection((current) => {
+      if (current?.kind !== 'container') {
+        return current;
+      }
+
+      const inBackpack = findGridItem(state.backpack, current.instanceId) !== null;
+      const inBelt = beltGrid
+        ? findGridItem(beltGrid, current.instanceId) !== null
+        : false;
+      const inStash =
+        stashAvailable
+          ? findGridItem(state.stash, current.instanceId) !== null
+          : false;
+      return inBackpack || inBelt || inStash ? current : null;
+    });
+  }, [containerGrid, state.backpack, state.stash, beltGrid, stashAvailable]);
 
   // Travar o cofre do Pet (Mini-Drone ainda não fabricado) limpa uma seleção
   // que só existia nele e impede que ela reapareça em snapshots posteriores.
@@ -340,22 +537,29 @@ export function InventoryWorkspace({
   const findGridAtPoint = (
     clientX: number,
     clientY: number,
-  ): { container: ContainerId; cell: Cell } | null => {
-    const element = document.elementFromPoint(clientX, clientY);
+  ): { container: WorkspaceGridId; cell: Cell } | null => {
+    const element =
+      typeof document.elementFromPoint === 'function'
+        ? document.elementFromPoint(clientX, clientY)
+        : null;
     const gridElement =
       element instanceof Element
         ? element.closest<HTMLElement>('[data-drop-grid]')
         : null;
-    const container = gridElement?.dataset.dropGrid;
+    const raw = gridElement?.dataset.dropGrid;
 
     if (
       !gridElement ||
-      (container !== 'stash' && container !== 'backpack' && container !== 'belt')
+      (raw !== 'stash' &&
+        raw !== 'backpack' &&
+        raw !== 'belt' &&
+        raw !== 'container')
     ) {
       return null;
     }
 
-    const grid = gridFor(state, container, beltGrid);
+    const container: WorkspaceGridId = raw;
+    const grid = gridFor(container);
     if (!grid) {
       return null;
     }
@@ -371,31 +575,440 @@ export function InventoryWorkspace({
     return cell ? { container, cell } : null;
   };
 
+  /** A troca entre estas duas grades é suportada pelo backend/UI? */
+  const transferBetweenGridsAllowed = (
+    source: WorkspaceGridId,
+    target: WorkspaceGridId,
+  ): boolean => {
+    if (source === 'container' || target === 'container') {
+      if (source === target) {
+        return false;
+      }
+      return (
+        (source === 'container' && target === 'backpack') ||
+        (source === 'backpack' && target === 'container')
+      );
+    }
+    if (!stashAvailable && (source === 'stash' || target === 'stash')) {
+      return false;
+    }
+    return true;
+  };
+
+  const gridEquipmentDropAllowed = (
+    meta: Extract<InventoryDragMeta, { origin: 'grid' }>,
+    target:
+      | { readonly kind: 'weaponSlot'; readonly slot: WeaponSlotIndex }
+      | { readonly kind: 'equipmentSlot'; readonly slot: EquipmentSlotId },
+  ): boolean => {
+    if (
+      meta.source !== 'backpack' &&
+      meta.source !== 'stash' &&
+      meta.source !== 'container'
+    ) {
+      return false;
+    }
+    if (meta.source === 'container' && !containerGrid) {
+      return false;
+    }
+    const def = resolveItemDef(defs, meta.defId);
+    if (target.kind === 'weaponSlot') {
+      return def?.category === 'weapon';
+    }
+    return def?.category === 'equipment' && def.equipment?.slot === target.slot;
+  };
+
+  const gridModDropAllowed = (
+    meta: Extract<InventoryDragMeta, { origin: 'grid' }>,
+    targetSlot: EquipSlot,
+  ): boolean => {
+    if (meta.source === 'container' || meta.source === 'stash' && !stashAvailable) {
+      return false;
+    }
+    if (meta.category !== 'mod') {
+      return false;
+    }
+    const bench = benchWeaponTargetFor(state, selection);
+    if (!bench) {
+      return false;
+    }
+    return (
+      slotAcceptsMod(targetSlot, meta.defId, undefined, bench.weapon) &&
+      weaponAllowsSlot(bench.weapon, targetSlot)
+    );
+  };
+
+  const placementCellFor = (
+    pointerCell: Cell,
+    grabOffsetX: number,
+    grabOffsetY: number,
+    footprint: GridSize,
+    grid: InventoryGridState,
+  ): Cell => {
+    const grab = pixelOffsetToCell(grabOffsetX, grabOffsetY, size);
+    return clampItemCell(
+      pointerCell.x - grab.x,
+      pointerCell.y - grab.y,
+      footprint.w,
+      footprint.h,
+      grid.width,
+      grid.height,
+    );
+  };
+
+  const buildEquipmentGridPreview = (
+    session: DragSession<InventoryDragMeta>,
+    target: { readonly container: WorkspaceGridId; readonly cell: Cell },
+  ): DropTarget | null => {
+    const meta = session.meta;
+    if (
+      meta.origin !== 'weaponSlot' &&
+      meta.origin !== 'equipmentSlot' &&
+      meta.origin !== 'modSocket'
+    ) {
+      return null;
+    }
+    const targetGrid = gridFor(target.container);
+    if (!targetGrid) {
+      return null;
+    }
+    const cell = placementCellFor(
+      target.cell,
+      session.grabOffsetX,
+      session.grabOffsetY,
+      meta.footprint,
+      targetGrid,
+    );
+    let placeable = canPlaceFootprint(
+      targetGrid,
+      meta.footprint,
+      cell.x,
+      cell.y,
+      defs,
+    );
+    if (
+      target.container === 'belt' &&
+      (meta.footprint.w !== 1 || meta.footprint.h !== 1)
+    ) {
+      placeable = false;
+    }
+    if (meta.origin === 'equipmentSlot') {
+      if (meta.equipmentSlot === 'backpack' && target.container === 'backpack') {
+        placeable = false;
+      }
+      if (meta.equipmentSlot === 'belt' && target.container === 'belt') {
+        placeable = false;
+      }
+    }
+    if (meta.origin === 'modSocket' && target.container === 'container') {
+      placeable = false;
+    }
+    return {
+      container: target.container,
+      probe: {
+        kind: placeable ? 'move' : 'invalid',
+        cell,
+        targetInstanceId: null,
+        footprint: meta.footprint,
+      },
+    };
+  };
+
   const handleDrop = (session: DragSession<InventoryDragMeta>) => {
     setDropTarget(null);
+    setEquipmentHighlight(null);
+    setModSocketHighlight(null);
+    const meta = session.meta;
+
+    // P5.7/WP3: soltar fora da moldura na raid = largar no chão.
+    if (
+      inRaid &&
+      isPointerOutsideFrame(frameRef?.current ?? null, session.x, session.y)
+    ) {
+      if (meta.origin === 'grid') {
+        if (meta.source === 'backpack' || meta.source === 'belt') {
+          inventoryCommands.discardItem(meta.source, meta.instanceId);
+          emitUiSfx('ui_drop', 0.7);
+          if (
+            selection?.kind === 'container' &&
+            selection.instanceId === meta.instanceId
+          ) {
+            setSelection(null);
+          }
+        } else {
+          reject('Só é possível largar itens do operador no chão.');
+        }
+        return;
+      }
+      if (meta.origin === 'weaponSlot') {
+        inventoryCommands.dropEquippedWeapon(meta.weaponSlot);
+        emitUiSfx('ui_drop', 0.7);
+        if (
+          selection?.kind === 'weapon' &&
+          selection.index === meta.weaponSlot
+        ) {
+          setSelection(null);
+        }
+        return;
+      }
+      if (meta.origin === 'equipmentSlot') {
+        inventoryCommands.dropEquippedEquipment(meta.equipmentSlot);
+        emitUiSfx('ui_drop', 0.7);
+        if (
+          selection?.kind === 'equipment' &&
+          selection.slot === meta.equipmentSlot
+        ) {
+          setSelection(null);
+        }
+        return;
+      }
+      if (meta.origin === 'modSocket') {
+        inventoryCommands.dropMod(meta.modSlot, meta.weaponSlot);
+        emitUiSfx('ui_drop', 0.7);
+        return;
+      }
+      return;
+    }
+
+    // Alvos de slot (EquipmentStrip / socket de mod) vencem a grade.
+    const slotTarget = findSlotTargetAtPoint(session.x, session.y);
+    if (slotTarget) {
+      if (meta.origin !== 'grid') {
+        return;
+      }
+      if (slotTarget.kind === 'weaponSlot') {
+        if (!gridEquipmentDropAllowed(meta, slotTarget)) {
+          reject('O item não encaixa nesse slot.');
+          return;
+        }
+        if (meta.source === 'container') {
+          if (!containerGrid) {
+            reject('Caixa indisponível.');
+            return;
+          }
+          containerCommands.equipFromContainer(meta.instanceId, slotTarget.slot);
+        } else {
+          inventoryCommands.equipWeapon(meta.instanceId, slotTarget.slot);
+        }
+        emitUiSfx('ui_drop', 0.7);
+        setSelection({ kind: 'weapon', index: slotTarget.slot });
+        return;
+      }
+      if (slotTarget.kind === 'equipmentSlot') {
+        if (!gridEquipmentDropAllowed(meta, slotTarget)) {
+          reject('O item não encaixa nesse slot.');
+          return;
+        }
+        if (meta.source === 'container') {
+          if (!containerGrid) {
+            reject('Caixa indisponível.');
+            return;
+          }
+          containerCommands.equipFromContainer(
+            meta.instanceId,
+            undefined,
+            slotTarget.slot,
+          );
+        } else {
+          inventoryCommands.equipEquipment(meta.instanceId, slotTarget.slot);
+        }
+        emitUiSfx('ui_drop', 0.7);
+        setSelection({ kind: 'equipment', slot: slotTarget.slot });
+        return;
+      }
+      // Socket de mod: mantém a seleção da arma (nunca seleciona o mod).
+      if (!gridModDropAllowed(meta, slotTarget.slot)) {
+        reject('Esse mod não encaixa no socket compatível da arma selecionada.');
+        return;
+      }
+      const bench = benchWeaponTargetFor(state, selection);
+      if (!bench) {
+        reject('Selecione uma arma equipada para receber mods.');
+        return;
+      }
+      inventoryCommands.attachMod(
+        meta.instanceId,
+        slotTarget.slot,
+        bench.weaponSlot,
+      );
+      emitUiSfx('ui_drop', 0.7);
+      return;
+    }
 
     const target = findGridAtPoint(session.x, session.y);
     if (!target) {
       return;
     }
 
-    // Defesa extra: a coluna da stash não é renderizada na incursão, mas um
-    // arraste iniciado antes do travamento não pode completar o movimento.
-    if (
-      !stashAvailable &&
-      (session.meta.source === 'stash' || target.container === 'stash')
-    ) {
+    // Mod acoplado na bancada solto numa grade: desacopla na célula.
+    if (meta.origin === 'modSocket') {
+      if (target.container === 'container') {
+        reject('Não é possível guardar mods acoplados na caixa.');
+        return;
+      }
+      if (!stashAvailable && target.container === 'stash') {
+        reject('Essa grade não está acessível agora.');
+        return;
+      }
+      const targetGrid = gridFor(target.container);
+      if (!targetGrid) {
+        return;
+      }
+      const cell = placementCellFor(
+        target.cell,
+        session.grabOffsetX,
+        session.grabOffsetY,
+        meta.footprint,
+        targetGrid,
+      );
+      if (
+        target.container === 'belt' &&
+        (meta.footprint.w !== 1 || meta.footprint.h !== 1)
+      ) {
+        reject('O cinto só aceita itens 1×1.');
+        return;
+      }
+      if (
+        !canPlaceFootprint(
+          targetGrid,
+          meta.footprint,
+          cell.x,
+          cell.y,
+          defs,
+        )
+      ) {
+        reject('O item não cabe nessa posição.');
+        return;
+      }
+      inventoryCommands.detachMod(
+        meta.modSlot,
+        meta.weaponSlot,
+        target.container,
+        cell.x,
+        cell.y,
+      );
+      emitUiSfx('ui_drop', 0.7);
+      return;
+    }
+
+    // Arma/equipamento vestido do EquipmentStrip solto numa grade.
+    if (meta.origin === 'weaponSlot' || meta.origin === 'equipmentSlot') {
+      if (!stashAvailable && target.container === 'stash') {
+        reject('Essa grade não está acessível agora.');
+        return;
+      }
+      if (target.container === 'container' && !containerGrid) {
+        reject('Caixa indisponível.');
+        return;
+      }
+      const targetGrid = gridFor(target.container);
+      if (!targetGrid) {
+        return;
+      }
+      if (
+        target.container === 'belt' &&
+        (meta.footprint.w !== 1 || meta.footprint.h !== 1)
+      ) {
+        reject('O cinto só aceita itens 1×1.');
+        return;
+      }
+      if (meta.origin === 'equipmentSlot') {
+        if (
+          meta.equipmentSlot === 'backpack' &&
+          target.container === 'backpack'
+        ) {
+          reject('Não é possível guardar a mochila na própria mochila.');
+          return;
+        }
+        if (meta.equipmentSlot === 'belt' && target.container === 'belt') {
+          reject('Não é possível guardar o cinto nele mesmo.');
+          return;
+        }
+      }
+      const cell = placementCellFor(
+        target.cell,
+        session.grabOffsetX,
+        session.grabOffsetY,
+        meta.footprint,
+        targetGrid,
+      );
+      if (
+        !canPlaceFootprint(
+          targetGrid,
+          meta.footprint,
+          cell.x,
+          cell.y,
+          defs,
+        )
+      ) {
+        reject('O item não cabe nessa posição.');
+        return;
+      }
+
+      if (meta.origin === 'weaponSlot') {
+        if (target.container === 'container') {
+          containerCommands.unequipToContainer({
+            kind: 'weapon',
+            slot: meta.weaponSlot,
+            x: cell.x,
+            y: cell.y,
+          });
+        } else {
+          inventoryCommands.unequipWeapon(
+            meta.weaponSlot,
+            target.container,
+            cell.x,
+            cell.y,
+          );
+        }
+      } else if (target.container === 'container') {
+        containerCommands.unequipToContainer({
+          kind: 'equipment',
+          slot: meta.equipmentSlot,
+          x: cell.x,
+          y: cell.y,
+        });
+      } else {
+        inventoryCommands.unequipEquipment(
+          meta.equipmentSlot,
+          target.container,
+          cell.x,
+          cell.y,
+        );
+      }
+      emitUiSfx('ui_drop', 0.7);
+      setSelection({ kind: 'container', instanceId: meta.instanceId });
+      return;
+    }
+
+    // Origem em grade.
+    if (!stashAvailable && (meta.source === 'stash' || target.container === 'stash')) {
       reject('Essa grade não está acessível agora.');
       return;
     }
 
-    const sourceGrid = gridFor(state, session.meta.source, beltGrid);
-    const targetGrid = gridFor(state, target.container, beltGrid);
+    if (meta.source === target.container) {
+      if (meta.source === 'container') {
+        return;
+      }
+    }
+
+    if (!transferBetweenGridsAllowed(meta.source, target.container)) {
+      if (meta.source === 'container' || target.container === 'container') {
+        reject('A caixa só troca itens com a mochila.');
+      } else {
+        reject('Essa grade não está acessível agora.');
+      }
+      return;
+    }
+
+    const sourceGrid = gridFor(meta.source);
+    const targetGrid = gridFor(target.container);
     if (!sourceGrid || !targetGrid) {
       return;
     }
 
-    const sourceItem = findGridItem(sourceGrid, session.meta.instanceId);
+    const sourceItem = findGridItem(sourceGrid, meta.instanceId);
     if (!sourceItem) {
       return;
     }
@@ -427,22 +1040,46 @@ export function InventoryWorkspace({
       return;
     }
 
-    setSelection({
-      kind: 'container',
-      instanceId: sourceItem.instance.instanceId,
-    });
+    const preserveWeaponSelection =
+      selection?.kind === 'weapon' && meta.category === 'mod';
+    if (!preserveWeaponSelection) {
+      setSelection({
+        kind: 'container',
+        instanceId: sourceItem.instance.instanceId,
+      });
+    }
+
+    if (meta.source === 'container' || target.container === 'container') {
+      if (!containerGrid) {
+        reject('Caixa indisponível.');
+        return;
+      }
+      const direction =
+        meta.source === 'container' ? 'toBackpack' : 'toContainer';
+      containerCommands.moveContainerItem(
+        direction,
+        sourceItem.instance.instanceId,
+        probe.cell.x,
+        probe.cell.y,
+      );
+      emitUiSfx(probe.kind === 'merge' ? 'ui_sort' : 'ui_drop', 0.7);
+      return;
+    }
+
+    const from: ContainerId = meta.source;
+    const to: ContainerId = target.container;
 
     if (probe.kind === 'move' || probe.kind === 'merge') {
       if (
-        session.meta.source === target.container &&
+        from === to &&
         isSameCell(probe.cell, { x: sourceItem.x, y: sourceItem.y })
       ) {
         return;
       }
 
       inventoryCommands.moveItem(
-        session.meta.source,
-        target.container,
+        from,
+        to,
         sourceItem.instance.instanceId,
         probe.cell.x,
         probe.cell.y,
@@ -470,11 +1107,11 @@ export function InventoryWorkspace({
     }
 
     for (const move of plan.moves) {
-      const from = move.from === 'source' ? session.meta.source : target.container;
-      const to = move.to === 'source' ? session.meta.source : target.container;
+      const moveFrom = move.from === 'source' ? from : to;
+      const moveTo = move.to === 'source' ? from : to;
       inventoryCommands.moveItem(
-        from,
-        to,
+        moveFrom,
+        moveTo,
         move.instanceId,
         move.cell.x,
         move.cell.y,
@@ -489,8 +1126,51 @@ export function InventoryWorkspace({
     const session = pointerDrag.session;
     if (!session || !session.active) {
       setDropTarget(null);
+      setEquipmentHighlight(null);
+      setModSocketHighlight(null);
       return;
     }
+
+    if (
+      inRaid &&
+      isPointerOutsideFrame(frameRef?.current ?? null, session.x, session.y)
+    ) {
+      setDropTarget(null);
+      setEquipmentHighlight(null);
+      setModSocketHighlight(null);
+      return;
+    }
+
+    const meta = session.meta;
+    const slotTarget = findSlotTargetAtPoint(session.x, session.y);
+    if (slotTarget) {
+      setDropTarget(null);
+      if (meta.origin === 'grid') {
+        if (slotTarget.kind === 'modSocket') {
+          setEquipmentHighlight(null);
+          setModSocketHighlight(
+            gridModDropAllowed(meta, slotTarget.slot) ? slotTarget.slot : null,
+          );
+        } else {
+          setModSocketHighlight(null);
+          const allowed = gridEquipmentDropAllowed(meta, slotTarget);
+          setEquipmentHighlight(
+            allowed
+              ? slotTarget.kind === 'weaponSlot'
+                ? { kind: 'weapon', slot: slotTarget.slot }
+                : { kind: 'equipment', slot: slotTarget.slot }
+              : null,
+          );
+        }
+      } else {
+        setEquipmentHighlight(null);
+        setModSocketHighlight(null);
+      }
+      return;
+    }
+
+    setEquipmentHighlight(null);
+    setModSocketHighlight(null);
 
     const target = findGridAtPoint(session.x, session.y);
     if (!target) {
@@ -498,14 +1178,24 @@ export function InventoryWorkspace({
       return;
     }
 
-    const sourceGrid = gridFor(state, session.meta.source, beltGrid);
-    const targetGrid = gridFor(state, target.container, beltGrid);
+    if (meta.origin !== 'grid') {
+      setDropTarget(buildEquipmentGridPreview(session, target));
+      return;
+    }
+
+    if (meta.source === 'container' && target.container === 'container') {
+      setDropTarget(null);
+      return;
+    }
+
+    const sourceGrid = gridFor(meta.source);
+    const targetGrid = gridFor(target.container);
     if (!sourceGrid || !targetGrid) {
       setDropTarget(null);
       return;
     }
 
-    const sourceItem = findGridItem(sourceGrid, session.meta.instanceId);
+    const sourceItem = findGridItem(sourceGrid, meta.instanceId);
     if (!sourceItem) {
       setDropTarget(null);
       return;
@@ -524,11 +1214,25 @@ export function InventoryWorkspace({
       ),
       unitFootprintOnly: target.container === 'belt',
     });
-
-    setDropTarget({ container: target.container, probe });
+    const allowed = transferBetweenGridsAllowed(meta.source, target.container);
+    setDropTarget({
+      container: target.container,
+      probe: allowed ? probe : { ...probe, kind: 'invalid' },
+    });
     // O efeito acompanha o snapshot e o ponteiro; `findGridAtPoint` fecha sobre
-    // state/beltGrid/size, todos presentes nas dependências abaixo.
-  }, [defs, pointerDrag.session, size, state, beltGrid]);
+    // state/beltGrid/containerGrid/size, todos presentes nas dependências.
+  }, [
+    defs,
+    pointerDrag.session,
+    size,
+    state,
+    beltGrid,
+    containerGrid,
+    stashAvailable,
+    selection,
+    frameRef,
+    inRaid,
+  ]);
 
   /* ---------------------------------------------------------------------- */
   /* Seleção resolvida a partir do snapshot (nunca guarda o item em si)      */
@@ -537,10 +1241,11 @@ export function InventoryWorkspace({
   let resolved: ResolvedSelection | null = null;
 
   if (selection?.kind === 'container') {
-    const containers: readonly [ContainerId, InventoryGridState | null][] = [
+    const containers: readonly [WorkspaceGridId, InventoryGridState | null][] = [
       ['backpack', state.backpack],
       ['belt', beltGrid],
       ['stash', stashAvailable ? state.stash : null],
+      ['container', containerGrid],
     ];
 
     for (const [container, grid] of containers) {
@@ -608,7 +1313,7 @@ export function InventoryWorkspace({
       ? findEquippedSlotIndex(state.loadout, resolved.item.instanceId)
       : null;
 
-  const emptyCopy = emptyStateCopy(resolved, stashAvailable);
+  const emptyCopy = emptyStateCopy(resolved, stashAvailable, containerGrid !== null);
 
   /**
    * WP1.4: ação GUARDAR NO PET para itens da mochila. A elegibilidade usa o
@@ -671,7 +1376,10 @@ export function InventoryWorkspace({
     if (resolved.kind === 'safe') {
       return null;
     }
-    if (resolved.kind === 'container' && resolved.container === 'belt') {
+    if (
+      resolved.kind === 'container' &&
+      (resolved.container === 'belt' || resolved.container === 'container')
+    ) {
       return null;
     }
 
@@ -794,12 +1502,16 @@ export function InventoryWorkspace({
 
   const weaponIsActive =
     resolved?.kind === 'weapon' && resolved.weaponIndex === activeWeaponSlot;
+  const benchWeaponTarget = benchWeaponTargetFor(state, selection);
 
   /**
    * Acopla o mod em mãos no socket pedido. Usado pelos botões do painel do mod
    * e pelos sockets vazios da arma ativa (fluxo do antigo LoadoutPanel).
    */
   const handleAttachMod = (slot: EquipSlot) => {
+    if (pointerDrag.consumeClickSuppression()) {
+      return;
+    }
     if (!heldMod) {
       reject('Selecione um mod na mochila para acoplar.');
       return;
@@ -887,7 +1599,43 @@ export function InventoryWorkspace({
    * primeiro e usa `autoPlace` para o restante, revalidando peso/espaço.
    * No TAB (`allowFastMove=false`) o gesto não faz nada.
    */
-  const handleFastMove = (source: ContainerId, instanceId: string) => {
+  const handleFastMove = (source: WorkspaceGridId, instanceId: string) => {
+    // P5.7: com a Caixa aberta, Ctrl/Cmd+Clique alterna Caixa ↔ Mochila
+    // mesmo na raid (o overlay de saque sempre permite esse fast-move).
+    if (
+      containerState &&
+      (source === 'container' || source === 'backpack')
+    ) {
+      const direction =
+        source === 'container' ? 'toBackpack' : 'toContainer';
+      const limits = containerInventoryWeightLimits(state, defs);
+      const plan = planFastContainerMove({
+        direction,
+        instanceId,
+        container: containerState.grid,
+        backpack: state.backpack,
+        backpackWeightKg: gridWeightKg(state.backpack, defs),
+        beltWeightKg: limits.beltWeightKg,
+        equippedWeightKg: limits.equippedWeightKg,
+        backpackMaxWeightKg: limits.maxCarryLimitKg,
+        defs,
+      });
+      if (plan.kind === 'invalid' || (plan.kind === 'auto' && plan.reason)) {
+        reject(dropRejectionMessage(plan.reason, limits.maxCarryLimitKg));
+        return;
+      }
+      fastMoveAtRef.current = Date.now();
+      setSelection({ kind: 'container', instanceId });
+      containerCommands.moveContainerItem(direction, instanceId);
+      emitUiSfx('ui_drop', 0.7);
+      return;
+    }
+
+    if (source === 'container') {
+      reject('Caixa indisponível.');
+      return;
+    }
+
     if (!allowFastMove) {
       return;
     }
@@ -907,7 +1655,7 @@ export function InventoryWorkspace({
 
   const handleItemPointerDown = (
     item: GridItem,
-    source: ContainerId,
+    source: WorkspaceGridId,
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => {
     if (event.button !== 0) {
@@ -929,6 +1677,7 @@ export function InventoryWorkspace({
     pointerDrag.beginDrag(
       event,
       {
+        origin: 'grid',
         instanceId: item.instance.instanceId,
         source,
         defId: def?.id ?? item.instance.defId,
@@ -945,8 +1694,106 @@ export function InventoryWorkspace({
     );
   };
 
-  const handleMoveTo = (to: ContainerId) => {
+  /** P5.7: inicia drag de arma/vestível a partir do EquipmentStrip. */
+  const handleSlotPointerDown = (
+    entry: EquipmentStripEntry,
+    event: ReactPointerEvent<HTMLElement>,
+  ) => {
+    if (event.button !== 0 || !entry.item) {
+      return;
+    }
+    const def = resolveItemDef(defs, entry.item.defId);
+    const footprint = itemFootprint(def);
+    const base = {
+      instanceId: entry.item.instanceId,
+      defId: def?.id ?? entry.item.defId,
+      name: def?.name ?? entry.item.defId,
+      category: def?.category ?? null,
+      quantity: entry.item.quantity,
+      footprint,
+      weightLabel: formatWeightKg(instanceWeightKg(entry.item, defs)),
+    };
+    emitUiSfx('ui_drag', 0.5);
+    if (entry.kind === 'weapon' && entry.weaponIndex !== null) {
+      pointerDrag.beginDrag(
+        event,
+        { ...base, origin: 'weaponSlot', weaponSlot: entry.weaponIndex },
+        { x: 0, y: 0 },
+      );
+      return;
+    }
+    if (entry.kind === 'wearable' && entry.slot !== null) {
+      pointerDrag.beginDrag(
+        event,
+        { ...base, origin: 'equipmentSlot', equipmentSlot: entry.slot },
+        { x: 0, y: 0 },
+      );
+    }
+  };
+
+  /** P5.7: inicia drag de um mod acoplado no socket da arma selecionada. */
+  const handleModSocketPointerDown = (
+    slot: EquipSlot,
+    event: ReactPointerEvent<HTMLElement>,
+  ) => {
+    if (event.button !== 0) {
+      return;
+    }
+    const bench = benchWeaponTargetFor(state, selection);
+    if (!bench) {
+      return;
+    }
+    const mod = bench.weapon.mods?.[slot];
+    if (!mod) {
+      return;
+    }
+    const def = resolveItemDef(defs, mod.defId);
+    const footprint = itemFootprint(def);
+    emitUiSfx('ui_drag', 0.5);
+    pointerDrag.beginDrag(
+      event,
+      {
+        origin: 'modSocket',
+        modSlot: slot,
+        weaponSlot: bench.weaponSlot,
+        instanceId: mod.instanceId,
+        defId: def?.id ?? mod.defId,
+        name: def?.name ?? mod.defId,
+        category: def?.category ?? null,
+        quantity: mod.quantity,
+        footprint,
+        weightLabel: formatWeightKg(instanceWeightKg(mod, defs)),
+      },
+      { x: 0, y: 0 },
+    );
+  };
+
+  const handleMoveTo = (to: ContainerId | 'container') => {
     if (!resolved || resolved.kind !== 'container') {
+      return;
+    }
+    if (resolved.container === 'container' || to === 'container') {
+      if (!containerGrid) {
+        reject('Caixa indisponível.');
+        return;
+      }
+      if (resolved.container === 'container' && to === 'backpack') {
+        containerCommands.moveContainerItem(
+          'toBackpack',
+          resolved.item.instanceId,
+        );
+        emitUiSfx('ui_drop', 0.7);
+        return;
+      }
+      if (resolved.container === 'backpack' && to === 'container') {
+        containerCommands.moveContainerItem(
+          'toContainer',
+          resolved.item.instanceId,
+        );
+        emitUiSfx('ui_drop', 0.7);
+        return;
+      }
+      reject('A caixa só troca itens com a mochila.');
       return;
     }
     if (!stashAvailable && (resolved.container === 'stash' || to === 'stash')) {
@@ -1010,9 +1857,18 @@ export function InventoryWorkspace({
 
   const dragSession = pointerDrag.session;
   const dragActive = Boolean(dragSession?.active);
+  const outsideInRaid =
+    dragActive &&
+    inRaid &&
+    Boolean(dragSession) &&
+    isPointerOutsideFrame(
+      frameRef?.current ?? null,
+      dragSession?.x ?? 0,
+      dragSession?.y ?? 0,
+    );
   const ghostKind = dropTarget?.probe.kind ?? 'neutral';
 
-  const previewFor = (container: ContainerId): CellPreview | null => {
+  const previewFor = (container: WorkspaceGridId): CellPreview | null => {
     if (!dropTarget || dropTarget.container !== container) {
       return null;
     }
@@ -1024,13 +1880,19 @@ export function InventoryWorkspace({
     };
   };
 
-  const gridHandlers = (container: ContainerId) => ({
+  const gridHandlers = (container: WorkspaceGridId) => ({
     onSelectItem: handleSelectItem,
     onItemDoubleClick: handleItemDoubleClick,
     onItemPointerDown: (item: GridItem, event: ReactPointerEvent<HTMLButtonElement>) =>
       handleItemPointerDown(item, container, event),
     onCellClick: handleEmptyCellClick,
   });
+
+  const draggingIdFor = (container: WorkspaceGridId): string | null =>
+    dragSession?.meta.origin === 'grid' &&
+    dragSession.meta.source === container
+      ? dragSession.meta.instanceId
+      : null;
 
   /* ---------------------------------------------------------------------- */
   /* Layout                                                                  */
@@ -1086,11 +1948,7 @@ export function InventoryWorkspace({
         selectedInstanceId={
           resolved?.kind === 'container' ? resolved.item.instanceId : null
         }
-        draggingInstanceId={
-          dragSession?.meta.source === 'backpack'
-            ? dragSession.meta.instanceId
-            : null
-        }
+        draggingInstanceId={draggingIdFor('backpack')}
         dropGridId="backpack"
         preview={previewFor('backpack')}
         emptyMessage="MOCHILA VAZIA"
@@ -1115,15 +1973,38 @@ export function InventoryWorkspace({
         selectedInstanceId={
           resolved?.kind === 'container' ? resolved.item.instanceId : null
         }
-        draggingInstanceId={
-          dragSession?.meta.source === 'belt'
-            ? dragSession.meta.instanceId
-            : null
-        }
+        draggingInstanceId={draggingIdFor('belt')}
         dropGridId="belt"
         preview={previewFor('belt')}
         emptyMessage="CINTO VAZIO"
         {...gridHandlers('belt')}
+      />
+    </StoragePanel>
+  ) : null;
+
+  const caixaBlock = containerState ? (
+    <StoragePanel
+      title="CAIXA"
+      grid={containerState.grid}
+      defs={defs}
+      className="min-w-0"
+    >
+      <InventoryGrid
+        grid={containerState.grid}
+        defs={defs}
+        cellSize={size}
+        label="CAIXA"
+        showHeader={false}
+        selectedInstanceId={
+          resolved?.kind === 'container' && resolved.container === 'container'
+            ? resolved.item.instanceId
+            : null
+        }
+        draggingInstanceId={draggingIdFor('container')}
+        dropGridId="container"
+        preview={previewFor('container')}
+        emptyMessage="CAIXA VAZIA"
+        {...gridHandlers('container')}
       />
     </StoragePanel>
   ) : null;
@@ -1154,6 +2035,9 @@ export function InventoryWorkspace({
             selectedWeaponIndex={selectedWeaponIndex}
             selectedEquipmentSlot={selectedEquipmentSlot}
             onSelectWeapon={(index) => {
+              if (pointerDrag.consumeClickSuppression()) {
+                return;
+              }
               // Semântica antiga do loadout: clicar num card ativa o slot (troca
               // 1/2) e seleciona a arma nos detalhes.
               inventoryCommands.switchWeapon(index);
@@ -1162,7 +2046,14 @@ export function InventoryWorkspace({
                 (index === activeWeaponSlot ? activeWeapon : null);
               setSelection(weapon ? { kind: 'weapon', index } : null);
             }}
-            onSelectEquipment={(slot) => setSelection({ kind: 'equipment', slot })}
+            onSelectEquipment={(slot) => {
+              if (pointerDrag.consumeClickSuppression()) {
+                return;
+              }
+              setSelection({ kind: 'equipment', slot });
+            }}
+            onSlotPointerDown={handleSlotPointerDown}
+            dropHighlight={equipmentHighlight}
           />
           <ThinWeightBar weight={state.weight} />
         </aside>
@@ -1171,6 +2062,7 @@ export function InventoryWorkspace({
           {safeBlock}
           {beltBlock}
           {backpackBlock}
+          {caixaBlock}
 
           {stashAvailable && (
             <StoragePanel
@@ -1192,11 +2084,7 @@ export function InventoryWorkspace({
                 selectedInstanceId={
                   resolved?.kind === 'container' ? resolved.item.instanceId : null
                 }
-                draggingInstanceId={
-                  dragSession?.meta.source === 'stash'
-                    ? dragSession.meta.instanceId
-                    : null
-                }
+                draggingInstanceId={draggingIdFor('stash')}
                 dropGridId="stash"
                 preview={previewFor('stash')}
                 emptyMessage="STASH VAZIA"
@@ -1222,25 +2110,43 @@ export function InventoryWorkspace({
             equippedEquipmentSlot={
               resolved?.kind === 'equipment' && resolved.item ? resolved.slot : null
             }
-            moveTargets={
-              resolved?.kind === 'container'
-                ? moveTargetsFor(resolved.container, {
-                    beltAvailable,
-                    stashAvailable,
-                  }).filter(
-                    (target) =>
-                      target !== 'belt' ||
-                      beltAcceptsInstance(resolved.item, defs),
-                  )
-                : []
-            }
+            moveTargets={(() => {
+              if (resolved?.kind !== 'container') {
+                return [];
+              }
+              if (resolved.container === 'container') {
+                return containerGrid ? (['backpack'] as const) : [];
+              }
+              const base = moveTargetsFor(resolved.container, {
+                beltAvailable,
+                stashAvailable,
+              }).filter(
+                (target) =>
+                  target !== 'belt' || beltAcceptsInstance(resolved.item, defs),
+              );
+              if (containerGrid && resolved.container === 'backpack') {
+                return ['container', ...base];
+              }
+              return base;
+            })()}
             onMove={handleMoveTo}
             onEquip={(slot) => {
               if (!resolved?.item) {
                 return;
               }
               const index = slot ?? activeWeaponSlot;
-              inventoryCommands.equipWeapon(resolved.item.instanceId, index);
+              if (resolved.container === 'container') {
+                if (!containerGrid) {
+                  reject('Caixa indisponível.');
+                  return;
+                }
+                containerCommands.equipFromContainer(
+                  resolved.item.instanceId,
+                  index,
+                );
+              } else {
+                inventoryCommands.equipWeapon(resolved.item.instanceId, index);
+              }
               // Seleção otimista: o card do slot mostra a arma assim que o
               // snapshot chega; se o backend recusar, o card continua vazio.
               setSelection({ kind: 'weapon', index });
@@ -1249,7 +2155,19 @@ export function InventoryWorkspace({
               if (!resolved?.item) {
                 return;
               }
-              inventoryCommands.equipEquipment(resolved.item.instanceId, slot);
+              if (resolved.container === 'container') {
+                if (!containerGrid) {
+                  reject('Caixa indisponível.');
+                  return;
+                }
+                containerCommands.equipFromContainer(
+                  resolved.item.instanceId,
+                  undefined,
+                  slot,
+                );
+              } else {
+                inventoryCommands.equipEquipment(resolved.item.instanceId, slot);
+              }
               setSelection({ kind: 'equipment', slot });
             }}
             onUnequipEquipment={(slot) => {
@@ -1290,9 +2208,18 @@ export function InventoryWorkspace({
             onDetachMod={
               resolved?.kind === 'weapon' &&
               resolved.weaponIndex === activeWeaponSlot
-                ? (slot: EquipSlot) => inventoryCommands.detachMod(slot)
+                ? (slot: EquipSlot) => {
+                    if (pointerDrag.consumeClickSuppression()) {
+                      return;
+                    }
+                    inventoryCommands.detachMod(slot);
+                  }
                 : undefined
             }
+            onModSocketPointerDown={
+              benchWeaponTarget ? handleModSocketPointerDown : undefined
+            }
+            dropHighlightModSlot={modSocketHighlight}
             onUnequip={() => {
               const item = resolved?.item;
               inventoryCommands.unequipWeapon(
@@ -1302,7 +2229,9 @@ export function InventoryWorkspace({
                 setSelection({ kind: 'container', instanceId: item.instanceId });
               }
             }}
-            discardable={selectedContainer !== null}
+            discardable={
+              selectedContainer !== null && selectedContainer !== 'container'
+            }
             disassemble={disassembly !== null}
             disassembleMode={disassemblyMode}
             disassembleSource={disassembly?.source}
@@ -1348,6 +2277,7 @@ export function InventoryWorkspace({
           weightLabel={dragSession.meta.weightLabel}
           footprintLabel={`${dragSession.meta.footprint.w}×${dragSession.meta.footprint.h}`}
           kind={ghostKind}
+          dropToGround={outsideInRaid}
         />
       )}
     </div>
@@ -1358,6 +2288,7 @@ export function InventoryWorkspace({
 function emptyStateCopy(
   resolved: ResolvedSelection | null,
   stashAvailable: boolean,
+  hasContainer: boolean,
 ): {
   readonly title: string;
   readonly hint: string;
@@ -1367,7 +2298,9 @@ function emptyStateCopy(
       title: 'SELECIONE UM ITEM',
       hint: stashAvailable
         ? 'Clique em um item da mochila, do cinto ou da stash para inspecionar e agir.'
-        : 'Clique em um item da mochila ou do cinto para inspecionar e agir.',
+        : hasContainer
+          ? 'Clique em um item da mochila, do cinto ou da caixa para inspecionar e agir.'
+          : 'Clique em um item da mochila ou do cinto para inspecionar e agir.',
     };
   }
 

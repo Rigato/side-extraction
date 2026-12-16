@@ -251,6 +251,15 @@ type CarryCapacityCandidate =
       readonly backpack?: ItemInstance | null;
     };
 
+/** Resultado aditivo das transações Caixa ↔ Equipamento (P5.7). */
+export type ContainerTransferOutcome =
+  | { readonly ok: true; readonly grid: InventoryGrid }
+  | {
+      readonly ok: false;
+      readonly tone: ToastPayload['tone'];
+      readonly message: string;
+    };
+
 /** Resultado aditivo de `tryAddLootPartial` (P5.4/BUG #1). */
 export interface AddLootPartialResult {
   /** Unidades efetivamente absorvidas e commitadas. */
@@ -627,22 +636,31 @@ export class InventorySystem implements InventoryPort {
         this.equipWeapon(payload.instanceId, payload.slot);
       }),
       this.bus.on('cmd:unequipWeapon', (payload) => {
-        this.unequipWeapon(payload.slot);
+        this.unequipWeapon(payload.slot, payload.to, payload.x, payload.y);
       }),
       this.bus.on('cmd:equipEquipment', (payload) => {
         this.equipEquipment(payload.instanceId, payload.slot);
       }),
       this.bus.on('cmd:unequipEquipment', (payload) => {
-        this.unequipEquipment(payload.slot);
+        this.unequipEquipment(payload.slot, payload.to, payload.x, payload.y);
       }),
       this.bus.on('cmd:switchWeapon', (payload) => {
         this.switchWeapon(payload.index);
       }),
       this.bus.on('cmd:attachMod', (payload) => {
-        this.attachMod(payload.instanceId, payload.slot);
+        this.attachMod(payload.instanceId, payload.slot, payload.weaponSlot);
       }),
       this.bus.on('cmd:detachMod', (payload) => {
-        this.detachMod(payload.slot);
+        this.detachMod(
+          payload.slot,
+          payload.weaponSlot,
+          payload.to,
+          payload.x,
+          payload.y,
+        );
+      }),
+      this.bus.on('cmd:dropMod', (payload) => {
+        this.dropMod(payload.slot, payload.weaponSlot);
       }),
       this.bus.on('cmd:useItem', (payload) => {
         this.useItem(payload.instanceId);
@@ -1632,7 +1650,12 @@ export class InventorySystem implements InventoryPort {
    * sem mochila equipada): o item vai para a stash — na incursão, a troca é
    * recusada (só no abrigo).
    */
-  unequipEquipment(slot: EquipmentSlotId): boolean {
+  unequipEquipment(
+    slot: EquipmentSlotId,
+    to?: ContainerId,
+    x?: number,
+    y?: number,
+  ): boolean {
     if (!isEquipmentSlotId(slot)) {
       this.toast('error', `Slot de equipamento inválido: ${String(slot)}.`);
       return false;
@@ -1660,6 +1683,119 @@ export class InventorySystem implements InventoryPort {
     const def = getItemDef(item.defId);
     const name = def?.name ?? item.defId;
     const weightBefore = this.getCarriedWeightKg();
+    const hasExplicitDestination =
+      to !== undefined || x !== undefined || y !== undefined;
+
+    // P5.7: destino explícito (drag para container/célula) é uma transação
+    // atômica separada; sem `to/x/y` mantém integralmente o fluxo legado.
+    if (hasExplicitDestination) {
+      const destination: ContainerId = to ?? 'backpack';
+      if (!isContainerId(destination)) {
+        this.toast('error', `Destino de equipamento inválido: ${String(destination)}.`);
+        return false;
+      }
+
+      if ((x === undefined) !== (y === undefined)) {
+        this.toast('warning', 'Destino inválido na grade.');
+        return false;
+      }
+
+      if (destination === 'stash' && !this.stashAvailable) {
+        this.stashLockedToast();
+        return false;
+      }
+
+      if (destination === 'belt') {
+        if (slot === 'belt') {
+          this.toast('warning', 'Não é possível guardar o cinto nele mesmo.');
+          return false;
+        }
+        if (!this.beltGrid) {
+          this.toast('warning', 'Nenhum cinto equipado.');
+          return false;
+        }
+        if (!isBeltItem(item)) {
+          this.toast('warning', 'O cinto só aceita itens 1×1.');
+          return false;
+        }
+      }
+
+      if (destination === 'backpack' && slot === 'backpack') {
+        this.toast('warning', 'Não é possível guardar a mochila na própria mochila.');
+        return false;
+      }
+
+      const baseGrid =
+        destination === 'backpack'
+          ? this.backpack
+          : destination === 'stash'
+            ? this.stash
+            : this.beltGrid;
+      if (!baseGrid) {
+        this.toast('warning', 'Nenhum cinto equipado.');
+        return false;
+      }
+
+      const simulated = this.placeItemCopy(
+        baseGrid,
+        item,
+        x,
+        y,
+        destination === 'belt',
+      );
+      if (!simulated) {
+        this.toast(
+          'warning',
+          x !== undefined && y !== undefined
+            ? 'Não cabe nessa posição.'
+            : this.containerSpaceMessage(destination),
+        );
+        return false;
+      }
+
+      if (destination !== 'stash') {
+        const overrides: EquippedWeightOverride =
+          slot === 'armor'
+            ? { armor: null }
+            : slot === 'helmet'
+              ? { helmet: null }
+              : slot === 'belt'
+                ? { belt: null }
+                : { backpack: null };
+        const capacityCandidate: CarryCapacityCandidate = {
+          belt: slot === 'belt' ? null : this.equipment.belt,
+          backpack: slot === 'backpack' ? null : this.equipment.backpack,
+        };
+        const workingBackpack = destination === 'backpack' ? simulated : this.backpack;
+        const workingBelt =
+          slot === 'belt'
+            ? null
+            : destination === 'belt'
+              ? simulated
+              : this.beltGrid;
+        const projectedWeight = this.carriedWeightWith(
+          workingBackpack,
+          workingBelt,
+          overrides,
+        );
+        if (this.exceedsWeightLimit(projectedWeight, capacityCandidate)) {
+          this.toast('warning', this.weightLimitMessage(capacityCandidate));
+          return false;
+        }
+      }
+
+      this.setGrid(destination, simulated);
+      this.equipment[slot] = null;
+      if (slot === 'belt') {
+        this.beltGrid = null;
+      }
+
+      const weightChanged =
+        Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+      this.commit(weightChanged, true);
+      this.toast('success', `Desequipado: ${name}.`);
+      return true;
+    }
 
     // WP1 P5.6: na raid, desequipar uma mochila vazia larga-a no chão em vez
     // de recusar pela stash travada; a capacidade base volta a derivar de null.
@@ -1722,6 +1858,42 @@ export class InventorySystem implements InventoryPort {
 
     this.toast('warning', this.unequipFailureMessage(slot, canUseBackpack));
     return false;
+  }
+
+  /**
+   * Coloca uma cópia validada do item numa cópia da grade destino (célula
+   * exata quando `x`/`y` informados; `autoPlace` caso contrário). Devolve a
+   * grade simulada ou `null` sem mutar a original.
+   */
+  private placeItemCopy(
+    baseGrid: InventoryGrid,
+    instance: ItemInstance,
+    x: number | undefined,
+    y: number | undefined,
+    beltOnly = false,
+  ): InventoryGrid | null {
+    if ((x === undefined) !== (y === undefined)) {
+      return null;
+    }
+
+    const simulated = cloneGrid(baseGrid);
+    const copy = cloneInstance(instance);
+
+    if (x !== undefined && y !== undefined) {
+      const fits = beltOnly
+        ? canPlaceInBelt(simulated, copy, x, y)
+        : canPlace(simulated, copy, x, y);
+      if (!fits || !placeItem(simulated, copy, x, y)) {
+        return null;
+      }
+      return simulated;
+    }
+
+    const placement = autoPlace(simulated, copy);
+    if (!placement || !placeItem(simulated, copy, placement.x, placement.y)) {
+      return null;
+    }
+    return simulated;
   }
 
   private finishUnequip(
@@ -2002,8 +2174,17 @@ export class InventorySystem implements InventoryPort {
   /**
    * Remove a arma do slot informado (padrão: ativo) para a mochila; se não
    * couber, tenta a stash. Sem espaço nos dois, aborta e mantém o loadout.
+   *
+   * P5.7: `to`/`x`/`y` opcionais escolhem um destino/célula explícitos
+   * (validando limites, espaço, peso e `stashAvailable`); quando omitidos o
+   * fluxo legado mochila → stash permanece intacto.
    */
-  unequipWeapon(slot?: WeaponSlotIndex): boolean {
+  unequipWeapon(
+    slot?: WeaponSlotIndex,
+    to?: ContainerId,
+    x?: number,
+    y?: number,
+  ): boolean {
     if (slot !== undefined && !isWeaponSlotIndex(slot)) {
       this.toast('error', `Slot de arma inválido: ${String(slot)}.`);
       return false;
@@ -2024,6 +2205,90 @@ export class InventorySystem implements InventoryPort {
     const candidateEquipped = this.getEquippedWeightInput({
       weapons: candidateWeapons,
     });
+
+    const hasExplicitDestination =
+      to !== undefined || x !== undefined || y !== undefined;
+    if (hasExplicitDestination) {
+      const destination: ContainerId = to ?? 'backpack';
+      if (!isContainerId(destination)) {
+        this.toast('error', `Destino de arma inválido: ${String(destination)}.`);
+        return false;
+      }
+
+      if ((x === undefined) !== (y === undefined)) {
+        this.toast('warning', 'Destino inválido na grade.');
+        return false;
+      }
+
+      if (destination === 'stash' && !this.stashAvailable) {
+        this.stashLockedToast();
+        return false;
+      }
+
+      if (destination === 'belt') {
+        if (!this.beltGrid) {
+          this.toast('warning', 'Nenhum cinto equipado.');
+          return false;
+        }
+        if (!isBeltItem(weapon)) {
+          this.toast('warning', 'O cinto só aceita itens 1×1.');
+          return false;
+        }
+      }
+
+      const baseGrid =
+        destination === 'backpack'
+          ? this.backpack
+          : destination === 'stash'
+            ? this.stash
+            : this.beltGrid;
+      if (!baseGrid) {
+        this.toast('warning', 'Nenhum cinto equipado.');
+        return false;
+      }
+
+      const simulated = this.placeItemCopy(
+        baseGrid,
+        weapon,
+        x,
+        y,
+        destination === 'belt',
+      );
+      if (!simulated) {
+        this.toast(
+          'warning',
+          x !== undefined && y !== undefined
+            ? 'Não cabe nessa posição.'
+            : this.containerSpaceMessage(destination),
+        );
+        return false;
+      }
+
+      if (destination !== 'stash') {
+        const workingBackpack = destination === 'backpack' ? simulated : this.backpack;
+        const workingBelt = destination === 'belt' ? simulated : this.beltGrid;
+        const projectedWeight = this.carriedWeightWith(
+          workingBackpack,
+          workingBelt,
+          { weapons: candidateWeapons },
+        );
+        if (this.exceedsWeightLimit(projectedWeight)) {
+          this.toast('warning', this.weightLimitMessage());
+          return false;
+        }
+      }
+
+      this.setGrid(destination, simulated);
+      this.weapons[target] = null;
+      if (this.activeIndex === target) {
+        this.activeIndex = resolveActiveIndex(this.weapons, this.activeIndex);
+      }
+      const weightChanged =
+        Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+      this.commit(weightChanged, true);
+      return true;
+    }
+
     const backpackCandidate = this.storeWeaponIfPossible(
       'backpack',
       weapon,
@@ -2137,8 +2402,23 @@ export class InventorySystem implements InventoryPort {
     return true;
   }
 
-  attachMod(instanceId: string, slot: EquipSlot): boolean {
-    const weapon = this.getEquippedWeapon();
+  /**
+   * Acopla um mod à arma alvo (`weaponSlot`, default arma ativa), validando
+   * `allowedModSlots`/`modDef.slot`, devolvendo o mod anterior à mochila e
+   * conferindo o peso com o estado candidato. Não troca a arma ativa.
+   */
+  attachMod(
+    instanceId: string,
+    slot: EquipSlot,
+    weaponSlot?: WeaponSlotIndex,
+  ): boolean {
+    if (weaponSlot !== undefined && !isWeaponSlotIndex(weaponSlot)) {
+      this.toast('error', `Slot de arma inválido: ${String(weaponSlot)}.`);
+      return false;
+    }
+
+    const targetIndex = weaponSlot ?? this.activeIndex;
+    const weapon = this.weapons[targetIndex];
     if (!weapon) {
       this.toast('error', 'Equipe uma arma antes de acoplar mods.');
       return false;
@@ -2199,7 +2479,7 @@ export class InventorySystem implements InventoryPort {
     }
 
     if (previousMod) {
-      const result = addItem(simulated, previousMod);
+      const result = addItem(simulated, cloneInstance(previousMod));
       if (result.remainingQuantity > 0) {
         this.toast('warning', 'Sem espaço para devolver o mod atual à mochila.');
         return false;
@@ -2212,8 +2492,8 @@ export class InventorySystem implements InventoryPort {
     };
     const candidateWeapon: ItemInstance = { ...weapon, mods: candidateMods };
     const candidateWeapons: [ItemInstance | null, ItemInstance | null] = [
-      this.activeIndex === 0 ? candidateWeapon : this.weapons[0],
-      this.activeIndex === 1 ? candidateWeapon : this.weapons[1],
+      targetIndex === 0 ? candidateWeapon : this.weapons[0],
+      targetIndex === 1 ? candidateWeapon : this.weapons[1],
     ];
     if (
       this.exceedsWeightLimit(
@@ -2249,8 +2529,27 @@ export class InventorySystem implements InventoryPort {
     return true;
   }
 
-  detachMod(slot: EquipSlot): boolean {
-    const weapon = this.getEquippedWeapon();
+  /**
+   * Desacopla um mod da arma alvo (`weaponSlot`, default ativa).
+   *
+   * Sem `to/x/y` mantém o fluxo legado para a mochila. Com destino explícito
+   * aceita backpack/stash/belt na célula exata ou `autoPlace`, validando
+   * espaço, limites, peso e `stashAvailable`.
+   */
+  detachMod(
+    slot: EquipSlot,
+    weaponSlot?: WeaponSlotIndex,
+    to?: ContainerId,
+    x?: number,
+    y?: number,
+  ): boolean {
+    if (weaponSlot !== undefined && !isWeaponSlotIndex(weaponSlot)) {
+      this.toast('error', `Slot de arma inválido: ${String(weaponSlot)}.`);
+      return false;
+    }
+
+    const targetIndex = weaponSlot ?? this.activeIndex;
+    const weapon = this.weapons[targetIndex];
     if (!weapon) {
       this.toast('error', 'Equipe uma arma antes de remover mods.');
       return false;
@@ -2268,16 +2567,100 @@ export class InventorySystem implements InventoryPort {
     }
 
     const weightBefore = this.getCarriedWeightKg();
-    const simulated = cloneGrid(this.backpack);
     const candidateMods: Partial<Record<EquipSlot, ItemInstance>> = {
       ...(weapon.mods ?? {}),
     };
     delete candidateMods[slot];
     const candidateWeapon: ItemInstance = { ...weapon, mods: candidateMods };
     const candidateWeapons: [ItemInstance | null, ItemInstance | null] = [
-      this.activeIndex === 0 ? candidateWeapon : this.weapons[0],
-      this.activeIndex === 1 ? candidateWeapon : this.weapons[1],
+      targetIndex === 0 ? candidateWeapon : this.weapons[0],
+      targetIndex === 1 ? candidateWeapon : this.weapons[1],
     ];
+
+    const hasExplicitDestination =
+      to !== undefined || x !== undefined || y !== undefined;
+    if (hasExplicitDestination) {
+      const destination: ContainerId = to ?? 'backpack';
+      if (!isContainerId(destination)) {
+        this.toast('error', `Destino de mod inválido: ${String(destination)}.`);
+        return false;
+      }
+
+      if ((x === undefined) !== (y === undefined)) {
+        this.toast('warning', 'Destino inválido na grade.');
+        return false;
+      }
+
+      if (destination === 'stash' && !this.stashAvailable) {
+        this.stashLockedToast();
+        return false;
+      }
+
+      if (destination === 'belt') {
+        if (!this.beltGrid) {
+          this.toast('warning', 'Nenhum cinto equipado.');
+          return false;
+        }
+        if (!isBeltItem(mod)) {
+          this.toast('warning', 'O cinto só aceita itens 1×1.');
+          return false;
+        }
+      }
+
+      const baseGrid =
+        destination === 'backpack'
+          ? this.backpack
+          : destination === 'stash'
+            ? this.stash
+            : this.beltGrid;
+      if (!baseGrid) {
+        this.toast('warning', 'Nenhum cinto equipado.');
+        return false;
+      }
+
+      const simulated = this.placeItemCopy(
+        baseGrid,
+        mod,
+        x,
+        y,
+        destination === 'belt',
+      );
+      if (!simulated) {
+        this.toast(
+          'warning',
+          x !== undefined && y !== undefined
+            ? 'Não cabe nessa posição.'
+            : this.containerSpaceMessage(destination),
+        );
+        return false;
+      }
+
+      if (destination !== 'stash') {
+        const workingBackpack = destination === 'backpack' ? simulated : this.backpack;
+        const workingBelt = destination === 'belt' ? simulated : this.beltGrid;
+        const projectedWeight = this.carriedWeightWith(
+          workingBackpack,
+          workingBelt,
+          { weapons: candidateWeapons },
+        );
+        if (this.exceedsWeightLimit(projectedWeight)) {
+          this.toast('warning', this.weightLimitMessage());
+          return false;
+        }
+      }
+
+      this.setGrid(destination, simulated);
+      const mods: Partial<Record<EquipSlot, ItemInstance>> = { ...(weapon.mods ?? {}) };
+      delete mods[slot];
+      weapon.mods = mods;
+
+      const weightChanged =
+        Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+      this.commit(weightChanged, true);
+      return true;
+    }
+
+    const simulated = cloneGrid(this.backpack);
     const projectedWeight =
       this.carriedWeightWith(simulated, this.beltGrid, {
         weapons: candidateWeapons,
@@ -2302,6 +2685,553 @@ export class InventorySystem implements InventoryPort {
       Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
     this.commit(weightChanged, true);
     return true;
+  }
+
+  /**
+   * P5.7: na raid (`!stashAvailable`) desacopla o mod da arma alvo e o larga
+   * no chão via `inventory:itemDropped`; na Base descarta permanentemente
+   * sem emitir evento. Nunca troca a arma ativa.
+   */
+  dropMod(slot: EquipSlot, weaponSlot?: WeaponSlotIndex): boolean {
+    if (weaponSlot !== undefined && !isWeaponSlotIndex(weaponSlot)) {
+      this.toast('error', `Slot de arma inválido: ${String(weaponSlot)}.`);
+      return false;
+    }
+
+    const targetIndex = weaponSlot ?? this.activeIndex;
+    const weapon = this.weapons[targetIndex];
+    if (!weapon) {
+      this.toast('error', 'Equipe uma arma antes de remover mods.');
+      return false;
+    }
+
+    if (!isEquipSlot(slot)) {
+      this.toast('error', `Slot de mod inválido: ${String(slot)}.`);
+      return false;
+    }
+
+    const mod = weapon.mods?.[slot];
+    if (!mod) {
+      this.toast('info', `Nenhum mod acoplado no slot ${slot}.`);
+      return false;
+    }
+
+    const dropped = cloneInstance(mod);
+    const def = getItemDef(mod.defId);
+    const name = def?.name ?? mod.defId;
+    const weightBefore = this.getCarriedWeightKg();
+
+    const mods: Partial<Record<EquipSlot, ItemInstance>> = { ...(weapon.mods ?? {}) };
+    delete mods[slot];
+    weapon.mods = mods;
+
+    const weightChanged =
+      Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+    const dropOnGround = !this.stashAvailable;
+    this.commit(weightChanged, true);
+
+    if (dropOnGround) {
+      this.toast('info', `Mod largado no chão: ${name}.`);
+      this.bus.emit('inventory:itemDropped', { instance: dropped });
+    } else {
+      this.toast('info', `Descartado: ${name}.`);
+    }
+    return true;
+  }
+
+  /**
+   * Repõe um item substituído (arma/equipamento) preferencialmente na caixa
+   * (célula liberada ou `autoPlace`), depois na mochila. `null` = sem espaço.
+   * As grades de trabalho são cópias; o chamador valida o peso depois.
+   */
+  private returnReplacedItem(
+    workingContainer: InventoryGrid,
+    workingBackpack: InventoryGrid,
+    previous: ItemInstance,
+    preferredX: number,
+    preferredY: number,
+  ): 'container' | 'backpack' | null {
+    const containerCopy = cloneInstance(previous);
+    if (
+      canPlace(workingContainer, containerCopy, preferredX, preferredY) &&
+      placeItem(workingContainer, containerCopy, preferredX, preferredY)
+    ) {
+      return 'container';
+    }
+
+    const containerAuto = cloneInstance(previous);
+    if (addItem(workingContainer, containerAuto).remainingQuantity === 0) {
+      return 'container';
+    }
+
+    const backpackCopy = cloneInstance(previous);
+    if (addItem(workingBackpack, backpackCopy).remainingQuantity === 0) {
+      return 'backpack';
+    }
+
+    return null;
+  }
+
+  /**
+   * P5.7: retira uma arma/vestível da grade da caixa aberta e equipa no slot
+   * indicado (`weaponSlot`/`equipmentSlot`; sem alvo infere pelo tipo). Se o
+   * slot estiver ocupado, o item anterior volta à caixa (célula liberada ou
+   * espaço livre) ou à mochila como fallback. Tudo é simulado antes do commit:
+   * falha devolve `{ ok:false, tone, message }` sem mutar caixa/inventário.
+   */
+  equipFromContainer(
+    containerGrid: InventoryGrid,
+    instanceId: string,
+    target: {
+      readonly weaponSlot?: WeaponSlotIndex;
+      readonly equipmentSlot?: EquipmentSlotId;
+    },
+  ): ContainerTransferOutcome {
+    if (!containerGrid || typeof containerGrid !== 'object') {
+      return { ok: false, tone: 'error', message: 'Caixa indisponível.' };
+    }
+
+    if (
+      target.weaponSlot !== undefined &&
+      !isWeaponSlotIndex(target.weaponSlot)
+    ) {
+      return {
+        ok: false,
+        tone: 'error',
+        message: `Slot de arma inválido: ${String(target.weaponSlot)}.`,
+      };
+    }
+    if (
+      target.equipmentSlot !== undefined &&
+      !isEquipmentSlotId(target.equipmentSlot)
+    ) {
+      return {
+        ok: false,
+        tone: 'error',
+        message: `Slot de equipamento inválido: ${String(target.equipmentSlot)}.`,
+      };
+    }
+    if (target.weaponSlot !== undefined && target.equipmentSlot !== undefined) {
+      return {
+        ok: false,
+        tone: 'error',
+        message: 'Escolha apenas um slot de destino.',
+      };
+    }
+
+    const sourceEntry = findItem(containerGrid, instanceId);
+    if (!sourceEntry) {
+      return { ok: false, tone: 'error', message: 'Item não encontrado na caixa.' };
+    }
+
+    const def = getItemDef(sourceEntry.instance.defId);
+    if (!def) {
+      return { ok: false, tone: 'error', message: 'Item desconhecido.' };
+    }
+
+    let weaponSlot = target.weaponSlot;
+    let equipmentSlot = target.equipmentSlot;
+    if (weaponSlot === undefined && equipmentSlot === undefined) {
+      if (def.category === 'weapon') {
+        weaponSlot =
+          this.weapons[this.activeIndex] === null
+            ? this.activeIndex
+            : this.weapons[0] === null
+              ? 0
+              : this.weapons[1] === null
+                ? 1
+                : this.activeIndex;
+      } else if (def.category === 'equipment' && def.equipment) {
+        equipmentSlot = def.equipment.slot;
+      } else {
+        return {
+          ok: false,
+          tone: 'error',
+          message: 'Destino inválido para o item.',
+        };
+      }
+    }
+
+    const sourceX = sourceEntry.x;
+    const sourceY = sourceEntry.y;
+    const weightBefore = this.getCarriedWeightKg();
+
+    if (weaponSlot !== undefined) {
+      if (def.category !== 'weapon' || !getWeaponDef(sourceEntry.instance.defId)) {
+        return {
+          ok: false,
+          tone: 'error',
+          message: 'O item selecionado não é uma arma.',
+        };
+      }
+
+      const workingContainer = cloneGrid(containerGrid);
+      const newWeapon = removeItem(workingContainer, instanceId);
+      if (!newWeapon) {
+        return {
+          ok: false,
+          tone: 'error',
+          message: 'Item não encontrado na caixa.',
+        };
+      }
+
+      const workingBackpack = cloneGrid(this.backpack);
+      const previousWeapon = this.weapons[weaponSlot];
+      if (previousWeapon) {
+        const returned = this.returnReplacedItem(
+          workingContainer,
+          workingBackpack,
+          previousWeapon,
+          sourceX,
+          sourceY,
+        );
+        if (!returned) {
+          return {
+            ok: false,
+            tone: 'warning',
+            message: 'Sem espaço na caixa ou na mochila para guardar a arma substituída.',
+          };
+        }
+      }
+
+      const candidateWeapons: [ItemInstance | null, ItemInstance | null] = [
+        weaponSlot === 0 ? newWeapon : this.weapons[0],
+        weaponSlot === 1 ? newWeapon : this.weapons[1],
+      ];
+      if (
+        this.exceedsWeightLimit(
+          this.carriedWeightWith(workingBackpack, this.beltGrid, {
+            weapons: candidateWeapons,
+          }),
+        )
+      ) {
+        return {
+          ok: false,
+          tone: 'warning',
+          message: this.weightLimitMessage(),
+        };
+      }
+
+      this.backpack = workingBackpack;
+      this.weapons[weaponSlot] = newWeapon;
+      this.activeIndex = weaponSlot;
+
+      const weightChanged =
+        Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+      this.commit(weightChanged, true);
+      return { ok: true, grid: workingContainer };
+    }
+
+    if (equipmentSlot === undefined) {
+      return {
+        ok: false,
+        tone: 'error',
+        message: 'Destino inválido para o item.',
+      };
+    }
+
+    if (def.category !== 'equipment' || !def.equipment) {
+      return {
+        ok: false,
+        tone: 'error',
+        message: 'O item selecionado não é um equipamento.',
+      };
+    }
+
+    if (def.equipment.slot !== equipmentSlot) {
+      return {
+        ok: false,
+        tone: 'error',
+        message: `${def.name} não é equipamento de ${equipmentSlot}.`,
+      };
+    }
+
+    if (equipmentSlot === 'backpack' && !def.equipment.backpackGrid) {
+      return {
+        ok: false,
+        tone: 'error',
+        message: `${def.name} não define uma grade de mochila.`,
+      };
+    }
+
+    const workingContainer = cloneGrid(containerGrid);
+    const workingItem = removeItem(workingContainer, instanceId);
+    if (!workingItem) {
+      return {
+        ok: false,
+        tone: 'error',
+        message: 'Item não encontrado na caixa.',
+      };
+    }
+
+    let workingBackpack = cloneGrid(this.backpack);
+    let workingBelt = this.beltGrid;
+
+    if (equipmentSlot === 'belt') {
+      const slots = def.equipment.beltSlots ?? BELT_GRID.w;
+      const needsRebuild =
+        !workingBelt || workingBelt.width !== slots || workingBelt.height !== 1;
+      if (needsRebuild) {
+        const rebuilt = this.rebuildGrid(
+          workingBelt ? workingBelt.items : [],
+          slots,
+          1,
+          true,
+        );
+        if (!rebuilt) {
+          return {
+            ok: false,
+            tone: 'warning',
+            message: 'Esvazie o cinto antes de trocar.',
+          };
+        }
+        workingBelt = rebuilt;
+      }
+    }
+
+    if (equipmentSlot === 'backpack') {
+      const targetSize = def.equipment.backpackGrid;
+      if (!targetSize) {
+        return {
+          ok: false,
+          tone: 'error',
+          message: `${def.name} não define uma grade de mochila.`,
+        };
+      }
+      if (
+        workingBackpack.width !== targetSize.w ||
+        workingBackpack.height !== targetSize.h
+      ) {
+        const rebuilt = this.rebuildGrid(
+          workingBackpack.items,
+          targetSize.w,
+          targetSize.h,
+          false,
+        );
+        if (!rebuilt) {
+          return {
+            ok: false,
+            tone: 'warning',
+            message: 'Esvazie a mochila antes de trocar.',
+          };
+        }
+        workingBackpack = rebuilt;
+      }
+    }
+
+    const previous = this.equipment[equipmentSlot];
+    if (previous) {
+      const returned = this.returnReplacedItem(
+        workingContainer,
+        workingBackpack,
+        previous,
+        sourceX,
+        sourceY,
+      );
+      if (!returned) {
+        return {
+          ok: false,
+          tone: 'warning',
+          message:
+            'Sem espaço na caixa ou na mochila para guardar o equipamento substituído.',
+        };
+      }
+    }
+
+    const candidateEquipment: EquipmentState = {
+      armor: equipmentSlot === 'armor' ? workingItem : this.equipment.armor,
+      helmet: equipmentSlot === 'helmet' ? workingItem : this.equipment.helmet,
+      belt: equipmentSlot === 'belt' ? workingItem : this.equipment.belt,
+      backpack:
+        equipmentSlot === 'backpack' ? workingItem : this.equipment.backpack,
+    };
+    const projectedWeight = this.carriedWeightWith(
+      workingBackpack,
+      workingBelt,
+      candidateEquipment,
+    );
+    if (this.exceedsWeightLimit(projectedWeight, candidateEquipment)) {
+      return {
+        ok: false,
+        tone: 'warning',
+        message: this.weightLimitMessage(candidateEquipment),
+      };
+    }
+
+    this.backpack = workingBackpack;
+    this.equipment[equipmentSlot] = workingItem;
+    if (equipmentSlot === 'belt') {
+      this.beltGrid = workingBelt;
+    }
+
+    const weightChanged =
+      Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+    this.commit(weightChanged, true);
+    return { ok: true, grid: workingContainer };
+  }
+
+  /**
+   * P5.7: retira arma/vestível do operador e coloca na grade da caixa aberta
+   * na célula exata `x`/`y` (ou `autoPlace`). Valida regras legadas (mochila/
+   * cinto com conteúdo não saem), espaço e limites; falha = nada muda.
+   */
+  unequipToContainer(
+    containerGrid: InventoryGrid,
+    request:
+      | {
+          readonly kind: 'weapon';
+          readonly slot: WeaponSlotIndex;
+          readonly x?: number;
+          readonly y?: number;
+        }
+      | {
+          readonly kind: 'equipment';
+          readonly slot: EquipmentSlotId;
+          readonly x?: number;
+          readonly y?: number;
+        },
+  ): ContainerTransferOutcome {
+    if (!containerGrid || typeof containerGrid !== 'object') {
+      return { ok: false, tone: 'error', message: 'Caixa indisponível.' };
+    }
+    if (!request || typeof request !== 'object') {
+      return {
+        ok: false,
+        tone: 'error',
+        message: 'Pedido de desequipamento inválido.',
+      };
+    }
+
+    const { x, y } = request;
+    if ((x === undefined) !== (y === undefined)) {
+      return {
+        ok: false,
+        tone: 'warning',
+        message: 'Destino inválido na grade.',
+      };
+    }
+
+    const placeInContainer = (instance: ItemInstance): InventoryGrid | null => {
+      const simulated = cloneGrid(containerGrid);
+      const copy = cloneInstance(instance);
+      if (x !== undefined && y !== undefined) {
+        if (!canPlace(simulated, copy, x, y)) {
+          return null;
+        }
+        if (!placeItem(simulated, copy, x, y)) {
+          return null;
+        }
+        return simulated;
+      }
+      const placement = autoPlace(simulated, copy);
+      if (!placement || !placeItem(simulated, copy, placement.x, placement.y)) {
+        return null;
+      }
+      return simulated;
+    };
+
+    const placementFailure = (): ContainerTransferOutcome => ({
+      ok: false,
+      tone: 'warning',
+      message:
+        x !== undefined && y !== undefined
+          ? 'Não cabe nessa posição na caixa.'
+          : 'Sem espaço na caixa.',
+    });
+
+    if (request.kind === 'weapon') {
+      if (!isWeaponSlotIndex(request.slot)) {
+        return {
+          ok: false,
+          tone: 'error',
+          message: `Slot de arma inválido: ${String(request.slot)}.`,
+        };
+      }
+
+      const weapon = this.weapons[request.slot];
+      if (!weapon) {
+        return {
+          ok: false,
+          tone: 'info',
+          message: 'Nenhuma arma equipada nesse slot.',
+        };
+      }
+
+      const nextContainer = placeInContainer(weapon);
+      if (!nextContainer) {
+        return placementFailure();
+      }
+
+      const weightBefore = this.getCarriedWeightKg();
+      this.weapons[request.slot] = null;
+      if (this.activeIndex === request.slot) {
+        this.activeIndex = resolveActiveIndex(this.weapons, this.activeIndex);
+      }
+      const weightChanged =
+        Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+      this.commit(weightChanged, true);
+      return { ok: true, grid: nextContainer };
+    }
+
+    if (request.kind === 'equipment') {
+      if (!isEquipmentSlotId(request.slot)) {
+        return {
+          ok: false,
+          tone: 'error',
+          message: `Slot de equipamento inválido: ${String(request.slot)}.`,
+        };
+      }
+
+      const item = this.equipment[request.slot];
+      if (!item) {
+        return {
+          ok: false,
+          tone: 'info',
+          message: 'Nenhum equipamento nesse slot.',
+        };
+      }
+
+      if (request.slot === 'backpack' && this.backpack.items.length > 0) {
+        return {
+          ok: false,
+          tone: 'warning',
+          message: 'Esvazie a mochila antes de desequipar ou use LARGAR NO CHÃO.',
+        };
+      }
+
+      if (
+        request.slot === 'belt' &&
+        this.beltGrid &&
+        this.beltGrid.items.length > 0
+      ) {
+        return {
+          ok: false,
+          tone: 'warning',
+          message: 'Esvazie o cinto antes de desequipar.',
+        };
+      }
+
+      const nextContainer = placeInContainer(item);
+      if (!nextContainer) {
+        return placementFailure();
+      }
+
+      const weightBefore = this.getCarriedWeightKg();
+      this.equipment[request.slot] = null;
+      if (request.slot === 'belt') {
+        this.beltGrid = null;
+      }
+      const weightChanged =
+        Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+      this.commit(weightChanged, true);
+      return { ok: true, grid: nextContainer };
+    }
+
+    return {
+      ok: false,
+      tone: 'error',
+      message: 'Pedido de desequipamento inválido.',
+    };
   }
 
   useItem(instanceId: string): boolean {
