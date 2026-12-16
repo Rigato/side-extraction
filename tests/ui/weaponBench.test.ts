@@ -85,3 +85,64 @@ describe('weaponBench — stats reais de WEAPON_DEFS + MOD_DEFS', () => {
     ).toBeNull();
   });
 });
+
+
+describe('weaponBench — allowedModSlots/supportedSlotCount (P5.2 #4)', () => {
+  const expectedAllowed = {
+    weapon_pistol: ['muzzle', 'optic', 'magazine'],
+    weapon_smg: ['muzzle', 'optic', 'underbarrel', 'magazine', 'stock'],
+    weapon_shotgun: ['muzzle', 'optic', 'underbarrel', 'stock'],
+    weapon_carbine: ['muzzle', 'optic', 'underbarrel', 'magazine', 'stock'],
+    weapon_rifle: ['muzzle', 'optic', 'underbarrel', 'magazine', 'stock'],
+    weapon_sniper: ['muzzle', 'optic', 'magazine', 'stock'],
+    weapon_grenade_launcher: ['optic', 'stock'],
+  } as const;
+
+  it('expõe os slots suportados e a contagem por arma', () => {
+    for (const [defId, expected] of Object.entries(expectedAllowed)) {
+      const view = buildWeaponBench({ instanceId: 'w', defId, quantity: 1 });
+      expect(view).not.toBeNull();
+      expect(view!.allowedModSlots).toEqual(expected);
+      expect(view!.supportedSlotCount).toBe(expected.length);
+    }
+  });
+
+  it('mod legado em slot incompatível continua efetivo nas stats até ser removido', () => {
+    const pistolWithLegacyStock = buildWeaponBench({
+      instanceId: 'w',
+      defId: 'weapon_pistol',
+      quantity: 1,
+      mods: { stock: mod('legacy-stock', 'mod_stock_heavy') },
+    });
+    expect(pistolWithLegacyStock).not.toBeNull();
+    expect(pistolWithLegacyStock!.supportedSlotCount).toBe(3);
+    expect(pistolWithLegacyStock!.allowedModSlots).not.toContain('stock');
+    expect(pistolWithLegacyStock!.mods.stock?.defId).toBe('mod_stock_heavy');
+    expect(pistolWithLegacyStock!.stats.recoilKickDeg).toBeCloseTo(
+      WEAPON_DEFS.weapon_pistol.recoilKickDeg *
+        (MOD_DEFS.mod_stock_heavy.recoilMultiplier ?? 1),
+      5,
+    );
+    const stabilityBar = pistolWithLegacyStock!.bars.find(
+      (bar) => bar.id === 'stability',
+    );
+    expect(stabilityBar?.deltaPercent).not.toBeNull();
+
+    const shotgunWithLegacyMag = buildWeaponBench({
+      instanceId: 's',
+      defId: 'weapon_shotgun',
+      quantity: 1,
+      mods: { magazine: mod('legacy-mag', 'mod_extended_mag') },
+    });
+    expect(shotgunWithLegacyMag).not.toBeNull();
+    expect(shotgunWithLegacyMag!.allowedModSlots).not.toContain('magazine');
+    const expectedMag = Math.round(
+      WEAPON_DEFS.weapon_shotgun.magazineSize *
+        (MOD_DEFS.mod_extended_mag.magazineMultiplier ?? 1),
+    );
+    expect(shotgunWithLegacyMag!.stats.magazineSize).toBe(expectedMag);
+    expect(
+      shotgunWithLegacyMag!.bars.find((bar) => bar.id === 'magazine')?.display,
+    ).toBe(String(expectedMag));
+  });
+});

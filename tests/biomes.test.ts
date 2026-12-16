@@ -87,12 +87,15 @@ function sha256(value: string): string {
  * e caixotes temáticos com posicionamento variado em plataformas/nichos).
  * O baseline segue congelando o caminho padrão/industrial byte a byte.
  */
+// P5.2: baseline industrial atualizado de forma intencional — BUG #8 passou a
+// incluir o sufixo da seed/contentSeed nos ids de container e o Item #7 passou
+// a marcar `isVaultRoom` nos containers da sala do cofre.
 const INDUSTRIAL_BASELINE: Readonly<Record<number, string>> = {
-  1: 'e9a62e262d6a019092ac2198ce533e0fa15797c6688ee4b72d093778e59fc1e8',
-  7: '682b130d4a7c9ef24b3708e60e38cda59534c2d4efbcc33d4afb4f7fa1a3cc31',
-  42: 'e09bd68d394e632fc4107baee405a9608d1dad0c5437cc637ce26cd9faa676e9',
-  4242: '62df0dacf7449e2b4ebbd45fbd984c1eb0540c4fbd22757a28063e3eb9ff0313',
-  20261209: 'dc1fc0543d23c03febb9fa7619d2c5aeaf4b80e94d2781e471db0148384c5695',
+  1: 'f9d61bbd887ebf8884a2a7ec8c0167bb541e96fb9f18c97c86c5462fa7833b6e',
+  7: 'f1bda01768711f7031ccb7df022751403d8080f172bfb9dac052d33f96559121',
+  42: '06b6e3755663f730402be14d4ce2748a5e04475e2f371a6a9c30610d8a44bbb3',
+  4242: '2d5c575528f4acfbd2fcee5d91716398c9a1de39b284b24c34b3963dba8920c6',
+  20261209: 'e39cc1078f1d0464bbcba2695b3047c78da67c7ba696e8a97d65c2ceaa1941f5',
 };
 
 describe('metadados dos biomas', () => {

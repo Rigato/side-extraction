@@ -37,6 +37,7 @@ import { OperatorPreview } from '../equipment/OperatorPreview';
 import { DragGhost } from './DragGhost';
 import { InventoryGrid, type CellPreview } from './InventoryGrid';
 import { ItemDetails, type RepairActionView } from './ItemDetails';
+import { OperatorVitals, type OperatorVitalsData } from './OperatorVitals';
 import { PetSafePanel } from './PetSafePanel';
 import { StoragePanel } from './StoragePanel';
 import { ThinWeightBar } from './ThinWeightBar';
@@ -47,6 +48,7 @@ import {
   canPlaceInstance,
   clampItemCell,
   containerLabel,
+  EQUIP_SLOT_LABEL,
   findEquippedSlotIndex,
   findFreePlacement,
   findGridItem,
@@ -65,6 +67,7 @@ import {
   resolveItemDef,
   safeAcceptsInstance,
   safeStorageGrid,
+  weaponAllowsSlot,
   type Cell,
   type DropProbeResult,
   type ItemDefLookup,
@@ -82,6 +85,12 @@ export interface InventoryWorkspaceProps {
    * teste mostram; a incursão esconde o bloco inteiro (sem vazio morto).
    */
   stashAvailable?: boolean;
+  /**
+   * Vitais do operador em incursão (HP/ESTAMINA do `state:snapshot`). `null`
+   * (padrão) esconde o bloco — é o caso do Abrigo e dos testes que renderizam
+   * o Workspace diretamente sem snapshot de gameplay.
+   */
+  vitals?: OperatorVitalsData | null;
   /**
    * USAR no painel de detalhes. A incursão e a sala de teste usam; o abrigo
    * desliga porque a próxima run recria o operador com HP cheio.
@@ -228,6 +237,7 @@ export function InventoryWorkspace({
   defs: defsOverride,
   cellSize,
   stashAvailable: stashAvailableOverride,
+  vitals = null,
   allowUse = true,
   allowDisassemble = true,
   allowFastMove = false,
@@ -774,6 +784,16 @@ export function InventoryWorkspace({
       reject('Selecione um mod na mochila para acoplar.');
       return;
     }
+    // A UI não emite comando que o backend recusaria: só a arma ativa e os
+    // slots que ela suporta (`allowedModSlots`) podem receber mods.
+    if (!activeWeapon) {
+      reject('Equipe uma arma antes de acoplar mods.');
+      return;
+    }
+    if (!weaponAllowsSlot(activeWeapon, slot)) {
+      reject(`Slot ${EQUIP_SLOT_LABEL[slot]} não suportado pela arma ativa.`);
+      return;
+    }
 
     inventoryCommands.attachMod(heldMod.instanceId, slot);
     emitUiSfx('ui_drop', 0.7);
@@ -813,6 +833,12 @@ export function InventoryWorkspace({
 
     if (!activeWeapon) {
       reject('Equipe uma arma antes de acoplar mods.');
+      return;
+    }
+    // Duplo clique não deve acoplar em slot que a arma não suporta (o backend
+    // também recusa); mantém o mod "em mãos" sem emitir `cmd:attachMod`.
+    if (!weaponAllowsSlot(activeWeapon, slot)) {
+      reject(`Slot ${EQUIP_SLOT_LABEL[slot]} não suportado pela arma ativa.`);
       return;
     }
 
@@ -1158,6 +1184,7 @@ export function InventoryWorkspace({
       <div className="grid gap-2 lg:grid-cols-[18.5rem_auto_21.5rem] lg:items-stretch">
         <aside className="flex min-w-0 flex-col gap-2.5">
           <OperatorPreview loadout={state.loadout} />
+          {vitals && <OperatorVitals vitals={vitals} />}
           <EquipmentStrip
             loadout={state.loadout}
             defs={defs}

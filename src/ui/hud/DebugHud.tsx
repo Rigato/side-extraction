@@ -20,7 +20,9 @@ import { RaidStatus } from './RaidStatus';
 import { WeaponPanel } from './WeaponPanel';
 
 const FALLBACK_MAX_HP = 100;
+const FALLBACK_MAX_STAMINA = 100;
 const FALLBACK_MAX_WEIGHT_KG = 40;
+const SPRINT_WEIGHT_BLOCK_RATIO = 0.95;
 const BELT_SLOTS = 3;
 
 function formatNumber(value: number | undefined, digits = 0): string {
@@ -148,13 +150,14 @@ function VitalsCluster({ state }: { state: GameState | null }) {
 
   const hp = run?.hp ?? FALLBACK_MAX_HP;
   const maxHp = run?.maxHp ?? FALLBACK_MAX_HP;
-  const stamina = run?.stamina ?? FALLBACK_MAX_HP;
-  const maxStamina = run?.maxStamina ?? FALLBACK_MAX_HP;
+  const stamina = run?.stamina ?? FALLBACK_MAX_STAMINA;
+  const maxStamina = run?.maxStamina ?? FALLBACK_MAX_STAMINA;
   const weightKg = run?.inventory.weightKg ?? 0;
   const maxWeightKg = run?.inventory.maxWeightKg ?? FALLBACK_MAX_WEIGHT_KG;
   const ratio =
     player?.weightRatio ??
     (maxWeightKg > 0 ? Math.min(1.2, weightKg / maxWeightKg) : 0);
+  const sprintBlockedByWeight = ratio >= SPRINT_WEIGHT_BLOCK_RATIO;
   const band = weightBand(ratio);
   const hpLow = maxHp > 0 && hp / maxHp <= 0.25;
 
@@ -221,11 +224,19 @@ function VitalsCluster({ state }: { state: GameState | null }) {
         bare
         size="sm"
         segments={20}
-        tone="cyan"
+        tone={sprintBlockedByWeight ? 'rust' : 'cyan'}
         value={stamina}
         max={maxStamina}
         ariaLabel="Stamina"
       />
+      {sprintBlockedByWeight && (
+        <p
+          role="status"
+          className="mt-1 border border-rust/60 bg-rust/10 px-1.5 py-0.5 text-[8px] tracking-[0.12em] text-rust"
+        >
+          SPRINT BLOQUEADO (PESO ≥95%)
+        </p>
+      )}
 
       <div className="mt-1.5 flex items-baseline justify-between gap-2 text-[9px] tracking-[0.12em]">
         <span className="text-muted">
@@ -418,6 +429,7 @@ function DebugDrawer({
           {presentation.kind === 'gamepad' ? (
             <>
               <span className="text-ink">STICK ESQ.</span> mover/agachar ·{' '}
+              <span className="text-ink">L3</span> correr ·{' '}
               <span className="text-ink">STICK DIR.</span> mira 360° ·{' '}
               <span className="text-ink">{presentation.label('jump')}</span>{' '}
               pular/soltar ·{' '}
@@ -437,6 +449,7 @@ function DebugDrawer({
           ) : (
             <>
               <span className="text-ink">A/D</span> mover ·{' '}
+              <span className="text-ink">SHIFT</span> correr ·{' '}
               <span className="text-ink">S</span> agachar ·{' '}
               <span className="text-ink">ESPAÇO</span> pular/soltar ·{' '}
               <span className="text-ink">RMB/E</span> grapple ·{' '}

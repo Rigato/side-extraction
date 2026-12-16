@@ -43,6 +43,7 @@ const BASE_WEAPON: WeaponDef = {
   id: 'weapon_test',
   ammoType: '9mm',
   fireMode: 'auto',
+  allowedModSlots: ['muzzle', 'optic', 'underbarrel', 'magazine', 'stock'],
   damage: 10,
   pellets: 1,
   rpm: 600,

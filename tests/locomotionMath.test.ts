@@ -6,9 +6,10 @@ import {
   resolveJumpVelocity,
   type CrouchStateInput,
 } from '../src/game/systems/locomotionMath';
+import { getWeightProfile } from '../src/game/systems/WeightSystem';
 
 /** `LOCOMOTION.jumpVelocity` (o módulo da cena depende de Phaser). */
-const BASE_JUMP_VELOCITY = -1050;
+const BASE_JUMP_VELOCITY = -770;
 
 const IDLE: CrouchStateInput = {
   anchored: false,
@@ -65,27 +66,45 @@ describe('resolveCrouchState', () => {
   });
 });
 
-describe('resolveJumpVelocity — WP0.1 (pulo pós-hook)', () => {
-  it('pulo normal do chão mantém a velocidade cheia do perfil de peso', () => {
-    expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 1, false)).toBe(-1050);
-    expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 0.78, false)).toBeCloseTo(
-      -819,
-    );
-    expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 0.65, false)).toBeCloseTo(
-      -682.5,
-    );
+describe('resolveJumpVelocity — P5.2 (pulo Opção B, -770 px/s)', () => {
+  it('pulo normal leve usa os -770 px/s cheios (multiplicador 1.00)', () => {
+    expect(getWeightProfile(0.2).jumpMultiplier).toBe(1);
+    expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 1, false)).toBe(-770);
   });
 
-  it('pulo ancorado aplica somente o redutor releaseJumpMultiplier', () => {
-    expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 1, true)).toBeCloseTo(-756);
+  it('pulo normal nominal/pesado aplica o multiplicador do perfil de peso', () => {
+    const nominal = getWeightProfile(0.7);
+    const heavy = getWeightProfile(0.9);
+    const overloaded = getWeightProfile(1.1);
+
+    expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, nominal.jumpMultiplier, false)).toBeCloseTo(
+      -770 * 0.92,
+      6,
+    );
+    expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, heavy.jumpMultiplier, false)).toBeCloseTo(
+      -770 * 0.78,
+      6,
+    );
+    expect(
+      resolveJumpVelocity(BASE_JUMP_VELOCITY, overloaded.jumpMultiplier, false),
+    ).toBeCloseTo(-770 * 0.65, 6);
+  });
+
+  it('pulo ancorado aplica somente o redutor releaseJumpMultiplier (0.72×)', () => {
+    expect(GRAPPLE.releaseJumpMultiplier).toBe(0.72);
+    expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 1, true)).toBeCloseTo(
+      -554.4,
+      6,
+    );
     expect(resolveJumpVelocity(BASE_JUMP_VELOCITY, 0.78, true)).toBeCloseTo(
-      -1050 * 0.78 * 0.72,
+      -770 * 0.78 * 0.72,
+      6,
     );
 
     const ratio =
       resolveJumpVelocity(BASE_JUMP_VELOCITY, 1, true) /
       resolveJumpVelocity(BASE_JUMP_VELOCITY, 1, false);
-    expect(ratio).toBeCloseTo(GRAPPLE.releaseJumpMultiplier);
+    expect(ratio).toBeCloseTo(GRAPPLE.releaseJumpMultiplier, 6);
   });
 
   it('o redutor corta ~48% da altura extra (h proporcional a v²)', () => {

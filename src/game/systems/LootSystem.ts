@@ -145,11 +145,24 @@ export class LootSystem {
       return false;
     }
 
-    if (!this.inventory.addLoot(tracked.defId, tracked.quantity)) {
+    const result =
+      typeof this.inventory.tryAddLoot === 'function'
+        ? this.inventory.tryAddLoot(tracked.defId, tracked.quantity)
+        : this.inventory.addLoot(tracked.defId, tracked.quantity)
+          ? { ok: true as const }
+          : { ok: false as const, reason: 'no_space' as const };
+
+    if (!result.ok) {
       const name = getItemDef(tracked.defId)?.name ?? tracked.defId;
+      const message =
+        result.reason === 'overweight'
+          ? `Peso máximo atingido — não é possível carregar ${name}.`
+          : result.reason === 'no_backpack'
+            ? `Sem mochila equipada para carregar ${name}.`
+            : `Sem espaço na mochila para ${name} ×${tracked.quantity}.`;
       this.onToast({
         tone: 'warning',
-        message: `Sem espaço na mochila para ${name} ×${tracked.quantity}.`,
+        message,
       });
       return false;
     }

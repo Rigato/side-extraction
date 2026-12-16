@@ -15,7 +15,7 @@ import type {
   ItemDef,
   ItemInstance,
 } from '../../shared/items';
-import { SAFE_GRID } from '../../shared/items';
+import { MOD_SLOTS, SAFE_GRID } from '../../shared/items';
 import { isSafeEligibleDef } from '../../shared/safeContainer';
 import {
   createEmptyEquipment,
@@ -23,7 +23,12 @@ import {
   type EquipmentState,
   type WeaponSlotIndex,
 } from '../../shared/state';
-import { MOD_DEFS, type ModDef } from '../../shared/weapons';
+import {
+  getWeaponDef,
+  MOD_DEFS,
+  type ModDef,
+  type WeaponDef,
+} from '../../shared/weapons';
 
 /** Lookup de definições; `ITEM_DEFS` (WP1) é a fonte em produção. */
 export type ItemDefLookup = Readonly<Record<string, ItemDef>>;
@@ -877,18 +882,63 @@ export function modSlotForDef(
   return mods?.[defId]?.slot ?? null;
 }
 
-/** O slot aceita este mod? Usado para habilitar/desabilitar cada socket. */
+/**
+ * Slots de mod que a arma suporta (`WeaponDef.allowedModSlots`).
+ *
+ * - sem arma ⇒ nenhum slot;
+ * - `defId` fora de `WEAPON_DEFS` (fixtures de teste/preview) ⇒ todos os slots,
+ *   preservando o comportamento anterior;
+ * - arma real ⇒ exatamente os slots declarados no contrato de gameplay.
+ *
+ * O campo é lido de forma defensiva para compilar também enquanto o WP que o
+ * adiciona a `WeaponDef` ainda não foi salvo; não há efeito colateral nem
+ * aleatoriedade.
+ */
+export function allowedModSlotsForWeapon(
+  weapon: ItemInstance | null | undefined,
+): readonly EquipSlot[] {
+  if (!weapon) {
+    return [];
+  }
+
+  const def = getWeaponDef(weapon.defId) as
+    | (WeaponDef & { readonly allowedModSlots?: readonly EquipSlot[] })
+    | undefined;
+  const allowed = def?.allowedModSlots;
+  return Array.isArray(allowed) ? allowed : MOD_SLOTS;
+}
+
+/** A arma (quando há) suporta este slot de mod? */
+export function weaponAllowsSlot(
+  weapon: ItemInstance | null | undefined,
+  slot: EquipSlot,
+): boolean {
+  return allowedModSlotsForWeapon(weapon).includes(slot);
+}
+
+/**
+ * O slot aceita este mod? Parâmetro opcional `weapon` restringe também pelos
+ * slots suportados pela arma; sem ele o comportamento é o histórico (só o tipo
+ * do mod), preservando chamadores e testes antigos.
+ */
 export function slotAcceptsMod(
   slot: EquipSlot,
   defId: string | null | undefined,
   mods: ModDefLookup | null | undefined = MOD_DEFS,
+  weapon?: ItemInstance | null,
 ): boolean {
-  return modSlotForDef(defId, mods) === slot;
+  if (modSlotForDef(defId, mods) !== slot) {
+    return false;
+  }
+  // Sem o argumento de arma mantém o contrato histórico (fixtures e testes
+  // antigos); quando fornecido, restringe aos slots que a arma realmente tem.
+  return weapon === undefined ? true : weaponAllowsSlot(weapon, slot);
 }
 
 /**
- * Slots que podem receber o mod na arma ativa. Sem arma equipada, ou com mod
- * desconhecido, a lista fica vazia e a UI desabilita os cinco sockets.
+ * Slots que podem receber o mod na arma ativa. Sem arma equipada, com mod
+ * desconhecido ou com um slot não suportado pela arma, a lista fica vazia e a
+ * UI desabilita/desmarca os sockets.
  */
 export function compatibleSlots(
   weapon: ItemInstance | null,
@@ -896,7 +946,7 @@ export function compatibleSlots(
   mods: ModDefLookup | null | undefined = MOD_DEFS,
 ): readonly EquipSlot[] {
   const slot = modSlotForDef(defId, mods);
-  return weapon && slot ? [slot] : [];
+  return weapon && slot && weaponAllowsSlot(weapon, slot) ? [slot] : [];
 }
 
 /** Atalho booleano de `compatibleSlots`, para callbacks e testes. */
@@ -1317,10 +1367,15 @@ export interface ModSocketView {
   readonly short: string;
   /** Mod acoplado neste socket, quando houver. */
   readonly mod: ItemInstance | null;
+  /**
+   * A arma suporta este slot (`allowedModSlots`). `false` ⇒ nunca acopla;
+   * um mod legado ainda pode ser removido (`action: 'detach'`).
+   */
+  readonly supported: boolean;
   /** O mod em mãos encaixa neste socket? */
   readonly compatible: boolean;
-  /** Ação oferecida: desacoplar o ocupado ou acoplar o mod em mãos. */
-  readonly action: 'attach' | 'detach';
+  /** Ação oferecida: desacoplar, acoplar ou `N/A` (slot não suportado). */
+  readonly action: 'attach' | 'detach' | 'N/A';
   readonly enabled: boolean;
   /** Motivo/instrução curta (vazio quando habilitada). */
   readonly reason: string;
@@ -1341,49 +1396,98 @@ export function modSocketViews(
   const mods = input.mods ?? MOD_DEFS;
   const modInHands = input.modInHands ?? null;
   const heldSlot = modInHands ? modSlotForDef(modInHands.defId, mods) : null;
+  const allowed = allowedModSlotsForWeapon(weapon);
 
   return EQUIP_SLOT_ORDER.map((slot) => {
     const label = EQUIP_SLOT_LABEL[slot];
+    const short = EQUIP_SLOT_SHORT[slot];
     const mod = weapon?.mods?.[slot] ?? null;
+    const supported = weapon !== null && allowed.includes(slot);
 
-    if (mod) {
-      const enabled = Boolean(weapon && weaponIsActive);
+    // Sem arma: mantém o texto/reason históricos (a UI desabilita tudo).
+    if (!weapon) {
       return {
         slot,
         label,
-        short: EQUIP_SLOT_SHORT[slot],
+        short,
+        mod: null,
+        supported: false,
+        compatible: heldSlot === slot,
+        action: 'attach' as const,
+        enabled: false,
+        reason: 'SEM ARMA',
+      };
+    }
+
+    /**
+     * Slot fora de `allowedModSlots` (ex.: coronha da pistola, carregador da
+     * escopeta, underbarrel do sniper). Um mod LEGADO acoplado continua
+     * removível; acoplar outro nunca é oferecido.
+     */
+    if (!supported) {
+      if (mod) {
+        return {
+          slot,
+          label,
+          short,
+          mod,
+          supported: false,
+          compatible: false,
+          action: 'detach' as const,
+          enabled: weaponIsActive,
+          reason: !weaponIsActive
+            ? 'SÓ A ARMA ATIVA DESACOPLA'
+            : `REMOVER ${label} · SLOT NÃO SUPORTADO`,
+        };
+      }
+
+      return {
+        slot,
+        label,
+        short,
+        mod: null,
+        supported: false,
+        compatible: false,
+        action: 'N/A' as const,
+        enabled: false,
+        reason: 'SLOT NÃO SUPORTADO POR ESTA ARMA',
+      };
+    }
+
+    if (mod) {
+      const enabled = Boolean(weaponIsActive);
+      return {
+        slot,
+        label,
+        short,
         mod,
+        supported: true,
         compatible: false,
         action: 'detach' as const,
         enabled,
-        reason: !weapon
-          ? 'SEM ARMA'
-          : !weaponIsActive
-            ? 'SÓ A ARMA ATIVA DESACOPLA'
-            : `REMOVER ${label}`,
+        reason: !weaponIsActive ? 'SÓ A ARMA ATIVA DESACOPLA' : `REMOVER ${label}`,
       };
     }
 
     const compatible = heldSlot === slot;
-    const enabled = Boolean(weapon && weaponIsActive && compatible);
+    const enabled = Boolean(weaponIsActive && compatible);
 
     return {
       slot,
       label,
-      short: EQUIP_SLOT_SHORT[slot],
+      short,
       mod: null,
+      supported: true,
       compatible,
       action: 'attach' as const,
       enabled,
-      reason: !weapon
-        ? 'SEM ARMA'
-        : !weaponIsActive
-          ? 'SÓ A ARMA ATIVA RECEBE MODS'
-          : !modInHands
-            ? 'SELECIONE UM MOD NA MOCHILA'
-            : !compatible
-              ? 'INCOMPATÍVEL COM O MOD EM MÃOS'
-              : `ACOPLAR ${label}`,
+      reason: !weaponIsActive
+        ? 'SÓ A ARMA ATIVA RECEBE MODS'
+        : !modInHands
+          ? 'SELECIONE UM MOD NA MOCHILA'
+          : !compatible
+            ? 'INCOMPATÍVEL COM O MOD EM MÃOS'
+            : `ACOPLAR ${label}`,
     };
   });
 }

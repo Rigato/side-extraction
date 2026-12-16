@@ -38,6 +38,7 @@ export type GamepadPreset = 'xbox' | 'playstation';
 
 export type GamepadButtonAction =
   | 'jump'
+  | 'sprint'
   | 'fire'
   | 'reload'
   | 'swap'
@@ -225,6 +226,7 @@ export interface GamepadSnapshot {
   readonly aimX: number;
   readonly aimY: number;
   readonly crouch: boolean;
+  readonly sprint: boolean;
   readonly jump: boolean;
   readonly fire: boolean;
   readonly fireValue: number;
@@ -253,6 +255,7 @@ export const NEUTRAL_GAMEPAD_SNAPSHOT: GamepadSnapshot = Object.freeze({
   aimX: 0,
   aimY: 0,
   crouch: false,
+  sprint: false,
   jump: false,
   fire: false,
   fireValue: 0,
@@ -374,6 +377,7 @@ export function readGamepadSnapshot(
     aimX: right.x,
     aimY: right.y,
     crouch: left.y >= GAMEPAD_CROUCH_AXIS_THRESHOLD,
+    sprint: isDigitalPressed(at(GAMEPAD_BUTTON_INDEX.stickLeft)),
     jump: isDigitalPressed(at(GAMEPAD_BUTTON_INDEX.jump)),
     fire,
     fireValue: rt,
@@ -402,6 +406,8 @@ export function snapshotActionDown(
     case 'jump':
     case 'confirm':
       return snapshot.jump;
+    case 'sprint':
+      return snapshot.sprint;
     case 'interact':
     case 'cancel':
       return snapshot.interact;
@@ -436,6 +442,7 @@ export function snapshotActionDown(
 
 const ACTIVE_ACTION_ORDER: readonly GamepadButtonAction[] = [
   'jump',
+  'sprint',
   'interact',
   'reload',
   'swap',
@@ -483,6 +490,7 @@ export function snapshotHasNewPress(
 ): boolean {
   const actions: readonly GamepadButtonAction[] = [
     'jump',
+    'sprint',
     'interact',
     'reload',
     'swap',

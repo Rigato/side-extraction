@@ -485,6 +485,57 @@ describe('derivePopulation — tradução de containers', () => {
       expect(createContainerContent(vault)).toEqual(withGuaranteeContent);
     }
   });
+
+  it('marca isVaultRoom nos containers do cofre e propaga a definição em todos os biomas (Item #7)', () => {
+    for (const biome of BIOME_IDS) {
+      for (const seed of SEEDS) {
+        const layout = buildSector(seed, biome);
+        const derived = derivePopulation(layout);
+        const byId = new Map(
+          derived.containers.map((container) => [container.id, container] as const),
+        );
+
+        for (const source of layout.containers) {
+          const expected = source.roomId === layout.vaultRoomId;
+          expect(source.isVaultRoom ?? false, `${biome}/${seed}/${source.id}`).toBe(
+            expected,
+          );
+          const definition = byId.get(source.id);
+          expect(definition, `${biome}/${seed}/${source.id}`).toBeDefined();
+          expect(
+            definition?.isVaultRoom ?? false,
+            `${biome}/${seed}/${source.id}`,
+          ).toBe(expected);
+        }
+      }
+    }
+  });
+
+  it('nunca deixa container do cofre vazio e o conteúdo é determinístico (Item #7)', () => {
+    for (const biome of BIOME_IDS) {
+      for (const seed of SEEDS) {
+        const layout = buildSector(seed, biome);
+        const derived = derivePopulation(layout);
+        const vaultContainers = derived.containers.filter(
+          (container) => container.isVaultRoom === true,
+        );
+        expect(vaultContainers.length, `${biome}/${seed}`).toBeGreaterThanOrEqual(1);
+
+        for (const definition of vaultContainers) {
+          const first = createContainerContent(definition);
+          const second = createContainerContent(definition);
+          expect(first.items.length, `${biome}/${seed}/${definition.id}`).toBeGreaterThan(0);
+          if (definition.tableId === 'vault_crate') {
+            expect(
+              totalQuantity(first, 'loot_electronics'),
+              `${biome}/${seed}/${definition.id}`,
+            ).toBeGreaterThanOrEqual(1);
+          }
+          expect(second, `${biome}/${seed}/${definition.id}`).toEqual(first);
+        }
+      }
+    }
+  });
 });
 
 describe('derivePopulation — densidade por tipo de sala (§5.6)', () => {

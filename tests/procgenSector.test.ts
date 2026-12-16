@@ -394,6 +394,52 @@ describe('buildSector — containers', () => {
     }
   });
 
+  it('marca isVaultRoom em todo container da sala do cofre e em nenhum de fora (Item #7)', () => {
+    for (const seed of SEEDS) {
+      const layout = LAYOUTS.get(seed);
+      if (!layout) {
+        continue;
+      }
+
+      const vaultContainers = layout.containers.filter(
+        (container) => container.roomId === layout.vaultRoomId,
+      );
+      expect(vaultContainers.length, `seed ${seed}`).toBeGreaterThanOrEqual(1);
+      for (const container of vaultContainers) {
+        expect(container.isVaultRoom, `seed ${seed} / ${container.id}`).toBe(true);
+      }
+      for (const container of layout.containers) {
+        if (container.roomId !== layout.vaultRoomId) {
+          expect(container.isVaultRoom, `seed ${seed} / ${container.id}`).not.toBe(true);
+        }
+      }
+    }
+  });
+
+  it('gera ids de container determinísticos com a seed e sem colisão entre seeds (BUG #8)', () => {
+    const allIds = new Set<string>();
+    let total = 0;
+
+    for (const seed of SEEDS) {
+      const layout = LAYOUTS.get(seed);
+      if (!layout) {
+        continue;
+      }
+      const ids = layout.containers.map((container) => container.id);
+      expect(new Set(ids).size, `seed ${seed}`).toBe(ids.length);
+      for (const id of ids) {
+        expect(id, `seed ${seed}`).toMatch(/^container-.+-\d+-[0-9a-z]+$/);
+        allIds.add(id);
+        total += 1;
+      }
+
+      const again = buildSector(seed);
+      expect(again.containers.map((container) => container.id)).toEqual(ids);
+    }
+
+    expect(allIds.size).toBe(total);
+  });
+
   it('usa os 4 perfis temáticos coerentes e 1 keycard fora do cofre', () => {
     for (const seed of SEEDS) {
       const layout = LAYOUTS.get(seed);

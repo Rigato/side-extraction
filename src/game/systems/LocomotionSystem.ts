@@ -9,28 +9,47 @@ import {
   type LedgeMantle,
 } from '../../shared/ledgeMath';
 import {
+  advanceStamina,
+  canAffordNormalJump,
+  FALL_GRAVITY_MULTIPLIER,
+  INITIAL_STAMINA_STATE,
+  isSprintBlockedByWeight,
   resolveCrouchSpeedMultiplier,
   resolveCrouchState,
+  resolveFallGravityMultiplier,
   resolveJumpVelocity,
+  STAMINA,
+  type StaminaState,
 } from './locomotionMath';
 import { getWeightProfile, type WeightProfile } from './WeightSystem';
 import type { GamepadInputReader } from './GamepadSystem';
 
 /**
- * Parâmetros de movimento do plano (seção 9.3).
+ * Parâmetros de movimento do plano (seção 9.3 + P5.2).
  */
 export const LOCOMOTION = {
-  runSpeed: 360,
+  walkSpeed: 270,
+  sprintSpeed: 414,
+  /** Alias histórico de `walkSpeed` (HUD/telemetria e chamadas antigas). */
+  runSpeed: 270,
   groundAcceleration: 3000,
   airAcceleration: 1800,
   groundFriction: 2400,
-  jumpVelocity: -1050,
+  jumpVelocity: -770,
   jumpCutMultiplier: 0.55,
   coyoteTimeMs: 100,
   jumpBufferMs: 120,
   maxFallSpeed: 1400,
   crouchSpeedMultiplier: 0.5,
+  fallGravityMultiplier: FALL_GRAVITY_MULTIPLIER,
+  staminaDrainPerSecond: STAMINA.sprintDrainPerSecond,
+  staminaRegenDelayMs: STAMINA.regenDelayMs,
+  staminaRegenPerSecond: STAMINA.baseRegenPerSecond,
+  jumpStaminaCost: STAMINA.jumpCost,
+  sprintWeightBlockRatio: 0.95,
 } as const;
+
+export { STAMINA } from './locomotionMath';
 
 const STANDING_EPSILON = 0.02;
 /** Duração da subida suave da borda (auto-mantle). */
@@ -49,6 +68,7 @@ interface MovementKeys {
   readonly jumpW: Phaser.Input.Keyboard.Key;
   readonly jumpSpace: Phaser.Input.Keyboard.Key;
   readonly crouch: Phaser.Input.Keyboard.Key;
+  readonly sprint: Phaser.Input.Keyboard.Key;
   readonly reset: Phaser.Input.Keyboard.Key;
 }
 
@@ -127,9 +147,11 @@ export class LocomotionSystem {
     | ((x: number, y: number, radiusPx: number) => void)
     | undefined;
   private readonly getSpeedMultiplier: (() => number) | undefined;
+  private readonly worldGravityY: number;
   private gamepad: GamepadInputReader | null = null;
 
   private profile: WeightProfile = getWeightProfile(0.5);
+  private staminaState: StaminaState = INITIAL_STAMINA_STATE;
   private coyoteMs = 0;
   private jumpBufferMs = 0;
   private jumpCutAvailable = false;
@@ -148,6 +170,9 @@ export class LocomotionSystem {
     this.onLand = options.onLand;
     this.onFootstepNoise = options.onFootstepNoise;
     this.getSpeedMultiplier = options.getSpeedMultiplier;
+    const worldGravity = scene.physics?.world?.gravity?.y ?? 0;
+    this.worldGravityY =
+      Number.isFinite(worldGravity) && worldGravity > 0 ? worldGravity : 0;
 
     const keyboard = scene.input.keyboard;
     if (!keyboard) {
@@ -165,8 +190,27 @@ export class LocomotionSystem {
       jumpW: Phaser.Input.Keyboard.KeyCodes.W,
       jumpSpace: Phaser.Input.Keyboard.KeyCodes.SPACE,
       crouch: Phaser.Input.Keyboard.KeyCodes.S,
+      sprint: Phaser.Input.Keyboard.KeyCodes.SHIFT,
       reset: Phaser.Input.Keyboard.KeyCodes.BACKSPACE,
     }) as MovementKeys;
+  }
+
+  /** Estamina real atual (0..`getMaxStamina()`). */
+  getStamina(): number {
+    return this.staminaState.value;
+  }
+
+  getMaxStamina(): number {
+    return STAMINA.max;
+  }
+
+  /** `true` quando o sprint está bloqueado por peso, exaustão ou estamina 0. */
+  isSprintBlocked(): boolean {
+    return (
+      isSprintBlockedByWeight(this.player.weightRatio) ||
+      this.staminaState.exhausted ||
+      this.staminaState.value <= 0
+    );
   }
 
   setWeightRatio(ratio: number): void {
@@ -283,10 +327,13 @@ export class LocomotionSystem {
       this.jumpBufferMs = Math.max(0, this.jumpBufferMs - deltaMs);
     }
 
+    let jumpedNormal = false;
+
     if (anchored) {
       // Pular ancorado solta a corda e aplica o pulo com o redutor de saída do
       // grapple (WP0.1). O buffer/coyote são zerados para o pulo não disparar
-      // de novo ao sair da corda.
+      // de novo ao sair da corda. O custo de estamina vale só para o pulo
+      // normal, então o pulo ancorado permanece sempre disponível.
       if (jumpPressed) {
         this.onAnchoredJump?.();
         body.setVelocityY(
@@ -301,7 +348,11 @@ export class LocomotionSystem {
         this.jumpCutAvailable = true;
         gameBus.emit('audio:sfx', { key: 'jump', volume: 0.55 });
       }
-    } else if (this.jumpBufferMs > 0 && this.coyoteMs > 0) {
+    } else if (
+      this.jumpBufferMs > 0 &&
+      this.coyoteMs > 0 &&
+      canAffordNormalJump(this.staminaState.value)
+    ) {
       // Pulo agachado é permitido: o collider de 1 bloco é mantido na subida e
       // na aterrissagem enquanto S estiver segurado (ver `resolveCrouchState`).
       // Pulo normal inalterado: velocidade cheia do perfil de peso.
@@ -315,6 +366,7 @@ export class LocomotionSystem {
       this.jumpBufferMs = 0;
       this.coyoteMs = 0;
       this.jumpCutAvailable = true;
+      jumpedNormal = true;
       this.onJump?.();
       gameBus.emit('audio:sfx', { key: 'jump', volume: 0.65 });
     }
@@ -327,6 +379,24 @@ export class LocomotionSystem {
       body.setVelocityY(body.velocity.y * LOCOMOTION.jumpCutMultiplier);
       this.jumpCutAvailable = false;
     }
+
+    const sprintHeld = this.keys.sprint.isDown || (pad?.sprint ?? false);
+    const sprinting =
+      sprintHeld &&
+      axis !== 0 &&
+      !this.player.crouching &&
+      !anchored &&
+      !isSprintBlockedByWeight(this.player.weightRatio) &&
+      !this.staminaState.exhausted &&
+      this.staminaState.value > 0;
+
+    this.staminaState = advanceStamina({
+      state: this.staminaState,
+      deltaMs,
+      weightRatio: this.player.weightRatio,
+      sprinting: sprinting && grounded,
+      jump: jumpedNormal,
+    });
 
     if (axis !== 0) {
       this.player.setFacing(axis > 0 ? 1 : -1);
@@ -345,8 +415,11 @@ export class LocomotionSystem {
       Number.isFinite(rawSpeedMultiplier) && rawSpeedMultiplier > 0
         ? rawSpeedMultiplier
         : 1;
+    const baseSpeed = sprinting
+      ? LOCOMOTION.sprintSpeed
+      : LOCOMOTION.walkSpeed;
     const maxSpeed =
-      LOCOMOTION.runSpeed *
+      baseSpeed *
       this.profile.speedMultiplier *
       crouchMultiplier *
       speedMultiplier;
@@ -375,7 +448,28 @@ export class LocomotionSystem {
       body.setVelocityY(LOCOMOTION.maxFallSpeed);
     }
 
+    this.applyFallGravity(body);
     this.updateFootsteps(body.velocity.x, grounded, deltaSeconds);
+  }
+
+  /**
+   * Pulo Opção B: queda (`velocity.y > 0`) usa gravidade total `1.25×`.
+   * No Phaser Arcade a gravidade total é `world.gravity + body.gravity`, então
+   * aplicamos apenas o excedente (+25% do mundo) em `body.gravity.y` e zeramos
+   * fora da queda — o valor é reescrito todo frame (nunca acumula).
+   */
+  private applyFallGravity(body: Phaser.Physics.Arcade.Body): void {
+    if (this.worldGravityY <= 0) {
+      if (body.gravity.y !== 0) {
+        body.setGravityY(0);
+      }
+      return;
+    }
+    const multiplier = resolveFallGravityMultiplier(body.velocity.y);
+    const extra = this.worldGravityY * (multiplier - 1);
+    if (body.gravity.y !== extra) {
+      body.setGravityY(extra);
+    }
   }
 
   /**
@@ -407,7 +501,7 @@ export class LocomotionSystem {
     }
     this.stepAccumulatorPx = 0;
 
-    const speedRatio = Math.min(1, speed / LOCOMOTION.runSpeed);
+    const speedRatio = Math.min(1, speed / LOCOMOTION.sprintSpeed);
     gameBus.emit('audio:sfx', {
       key: heavy ? 'footstep_heavy' : 'footstep_light',
       volume: (crouching ? 0.3 : 0.5) + speedRatio * 0.38,
@@ -423,7 +517,9 @@ export class LocomotionSystem {
     this.coyoteMs = 0;
     this.jumpBufferMs = 0;
     this.jumpCutAvailable = false;
+    this.staminaState = INITIAL_STAMINA_STATE;
     this.endMantle(this.player.arcadeBody);
+    this.player.arcadeBody.setGravityY(0);
   }
 
   private playerBody(): LedgeBody {
@@ -455,6 +551,7 @@ export class LocomotionSystem {
     this.jumpCutAvailable = false;
     body.setVelocity(0, 0);
     body.setAllowGravity(false);
+    body.setGravityY(0);
     // Sem colisão durante a subida: a curva já garante folga acima da quina e
     // o assentamento final deixa o corpo inteiro sobre o topo do bloco.
     body.enable = false;
@@ -496,6 +593,7 @@ export class LocomotionSystem {
     this.activeMantle = null;
     body.enable = true;
     body.setAllowGravity(true);
+    body.setGravityY(0);
     body.setVelocity(0, 0);
     body.updateFromGameObject();
     body.prev.copy(body.position);

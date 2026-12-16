@@ -228,4 +228,32 @@ describe('procgen v0.4 — determinismo das garantias', () => {
     expect(layout.vaultDoor?.roomId).toBe(layout.vaultRoomId);
     expect(JSON.stringify(buildSectorAttempt(42))).toBe(JSON.stringify(layout));
   });
+
+  it('marca os containers da sala do cofre e mantém ids determinísticos por seed (Item #7/BUG #8)', () => {
+    for (const seed of SEEDS) {
+      const layout = buildSector(seed);
+      const vaultContainers = layout.containers.filter(
+        (container) => container.roomId === layout.vaultRoomId,
+      );
+      expect(vaultContainers.length, `seed ${seed}`).toBeGreaterThanOrEqual(1);
+      for (const container of vaultContainers) {
+        expect(container.isVaultRoom, `seed ${seed}/${container.id}`).toBe(true);
+      }
+      for (const container of layout.containers) {
+        if (container.roomId !== layout.vaultRoomId) {
+          expect(container.isVaultRoom, `seed ${seed}/${container.id}`).not.toBe(true);
+        }
+      }
+
+      const again = buildSector(seed);
+      expect(again.containers.map((container) => container.id)).toEqual(
+        layout.containers.map((container) => container.id),
+      );
+      for (const container of layout.containers) {
+        expect(container.id, `seed ${seed}`).toMatch(
+          /^container-.+-\d+-[0-9a-z]+$/,
+        );
+      }
+    }
+  });
 });

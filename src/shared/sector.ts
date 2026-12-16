@@ -240,6 +240,13 @@ export interface SectorContainer {
    * no caixote padrão do perfil comum).
    */
   textureKey?: string;
+  /**
+   * P5.2/Item #7: `true` quando o container foi gerado dentro da sala do cofre
+   * (`vault`). Aditivo/opcional: o `ContainerDefinition` propaga o flag e o
+   * `createContainerContent` aplica o piso mínimo de loot se a rolagem vier
+   * vazia. Ausente em layouts antigos equivale a `false`.
+   */
+  isVaultRoom?: boolean;
 }
 
 export interface SectorLayout {

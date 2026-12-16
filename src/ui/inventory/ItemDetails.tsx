@@ -43,6 +43,7 @@ import {
   modsVisibleForDef,
   resolveItemDef,
   slotAcceptsMod,
+  weaponAllowsSlot,
   type ItemDefLookup,
 } from './inventoryViewMath';
 import { buildWeaponBench, type WeaponStatBar } from './weaponBench';
@@ -300,25 +301,32 @@ function WeaponBench({
         <ItemIcon defId={weapon.defId} className="relative h-16 w-full" />
 
         <div className="absolute inset-x-1.5 bottom-1.5 flex items-center gap-1">
-          {EQUIP_SLOT_ORDER.map((slot) => {
-            const mod = weapon.mods?.[slot] ?? null;
+          {socketViews.map((view) => {
+            const mod = view.mod;
+            const unavailable = !view.supported && !mod;
             return (
               <span
-                key={slot}
+                key={view.slot}
                 title={
                   mod
                     ? (resolveItemDef(defs, mod.defId)?.name ?? mod.defId)
-                    : `${EQUIP_SLOT_LABEL[slot]} vazio`
+                    : unavailable
+                      ? `${view.label} indisponível nesta arma`
+                      : `${view.label} vazio`
                 }
                 className={`flex h-5 w-5 items-center justify-center border ${
-                  mod ? 'border-cyan/50 bg-void/80' : 'border-dashed border-line/60 bg-void/40'
+                  unavailable
+                    ? 'border-line/30 bg-void/20 opacity-50'
+                    : mod
+                      ? 'border-cyan/50 bg-void/80'
+                      : 'border-dashed border-line/60 bg-void/40'
                 }`}
               >
                 {mod ? (
                   <ItemIcon defId={mod.defId} size={14} />
                 ) : (
                   <span className="text-[7px] text-muted/60">
-                    {EQUIP_SLOT_SHORT[slot].slice(0, 1)}
+                    {unavailable ? 'N/A' : view.short.slice(0, 1)}
                   </span>
                 )}
               </span>
@@ -335,8 +343,16 @@ function WeaponBench({
           const attachedName = view.mod
             ? (resolveItemDef(defs, view.mod.defId)?.name ?? view.mod.defId)
             : null;
+          const na = view.action === 'N/A';
           const actionDisabled =
-            !view.enabled || (view.action === 'detach' ? !onDetachMod : !onAttachMod);
+            !view.enabled ||
+            na ||
+            (view.action === 'detach' ? !onDetachMod : !onAttachMod);
+          const buttonLabel = na
+            ? `Slot ${view.label} indisponível nesta arma`
+            : view.action === 'detach'
+              ? `Remover ${view.label}`
+              : `Acoplar em ${view.label}`;
 
           return (
             <div
@@ -381,15 +397,13 @@ function WeaponBench({
                 type="button"
                 disabled={actionDisabled}
                 title={view.reason}
-                aria-label={
-                  view.action === 'detach'
-                    ? `Remover ${view.label}`
-                    : `Acoplar em ${view.label}`
-                }
+                aria-label={buttonLabel}
                 onClick={() =>
                   view.action === 'detach'
                     ? onDetachMod?.(view.slot)
-                    : onAttachMod?.(view.slot)
+                    : view.action === 'attach'
+                      ? onAttachMod?.(view.slot)
+                      : undefined
                 }
                 className={`shrink-0 border px-1 py-0.5 text-[7px] tracking-[0.1em] transition-colors ${FOCUS_RING} ${
                   actionDisabled
@@ -399,7 +413,7 @@ function WeaponBench({
                       : 'border-cyan/50 text-cyan hover:bg-cyan/10'
                 }`}
               >
-                {view.action === 'detach' ? 'REMOVER' : 'ACOPLAR'}
+                {view.action === 'detach' ? 'REMOVER' : na ? 'N/A' : 'ACOPLAR'}
               </button>
             </div>
           );
@@ -700,7 +714,13 @@ export function ItemDetails({
               </div>
               <div className="mt-1.5 grid grid-cols-5 gap-1">
                 {EQUIP_SLOT_ORDER.map((slot) => {
-                  const compatible = slotAcceptsMod(slot, item.instance.defId);
+                  const supported = weaponAllowsSlot(equippedWeapon, slot);
+                  const compatible = slotAcceptsMod(
+                    slot,
+                    item.instance.defId,
+                    undefined,
+                    equippedWeapon,
+                  );
                   const enabled = Boolean(
                     equippedWeapon !== null && onAttachMod !== undefined && compatible,
                   );
@@ -710,20 +730,28 @@ export function ItemDetails({
                     : null;
                   const title = !equippedWeapon
                     ? 'Equipe uma arma antes de acoplar mods.'
-                    : !compatible
-                      ? `Incompatível: o mod é ${
-                          modSlot ? EQUIP_SLOT_LABEL[modSlot] : 'desconhecido'
-                        }.`
-                      : currentName
-                        ? `Substituir ${EQUIP_SLOT_LABEL[slot]} (${currentName})`
-                        : `Acoplar em ${EQUIP_SLOT_LABEL[slot]}`;
+                    : !supported
+                      ? `N/A · ${EQUIP_SLOT_LABEL[slot]} não suportado por ${
+                          activeWeaponName ?? 'esta arma'
+                        }`
+                      : !compatible
+                        ? `Incompatível: o mod é ${
+                            modSlot ? EQUIP_SLOT_LABEL[modSlot] : 'desconhecido'
+                          }.`
+                        : currentName
+                          ? `Substituir ${EQUIP_SLOT_LABEL[slot]} (${currentName})`
+                          : `Acoplar em ${EQUIP_SLOT_LABEL[slot]}`;
 
                   return (
                     <button
                       key={slot}
                       type="button"
                       disabled={!enabled}
-                      onClick={() => onAttachMod(slot)}
+                      onClick={() => {
+                        if (enabled) {
+                          onAttachMod(slot);
+                        }
+                      }}
                       title={title}
                       aria-label={title}
                       className={`flex flex-col items-center gap-0.5 border px-1 py-1 text-[8px] tracking-[0.06em] transition-colors ${FOCUS_RING} ${
@@ -732,9 +760,9 @@ export function ItemDetails({
                           : 'cursor-not-allowed border-line bg-void/30 text-muted/75'
                       }`}
                     >
-                      <span>{EQUIP_SLOT_SHORT[slot]}</span>
+                      <span>{supported ? EQUIP_SLOT_SHORT[slot] : 'N/A'}</span>
                       <span className="text-[7px] opacity-80">
-                        {currentMod ? 'OCUP' : 'LIVRE'}
+                        {!supported ? 'N/A' : currentMod ? 'OCUP' : 'LIVRE'}
                       </span>
                     </button>
                   );

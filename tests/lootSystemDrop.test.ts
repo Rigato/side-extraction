@@ -6,11 +6,13 @@
  * dentro do segmento livre e visuais apoiados na superfície.
  */
 import type Phaser from 'phaser';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LootPickup, LOOT_PICKUP_FALLBACK_BASE_Y } from '../src/game/entities/LootPickup';
 import { LootSystem } from '../src/game/systems/LootSystem';
 import type { InteractionSystem } from '../src/game/systems/InteractionSystem';
+import type { ToastPayload } from '../src/shared/events';
 import { gameBus } from '../src/shared/gameBus';
+import type { ItemId } from '../src/shared/items';
 import type { InventoryPort } from '../src/shared/ports';
 import type { SectorSolid } from '../src/shared/sector';
 
@@ -119,6 +121,41 @@ function start(solids: readonly SectorSolid[]): LootSystem {
   return system;
 }
 
+function startWithInventory(
+  inventoryOverride: InventoryPort,
+  onToast?: (payload: ToastPayload) => void,
+): LootSystem {
+  const { scene } = createFakeScene();
+  const system = new LootSystem({
+    scene,
+    inventory: inventoryOverride,
+    interaction,
+    ...(onToast ? { onToast } : {}),
+  });
+  systems.push(system);
+  return system;
+}
+
+function spawnSinglePickup(
+  system: LootSystem,
+  defId: ItemId,
+  quantity: number,
+  seed = 501,
+): LootPickup {
+  gameBus.emit('enemy:died', {
+    archetypeId: 'unknown-test-archetype',
+    x: 500,
+    y: 393,
+    seed,
+    extraLoot: [{ defId, quantity }],
+  });
+  const pickup = system.getPickups()[0];
+  if (!pickup) {
+    throw new Error('Pickup não criado para o teste.');
+  }
+  return pickup;
+}
+
 describe('LootSystem — drops assentados no terreno (WP4.4)', () => {
   it('todos os pickups pousam em floorTopY, com spread sem afundar', () => {
     const floor: SectorSolid = { x: 0, y: 432, width: 960, height: 48, tile: 'floor' };
@@ -192,6 +229,104 @@ describe('LootSystem — drops assentados no terreno (WP4.4)', () => {
 
     // Primeiro roll: índice 0 ⇒ offset 36, sem a alternância de +4.
     expect(system.getPickups()[0]?.interactionPoint.y).toBe(393 + 36);
+  });
+});
+
+describe('LootSystem — feedback honesto de coleta (P5.2/BUG #6)', () => {
+  it('overweight exibe toast de peso máximo e mantém o pickup no chão', () => {
+    const toasts: ToastPayload[] = [];
+    const tryAddLoot = vi.fn(() => ({ ok: false as const, reason: 'overweight' as const }));
+    const inventoryMock = {
+      addLoot: vi.fn(() => false),
+      tryAddLoot,
+    } as unknown as InventoryPort;
+    const system = startWithInventory(inventoryMock, (payload) => toasts.push(payload));
+    const pickup = spawnSinglePickup(system, 'loot_scrap', 1, 511);
+
+    expect(system.collect(pickup)).toBe(false);
+    expect(tryAddLoot).toHaveBeenCalledWith('loot_scrap', 1);
+    expect(system.getPickupCount()).toBe(1);
+    expect(toasts).toEqual([
+      {
+        tone: 'warning',
+        message: 'Peso máximo atingido — não é possível carregar Sucata.',
+      },
+    ]);
+  });
+
+  it('no_space exibe toast de espaço com quantidade e mantém o pickup', () => {
+    const toasts: ToastPayload[] = [];
+    const tryAddLoot = vi.fn(() => ({ ok: false as const, reason: 'no_space' as const }));
+    const inventoryMock = {
+      addLoot: vi.fn(() => false),
+      tryAddLoot,
+    } as unknown as InventoryPort;
+    const system = startWithInventory(inventoryMock, (payload) => toasts.push(payload));
+    const pickup = spawnSinglePickup(system, 'ammo_12g', 3, 512);
+
+    expect(system.collect(pickup)).toBe(false);
+    expect(tryAddLoot).toHaveBeenCalledWith('ammo_12g', 3);
+    expect(system.getPickupCount()).toBe(1);
+    expect(toasts).toEqual([
+      {
+        tone: 'warning',
+        message: 'Sem espaço na mochila para Munição 12g ×3.',
+      },
+    ]);
+  });
+
+  it('no_backpack exibe toast dedicado e mantém o pickup', () => {
+    const toasts: ToastPayload[] = [];
+    const tryAddLoot = vi.fn(() => ({ ok: false as const, reason: 'no_backpack' as const }));
+    const inventoryMock = {
+      addLoot: vi.fn(() => false),
+      tryAddLoot,
+    } as unknown as InventoryPort;
+    const system = startWithInventory(inventoryMock, (payload) => toasts.push(payload));
+    const pickup = spawnSinglePickup(system, 'item_medkit', 1, 513);
+
+    expect(system.collect(pickup)).toBe(false);
+    expect(system.getPickupCount()).toBe(1);
+    expect(toasts).toEqual([
+      {
+        tone: 'warning',
+        message: 'Sem mochila equipada para carregar Medkit.',
+      },
+    ]);
+  });
+
+  it('remove o pickup e não emite toast quando tryAddLoot aceita', () => {
+    const toasts: ToastPayload[] = [];
+    const tryAddLoot = vi.fn(() => ({ ok: true as const }));
+    const inventoryMock = {
+      addLoot: vi.fn(() => true),
+      tryAddLoot,
+    } as unknown as InventoryPort;
+    const system = startWithInventory(inventoryMock, (payload) => toasts.push(payload));
+    const pickup = spawnSinglePickup(system, 'loot_scrap', 2, 514);
+
+    expect(system.collect(pickup)).toBe(true);
+    expect(tryAddLoot).toHaveBeenCalledWith('loot_scrap', 2);
+    expect(system.getPickupCount()).toBe(0);
+    expect(toasts).toEqual([]);
+  });
+
+  it('mantém compatibilidade com InventoryPort sem tryAddLoot (false ⇒ no_space)', () => {
+    const toasts: ToastPayload[] = [];
+    const addLoot = vi.fn(() => false);
+    const legacyInventory = { addLoot } as unknown as InventoryPort;
+    const system = startWithInventory(legacyInventory, (payload) => toasts.push(payload));
+    const pickup = spawnSinglePickup(system, 'loot_scrap', 1, 515);
+
+    expect(system.collect(pickup)).toBe(false);
+    expect(addLoot).toHaveBeenCalledWith('loot_scrap', 1);
+    expect(system.getPickupCount()).toBe(1);
+    expect(toasts).toEqual([
+      {
+        tone: 'warning',
+        message: 'Sem espaço na mochila para Sucata ×1.',
+      },
+    ]);
   });
 });
 

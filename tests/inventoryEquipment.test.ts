@@ -20,10 +20,16 @@ import type {
 } from '../src/shared/items';
 import {
   createDefaultSave,
+  parseSave,
+  serializeSave,
   type SaveData,
   type SaveV4,
   type SerializedEquipment,
 } from '../src/shared/persistence';
+import {
+  CONTAINER_DEFINITIONS,
+  createContainerContent,
+} from '../src/game/entities/Container';
 
 const FIXED_NOW = (): Date => new Date('2026-12-10T09:00:00.000Z');
 
@@ -1295,5 +1301,447 @@ describe('InventorySystem — compra de equipamento/capacete (P2.1)', () => {
     expect(system.getCredits()).toBe(500);
     expect(system.getStash().items).toHaveLength(STASH_GRID.w * STASH_GRID.h);
     expect(system.getBackpack().items).toHaveLength(BACKPACK_GRID.w * BACKPACK_GRID.h);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* P5.2/BUG #6 — tryAddLoot com motivo e fallback no cinto                    */
+/* -------------------------------------------------------------------------- */
+
+function fullBackpackScraps(prefix: string): GridItem[] {
+  const items: GridItem[] = [];
+  for (let y = 0; y < BACKPACK_GRID.h; y += 1) {
+    for (let x = 0; x < BACKPACK_GRID.w; x += 1) {
+      items.push({ instance: item(`${prefix}-${x}-${y}`, 'loot_scrap'), x, y });
+    }
+  }
+  return items;
+}
+
+describe('InventorySystem — P5.2/BUG #6 (tryAddLoot + fallback no cinto)', () => {
+  it('adiciona à mochila primeiro e retorna { ok: true }', () => {
+    const { system } = makeSystem(
+      saveWithBelt({ backpackItems: [], beltItems: [] }),
+    );
+
+    expect(system.tryAddLoot('loot_scrap', 2)).toEqual({ ok: true });
+    expect(countInGrid(system.getBackpack(), 'loot_scrap')).toBe(2);
+    expect(system.getBeltGrid()?.items).toHaveLength(0);
+  });
+
+  it('usa o beltGrid como fallback para item 1×1 (ammo_12g) com mochila cheia e cinto livre', () => {
+    const { system } = makeSystem(
+      saveWithBelt({
+        backpackItems: fullBackpackScraps('bag'),
+        beltItems: [],
+      }),
+    );
+
+    expect(system.tryAddLoot('ammo_12g', 1)).toEqual({ ok: true });
+    const beltItems = system.getBeltGrid()?.items ?? [];
+    expect(beltItems).toHaveLength(1);
+    expect(beltItems[0]?.instance.defId).toBe('ammo_12g');
+    expect(beltItems[0]?.instance.quantity).toBe(1);
+    expect(system.getBackpack().items).toHaveLength(
+      BACKPACK_GRID.w * BACKPACK_GRID.h,
+    );
+  });
+
+  it('não usa o cinto para itens maiores que 1×1', () => {
+    const { system } = makeSystem(
+      saveWithBelt({
+        backpackItems: fullBackpackScraps('bag'),
+        beltItems: [],
+      }),
+    );
+
+    expect(system.tryAddLoot('item_medkit', 1)).toEqual({
+      ok: false,
+      reason: 'no_space',
+    });
+    expect(system.getBeltGrid()?.items).toEqual([]);
+    expect(system.getBackpack().items).toHaveLength(
+      BACKPACK_GRID.w * BACKPACK_GRID.h,
+    );
+  });
+
+  it('retorna no_space quando mochila e cinto estão cheios, sem mutar nada', () => {
+    const { system } = makeSystem(
+      saveWithBelt({
+        backpackItems: fullBackpackScraps('bag'),
+        beltItems: [
+          { instance: item('belt-0', 'loot_scrap'), x: 0, y: 0 },
+          { instance: item('belt-1', 'loot_scrap'), x: 1, y: 0 },
+          { instance: item('belt-2', 'loot_scrap'), x: 2, y: 0 },
+        ],
+      }),
+    );
+    const backpackBefore = system.getBackpack();
+    const beltBefore = system.getBeltGrid();
+
+    expect(system.tryAddLoot('ammo_12g', 1)).toEqual({
+      ok: false,
+      reason: 'no_space',
+    });
+    expect(system.getBackpack()).toEqual(backpackBefore);
+    expect(system.getBeltGrid()).toEqual(beltBefore);
+  });
+
+  it('retorna overweight quando há célula livre mas o peso excede o teto', () => {
+    const { system } = makeSystem(
+      saveWithBelt({ backpackItems: [], beltItems: [] }),
+    );
+
+    // 1201 × 0,04 kg = 48,04 kg > 48 kg, mas 31 células 1×1 cabem na mochila.
+    expect(system.tryAddLoot('ammo_12g', 1201)).toEqual({
+      ok: false,
+      reason: 'overweight',
+    });
+    expect(system.getBackpack().items).toEqual([]);
+    expect(system.getBeltGrid()?.items).toEqual([]);
+    expect(system.addLoot('ammo_12g', 1201)).toBe(false);
+  });
+
+  it('retorna no_backpack quando não há mochila equipada', () => {
+    const { system } = makeSystem(
+      saveWithBelt({
+        equipment: { backpack: null },
+        backpackItems: [],
+        beltItems: [],
+      }),
+    );
+
+    expect(system.tryAddLoot('loot_scrap', 1)).toEqual({
+      ok: false,
+      reason: 'no_backpack',
+    });
+    expect(system.getBackpack().items).toEqual([]);
+    expect(system.getBeltGrid()?.items).toEqual([]);
+    expect(system.addLoot('loot_scrap', 1)).toBe(false);
+  });
+
+  it('mantém addLoot booleano em sucesso e falha', () => {
+    const { system } = makeSystem(
+      saveWithBelt({ backpackItems: [], beltItems: [] }),
+    );
+
+    expect(system.addLoot('loot_scrap', 1)).toBe(true);
+    expect(countInGrid(system.getBackpack(), 'loot_scrap')).toBe(1);
+    expect(system.addLoot('ammo_12g', 1201)).toBe(false);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* P5.2/BUG #8 — remapeamento de IDs em swapBackpackGrid                      */
+/* -------------------------------------------------------------------------- */
+
+function collectInstanceIds(instance: ItemInstance, into: string[]): void {
+  into.push(instance.instanceId);
+  if (instance.mods) {
+    for (const mod of Object.values(instance.mods)) {
+      if (mod) {
+        collectInstanceIds(mod, into);
+      }
+    }
+  }
+}
+
+function allIdsOf(gridState: {
+  readonly items: readonly { readonly instance: ItemInstance }[];
+}): string[] {
+  const ids: string[] = [];
+  for (const entry of gridState.items) {
+    collectInstanceIds(entry.instance, ids);
+  }
+  return ids;
+}
+
+describe('InventorySystem — P5.2/BUG #8 (instanceIds colidentes no swap)', () => {
+  it('remapeia instanceId que colide com usedIds da stash sem alterar o original', () => {
+    const { system } = makeSystem(
+      saveWith({
+        stash: grid(STASH_GRID.w, STASH_GRID.h, [
+          { instance: item('shared-id', 'loot_scrap'), x: 0, y: 0 },
+        ]),
+        backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, []),
+      }),
+    );
+    const next = system.getBackpackGrid();
+    next.items.push({ instance: item('shared-id', 'loot_scrap'), x: 1, y: 1 });
+
+    expect(system.swapBackpackGrid(next)).toBe(true);
+    const bagEntry = system.getBackpack().items[0];
+    expect(bagEntry).toBeDefined();
+    expect(bagEntry?.instance.instanceId).not.toBe('shared-id');
+    expect(findEntry(system.getStash(), 'loot_scrap')?.instance.instanceId).toBe(
+      'shared-id',
+    );
+  });
+
+  it('remapeia mod aninhado com id colidente com usedIds, incluindo a arma preservada', () => {
+    const { system } = makeSystem(
+      saveWith({
+        stash: grid(STASH_GRID.w, STASH_GRID.h, [
+          { instance: item('mod-shared', 'loot_scrap'), x: 0, y: 0 },
+        ]),
+        backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, []),
+      }),
+    );
+    const next = system.getBackpackGrid();
+    next.items.push({
+      instance: {
+        instanceId: 'weapon-ok',
+        defId: 'weapon_smg',
+        quantity: 1,
+        mods: { muzzle: item('mod-shared', 'mod_suppressor') },
+      },
+      x: 0,
+      y: 0,
+    });
+
+    expect(system.swapBackpackGrid(next)).toBe(true);
+    const weapon = findEntry(system.getBackpack(), 'weapon_smg');
+    expect(weapon?.instance.instanceId).toBe('weapon-ok');
+    const mod = weapon?.instance.mods?.muzzle;
+    expect(mod?.defId).toBe('mod_suppressor');
+    expect(mod?.instanceId).toBeDefined();
+    expect(mod?.instanceId).not.toBe('mod-shared');
+    expect(findEntry(system.getStash(), 'loot_scrap')?.instance.instanceId).toBe(
+      'mod-shared',
+    );
+  });
+
+  it('preserva IDs já pertencentes à mochila atual ao reordenar itens e mods', () => {
+    const { system } = makeSystem(
+      saveWith({
+        backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, [
+          {
+            instance: {
+              instanceId: 'bag-weapon',
+              defId: 'weapon_smg',
+              quantity: 1,
+              mods: { optic: item('bag-mod', 'mod_optic') },
+            },
+            x: 0,
+            y: 0,
+          },
+          { instance: item('bag-scrap', 'loot_scrap'), x: 4, y: 0 },
+        ]),
+      }),
+    );
+    const next = system.getBackpackGrid();
+    const weapon = next.items.find(
+      (entry) => entry.instance.instanceId === 'bag-weapon',
+    );
+    const scrap = next.items.find(
+      (entry) => entry.instance.instanceId === 'bag-scrap',
+    );
+    if (weapon) {
+      weapon.x = 2;
+      weapon.y = 2;
+    }
+    if (scrap) {
+      scrap.x = 0;
+      scrap.y = 5;
+    }
+    next.items.reverse();
+
+    expect(system.swapBackpackGrid(next)).toBe(true);
+    const afterWeapon = findEntry(system.getBackpack(), 'weapon_smg');
+    expect(afterWeapon?.instance.instanceId).toBe('bag-weapon');
+    expect(afterWeapon?.instance.mods?.optic?.instanceId).toBe('bag-mod');
+    expect(afterWeapon?.x).toBe(2);
+    expect(afterWeapon?.y).toBe(2);
+    expect(findEntry(system.getBackpack(), 'loot_scrap')?.instance.instanceId).toBe(
+      'bag-scrap',
+    );
+  });
+
+  it('remapeia IDs duplicados dentro da grade recebida', () => {
+    const { system } = makeSystem(
+      saveWith({
+        backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, []),
+      }),
+    );
+    const next = system.getBackpackGrid();
+    next.items.push({ instance: item('dup-id', 'loot_scrap'), x: 0, y: 0 });
+    next.items.push({ instance: item('dup-id', 'loot_scrap'), x: 1, y: 0 });
+
+    expect(system.swapBackpackGrid(next)).toBe(true);
+    const ids = system.getBackpack().items.map((entry) => entry.instance.instanceId);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+    expect(ids.filter((id) => id === 'dup-id').length).toBeLessThanOrEqual(1);
+  });
+
+  it('remapeia mods duplicados aninhados na mesma grade recebida', () => {
+    const { system } = makeSystem(
+      saveWith({
+        backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, []),
+      }),
+    );
+    const next = system.getBackpackGrid();
+    next.items.push({
+      instance: {
+        instanceId: 'weapon-a',
+        defId: 'weapon_smg',
+        quantity: 1,
+        mods: { muzzle: item('dup-mod', 'mod_suppressor') },
+      },
+      x: 0,
+      y: 0,
+    });
+    next.items.push({
+      instance: {
+        instanceId: 'weapon-b',
+        defId: 'weapon_smg',
+        quantity: 1,
+        mods: { muzzle: item('dup-mod', 'mod_suppressor') },
+      },
+      x: 4,
+      y: 0,
+    });
+
+    expect(system.swapBackpackGrid(next)).toBe(true);
+    const modIds = system
+      .getBackpack()
+      .items.map((entry) => entry.instance.mods?.muzzle?.instanceId)
+      .filter((id): id is string => typeof id === 'string');
+    expect(modIds).toHaveLength(2);
+    expect(new Set(modIds).size).toBe(2);
+  });
+
+  it('round-trip save/parseSave após swap com colisão não falha por duplicado', () => {
+    const { system } = makeSystem(
+      saveWith({
+        stash: grid(STASH_GRID.w, STASH_GRID.h, [
+          { instance: item('collide-id', 'loot_scrap'), x: 0, y: 0 },
+        ]),
+        backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, []),
+      }),
+    );
+    const next = system.getBackpackGrid();
+    next.items.push({ instance: item('collide-id', 'loot_scrap'), x: 2, y: 2 });
+    expect(system.swapBackpackGrid(next)).toBe(true);
+
+    const parsed = parseSave(JSON.parse(serializeSave(system.createSaveData())));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) {
+      return;
+    }
+    const stashIds = allIdsOf(parsed.save.stash);
+    const backpackIds = allIdsOf(parsed.save.backpack);
+    expect(stashIds).toContain('collide-id');
+    expect(backpackIds).toHaveLength(1);
+    expect(backpackIds[0]).not.toBe('collide-id');
+    const combined = [...stashIds, ...backpackIds];
+    expect(new Set(combined).size).toBe(combined.length);
+  });
+
+  it('cenário Run1/Run2: item de container que colide com a stash é remapeado preservando ambos', () => {
+    const definition = CONTAINER_DEFINITIONS.find(
+      (candidate) => candidate.id === 'crate_common_1',
+    );
+    if (!definition) {
+      throw new Error('Container crate_common_1 ausente.');
+    }
+    const containerContent = createContainerContent(definition);
+    const first = containerContent.items[0];
+    if (!first) {
+      throw new Error('Container crate_common_1 sem itens.');
+    }
+
+    const { system } = makeSystem(
+      saveWith({
+        stash: grid(STASH_GRID.w, STASH_GRID.h, [
+          {
+            instance: structuredClone(first.instance),
+            x: 0,
+            y: 0,
+          },
+        ]),
+        backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, []),
+      }),
+    );
+    const next: InventoryGrid = {
+      width: system.getBackpack().width,
+      height: system.getBackpack().height,
+      items: containerContent.items.map((entry) => ({
+        instance: structuredClone(entry.instance),
+        x: entry.x,
+        y: entry.y,
+      })),
+    };
+
+    expect(system.swapBackpackGrid(next)).toBe(true);
+    const stashEntry = findEntry(system.getStash(), first.instance.defId);
+    expect(stashEntry?.instance.instanceId).toBe(first.instance.instanceId);
+    const bagEntry = system
+      .getBackpack()
+      .items.find((entry) => entry.x === first.x && entry.y === first.y);
+    expect(bagEntry?.instance.defId).toBe(first.instance.defId);
+    expect(bagEntry?.instance.instanceId).not.toBe(first.instance.instanceId);
+
+    const parsed = parseSave(JSON.parse(serializeSave(system.createSaveData())));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) {
+      return;
+    }
+    expect(
+      parsed.save.stash.items.some(
+        (entry) => entry.instance.instanceId === first.instance.instanceId,
+      ),
+    ).toBe(true);
+    expect(
+      parsed.save.backpack.items.some(
+        (entry) => entry.instance.instanceId === bagEntry?.instance.instanceId,
+      ),
+    ).toBe(true);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* P5.2/Item #4 — mod legado incompatível ainda pode ser desacoplado          */
+/* -------------------------------------------------------------------------- */
+
+describe('InventorySystem — P5.2/Item #4 (detachMod de mod legado incompatível)', () => {
+  it('desacopla mod legado incompatível e volta a recusar o reacoplamento', () => {
+    const base = baseSave();
+    const legacy = saveWith({
+      backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, []),
+      loadout: {
+        ...base.loadout,
+        weapons: [
+          {
+            instanceId: 'legacy-pistol',
+            defId: 'weapon_pistol',
+            quantity: 1,
+            mods: {
+              stock: item('legacy-stock', 'mod_stock_light'),
+              underbarrel: item('legacy-under', 'mod_foregrip'),
+            },
+          },
+          null,
+        ],
+        activeIndex: 0,
+      },
+    });
+    const { system, bus } = makeSystem(legacy);
+    const toasts = captureToasts(bus);
+
+    expect(system.getAttachedMods().stock?.defId).toBe('mod_stock_light');
+    expect(system.getAttachedMods().underbarrel?.defId).toBe('mod_foregrip');
+
+    expect(system.detachMod('stock')).toBe(true);
+    expect(system.getAttachedMods().stock).toBeNull();
+    expect(findEntry(system.getBackpack(), 'mod_stock_light')?.instance.instanceId).toBe(
+      'legacy-stock',
+    );
+
+    expect(system.attachMod('legacy-stock', 'stock')).toBe(false);
+    expect(toasts.at(-1)).toEqual({
+      tone: 'error',
+      message: 'Este mod não é compatível com Pistola 9mm.',
+    });
   });
 });

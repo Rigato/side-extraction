@@ -80,3 +80,161 @@ export function resolveJumpVelocity(
   const base = baseJumpVelocity * profileJumpMultiplier;
   return anchored ? base * GRAPPLE.releaseJumpMultiplier : base;
 }
+
+/* -------------------------------------------------------------------------- */
+/* P5.2 — Sprint, estamina real e gravidade assimétrica na queda               */
+/* -------------------------------------------------------------------------- */
+
+/** Regras de estamina (P5.2, Seção 4 do plano). */
+export const STAMINA = {
+  max: 100,
+  sprintDrainPerSecond: 26,
+  regenDelayMs: 600,
+  baseRegenPerSecond: 22,
+  exhaustionRecoveryThreshold: 15,
+  jumpCost: 12,
+} as const;
+
+/** Sprint bloqueado a partir de 95% do peso nominal. */
+export const SPRINT_WEIGHT_BLOCK_RATIO = 0.95;
+
+/** Multiplicador de gravidade total durante a queda (`vy > 0`). */
+export const FALL_GRAVITY_MULTIPLIER = 1.25;
+
+/**
+ * Multiplicador da taxa base de regeneração conforme o peso carregado.
+ *
+ * Limites (P5.2):
+ * - `< 0.50`: 1.00× (22.0/s)
+ * - `0.50–<0.75`: 0.70× (15.4/s)
+ * - `0.75–<0.90`: 0.45× (9.9/s)
+ * - `0.90–<0.95`: 0.25× (5.5/s)
+ * - `>= 0.95`: 0.15× (3.3/s), com sprint bloqueado
+ */
+export function resolveStaminaRegenMultiplier(weightRatio: number): number {
+  const ratio = Number.isFinite(weightRatio) ? weightRatio : 0;
+  if (ratio < 0.5) {
+    return 1;
+  }
+  if (ratio < 0.75) {
+    return 0.7;
+  }
+  if (ratio < 0.9) {
+    return 0.45;
+  }
+  if (ratio < 0.95) {
+    return 0.25;
+  }
+  return 0.15;
+}
+
+/** `true` quando o peso atual bloqueia o sprint (`weightRatio >= 0.95`). */
+export function isSprintBlockedByWeight(weightRatio: number): boolean {
+  return Number.isFinite(weightRatio) && weightRatio >= SPRINT_WEIGHT_BLOCK_RATIO;
+}
+
+/**
+ * Multiplicador de gravidade total para a velocidade vertical atual:
+ * `1.25×` caindo (`vy > 0`, Y para baixo) e `1×` subindo/parado.
+ */
+export function resolveFallGravityMultiplier(vy: number): number {
+  return Number.isFinite(vy) && vy > 0 ? FALL_GRAVITY_MULTIPLIER : 1;
+}
+
+/** `true` se há estamina suficiente para o pulo normal (custo 12). */
+export function canAffordNormalJump(stamina: number): boolean {
+  return Number.isFinite(stamina) && stamina >= STAMINA.jumpCost;
+}
+
+export interface StaminaState {
+  /** Estamina atual em 0..100. */
+  readonly value: number;
+  /** Histerese de exaustão: bloqueia sprint até recuperar 15. */
+  readonly exhausted: boolean;
+  /** Tempo restante (ms) antes de iniciar a regeneração. */
+  readonly regenDelayMs: number;
+}
+
+export const INITIAL_STAMINA_STATE: StaminaState = Object.freeze({
+  value: STAMINA.max,
+  exhausted: false,
+  regenDelayMs: 0,
+});
+
+export interface AdvanceStaminaInput {
+  readonly state: StaminaState;
+  /** Delta do frame em milissegundos (>= 0). */
+  readonly deltaMs: number;
+  /** Peso carregado (`currentKg / nominalKg`). */
+  readonly weightRatio: number;
+  /** `true` quando o sprint está ativo e drenando (em movimento no chão). */
+  readonly sprinting: boolean;
+  /** `true` quando um pulo normal foi executado neste frame. */
+  readonly jump?: boolean;
+}
+
+function clampStamina(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.min(STAMINA.max, Math.max(0, value));
+}
+
+/**
+ * Avança um frame de estamina de forma pura:
+ * - dreno de sprint `26/s` (só quando `sprinting`);
+ * - pulo normal custa `12`;
+ * - ambos reiniciam o delay de regeneração para `600 ms`;
+ * - `600 ms` após parar, regenera `22/s × resolveStaminaRegenMultiplier(peso)`;
+ * - ao chegar em 0 marca `exhausted`, que só libera ao recuperar `>= 15`.
+ */
+export function advanceStamina(input: AdvanceStaminaInput): StaminaState {
+  const deltaMs =
+    Number.isFinite(input.deltaMs) && input.deltaMs > 0 ? input.deltaMs : 0;
+  let value = clampStamina(input.state.value);
+  let exhausted = input.state.exhausted;
+  let regenDelayMs =
+    Number.isFinite(input.state.regenDelayMs) && input.state.regenDelayMs > 0
+      ? input.state.regenDelayMs
+      : 0;
+
+  const jumped = input.jump === true;
+  const draining = input.sprinting === true;
+
+  if (jumped) {
+    value = Math.max(0, value - STAMINA.jumpCost);
+  }
+  if (draining) {
+    const drainSeconds = deltaMs / 1000;
+    value = Math.max(
+      0,
+      value - STAMINA.sprintDrainPerSecond * drainSeconds,
+    );
+  }
+
+  if (jumped || draining) {
+    regenDelayMs = STAMINA.regenDelayMs;
+  } else {
+    const consumed = Math.min(regenDelayMs, deltaMs);
+    regenDelayMs -= consumed;
+    const remainingMs = deltaMs - consumed;
+    if (regenDelayMs <= 0 && remainingMs > 0 && value < STAMINA.max) {
+      const multiplier = resolveStaminaRegenMultiplier(input.weightRatio);
+      value = Math.min(
+        STAMINA.max,
+        value +
+          STAMINA.baseRegenPerSecond * multiplier * (remainingMs / 1000),
+      );
+    }
+  }
+
+  // Histerese anti-flicker: zerar marca exausto; recuperar 15 libera.
+  if (value <= 0) {
+    value = 0;
+    exhausted = true;
+  } else if (exhausted && value >= STAMINA.exhaustionRecoveryThreshold) {
+    exhausted = false;
+  }
+
+  return { value, exhausted, regenDelayMs };
+}

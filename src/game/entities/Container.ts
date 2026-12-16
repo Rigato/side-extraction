@@ -50,6 +50,7 @@ import {
   type ItemInstance,
 } from '../../shared/items';
 import {
+  applyVaultLootFloor,
   getLootTable,
   rollLootTable,
   type LootEntry,
@@ -124,6 +125,12 @@ export interface ContainerDefinition {
    * (`prop_crate`).
    */
   readonly textureKey?: string;
+  /**
+   * P5.2/Item #7: container da sala do cofre. Aditivo/opcional: se a rolagem
+   * normal resultar vazia, `createContainerContent` aplica o piso mínimo
+   * (`VAULT_LOOT_FLOOR`). Ausente equivale a `false`.
+   */
+  readonly isVaultRoom?: boolean;
 }
 
 /**
@@ -227,6 +234,7 @@ function cloneInstance(instance: ItemInstance): ItemInstance {
     instanceId: instance.instanceId,
     defId: instance.defId,
     quantity: instance.quantity,
+    ...(instance.durability !== undefined ? { durability: instance.durability } : {}),
   };
 
   if (instance.mods) {
@@ -319,17 +327,21 @@ function buildContainerTable(definition: ContainerDefinition): LootTable {
  */
 export function createContainerContent(definition: ContainerDefinition): InventoryGrid {
   const table = buildContainerTable(definition);
-  const rolls: readonly LootRoll[] = rollLootTable(table, mulberry32(definition.seed));
+  const rolled: readonly LootRoll[] = rollLootTable(table, mulberry32(definition.seed));
+  const rolls = applyVaultLootFloor(rolled, definition.isVaultRoom === true);
   const grid: InventoryGrid = {
     width: definition.grid?.w ?? CONTAINER_GRID.w,
     height: definition.grid?.h ?? CONTAINER_GRID.h,
     items: [],
   };
 
+  // BUG #8: a seed base36 entra no instanceId além da sequência, evitando
+  // colisão entre itens de containers de runs diferentes.
+  const seedTag = (definition.seed >>> 0).toString(36);
   let sequence = 1;
   for (const roll of rolls) {
     const instance: ItemInstance = {
-      instanceId: `${definition.id}-${sequence.toString().padStart(2, '0')}`,
+      instanceId: `${definition.id}-${seedTag}-${sequence.toString().padStart(2, '0')}`,
       defId: roll.defId,
       quantity: roll.quantity,
     };

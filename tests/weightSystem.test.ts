@@ -12,8 +12,9 @@ import {
   weightRatioToKg,
 } from '../src/game/systems/WeightSystem';
 
-const RUN_SPEED = 360;
-const JUMP_VELOCITY = -1050;
+/** Bases P5.2: walk 270 px/s e pulo -770 px/s (antes 360 / -1050). */
+const RUN_SPEED = 270;
+const JUMP_VELOCITY = -770;
 
 describe('getWeightBand', () => {
   it('respeita os cortes de 0,5 / 0,85 / 1,0', () => {
@@ -73,20 +74,20 @@ describe('getWeightProfile', () => {
 });
 
 describe('applyWeightToSpeed', () => {
-  it('aplica 100 / 85 / 65 / 45% da velocidade base', () => {
-    expect(applyWeightToSpeed(RUN_SPEED, 0.2)).toBe(360);
-    expect(applyWeightToSpeed(RUN_SPEED, 0.5)).toBe(306);
-    expect(applyWeightToSpeed(RUN_SPEED, 0.85)).toBe(234);
-    expect(applyWeightToSpeed(RUN_SPEED, 1.2)).toBe(162);
+  it('aplica 100 / 85 / 65 / 45% da velocidade base (walk 270)', () => {
+    expect(applyWeightToSpeed(RUN_SPEED, 0.2)).toBe(270);
+    expect(applyWeightToSpeed(RUN_SPEED, 0.5)).toBe(229.5);
+    expect(applyWeightToSpeed(RUN_SPEED, 0.85)).toBe(175.5);
+    expect(applyWeightToSpeed(RUN_SPEED, 1.2)).toBe(121.5);
   });
 });
 
 describe('applyWeightToJump', () => {
-  it('aplica 100 / 92 / 78 / 65% do impulso de pulo', () => {
-    expect(applyWeightToJump(JUMP_VELOCITY, 0.2)).toBe(-1050);
-    expect(applyWeightToJump(JUMP_VELOCITY, 0.5)).toBe(-966);
-    expect(applyWeightToJump(JUMP_VELOCITY, 0.9)).toBe(-819);
-    expect(applyWeightToJump(JUMP_VELOCITY, 1.2)).toBe(-682.5);
+  it('aplica 100 / 92 / 78 / 65% do impulso de pulo (base -770)', () => {
+    expect(applyWeightToJump(JUMP_VELOCITY, 0.2)).toBe(-770);
+    expect(applyWeightToJump(JUMP_VELOCITY, 0.5)).toBeCloseTo(-708.4, 6);
+    expect(applyWeightToJump(JUMP_VELOCITY, 0.9)).toBeCloseTo(-600.6, 6);
+    expect(applyWeightToJump(JUMP_VELOCITY, 1.2)).toBeCloseTo(-500.5, 6);
   });
 });
 

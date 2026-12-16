@@ -147,7 +147,7 @@ import {
   SAVE_VERSION,
   createDefaultSave,
 } from '../../shared/persistence';
-import type { InventoryPort } from '../../shared/ports';
+import type { AddLootResult, InventoryPort } from '../../shared/ports';
 import {
   BASIC_KIT,
   buildBasicKitGrant,
@@ -743,29 +743,50 @@ export class InventorySystem implements InventoryPort {
     return amount - remaining;
   }
 
-  addLoot(defId: ItemId, quantity: number): boolean {
+  /**
+   * Tenta adicionar loot à mochila (e, como fallback para itens 1×1, ao cinto
+   * vestível), distinguindo o motivo da falha (P5.2 #6). Atômico: em falha
+   * nenhuma grade muda e nenhum save é agendado.
+   */
+  tryAddLoot(defId: string, quantity: number): AddLootResult {
     if (!Number.isInteger(quantity) || quantity <= 0) {
-      return false;
+      return { ok: false, reason: 'no_space' };
     }
 
     const def = getItemDef(defId);
     if (!def) {
-      return false;
+      return { ok: false, reason: 'no_space' };
+    }
+
+    if (!this.equipment.backpack) {
+      return { ok: false, reason: 'no_backpack' };
     }
 
     const simulated = cloneGrid(this.backpack);
-    const leftover = this.addQuantityToGrid(simulated, defId, quantity);
+    let leftover = this.addQuantityToGrid(simulated, defId, quantity);
+
+    let simulatedBelt = this.beltGrid ? cloneGrid(this.beltGrid) : null;
+    if (leftover > 0 && simulatedBelt && def.grid.w === 1 && def.grid.h === 1) {
+      leftover = this.addQuantityToGrid(simulatedBelt, defId, leftover);
+    }
     if (leftover > 0) {
-      return false;
+      return { ok: false, reason: 'no_space' };
     }
 
-    if (this.exceedsWeightLimit(carriedWeight(simulated, this.beltGrid))) {
-      return false;
+    if (this.exceedsWeightLimit(carriedWeight(simulated, simulatedBelt))) {
+      return { ok: false, reason: 'overweight' };
     }
 
     this.backpack = simulated;
+    if (simulatedBelt) {
+      this.beltGrid = simulatedBelt;
+    }
     this.commit(true, false);
-    return true;
+    return { ok: true };
+  }
+
+  addLoot(defId: ItemId, quantity: number): boolean {
+    return this.tryAddLoot(defId, quantity).ok;
   }
 
   getEquippedWeapon(): ItemInstance | null {
@@ -1558,6 +1579,13 @@ export class InventorySystem implements InventoryPort {
     const modDef = getModDef(entry.instance.defId);
     if (!modDef) {
       this.toast('error', `Mod desconhecido: ${entry.instance.defId}.`);
+      return false;
+    }
+
+    const weaponDef = getWeaponDef(weapon.defId);
+    if (weaponDef && !weaponDef.allowedModSlots.includes(slot)) {
+      const weaponName = getItemDef(weapon.defId)?.name ?? weapon.defId;
+      this.toast('error', `Este mod não é compatível com ${weaponName}.`);
       return false;
     }
 
@@ -4383,6 +4411,18 @@ export class InventorySystem implements InventoryPort {
       built.items.push({ instance, x: entry.x, y: entry.y });
     }
 
+    // P5.2 #8: IDs que já pertenciam à mochila atual podem ser mantidos; os
+    // demais que colidem com `usedIds` ou se repetem na grade recebida são
+    // remapeados (inclusive mods aninhados), antes de qualquer commit.
+    const preservedIds = new Set<string>();
+    for (const entry of this.backpack.items) {
+      this.collectIdsInto(entry.instance, preservedIds);
+    }
+    const seenIds = new Set<string>();
+    for (const entry of built.items) {
+      this.remapCollidingIds(entry.instance, preservedIds, seenIds);
+    }
+
     return built;
   }
 
@@ -4668,13 +4708,54 @@ export class InventorySystem implements InventoryPort {
   }
 
   private collectInstanceIds(instance: ItemInstance): void {
-    this.usedIds.add(instance.instanceId);
+    this.collectIdsInto(instance, this.usedIds);
+  }
+
+  private collectIdsInto(
+    instance: ItemInstance,
+    target: Set<string>,
+  ): void {
+    target.add(instance.instanceId);
 
     if (instance.mods) {
       for (const slot of EQUIP_SLOTS) {
         const mod = instance.mods[slot];
         if (mod) {
-          this.collectInstanceIds(mod);
+          this.collectIdsInto(mod, target);
+        }
+      }
+    }
+  }
+
+  /**
+   * P5.2 #8: mantém o ID da instância (e dos mods aninhados) apenas quando ele
+   * pertencia à mochila atual e ainda não foi usado nesta grade; qualquer
+   * colisão com `usedIds` ou duplicata é remapeada via `createInstanceId()`.
+   * Todos os IDs finais ficam registrados em `usedIds`.
+   */
+  private remapCollidingIds(
+    instance: ItemInstance,
+    preservedIds: ReadonlySet<string>,
+    seenIds: Set<string>,
+  ): void {
+    const id = instance.instanceId;
+    if (preservedIds.has(id) && !seenIds.has(id)) {
+      seenIds.add(id);
+      this.usedIds.add(id);
+    } else if (this.usedIds.has(id) || seenIds.has(id)) {
+      const newId = this.createInstanceId();
+      instance.instanceId = newId;
+      seenIds.add(newId);
+    } else {
+      seenIds.add(id);
+      this.usedIds.add(id);
+    }
+
+    if (instance.mods) {
+      for (const slot of EQUIP_SLOTS) {
+        const mod = instance.mods[slot];
+        if (mod) {
+          this.remapCollidingIds(mod, preservedIds, seenIds);
         }
       }
     }

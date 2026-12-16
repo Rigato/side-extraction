@@ -4,6 +4,7 @@ import {
   AIM_DISTANCE_MIN_PX,
   AIM_SENSITIVITY_MAX,
   AIM_SENSITIVITY_MIN,
+  GAMEPAD_BUTTON_INDEX,
   GAMEPAD_DEADZONE_DEFAULT,
   GAMEPAD_DEADZONE_MAX,
   GAMEPAD_DEADZONE_MIN,
@@ -393,5 +394,52 @@ describe('gamepadMath — item rápido e estado UI', () => {
       connected: false,
       id: null,
     });
+  });
+});
+
+describe('gamepadMath — sprint por L3/stickLeft (P5.2)', () => {
+  it('L3 é o botão 10 e mapeia a ação lógica sprint', () => {
+    expect(GAMEPAD_BUTTON_INDEX.stickLeft).toBe(10);
+    expect(GAMEPAD_BUTTON_INDEX.jump).toBe(0);
+    expect(GAMEPAD_BUTTON_INDEX.stickRight).toBe(11);
+  });
+
+  it('snapshot.sprint reflete apenas o botão 10 (digital ou analógico ≥ 0.5)', () => {
+    expect(readGamepadSnapshot(makePad()).sprint).toBe(false);
+    expect(NEUTRAL_GAMEPAD_SNAPSHOT.sprint).toBe(false);
+    expect(readGamepadSnapshot(null).sprint).toBe(false);
+
+    expect(readGamepadSnapshot(withButton(makePad(), 10)).sprint).toBe(true);
+    expect(
+      readGamepadSnapshot(withButton(makePad(), 10, false, 0.9)).sprint,
+    ).toBe(true);
+    expect(
+      readGamepadSnapshot(withButton(makePad(), 10, false, 0.4)).sprint,
+    ).toBe(false);
+    // Outros botões não acionam sprint por acidente.
+    expect(readGamepadSnapshot(withButton(makePad(), 0)).sprint).toBe(false);
+  });
+
+  it('snapshotActionDown/activeGamepadActions/buildInputUiState expõem sprint', () => {
+    const idle = readGamepadSnapshot(makePad());
+    const sprinting = readGamepadSnapshot(withButton(makePad(), 10));
+
+    expect(snapshotActionDown(idle, 'sprint')).toBe(false);
+    expect(snapshotActionDown(sprinting, 'sprint')).toBe(true);
+    expect(activeGamepadActions(sprinting)).toContain('sprint');
+    expect(activeGamepadActions(idle)).not.toContain('sprint');
+    expect(buildInputUiState(sprinting, 'gamepad').activeButtons).toContain(
+      'sprint',
+    );
+    expect(snapshotHasActivity(sprinting)).toBe(true);
+  });
+
+  it('snapshotHasNewPress detecta a borda de L3 sem disparar em hold', () => {
+    const idle = readGamepadSnapshot(makePad());
+    const sprinting = readGamepadSnapshot(withButton(makePad(), 10));
+
+    expect(snapshotHasNewPress(idle, sprinting)).toBe(true);
+    expect(snapshotHasNewPress(sprinting, sprinting)).toBe(false);
+    expect(snapshotHasNewPress(sprinting, idle)).toBe(false);
   });
 });

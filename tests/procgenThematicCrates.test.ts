@@ -114,6 +114,14 @@ describe('WP4.9 — distribuição temática determinística e garantias', () =>
         expect(vaultCrates[0]?.roomId, label).toBe(layout.vaultRoomId);
         expect(vaultCrates[0]?.guaranteed, label).toBe('loot_electronics');
         expect(vaultCrates[0]?.profileId, label).toBeUndefined();
+        expect(vaultCrates[0]?.isVaultRoom, label).toBe(true);
+        for (const container of layout.containers) {
+          if (container.roomId === layout.vaultRoomId) {
+            expect(container.isVaultRoom, `${label}/${container.id}`).toBe(true);
+          } else {
+            expect(container.isVaultRoom, `${label}/${container.id}`).not.toBe(true);
+          }
+        }
 
         const keycards = layout.containers.filter(
           (container) => container.tableId === 'keycard_crate',

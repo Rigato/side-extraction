@@ -208,6 +208,7 @@ function toContainerDefinition(
     tableId,
     ...(container.profileId !== undefined ? { profileId: container.profileId } : {}),
     ...(textureKey !== undefined ? { textureKey } : {}),
+    ...(container.isVaultRoom ? { isVaultRoom: true } : {}),
   };
 
   const sourceGuaranteed = container.guaranteed;

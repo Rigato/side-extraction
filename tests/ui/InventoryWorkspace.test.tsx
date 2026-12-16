@@ -3,10 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { InventorySystem } from '../../src/game/systems/InventorySystem';
 import type { GameEventMap, ToastPayload } from '../../src/shared/events';
-import type { GridItem } from '../../src/shared/items';
+import type { GridItem, ItemInstance } from '../../src/shared/items';
 import { gameBus } from '../../src/shared/gameBus';
 import { InventoryOverlay } from '../../src/ui/inventory/InventoryOverlay';
-import { fixedNow, makeGrid, makeItem, makeSave } from './helpers';
+import { InventoryWorkspace } from '../../src/ui/inventory/InventoryWorkspace';
+import { fixedNow, makeGrid, makeInventoryState, makeItem, makeSave } from './helpers';
 
 function setup(
   overrides: Parameters<typeof makeSave>[0] = {},
@@ -737,5 +738,181 @@ describe('InventoryWorkspace — WP2.1 carga de demolição em raid', () => {
     } finally {
       unsubscribe();
     }
+  });
+});
+
+
+describe('InventoryWorkspace — slots de mod por arma (P5.2 #4)', () => {
+  function pistolLoadout(weaponMods?: ItemInstance['mods']) {
+    return {
+      weapons: [
+        {
+          ...makeItem('ws-pistol', 'weapon_pistol'),
+          ...(weaponMods ? { mods: weaponMods } : {}),
+        },
+        null,
+      ] as [ReturnType<typeof makeItem>, null],
+      activeIndex: 0 as const,
+      equipment: {
+        armor: null,
+        helmet: null,
+        belt: makeItem('ws-pistol-belt', 'equip_belt_basic'),
+        backpack: makeItem('ws-pistol-backpack', 'equip_backpack_basic'),
+      },
+    };
+  }
+
+  it('pistola renderiza CORONHA/UNDERBARREL como N/A e não emite attach em clique/duplo clique incompatível', async () => {
+    const user = userEvent.setup();
+    const { system } = setup({
+      loadout: pistolLoadout(),
+      belt: makeGrid(3, 1, []),
+      backpack: makeGrid(8, 6, [
+        { instance: makeItem('ws-mod-grip', 'mod_foregrip'), x: 0, y: 0 },
+        { instance: makeItem('ws-mod-stock', 'mod_stock_light'), x: 1, y: 0 },
+        { instance: makeItem('ws-mod-optic', 'mod_optic'), x: 2, y: 0 },
+      ]),
+    });
+    const attachCommands: GameEventMap['cmd:attachMod'][] = [];
+    gameBus.on('cmd:attachMod', (payload) => {
+      attachCommands.push(payload);
+    });
+
+    render(<InventoryOverlay />);
+    await user.click(
+      screen.getByRole('button', { name: /^ARMA 1: Pistola 9mm/ }),
+    );
+
+    const details = screen.getByRole('region', { name: 'Item e detalhes' });
+    const stockSocket = within(details).getByRole('button', {
+      name: 'Slot CORONHA indisponível nesta arma',
+    }) as HTMLButtonElement;
+    const underbarrelSocket = within(details).getByRole('button', {
+      name: 'Slot UNDERBARREL indisponível nesta arma',
+    }) as HTMLButtonElement;
+    expect(stockSocket.disabled).toBe(true);
+    expect(underbarrelSocket.disabled).toBe(true);
+    expect(stockSocket.textContent).toContain('N/A');
+    expect(underbarrelSocket.textContent).toContain('N/A');
+    expect(
+      within(details).queryByRole('button', { name: 'Acoplar em CORONHA' }),
+    ).toBeNull();
+    expect(
+      within(details).queryByRole('button', { name: 'Acoplar em UNDERBARREL' }),
+    ).toBeNull();
+    for (const label of ['MUZZLE', 'OPTIC', 'MAGAZINE']) {
+      expect(
+        within(details).getByRole('button', { name: `Acoplar em ${label}` }),
+      ).toBeTruthy();
+    }
+
+    // Painel ACOPLAR NA ARMA ATIVA do mod em mãos também bloqueia o slot.
+    await user.click(cardIn(/^MOCHILA,/, /^Coronha Leve, MOD/));
+    const naStock = within(details).getByRole('button', {
+      name: 'N/A · CORONHA não suportado por Pistola 9mm',
+    }) as HTMLButtonElement;
+    expect(naStock.disabled).toBe(true);
+    fireEvent.click(naStock);
+    expect(attachCommands).toEqual([]);
+
+    // Duplo clique em mod de slot incompatível recusa sem emitir cmd:attachMod.
+    await user.dblClick(cardIn(/^MOCHILA,/, /^Coronha Leve, MOD/));
+    expect(attachCommands).toEqual([]);
+    expect(screen.getByRole('alert').textContent).toContain(
+      'Slot CORONHA não suportado pela arma ativa.',
+    );
+    expect(system.getAttachedMods().stock).toBeNull();
+
+    // Slot suportado continua acoplando normalmente (OPTIC da pistola).
+    await user.click(cardIn(/^MOCHILA,/, /^Mira óptica, MOD/));
+    const attachOptic = within(details).getByRole('button', {
+      name: 'Acoplar em OPTIC',
+    }) as HTMLButtonElement;
+    expect(attachOptic.disabled).toBe(false);
+    await user.click(attachOptic);
+    expect(attachCommands).toEqual([
+      { instanceId: 'ws-mod-optic', slot: 'optic' },
+    ]);
+    expect(system.getAttachedMods().optic?.defId).toBe('mod_optic');
+    expect(screen.getByText('1/5 MODS')).toBeTruthy();
+  });
+
+  it('mod legado acoplado em slot incompatível aparece com REMOVER e pode ser removido', async () => {
+    const user = userEvent.setup();
+    const { system } = setup({
+      loadout: pistolLoadout({
+        stock: makeItem('ws-legacy-stock', 'mod_stock_light'),
+        underbarrel: makeItem('ws-legacy-grip', 'mod_foregrip'),
+      }),
+      belt: makeGrid(3, 1, []),
+      backpack: makeGrid(8, 6, []),
+    });
+
+    render(<InventoryOverlay />);
+    await user.click(
+      screen.getByRole('button', { name: /^ARMA 1: Pistola 9mm/ }),
+    );
+    expect(screen.getByText('2/5 MODS')).toBeTruthy();
+
+    const removeStock = screen.getByRole('button', {
+      name: 'Remover CORONHA',
+    }) as HTMLButtonElement;
+    const removeUnderbarrel = screen.getByRole('button', {
+      name: 'Remover UNDERBARREL',
+    }) as HTMLButtonElement;
+    expect(removeStock.disabled).toBe(false);
+    expect(removeUnderbarrel.disabled).toBe(false);
+
+    await user.click(removeStock);
+    expect(system.getAttachedMods().stock).toBeNull();
+    expect(system.getAttachedMods().underbarrel?.defId).toBe('mod_foregrip');
+
+    const details = screen.getByRole('region', { name: 'Item e detalhes' });
+    const stockNow = within(details).getByRole('button', {
+      name: 'Slot CORONHA indisponível nesta arma',
+    }) as HTMLButtonElement;
+    expect(stockNow.disabled).toBe(true);
+    expect(
+      screen.getByRole('button', { name: 'Remover UNDERBARREL' }),
+    ).toBeTruthy();
+  });
+});
+
+describe('InventoryWorkspace — vitais do operador em incursão (#2)', () => {
+  it('só renderiza o bloco quando vitals é fornecido, entre OperatorPreview e EquipmentStrip', () => {
+    const state = makeInventoryState();
+    const { rerender } = render(
+      <InventoryWorkspace state={state} cellSize={30} />,
+    );
+    expect(
+      screen.queryByRole('region', { name: 'Vitais do operador' }),
+    ).toBeNull();
+
+    rerender(
+      <InventoryWorkspace
+        state={state}
+        cellSize={30}
+        vitals={{ hp: 73, maxHp: 100, stamina: 44, maxStamina: 100 }}
+      />,
+    );
+    const preview = screen.getByRole('region', {
+      name: 'Pré-visualização do operador',
+    });
+    const vitals = screen.getByRole('region', { name: 'Vitais do operador' });
+    const strip = screen.getByRole('region', {
+      name: 'Equipamento do operador',
+    });
+
+    expect(vitals.textContent).toContain('VITAIS DO OPERADOR');
+    expect(vitals.textContent).toContain('HP 73/100');
+    expect(vitals.textContent).toContain('ESTAMINA 44/100');
+    expect(
+      preview.compareDocumentPosition(vitals) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      vitals.compareDocumentPosition(strip) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });

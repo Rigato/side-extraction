@@ -3,8 +3,10 @@ import { SAFE_GRID } from '../../shared/items';
 import type { InventoryUiState } from '../../shared/state';
 import { TerminalBadge, TerminalFrame } from '../components/TerminalFrame';
 import { useFocusTrap } from '../hooks/useFocusTrap';
+import { useGameState } from '../hooks/useGameState';
 import { inventoryCommands, useInventory } from '../hooks/useInventory';
 import { InventoryWorkspace } from './InventoryWorkspace';
+import type { OperatorVitalsData } from './OperatorVitals';
 import { HardResetAction } from './HardResetAction';
 import { ThinWeightBar } from './ThinWeightBar';
 import { useResponsiveCellSize } from './useResponsiveCellSize';
@@ -47,11 +49,30 @@ export function InventoryOverlay({
 }: InventoryOverlayProps) {
   const hookState = useInventory();
   const state = stateOverride === undefined ? hookState : stateOverride;
+  /**
+   * Snapshot de gameplay publicado a 10 Hz. `useSyncExternalStore` re-renderiza
+   * o overlay a cada `state:snapshot`, então HP/ESTAMINA refletem o medkit
+   * logo após `cmd:useItem` sem nenhum estado local congelado.
+   */
+  const snapshot = useGameState();
   const dialogRef = useFocusTrap<HTMLElement>();
   const autoCellSize = useResponsiveCellSize();
   const size = cellSize ?? autoCellSize;
   const [confirmReset, setConfirmReset] = useState(false);
   const stashAvailable = state?.stashAvailable ?? true;
+  /**
+   * Incursão = stash travada OU run ativa. Fora dela (Abrigo) o bloco de vitais
+   * não é passado ao Workspace e portanto não é renderizado.
+   */
+  const inRaid = !stashAvailable || snapshot?.run.status === 'active';
+  const vitals: OperatorVitalsData | null = inRaid
+    ? {
+        hp: snapshot?.run.hp ?? 100,
+        maxHp: snapshot?.run.maxHp ?? 100,
+        stamina: snapshot?.run.stamina ?? 100,
+        maxStamina: snapshot?.run.maxStamina ?? 100,
+      }
+    : null;
   const beltGrid = state ? beltStorageGrid(state) : null;
   const activeWeapon = state ? activeLoadoutWeapon(state.loadout) : null;
   const activeWeaponName = activeWeapon
@@ -213,6 +234,7 @@ export function InventoryOverlay({
           defs={defs}
           cellSize={size}
           stashAvailable={stashAvailable}
+          vitals={vitals}
           allowUse
         />
       </TerminalFrame>

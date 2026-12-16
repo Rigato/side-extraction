@@ -6,7 +6,7 @@ import {
   getItemMaxDurability,
 } from '../src/shared/durability';
 import { STARTING_CREDITS } from '../src/shared/economy';
-import type { ItemInstance } from '../src/shared/items';
+import type { EquipSlot, ItemInstance } from '../src/shared/items';
 import {
   allocateSkill,
   applyXp,
@@ -2003,5 +2003,60 @@ describe('WP3.1 — baseWings, preRaidBuff e safeGrid 3×2 (save v4 aditivo)', (
     expect(roundtrip.baseWings).toEqual({ unlocked: [1, 2, 3] });
     expect(roundtrip.preRaidBuff).toEqual({ kind: 'max_hp' });
     expect(roundtrip.safeGrid).toEqual(SAVE_V4_FIXTURE.safeGrid);
+  });
+});
+
+describe('P5.2/Item #4 — tolerância aditiva a mods legados incompatíveis', () => {
+  const LEGACY_COMBOS: ReadonlyArray<
+    readonly [weaponDefId: string, slot: EquipSlot, modDefId: string]
+  > = [
+    ['weapon_pistol', 'stock', 'mod_stock_light'],
+    ['weapon_pistol', 'underbarrel', 'mod_foregrip'],
+    ['weapon_shotgun', 'magazine', 'mod_extended_mag'],
+    ['weapon_sniper', 'underbarrel', 'mod_foregrip'],
+    ['weapon_grenade_launcher', 'muzzle', 'mod_suppressor'],
+    ['weapon_grenade_launcher', 'underbarrel', 'mod_foregrip'],
+    ['weapon_grenade_launcher', 'magazine', 'mod_extended_mag'],
+  ];
+
+  it('parseSave/serializeSave preservam mod acoplado em slot hoje incompatível sem corromper', () => {
+    for (const [weaponDefId, slot, modDefId] of LEGACY_COMBOS) {
+      const raw = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as {
+        loadout: { weapons: Array<Record<string, unknown> | null> };
+      };
+      raw.loadout.weapons[0] = {
+        instanceId: `legacy-${weaponDefId}-weapon`,
+        defId: weaponDefId,
+        quantity: 1,
+        mods: {
+          [slot]: {
+            instanceId: `legacy-${weaponDefId}-${slot}-mod`,
+            defId: modDefId,
+            quantity: 1,
+          },
+        },
+      };
+
+      const parsed = parseSave(raw);
+      expect(parsed.ok, `${weaponDefId}/${slot}`).toBe(true);
+      if (!parsed.ok) {
+        continue;
+      }
+      const weapon = parsed.save.loadout.weapons[0];
+      expect(weapon?.defId, `${weaponDefId}/${slot}`).toBe(weaponDefId);
+      expect(weapon?.mods?.[slot]?.defId, `${weaponDefId}/${slot}`).toBe(modDefId);
+
+      // Round-trip completo: serializeSave não valida allowedModSlots e o
+      // parseSave seguinte continua aceitando o save legado.
+      const reparsed = parseSave(serializeSave(parsed.save));
+      expect(reparsed.ok, `${weaponDefId}/${slot} round-trip`).toBe(true);
+      if (!reparsed.ok) {
+        continue;
+      }
+      expect(
+        reparsed.save.loadout.weapons[0]?.mods?.[slot]?.defId,
+        `${weaponDefId}/${slot} round-trip`,
+      ).toBe(modDefId);
+    }
   });
 });

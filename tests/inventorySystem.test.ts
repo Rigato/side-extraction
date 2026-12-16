@@ -7,12 +7,15 @@ import type { ToastPayload } from '../src/shared/events';
 import { GameBus } from '../src/shared/gameBus';
 import { BACKPACK_GRID, ITEM_DEFS, STASH_GRID } from '../src/shared/items';
 import type {
+  EquipSlot,
   GridItem,
   InventoryGrid,
   ItemCategory,
   ItemDef,
+  ItemId,
   ItemInstance,
 } from '../src/shared/items';
+import { WEAPON_DEFS } from '../src/shared/weapons';
 import type { SaveData, SaveV3 } from '../src/shared/persistence';
 import { addItem } from '../src/shared/inventoryMath';
 import {
@@ -240,6 +243,18 @@ function makeFullStashSave(stashWeapon: 'weapon_pistol' | null): SaveData {
     loadout: {
       weapons: [{ instanceId: 'stash-smg', defId: 'weapon_smg', quantity: 1 }, null],
       activeIndex: 0,
+      // BUG #6: addLoot/tryAddLoot exigem mochila equipada; a stash cheia
+      // continua sendo o objeto do teste.
+      equipment: {
+        armor: null,
+        helmet: null,
+        belt: null,
+        backpack: {
+          instanceId: 'full-stash-backpack',
+          defId: 'equip_backpack_basic',
+          quantity: 1,
+        },
+      },
     },
     raidWasActive: false,
   };
@@ -3313,5 +3328,104 @@ describe('InventorySystem — P5.1 morte sem refill, dimensões e posses preserv
       height: 7,
       items: [],
     });
+  });
+});
+
+describe('InventorySystem — P5.2/Item #4 (allowedModSlots por arma)', () => {
+  const MOD_BY_SLOT: Readonly<Record<EquipSlot, ItemId>> = {
+    muzzle: 'mod_suppressor',
+    optic: 'mod_optic',
+    underbarrel: 'mod_foregrip',
+    magazine: 'mod_extended_mag',
+    stock: 'mod_stock_light',
+  };
+
+  function makeAttachFixture(weaponDefId: ItemId, modDefId: ItemId): {
+    system: InventorySystem;
+    bus: GameBus;
+  } {
+    const save = legacyRichSave({
+      stash: {
+        width: STASH_GRID.w,
+        height: STASH_GRID.h,
+        items: [
+          {
+            instance: {
+              instanceId: `test-weapon-${weaponDefId}`,
+              defId: weaponDefId,
+              quantity: 1,
+            },
+            x: 0,
+            y: 0,
+          },
+        ],
+      },
+      backpack: {
+        width: BACKPACK_GRID.w,
+        height: BACKPACK_GRID.h,
+        items: [
+          {
+            instance: {
+              instanceId: 'test-mod',
+              defId: modDefId,
+              quantity: 1,
+            },
+            x: 0,
+            y: 0,
+          },
+        ],
+      },
+    });
+    const { system, bus } = makeSystem({ initialSave: save });
+    expect(system.equipWeapon(`test-weapon-${weaponDefId}`)).toBe(true);
+    return { system, bus };
+  }
+
+  it('aceita todos os slots declarados em allowedModSlots de cada arma', () => {
+    for (const def of Object.values(WEAPON_DEFS)) {
+      for (const slot of def.allowedModSlots) {
+        const modDefId = MOD_BY_SLOT[slot];
+        const { system } = makeAttachFixture(def.id, modDefId);
+
+        expect(
+          system.attachMod('test-mod', slot),
+          `${def.id}:${slot}`,
+        ).toBe(true);
+        expect(system.getAttachedMods()[slot]?.defId, `${def.id}:${slot}`).toBe(
+          modDefId,
+        );
+      }
+    }
+  });
+
+  it('recusa slots não suportados com toast exato e sem mutar a mochila', () => {
+    const rejected: ReadonlyArray<readonly [ItemId, EquipSlot]> = [
+      ['weapon_pistol', 'stock'],
+      ['weapon_pistol', 'underbarrel'],
+      ['weapon_shotgun', 'magazine'],
+      ['weapon_sniper', 'underbarrel'],
+      ['weapon_grenade_launcher', 'muzzle'],
+      ['weapon_grenade_launcher', 'underbarrel'],
+      ['weapon_grenade_launcher', 'magazine'],
+    ];
+
+    for (const [weaponDefId, slot] of rejected) {
+      const modDefId = MOD_BY_SLOT[slot];
+      const { system, bus } = makeAttachFixture(weaponDefId, modDefId);
+      const toasts = captureToasts(bus);
+
+      expect(system.attachMod('test-mod', slot), `${weaponDefId}:${slot}`).toBe(
+        false,
+      );
+      expect(system.getAttachedMods()[slot], `${weaponDefId}:${slot}`).toBeNull();
+      expect(
+        findEntry(system.getBackpack(), modDefId)?.instance.instanceId,
+        `${weaponDefId}:${slot}`,
+      ).toBe('test-mod');
+      expect(toasts.at(-1), `${weaponDefId}:${slot}`).toEqual({
+        tone: 'error',
+        message: `Este mod não é compatível com ${ITEM_DEFS[weaponDefId]?.name ?? weaponDefId}.`,
+      });
+    }
   });
 });

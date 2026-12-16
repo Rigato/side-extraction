@@ -143,12 +143,32 @@ describe('conteúdo determinístico', () => {
     expect(otherSeed).not.toEqual(createContainerContent(base));
   });
 
-  it('cria instâncias com ids estáveis por container', () => {
-    const content = createContainerContent(definition('crate_common_1'));
+  it('cria instâncias com ids estáveis por container e seed (BUG #8)', () => {
+    const def = definition('crate_common_1');
+    const seedTag = (def.seed >>> 0).toString(36);
+    const content = createContainerContent(def);
     expect(content.items.map((item) => item.instance.instanceId)).toEqual([
-      'crate_common_1-01',
-      'crate_common_1-02',
+      `crate_common_1-${seedTag}-01`,
+      `crate_common_1-${seedTag}-02`,
     ]);
+
+    // Mesma seed ⇒ mesmos ids; seed diferente ⇒ sufixo/ids diferentes.
+    const sameSeed = createContainerContent({ ...def, seed: def.seed });
+    expect(sameSeed.items.map((item) => item.instance.instanceId)).toEqual(
+      content.items.map((item) => item.instance.instanceId),
+    );
+    const otherSeed = createContainerContent({ ...def, seed: def.seed + 1 });
+    const otherTag = ((def.seed + 1) >>> 0).toString(36);
+    expect(otherTag).not.toBe(seedTag);
+    expect(otherSeed.items.map((item) => item.instance.instanceId)).toEqual(
+      otherSeed.items.map(
+        (_item, index) =>
+          `crate_common_1-${otherTag}-${(index + 1).toString().padStart(2, '0')}`,
+      ),
+    );
+    expect(otherSeed.items.map((item) => item.instance.instanceId)).not.toEqual(
+      content.items.map((item) => item.instance.instanceId),
+    );
   });
 
   it('cria 2 itens em caixa comum e 3 rolagens + 1 garantido na rara', () => {

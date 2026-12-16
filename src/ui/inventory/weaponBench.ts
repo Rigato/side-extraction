@@ -22,6 +22,7 @@ import {
   effectiveWeaponStats as effectiveWeaponStatsShared,
   type WeaponDurabilityInput,
 } from '../../shared/weaponMath';
+import { allowedModSlotsForWeapon } from './inventoryViewMath';
 
 /** Referências de escala das barras (apenas leitura visual). */
 const SCALE = {
@@ -45,8 +46,12 @@ export interface WeaponBenchView {
   readonly weapon: WeaponDef;
   readonly stats: EffectiveWeaponStats;
   readonly bars: readonly WeaponStatBar[];
-  /** Mods acoplados por slot (somente os presentes). */
+  /** Mods acoplados por slot (somente os presentes), inclusive legados. */
   readonly mods: Partial<Record<EquipSlot, ItemInstance>>;
+  /** Slots de mod suportados pela arma (`WeaponDef.allowedModSlots`). */
+  readonly allowedModSlots: readonly EquipSlot[];
+  /** Quantidade de slots suportados (0..5). */
+  readonly supportedSlotCount: number;
 }
 
 function clampPercent(value: number): number {
@@ -155,5 +160,17 @@ export function buildWeaponBench(
     },
   ];
 
-  return { weapon, stats, bars, mods: attached };
+  // View model reflite os slots suportados sem filtrar mods já acoplados:
+  // um mod legado em slot hoje incompatível continua afetando as stats até ser
+  // removido (`effectiveWeaponStats` acima aplica todos os `MOD_SLOTS`).
+  const allowedModSlots = allowedModSlotsForWeapon(item);
+
+  return {
+    weapon,
+    stats,
+    bars,
+    mods: attached,
+    allowedModSlots,
+    supportedSlotCount: allowedModSlots.length,
+  };
 }

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { ITEM_DEFS, type GridItem, type ItemDef } from '../src/shared/items';
+import { ITEM_DEFS, MOD_SLOTS, type GridItem, type ItemDef } from '../src/shared/items';
 import {
   DEFAULT_CELL_SIZE,
   activeLoadoutWeapon,
+  allowedModSlotsForWeapon,
   attachedModCount,
   beltAcceptsInstance,
   beltStorageGrid,
@@ -46,8 +47,9 @@ import {
   slotAcceptsMod,
   dragDistancePx,
   exceedsDragThreshold,
+  weaponAllowsSlot,
 } from '../src/ui/inventory/inventoryViewMath';
-import { MOD_DEFS } from '../src/shared/weapons';
+import { MOD_DEFS, WEAPON_DEFS } from '../src/shared/weapons';
 import { FIXTURE_DEFS, makeGrid, makeInstance } from './fixtures/etapa2';
 import {
   ARMOR_INSTANCE,
@@ -1092,6 +1094,268 @@ describe('inventoryViewMath — sockets de mod da arma (v0.3.2)', () => {
 
     expect(unknown.every((view) => !view.enabled)).toBe(true);
     expect(unknown[0]?.reason).toBe('INCOMPATÍVEL COM O MOD EM MÃOS');
+  });
+});
+
+describe('inventoryViewMath — slots de mod compatíveis por arma (P5.2 #4)', () => {
+  const expectedAllowed = {
+    weapon_pistol: ['muzzle', 'optic', 'magazine'],
+    weapon_smg: ['muzzle', 'optic', 'underbarrel', 'magazine', 'stock'],
+    weapon_shotgun: ['muzzle', 'optic', 'underbarrel', 'stock'],
+    weapon_carbine: ['muzzle', 'optic', 'underbarrel', 'magazine', 'stock'],
+    weapon_rifle: ['muzzle', 'optic', 'underbarrel', 'magazine', 'stock'],
+    weapon_sniper: ['muzzle', 'optic', 'magazine', 'stock'],
+    weapon_grenade_launcher: ['optic', 'stock'],
+  } as const;
+
+  it('allowedModSlotsForWeapon/weaponAllowsSlot respeitam o contrato por arma', () => {
+    for (const [defId, expected] of Object.entries(expectedAllowed)) {
+      const weapon = makeInstance(defId);
+      expect(allowedModSlotsForWeapon(weapon)).toEqual(expected);
+      expect(WEAPON_DEFS[defId as keyof typeof WEAPON_DEFS].allowedModSlots).toEqual(
+        expected,
+      );
+      for (const slot of MOD_SLOTS) {
+        expect(weaponAllowsSlot(weapon, slot)).toBe(
+          (expected as readonly string[]).includes(slot),
+        );
+      }
+    }
+  });
+
+  it('mantém fallback histórico sem arma (nenhum slot) e para fixture/def desconhecida (todos)', () => {
+    expect(allowedModSlotsForWeapon(null)).toEqual([]);
+    expect(allowedModSlotsForWeapon(undefined)).toEqual([]);
+    expect(weaponAllowsSlot(null, 'muzzle')).toBe(false);
+    expect(allowedModSlotsForWeapon(makeInstance('fixture_rifle'))).toEqual(MOD_SLOTS);
+    expect(weaponAllowsSlot(makeInstance('fixture_rifle'), 'stock')).toBe(true);
+    expect(allowedModSlotsForWeapon(makeInstance('def_desconhecida'))).toEqual(MOD_SLOTS);
+  });
+
+  it('compatibleSlots/isModCompatible rejeitam slots não suportados por cada arma', () => {
+    const pistol = makeInstance('weapon_pistol');
+    expect(compatibleSlots(pistol, 'mod_suppressor')).toEqual(['muzzle']);
+    expect(compatibleSlots(pistol, 'mod_compensator')).toEqual(['muzzle']);
+    expect(compatibleSlots(pistol, 'mod_optic')).toEqual(['optic']);
+    expect(compatibleSlots(pistol, 'mod_extended_mag')).toEqual(['magazine']);
+    expect(compatibleSlots(pistol, 'mod_foregrip')).toEqual([]);
+    expect(compatibleSlots(pistol, 'mod_stock_light')).toEqual([]);
+    expect(compatibleSlots(pistol, 'mod_stock_heavy')).toEqual([]);
+    expect(isModCompatible(pistol, 'mod_suppressor')).toBe(true);
+    expect(isModCompatible(pistol, 'mod_foregrip')).toBe(false);
+    expect(isModCompatible(pistol, 'mod_stock_light')).toBe(false);
+
+    const shotgun = makeInstance('weapon_shotgun');
+    expect(compatibleSlots(shotgun, 'mod_extended_mag')).toEqual([]);
+    expect(isModCompatible(shotgun, 'mod_extended_mag')).toBe(false);
+    expect(isModCompatible(shotgun, 'mod_foregrip')).toBe(true);
+    expect(isModCompatible(shotgun, 'mod_stock_heavy')).toBe(true);
+    expect(isModCompatible(shotgun, 'mod_suppressor')).toBe(true);
+    expect(isModCompatible(shotgun, 'mod_optic')).toBe(true);
+
+    const sniper = makeInstance('weapon_sniper');
+    expect(compatibleSlots(sniper, 'mod_foregrip')).toEqual([]);
+    expect(isModCompatible(sniper, 'mod_foregrip')).toBe(false);
+    expect(isModCompatible(sniper, 'mod_stock_light')).toBe(true);
+    expect(isModCompatible(sniper, 'mod_extended_mag')).toBe(true);
+    expect(isModCompatible(sniper, 'mod_suppressor')).toBe(true);
+
+    const launcher = makeInstance('weapon_grenade_launcher');
+    expect(compatibleSlots(launcher, 'mod_optic')).toEqual(['optic']);
+    expect(compatibleSlots(launcher, 'mod_stock_heavy')).toEqual(['stock']);
+    expect(compatibleSlots(launcher, 'mod_suppressor')).toEqual([]);
+    expect(compatibleSlots(launcher, 'mod_foregrip')).toEqual([]);
+    expect(compatibleSlots(launcher, 'mod_extended_mag')).toEqual([]);
+    expect(isModCompatible(launcher, 'mod_optic')).toBe(true);
+    expect(isModCompatible(launcher, 'mod_stock_heavy')).toBe(true);
+    expect(isModCompatible(launcher, 'mod_suppressor')).toBe(false);
+    expect(isModCompatible(launcher, 'mod_foregrip')).toBe(false);
+    expect(isModCompatible(launcher, 'mod_extended_mag')).toBe(false);
+
+    const smg = makeInstance('weapon_smg');
+    for (const defId of [
+      'mod_suppressor',
+      'mod_optic',
+      'mod_foregrip',
+      'mod_extended_mag',
+      'mod_stock_light',
+    ]) {
+      expect(isModCompatible(smg, defId)).toBe(true);
+    }
+  });
+
+  it('slotAcceptsMod aceita o 4º argumento de arma sem quebrar o contrato histórico', () => {
+    expect(slotAcceptsMod('stock', 'mod_stock_light', undefined, makeInstance('weapon_pistol'))).toBe(false);
+    expect(slotAcceptsMod('stock', 'mod_stock_light', undefined, makeInstance('weapon_smg'))).toBe(true);
+    expect(slotAcceptsMod('underbarrel', 'mod_foregrip', undefined, makeInstance('weapon_sniper'))).toBe(false);
+    expect(slotAcceptsMod('magazine', 'mod_extended_mag', undefined, makeInstance('weapon_shotgun'))).toBe(false);
+    expect(slotAcceptsMod('optic', 'mod_optic', undefined, makeInstance('weapon_grenade_launcher'))).toBe(true);
+    expect(slotAcceptsMod('muzzle', 'mod_suppressor', undefined, makeInstance('weapon_grenade_launcher'))).toBe(false);
+    // Sem o 4º argumento preserva o contrato histórico (só valida o tipo do mod).
+    expect(slotAcceptsMod('stock', 'mod_stock_light')).toBe(true);
+    expect(slotAcceptsMod('underbarrel', 'mod_foregrip')).toBe(true);
+    expect(slotAcceptsMod('underbarrel', 'mod_optic')).toBe(false);
+  });
+
+  it('modSocketViews marca slots não suportados como N/A desabilitados mantendo 5 sockets', () => {
+    for (const [defId, expected] of Object.entries(expectedAllowed)) {
+      const views = modSocketViews({ weapon: makeInstance(defId) });
+      expect(views.map((view) => view.slot)).toEqual([
+        'muzzle',
+        'optic',
+        'underbarrel',
+        'magazine',
+        'stock',
+      ]);
+      for (const view of views) {
+        const supported = (expected as readonly string[]).includes(view.slot);
+        expect(view.supported).toBe(supported);
+        if (supported) {
+          expect(view.action).toBe('attach');
+          expect(view.enabled).toBe(false);
+          expect(view.reason).toBe('SELECIONE UM MOD NA MOCHILA');
+        } else {
+          expect(view.action).toBe('N/A');
+          expect(view.enabled).toBe(false);
+          expect(view.compatible).toBe(false);
+          expect(view.reason).toBe('SLOT NÃO SUPORTADO POR ESTA ARMA');
+        }
+      }
+    }
+  });
+
+  it('mod em mãos não transforma slot não suportado em attach; slots suportados continuam attach', () => {
+    const pistol = makeInstance('weapon_pistol');
+
+    const withStock = modSocketViews({
+      weapon: pistol,
+      modInHands: makeInstance('mod_stock_light'),
+    });
+    const pistolStock = withStock.find((view) => view.slot === 'stock');
+    expect(pistolStock).toMatchObject({
+      supported: false,
+      compatible: false,
+      action: 'N/A',
+      enabled: false,
+      reason: 'SLOT NÃO SUPORTADO POR ESTA ARMA',
+    });
+    expect(withStock.every((view) => !view.enabled)).toBe(true);
+
+    const withOptic = modSocketViews({
+      weapon: pistol,
+      modInHands: makeInstance('mod_optic'),
+    });
+    expect(withOptic.find((view) => view.slot === 'optic')).toMatchObject({
+      supported: true,
+      compatible: true,
+      action: 'attach',
+      enabled: true,
+      reason: 'ACOPLAR OPTIC',
+    });
+    expect(withOptic.find((view) => view.slot === 'underbarrel')?.action).toBe('N/A');
+    expect(withOptic.find((view) => view.slot === 'stock')?.action).toBe('N/A');
+
+    const shotgunWithMag = modSocketViews({
+      weapon: makeInstance('weapon_shotgun'),
+      modInHands: makeInstance('mod_extended_mag'),
+    });
+    expect(shotgunWithMag.find((view) => view.slot === 'magazine')).toMatchObject({
+      supported: false,
+      compatible: false,
+      action: 'N/A',
+      enabled: false,
+    });
+    expect(shotgunWithMag.every((view) => !view.enabled)).toBe(true);
+
+    const shotgunWithGrip = modSocketViews({
+      weapon: makeInstance('weapon_shotgun'),
+      modInHands: makeInstance('mod_foregrip'),
+    });
+    expect(shotgunWithGrip.find((view) => view.slot === 'underbarrel')).toMatchObject({
+      supported: true,
+      compatible: true,
+      action: 'attach',
+      enabled: true,
+    });
+
+    const sniperWithGrip = modSocketViews({
+      weapon: makeInstance('weapon_sniper'),
+      modInHands: makeInstance('mod_foregrip'),
+    });
+    expect(sniperWithGrip.find((view) => view.slot === 'underbarrel')).toMatchObject({
+      supported: false,
+      action: 'N/A',
+      enabled: false,
+    });
+
+    const launcherWithGrip = modSocketViews({
+      weapon: makeInstance('weapon_grenade_launcher'),
+      modInHands: makeInstance('mod_foregrip'),
+    });
+    expect(launcherWithGrip.find((view) => view.slot === 'underbarrel')).toMatchObject({
+      supported: false,
+      action: 'N/A',
+      enabled: false,
+    });
+    expect(launcherWithGrip.find((view) => view.slot === 'muzzle')?.action).toBe('N/A');
+    expect(launcherWithGrip.find((view) => view.slot === 'magazine')?.action).toBe('N/A');
+    expect(launcherWithGrip.every((view) => !view.enabled)).toBe(true);
+  });
+
+  it('mod legado acoplado em slot não suportado oferece detach e continua removível', () => {
+    const pistol = makeInstance('weapon_pistol', 1, {
+      mods: {
+        stock: makeInstance('mod_stock_light'),
+        underbarrel: makeInstance('mod_foregrip'),
+      },
+    });
+    const views = modSocketViews({ weapon: pistol, modInHands: makeInstance('mod_optic') });
+    const stock = views.find((view) => view.slot === 'stock');
+    const under = views.find((view) => view.slot === 'underbarrel');
+
+    expect(stock).toMatchObject({
+      supported: false,
+      compatible: false,
+      action: 'detach',
+      enabled: true,
+      reason: 'REMOVER CORONHA · SLOT NÃO SUPORTADO',
+    });
+    expect(stock?.mod?.defId).toBe('mod_stock_light');
+    expect(under).toMatchObject({
+      supported: false,
+      compatible: false,
+      action: 'detach',
+      enabled: true,
+      reason: 'REMOVER UNDERBARREL · SLOT NÃO SUPORTADO',
+    });
+    expect(under?.mod?.defId).toBe('mod_foregrip');
+    // Os slots suportados continuam attach com o mod em mãos.
+    expect(views.find((view) => view.slot === 'optic')).toMatchObject({
+      action: 'attach',
+      enabled: true,
+    });
+
+    const inactive = modSocketViews({ weapon: pistol, weaponIsActive: false });
+    expect(inactive.find((view) => view.slot === 'stock')).toMatchObject({
+      action: 'detach',
+      enabled: false,
+      reason: 'SÓ A ARMA ATIVA DESACOPLA',
+    });
+  });
+
+  it('sem arma preserva o contrato histórico dos 5 sockets (SEM ARMA/attach)', () => {
+    const views = modSocketViews({ weapon: null, modInHands: makeInstance('mod_optic') });
+    expect(views.map((view) => view.slot)).toEqual([
+      'muzzle',
+      'optic',
+      'underbarrel',
+      'magazine',
+      'stock',
+    ]);
+    expect(views.every((view) => view.supported === false)).toBe(true);
+    expect(views.every((view) => view.action === 'attach')).toBe(true);
+    expect(views.every((view) => view.enabled === false)).toBe(true);
+    expect(views.every((view) => view.reason === 'SEM ARMA')).toBe(true);
   });
 });
 

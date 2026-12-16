@@ -62,6 +62,30 @@ describe('determinismo do layout', () => {
     expect(signatures.size).toBe(SEEDS.length);
   });
 
+  it('ids de container são determinísticos e variam com a seed (BUG #8)', () => {
+    const allIds = new Set<string>();
+    let total = 0;
+
+    for (const seed of SEEDS) {
+      const firstIds = buildSector(seed).containers.map((container) => container.id);
+      const secondIds = buildSector(seed).containers.map((container) => container.id);
+      expect(secondIds, `seed ${seed}`).toEqual(firstIds);
+
+      for (const id of firstIds) {
+        expect(id, `seed ${seed}`).toMatch(/^container-.+-\d+-[0-9a-z]+$/);
+        allIds.add(id);
+        total += 1;
+      }
+    }
+
+    // Nenhum container de seeds distintas compartilha o mesmo id (sufixo da
+    // seed/contentSeed diferencia runs equivalentes).
+    expect(allIds.size).toBe(total);
+    const a = buildSector(SEEDS[0]!).containers.map((container) => container.id);
+    const b = buildSector(SEEDS[1]!).containers.map((container) => container.id);
+    expect(b).not.toEqual(a);
+  });
+
   it('a seed do layout é determinística e uint32', () => {
     for (const seed of SEEDS.slice(0, 8)) {
       const layout = buildSector(seed);

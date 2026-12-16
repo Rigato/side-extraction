@@ -154,3 +154,54 @@ describe('WP4.10 — integração final da IA tática na RaidScene', () => {
     expect(patrols).toContain('this.registerEnemyFogTargets(spawned);');
   });
 });
+
+describe('P5.2 — wiring de hotfixes na RaidScene', () => {
+  it('BUG #8: cmd:goToBase herda o slot ativo da raid para a BaseScene', () => {
+    const handler = blockBetween(
+      "gameBus.on('cmd:goToBase'",
+      "gameBus.on('cmd:startRun'",
+    );
+    expect(handler).toContain('this.inventory.setStashAvailable(true);');
+    expect(handler).toContain('this.inventory.saveNow();');
+    expect(handler).toContain("this.scene.start(sceneForCommand('cmd:goToBase'), {");
+    expect(handler).toContain('slot: this.activeSlot,');
+    expect(handler).toMatch(/this\.scene\.start\(sceneForCommand\('cmd:goToBase'\),\s*\{\s*slot: this\.activeSlot,/);
+    expect(source).not.toContain(
+      "this.scene.start(sceneForCommand('cmd:goToBase'));",
+    );
+  });
+
+  it('Item #7: getEnemyLootSources exclui containers da sala do cofre', () => {
+    const method = blockBetween(
+      'private getEnemyLootSources(): AiLootSource[] {',
+      'private applyMeleeKnockback(',
+    );
+    expect(method).toContain('const vaultContainerIds = new Set(');
+    expect(method).toContain(
+      '.filter((def) => def.roomId === this.layout.vaultRoomId)',
+    );
+    expect(method).toContain('.map((def) => def.id)');
+    expect(method).toContain('if (vaultContainerIds.has(container.id)) {');
+    expect(method).toContain('continue;');
+    // O continue do cofre vem antes de qualquer push de container e pickups
+    // continuam sendo expostos normalmente.
+    expect(method.indexOf('vaultContainerIds.has(container.id)')).toBeLessThan(
+      method.indexOf('kind: \'container\''),
+    );
+    expect(method).toContain("kind: 'pickup'");
+    expect(source).toContain('getSources: () => this.getEnemyLootSources(),');
+  });
+
+  it('StatePublisher usa a estamina real do LocomotionSystem (fim do stub 100/100)', () => {
+    const publisher = blockBetween(
+      'this.statePublisher = new StatePublisher(',
+      'this.statePublisher.publish()',
+    );
+    expect(publisher).toContain('stamina: () => this.locomotion.getStamina(),');
+    expect(publisher).toContain(
+      'maxStamina: () => this.locomotion.getMaxStamina(),',
+    );
+    expect(source).toContain('stamina: () => this.locomotion.getStamina(),');
+    expect(source).toContain('maxStamina: () => this.locomotion.getMaxStamina(),');
+  });
+});

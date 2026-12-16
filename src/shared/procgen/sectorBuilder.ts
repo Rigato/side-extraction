@@ -911,9 +911,12 @@ function buildPopulation(
       const spot = chooseContainerSpot(spots, occupiedRects, rng);
       const x = spot?.x ?? chooseFloorX(room, index, occupiedX, rng);
       const y = spot?.y ?? floorTop - TILE;
-      const id = `container-${node.id}-${index}`;
+      // BUG #8: a seed/contentSeed entra no id de forma determinística para
+      // que runs com seeds diferentes não colidam nos `instanceId` dos itens.
+      const id = `container-${node.id}-${index}-${(seed >>> 0).toString(36)}`;
       const guaranteed = container.guaranteed;
       const metadata = resolvePlanMetadata(container);
+      const isVaultRoom = node.kind === 'vault' || node.id === graph.vaultRoomId;
 
       placedContainers.push({
         id,
@@ -926,6 +929,7 @@ function buildPopulation(
         ...(metadata.profileId !== undefined ? { profileId: metadata.profileId } : {}),
         ...(metadata.textureKey !== undefined ? { textureKey: metadata.textureKey } : {}),
         ...(guaranteed ? { guaranteed } : {}),
+        ...(isVaultRoom ? { isVaultRoom: true } : {}),
       });
       occupiedRects.push(containerRect(x, y));
       occupiedX.push(x);

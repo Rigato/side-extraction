@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { ContainerLoot } from '../src/game/entities/Container';
 import { ENEMY_ARCHETYPES } from '../src/shared/combat';
 import {
+  VAULT_LOOT_FLOOR,
+  applyVaultLootFloor,
   getLootTable,
   KEYCARD_LOOT_TABLE_ID,
   LOOT_TABLES,
@@ -706,6 +708,36 @@ describe('ContainerLoot — saque autônomo de facção (WP2.2)', () => {
 
     // Segunda chamada no container vazio nunca duplica loot.
     expect(loot.takeItemsForFaction(10)).toEqual([]);
+  });
+});
+
+describe('P5.2/Item #7 — piso de loot do cofre', () => {
+  it('VAULT_LOOT_FLOOR garante 1× sucata + 1× eletrônicos', () => {
+    expect(VAULT_LOOT_FLOOR).toEqual([
+      { defId: 'loot_scrap', quantity: 1 },
+      { defId: 'loot_electronics', quantity: 1 },
+    ]);
+  });
+
+  it('applyVaultLootFloor injeta o piso apenas quando habilitado e a lista está vazia', () => {
+    const injected = applyVaultLootFloor([], true);
+    expect(injected).toEqual(VAULT_LOOT_FLOOR);
+    expect(applyVaultLootFloor([])).toEqual(VAULT_LOOT_FLOOR);
+    expect(applyVaultLootFloor([], false)).toEqual([]);
+
+    // Cópia defensiva: as entradas retornadas não compartilham referência
+    // com a constante canônica.
+    expect(injected[0]).not.toBe(VAULT_LOOT_FLOOR[0]);
+    expect(injected[1]).not.toBe(VAULT_LOOT_FLOOR[1]);
+  });
+
+  it('applyVaultLootFloor é aditivo e não altera listas já preenchidas', () => {
+    const rolled = [{ defId: 'ammo_9mm' as const, quantity: 12 }];
+    expect(applyVaultLootFloor(rolled, true)).toBe(rolled);
+    expect(applyVaultLootFloor(rolled, false)).toBe(rolled);
+    expect(applyVaultLootFloor(rolled, true)).toEqual([
+      { defId: 'ammo_9mm', quantity: 12 },
+    ]);
   });
 });
 

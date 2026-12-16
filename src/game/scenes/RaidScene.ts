@@ -969,6 +969,12 @@ export class RaidScene extends Phaser.Scene {
       {
         hp: () => this.player.hp,
         maxHp: () => this.player.maxHp,
+        // Fim do stub 100/100: a estamina real vive no LocomotionSystem, que
+        // é construído antes deste publisher (ver `create`). Getters públicos
+        // adicionados pelo WP de movimento; sem eles o typecheck falha até a
+        // integração daquela frente.
+        stamina: () => this.locomotion.getStamina(),
+        maxStamina: () => this.locomotion.getMaxStamina(),
         status: () => this.runStatus,
         inventory: () => this.inventory.getInventorySummary(),
         weapon: () => {
@@ -1039,7 +1045,12 @@ export class RaidScene extends Phaser.Scene {
         // faz save/dispose, mas o flush explícito garante o estado mais novo.
         this.inventory.setStashAvailable(true);
         this.inventory.saveNow();
-        this.scene.start(sceneForCommand('cmd:goToBase'));
+        // BUG #8: herda o slot ativo da raid para a BaseScene. Sem isso o
+        // abrigo cai no slot legado/global e pode exibir/esvaziar a mochila
+        // extraída de um slot diferente após o rollback de abandono.
+        this.scene.start(sceneForCommand('cmd:goToBase'), {
+          slot: this.activeSlot,
+        });
       }),
       // Raid → nova incursão (restart com nova seed/bioma). A partir da
       // BaseScene, quem escuta `cmd:startRun` é a própria BaseScene, que
@@ -2648,7 +2659,23 @@ export class RaidScene extends Phaser.Scene {
   /** Fontes de loot visíveis para a IA humana (containers + pickups). */
   private getEnemyLootSources(): AiLootSource[] {
     const sources: AiLootSource[] = [];
+
+    // Item #7: a sala do cofre é selada por keycard — guardas que nascem lá
+    // desde t=0 não podem saquear as caixas trancadas antes do jogador abrir a
+    // porta. Identificamos os containers pelo id declarado no layout (robusto
+    // a reordenação/renomeação de instâncias em runtime) e os excluímos
+    // SEMPRE do looting autônomo, não apenas enquanto a porta está fechada.
+    // Pickups de drop continuam disponíveis normalmente.
+    const vaultContainerIds = new Set(
+      this.layout.containers
+        .filter((def) => def.roomId === this.layout.vaultRoomId)
+        .map((def) => def.id),
+    );
+
     for (const container of this.containers) {
+      if (vaultContainerIds.has(container.id)) {
+        continue;
+      }
       if (container.getRemainingLootCount() <= 0) {
         continue;
       }

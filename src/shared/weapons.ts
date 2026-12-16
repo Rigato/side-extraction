@@ -30,6 +30,8 @@ export interface WeaponDef {
   readonly id: ItemId;
   readonly ammoType: AmmoType;
   readonly fireMode: FireMode;
+  /** Slots de mod suportados por esta arma (P5.2 #4). */
+  readonly allowedModSlots: readonly EquipSlot[];
   readonly damage: number;
   readonly pellets: number;
   readonly rpm: number;
@@ -319,42 +321,49 @@ export const WEAPON_DEFS = {
     id: 'weapon_pistol',
     ammoType: '9mm',
     fireMode: 'semi',
+    allowedModSlots: ['muzzle', 'optic', 'magazine'],
     ...WEAPON_TUNING.weapon_pistol,
   },
   weapon_smg: {
     id: 'weapon_smg',
     ammoType: '9mm',
     fireMode: 'auto',
+    allowedModSlots: ['muzzle', 'optic', 'underbarrel', 'magazine', 'stock'],
     ...WEAPON_TUNING.weapon_smg,
   },
   weapon_shotgun: {
     id: 'weapon_shotgun',
     ammoType: '12g',
     fireMode: 'semi',
+    allowedModSlots: ['muzzle', 'optic', 'underbarrel', 'stock'],
     ...WEAPON_TUNING.weapon_shotgun,
   },
   weapon_carbine: {
     id: 'weapon_carbine',
     ammoType: '5.56',
     fireMode: 'semi',
+    allowedModSlots: ['muzzle', 'optic', 'underbarrel', 'magazine', 'stock'],
     ...WEAPON_TUNING.weapon_carbine,
   },
   weapon_rifle: {
     id: 'weapon_rifle',
     ammoType: '7.62',
     fireMode: 'auto',
+    allowedModSlots: ['muzzle', 'optic', 'underbarrel', 'magazine', 'stock'],
     ...WEAPON_TUNING.weapon_rifle,
   },
   weapon_sniper: {
     id: 'weapon_sniper',
     ammoType: '7.62',
     fireMode: 'semi',
+    allowedModSlots: ['muzzle', 'optic', 'magazine', 'stock'],
     ...WEAPON_TUNING.weapon_sniper,
   },
   weapon_grenade_launcher: {
     id: 'weapon_grenade_launcher',
     ammoType: '40mm',
     fireMode: 'semi',
+    allowedModSlots: ['optic', 'stock'],
     ...WEAPON_TUNING.weapon_grenade_launcher,
   },
 } as const satisfies Readonly<Record<string, WeaponDef>>;

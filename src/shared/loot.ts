@@ -47,6 +47,31 @@ export type LootTableId =
 /** Tabela cujo único conteúdo é o cartão de acesso ao cofre. */
 export const KEYCARD_LOOT_TABLE_ID: LootTableId = 'keycard_crate';
 
+/**
+ * Piso mínimo de loot para containers dentro da sala do cofre (P5.2/Item #7).
+ * Se a rolagem normal resultar vazia, o container recebe `1× loot_scrap` +
+ * `1× loot_electronics` (ambos 1×1, cabem na grade 8×4 do container).
+ */
+export const VAULT_LOOT_FLOOR: readonly LootRoll[] = [
+  { defId: 'loot_scrap', quantity: 1 },
+  { defId: 'loot_electronics', quantity: 1 },
+];
+
+/**
+ * Aplica o piso de loot do cofre de forma determinística/aditiva: só injeta
+ * quando `enabled` e a lista rolada está vazia. Devolve a própria lista
+ * quando não há nada a fazer (sem mutar a entrada).
+ */
+export function applyVaultLootFloor(
+  rolls: readonly LootRoll[],
+  enabled = true,
+): readonly LootRoll[] {
+  if (!enabled || rolls.length > 0) {
+    return rolls;
+  }
+  return VAULT_LOOT_FLOOR.map((roll) => ({ ...roll }));
+}
+
 function entry(defId: ItemId, min: number, max: number, weight: number): LootEntry {
   return { defId, min, max, weight };
 }

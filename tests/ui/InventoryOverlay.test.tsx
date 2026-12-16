@@ -1,8 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { GameEventMap } from '../../src/shared/events';
 import { gameBus } from '../../src/shared/gameBus';
+import type { GameState, RunState } from '../../src/shared/state';
 import { InventoryOverlay } from '../../src/ui/inventory/InventoryOverlay';
 import { makeInventoryState, OverlayHarness } from './helpers';
 
@@ -269,5 +270,197 @@ describe('InventoryOverlay — HARD RESET temporário (2 cliques)', () => {
   it('fica visível no overlay com stash acessível', () => {
     render(<InventoryOverlay state={makeInventoryState({ stashAvailable: true })} />);
     expect(screen.getByRole('button', { name: 'HARD RESET' })).toBeTruthy();
+  });
+});
+
+
+function makeRun(overrides: Partial<RunState> = {}): RunState {
+  return {
+    hp: 100,
+    maxHp: 100,
+    stamina: 100,
+    maxStamina: 100,
+    ammo: 12,
+    reserveAmmo: 45,
+    backpackWeightKg: 8,
+    maxBackpackWeightKg: 48,
+    extractionProximity: 240,
+    raidSeed: 42,
+    raidClockMs: 900_000,
+    extractionChannelMs: null,
+    status: 'active',
+    inventory: {
+      weightKg: 8,
+      maxWeightKg: 48,
+      usedSlots: 3,
+      totalSlots: 48,
+      itemCount: 3,
+    },
+    weapon: null,
+    interactPrompt: null,
+    enemiesAlive: 2,
+    ...overrides,
+  };
+}
+
+function makeSnapshot(overrides: Partial<RunState> = {}): GameState {
+  return {
+    tick: 1,
+    fps: 60,
+    player: {
+      position: { x: 100, y: 100 },
+      velocity: { x: 0, y: 0 },
+      grounded: true,
+      crouching: false,
+      facing: 1,
+      aimAngle: 0,
+      weightRatio: 0.2,
+      grapple: 'idle',
+    },
+    run: makeRun(overrides),
+  };
+}
+
+describe('InventoryOverlay — vitais do operador em incursão (#2)', () => {
+  it('mostra VITAIS/barras em incursão (stash travada ou run ativa) e oculta fora dela', () => {
+    const { rerender } = render(
+      <InventoryOverlay state={makeInventoryState()} />,
+    );
+    expect(
+      screen.queryByRole('region', { name: 'Vitais do operador' }),
+    ).toBeNull();
+
+    act(() => {
+      gameBus.publishState(makeSnapshot({ status: 'idle' }));
+    });
+    expect(
+      screen.queryByRole('region', { name: 'Vitais do operador' }),
+    ).toBeNull();
+
+    // Run ativa já conta como incursão mesmo com a stash acessível.
+    act(() => {
+      gameBus.publishState(
+        makeSnapshot({
+          status: 'active',
+          hp: 64,
+          maxHp: 100,
+          stamina: 42,
+          maxStamina: 100,
+        }),
+      );
+    });
+    const vitals = screen.getByRole('region', { name: 'Vitais do operador' });
+    expect(vitals.textContent).toContain('VITAIS DO OPERADOR');
+    expect(vitals.textContent).toContain('HP 64/100');
+    expect(vitals.textContent).toContain('ESTAMINA 42/100');
+    const hpBar = screen.getByRole('meter', { name: 'Vida do operador (HP)' });
+    const staminaBar = screen.getByRole('meter', {
+      name: 'Estamina do operador',
+    });
+    expect(hpBar.getAttribute('aria-valuenow')).toBe('64');
+    expect(hpBar.getAttribute('aria-valuemax')).toBe('100');
+    expect(staminaBar.getAttribute('aria-valuenow')).toBe('42');
+    expect(staminaBar.getAttribute('aria-valuemax')).toBe('100');
+
+    // Stash travada por si só também é incursão, mesmo com run idle.
+    act(() => {
+      gameBus.publishState(
+        makeSnapshot({
+          status: 'idle',
+          hp: 20,
+          maxHp: 100,
+          stamina: 0,
+          maxStamina: 100,
+        }),
+      );
+    });
+    rerender(
+      <InventoryOverlay state={makeInventoryState({ stashAvailable: false })} />,
+    );
+    expect(screen.getByRole('region', { name: 'Vitais do operador' }).textContent).toContain(
+      'HP 20/100',
+    );
+
+    // Abrigo (stash acessível, run não ativa): bloco não é renderizado.
+    rerender(
+      <InventoryOverlay state={makeInventoryState({ stashAvailable: true })} />,
+    );
+    expect(
+      screen.queryByRole('region', { name: 'Vitais do operador' }),
+    ).toBeNull();
+  });
+
+  it('é reativo a state:snapshot em tempo real (ex.: usar Medkit atualiza HP/barras)', async () => {
+    const user = userEvent.setup();
+    const uses: GameEventMap['cmd:useItem'][] = [];
+    gameBus.on('cmd:useItem', (payload) => {
+      uses.push(payload);
+    });
+
+    act(() => {
+      gameBus.publishState(
+        makeSnapshot({
+          status: 'active',
+          hp: 40,
+          maxHp: 100,
+          stamina: 30,
+          maxStamina: 100,
+        }),
+      );
+    });
+    render(
+      <InventoryOverlay state={makeInventoryState({ stashAvailable: false })} />,
+    );
+    expect(screen.getByText('HP 40/100')).toBeTruthy();
+    expect(screen.getByText('ESTAMINA 30/100')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: /^Medkit,/ }));
+    await user.click(screen.getByRole('button', { name: 'USAR' }));
+    expect(uses).toEqual([{ instanceId: 'ui-medkit' }]);
+
+    // O loop publica o snapshot pós-cura; o overlay reflete na hora.
+    act(() => {
+      gameBus.publishState(
+        makeSnapshot({
+          status: 'active',
+          hp: 75,
+          maxHp: 100,
+          stamina: 30,
+          maxStamina: 100,
+        }),
+      );
+    });
+    expect(screen.getByText('HP 75/100')).toBeTruthy();
+    expect(screen.queryByText('HP 40/100')).toBeNull();
+    expect(
+      screen
+        .getByRole('meter', { name: 'Vida do operador (HP)' })
+        .getAttribute('aria-valuenow'),
+    ).toBe('75');
+
+    // Novo dano: HP menor atualiza texto e barra sem remontar o overlay.
+    act(() => {
+      gameBus.publishState(
+        makeSnapshot({
+          status: 'active',
+          hp: 18,
+          maxHp: 100,
+          stamina: 12,
+          maxStamina: 100,
+        }),
+      );
+    });
+    expect(screen.getByText('HP 18/100')).toBeTruthy();
+    expect(screen.getByText('ESTAMINA 12/100')).toBeTruthy();
+    expect(
+      screen
+        .getByRole('meter', { name: 'Vida do operador (HP)' })
+        .getAttribute('aria-valuenow'),
+    ).toBe('18');
+    expect(
+      screen
+        .getByRole('meter', { name: 'Estamina do operador' })
+        .getAttribute('aria-valuenow'),
+    ).toBe('12');
   });
 });

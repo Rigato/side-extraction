@@ -372,3 +372,58 @@ describe('getters de definição', () => {
     expect(getModDef('__proto__')).toBeUndefined();
   });
 });
+
+describe('P5.2/Item #4 — allowedModSlots por arma', () => {
+  it('declara exatamente os slots suportados de cada uma das 7 armas', () => {
+    expect(WEAPON_DEFS.weapon_pistol.allowedModSlots).toEqual([
+      'muzzle',
+      'optic',
+      'magazine',
+    ]);
+    expect(WEAPON_DEFS.weapon_smg.allowedModSlots).toEqual([
+      'muzzle',
+      'optic',
+      'underbarrel',
+      'magazine',
+      'stock',
+    ]);
+    expect(WEAPON_DEFS.weapon_shotgun.allowedModSlots).toEqual([
+      'muzzle',
+      'optic',
+      'underbarrel',
+      'stock',
+    ]);
+    expect(WEAPON_DEFS.weapon_carbine.allowedModSlots).toEqual([
+      'muzzle',
+      'optic',
+      'underbarrel',
+      'magazine',
+      'stock',
+    ]);
+    expect(WEAPON_DEFS.weapon_rifle.allowedModSlots).toEqual([
+      'muzzle',
+      'optic',
+      'underbarrel',
+      'magazine',
+      'stock',
+    ]);
+    expect(WEAPON_DEFS.weapon_sniper.allowedModSlots).toEqual([
+      'muzzle',
+      'optic',
+      'magazine',
+      'stock',
+    ]);
+    expect(WEAPON_DEFS.weapon_grenade_launcher.allowedModSlots).toEqual([
+      'optic',
+      'stock',
+    ]);
+  });
+
+  it('não repete slots nas listas de compatibilidade', () => {
+    for (const [id, def] of Object.entries(WEAPON_DEFS)) {
+      expect(new Set(def.allowedModSlots).size, id).toBe(
+        def.allowedModSlots.length,
+      );
+    }
+  });
+});
