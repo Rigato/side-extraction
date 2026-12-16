@@ -1,11 +1,12 @@
 /**
  * Matemática pura do abrigo (`UiMode 'base'`).
  *
- * O gate do EQUIPAMENTO BÁSICO espelha o backend: computa a munição real de
- * mochila + cinto por tipo e chama `buildBasicKitGrant` (o mesmo grant do
- * `InventorySystem`). A convenção de arma do grant é a primeira arma válida na
- * ordem dos slots (slot 0, depois slot 1) — `activeIndex` NÃO reordena, igual
- * ao backend. Munição parada na stash não conta: não é utilizável na raid.
+ * O gate do EQUIPAMENTO BÁSICO espelha o backend (P5.1): contabiliza TODAS as
+ * posses do jogador — armas em `loadout.weapons[0..1]`, mochila, cinto, stash e
+ * cofre do Pet; munição e medkits em mochila, cinto, stash e cofre do Pet — e
+ * chama `buildBasicKitGrant` (o mesmo grant do `InventorySystem`). O botão só
+ * fica habilitado quando não há nenhuma arma E nenhuma munição em nenhuma grade
+ * (anti-exploit); o medkit só é entregue quando o total de medkits é zero.
  */
 import {
   AMMO_TYPES,
@@ -15,6 +16,7 @@ import {
   type ItemInstance,
 } from '../../shared/items';
 import { buildBasicKitGrant, type BasicKitGrant } from '../../shared/raid';
+import { getWeaponDef } from '../../shared/weapons';
 
 /** Visão mínima do loadout: só a dupla de slots (0/1) importa. */
 export interface LoadoutWeaponsView {
@@ -37,6 +39,16 @@ export interface BasicKitView {
   readonly backpack: GridItemsView;
   /** Conteúdo do cinto equipado; também conta como reserva utilizável. */
   readonly belt?: BeltGridView | null;
+  /**
+   * Stash persistente (P5.1): esconder armas/munição aqui NÃO libera o kit.
+   * Ausente (fixtures antigas) é tratado como vazio.
+   */
+  readonly stash?: GridItemsView | null;
+  /**
+   * Cofre seguro do Pet (P5.1): também entra na contagem global.
+   * Ausente (snapshots antigos) é tratado como vazio.
+   */
+  readonly safeGrid?: GridItemsView | null;
 }
 
 /** Visão do abrigo: grades de stash/mochila e loadout. */
@@ -112,6 +124,45 @@ export function collectCarriedAmmo(
   return totals;
 }
 
+/** Uma instância é arma quando seu `defId` resolve em `getWeaponDef`. */
+function isWeaponInstance(
+  instance: ItemInstance | null | undefined,
+): boolean {
+  return !!instance && getWeaponDef(instance.defId) !== undefined;
+}
+
+/** A grade contém alguma arma (por `defId`, não por posição)? */
+function gridHasWeapon(grid: GridItemsView | null | undefined): boolean {
+  if (!grid) {
+    return false;
+  }
+  return grid.items.some((entry) => isWeaponInstance(entry.instance));
+}
+
+/** Total de munição (todos os calibres) em uma grade. */
+function gridAmmoTotal(grid: GridItemsView | null | undefined): number {
+  const totals = collectBackpackAmmo(grid);
+  let total = 0;
+  for (const type of AMMO_TYPES) {
+    total += totals[type];
+  }
+  return total;
+}
+
+/** Total de `item_medkit` em uma grade. */
+function gridMedkitTotal(grid: GridItemsView | null | undefined): number {
+  if (!grid) {
+    return 0;
+  }
+  let total = 0;
+  for (const entry of grid.items) {
+    if (entry.instance.defId === 'item_medkit') {
+      total += entry.instance.quantity;
+    }
+  }
+  return total;
+}
+
 /** O grant não entrega nada? Mesma checagem de "empty" do backend. */
 export function isBasicKitGrantEmpty(grant: BasicKitGrant): boolean {
   return (
@@ -125,20 +176,41 @@ export function isBasicKitGrantEmpty(grant: BasicKitGrant): boolean {
 /**
  * Grant real do kit para a visão do abrigo. Puro e sem estado: pode ser usado
  * tanto pelo botão quanto por previews/testes.
+ *
+ * Espelha a contagem global do backend: qualquer arma em
+ * `loadout.weapons[0..1]`/mochila/cinto/stash/cofre do Pet já bloqueia o kit;
+ * munição e medkits são somados em mochila/cinto/stash/cofre do Pet. Grades
+ * ausentes (fixtures antigas) contam como vazias.
  */
 export function computeBasicKitGrant(view: BasicKitView): BasicKitGrant {
-  return buildBasicKitGrant(
-    view.loadout.weapons,
-    collectCarriedAmmo(view.backpack, view.belt?.grid ?? null),
-  );
+  const grids: readonly (GridItemsView | null | undefined)[] = [
+    view.backpack,
+    view.belt?.grid ?? null,
+    view.stash ?? null,
+    view.safeGrid ?? null,
+  ];
+
+  const hasAnyWeapon =
+    (view.loadout?.weapons ?? []).some((weapon) => isWeaponInstance(weapon)) ||
+    grids.some((grid) => gridHasWeapon(grid));
+
+  let totalAmmo = 0;
+  let totalMedkits = 0;
+  for (const grid of grids) {
+    totalAmmo += gridAmmoTotal(grid);
+    totalMedkits += gridMedkitTotal(grid);
+  }
+
+  return buildBasicKitGrant({ hasAnyWeapon, totalAmmo, totalMedkits });
 }
 
 /**
  * O botão EQUIPAMENTO BÁSICO deve ficar habilitado?
  *
- * `true` quando o grant real é não-vazio: desarmado (pistola + munição +
- * medkit) ou armado sem munição do tipo da primeira arma válida (só munição).
- * Armado e com munição do tipo ⇒ `false`. Inventário indisponível ⇒ `true`
+ * `true` somente quando o grant real é não-vazio: sem arma e sem munição em
+ * TODAS as grades (pistola + 45× 9mm + 1 medkit se não houver medkits).
+ * Qualquer arma ou munição em loadout/mochila/cinto/stash/cofre do Pet ⇒
+ * grant vazio e botão desabilitado. Inventário indisponível ⇒ `true`
  * (fallback antigo: o backend valida e responde com toast).
  */
 export function isBasicKitNeeded(

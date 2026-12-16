@@ -40,7 +40,36 @@ function grid(
 }
 
 function baseSave(): SaveV4 {
-  return createDefaultSave({ now: FIXED_NOW });
+  const base = createDefaultSave({ now: FIXED_NOW });
+  return {
+    ...base,
+    stash: grid(STASH_GRID.w, STASH_GRID.h, [
+      { instance: item('base-stash-armor', 'equip_body_armor_basic'), x: 0, y: 0 },
+      { instance: item('base-stash-belt', 'equip_belt_basic'), x: 2, y: 0 },
+      { instance: item('base-stash-scrap', 'loot_scrap'), x: 4, y: 0 },
+    ]),
+    backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, [
+      { instance: item('base-bag-medkit', 'item_medkit'), x: 0, y: 0 },
+      { instance: item('base-bag-ammo', 'ammo_9mm', 60), x: 1, y: 0 },
+      { instance: item('base-bag-scrap', 'loot_scrap'), x: 2, y: 0 },
+    ]),
+    loadout: {
+      ...base.loadout,
+      weapons: [
+        { instanceId: 'base-weapon-smg', defId: 'weapon_smg', quantity: 1 },
+        null,
+      ],
+      activeIndex: 0,
+      equipment: {
+        ...base.loadout.equipment,
+        backpack: {
+          instanceId: 'base-eq-backpack',
+          defId: 'equip_backpack_basic',
+          quantity: 1,
+        },
+      },
+    },
+  };
 }
 
 function saveWith(overrides: Partial<SaveData> = {}): SaveData {
@@ -691,7 +720,7 @@ describe('InventorySystem — cinto vestível (3ª grade)', () => {
 /* -------------------------------------------------------------------------- */
 
 describe('InventorySystem — morte E4', () => {
-  it('mantém equipamentos, restaura o kit e ESVAZIA o cinto (publica + salva)', () => {
+  it('mantém equipamentos, esvazia mochila e cinto sem refill (publica + salva)', () => {
     const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
     const { system } = makeSystem(
       saveWithBelt({
@@ -710,11 +739,16 @@ describe('InventorySystem — morte E4', () => {
     expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_basic');
     expect(system.getBeltGrid()).not.toBeNull();
     expect(system.getBeltGrid()?.items).toHaveLength(0);
-    expect(system.getBackpack().items).toHaveLength(3);
-    expect(countInGrid(system.getBackpack(), 'ammo_9mm')).toBe(60);
+    expect(system.getBackpack().items).toEqual([]);
+    expect(system.getBackpack().width).toBe(8);
+    expect(system.getBackpack().height).toBe(6);
+    expect(countInGrid(system.getBackpack(), 'ammo_9mm')).toBe(0);
+    expect(countInGrid(system.getBackpack(), 'item_medkit')).toBe(0);
+    expect(findEntry(system.getStash(), 'equip_body_armor_basic')).toBeUndefined();
 
     expect(vi.mocked(sink.schedule).mock.calls.length).toBe(scheduleCalls + 1);
     expect(vi.mocked(sink.schedule).mock.calls.at(-1)?.[0].belt?.items).toHaveLength(0);
+    expect(vi.mocked(sink.schedule).mock.calls.at(-1)?.[0].backpack?.items).toEqual([]);
   });
 });
 

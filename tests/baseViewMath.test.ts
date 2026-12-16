@@ -33,12 +33,17 @@ const SHOTGUN: ItemInstance = {
   quantity: 1,
 };
 
+const CARBINE: ItemInstance = {
+  instanceId: 'test-carbine',
+  defId: 'weapon_carbine',
+  quantity: 1,
+};
+
 const EMPTY_LOADOUT: LoadoutWeaponsView = { weapons: [null, null] };
 const PISTOL_FIRST: LoadoutWeaponsView = { weapons: [PISTOL, null] };
 const PISTOL_SECOND: LoadoutWeaponsView = { weapons: [null, PISTOL] };
 const SHOTGUN_FIRST: LoadoutWeaponsView = { weapons: [SHOTGUN, null] };
 const SHOTGUN_SECOND: LoadoutWeaponsView = { weapons: [null, SHOTGUN] };
-const PISTOL_AND_SHOTGUN: LoadoutWeaponsView = { weapons: [PISTOL, SHOTGUN] };
 
 let sequence = 0;
 
@@ -55,21 +60,68 @@ function ammoItem(defId: string, quantity: number): GridItem {
   };
 }
 
+function gridItem(instance: ItemInstance): GridItem {
+  return { instance, x: 0, y: 0 };
+}
+
+const GRID_SLOTS = ['backpack', 'belt', 'stash', 'safeGrid'] as const;
+type GridSlot = (typeof GRID_SLOTS)[number];
+
+interface MakeViewExtras {
+  belt?: BaseShelterView['belt'];
+  safeGrid?: BaseShelterView['safeGrid'];
+}
+
 function makeView(
   loadout: LoadoutWeaponsView,
   backpackItems: readonly GridItem[] = [],
   stashItems: readonly GridItem[] = [],
+  extras: MakeViewExtras = {},
 ): BaseShelterView {
   return {
     stash: { items: stashItems },
     backpack: { items: backpackItems },
     loadout,
+    ...extras,
   };
+}
+
+/** Coloca uma instância em uma das quatro grades (cinto usa `{ grid }`). */
+function viewWithInstance(
+  slot: GridSlot,
+  instance: ItemInstance,
+  loadout: LoadoutWeaponsView = EMPTY_LOADOUT,
+): BaseShelterView {
+  const entry = gridItem(instance);
+  switch (slot) {
+    case 'backpack':
+      return makeView(loadout, [entry]);
+    case 'stash':
+      return makeView(loadout, [], [entry]);
+    case 'belt':
+      return makeView(loadout, [], [], { belt: { grid: { items: [entry] } } });
+    case 'safeGrid':
+      return makeView(loadout, [], [], { safeGrid: { items: [entry] } });
+  }
 }
 
 const emptyGrant = {
   equipPistol: false,
   ammo9mm: 0,
+  ammo12g: 0,
+  medkits: 0,
+};
+
+const fullGrant = {
+  equipPistol: true,
+  ammo9mm: 45,
+  ammo12g: 0,
+  medkits: 1,
+};
+
+const medkitGrant = {
+  equipPistol: true,
+  ammo9mm: 45,
   ammo12g: 0,
   medkits: 0,
 };
@@ -120,109 +172,100 @@ describe('baseViewMath — munição da mochila', () => {
   });
 });
 
-describe('baseViewMath — kit básico (grant real)', () => {
+describe('baseViewMath — kit básico (regra estrita P5.1)', () => {
   it('fallback: inventário indisponível mantém o botão habilitado', () => {
     expect(isBasicKitNeeded(null)).toBe(true);
     expect(isBasicKitNeeded(undefined)).toBe(true);
   });
 
-  it('desarmado recebe pistola + 9mm + medkit', () => {
-    const view = makeView(EMPTY_LOADOUT);
-
-    expect(computeBasicKitGrant(view)).toEqual({
-      equipPistol: true,
-      ammo9mm: 45,
-      ammo12g: 0,
-      medkits: 1,
+  it('sem arma e sem munição em nenhuma grade recebe pistola + 45× 9mm + 1 medkit', () => {
+    const view = makeView(EMPTY_LOADOUT, [], [], {
+      belt: { grid: { items: [] } },
+      safeGrid: { items: [] },
     });
+
+    expect(computeBasicKitGrant(view)).toEqual(fullGrant);
     expect(isBasicKitNeeded(view)).toBe(true);
   });
 
-  it('armado com munição do tipo não precisa de kit', () => {
-    expect(
-      isBasicKitNeeded(makeView(PISTOL_FIRST, [ammoItem('ammo_9mm', 30)])),
-    ).toBe(false);
-    expect(
-      isBasicKitNeeded(makeView({ weapons: [SMG, null] }, [ammoItem('ammo_9mm', 1)])),
-    ).toBe(false);
+  it('armado no loadout (slot 0 ou 1) bloqueia o kit mesmo sem munição', () => {
+    for (const loadout of [PISTOL_FIRST, PISTOL_SECOND, SHOTGUN_FIRST, SHOTGUN_SECOND]) {
+      expect(computeBasicKitGrant(makeView(loadout))).toEqual(emptyGrant);
+      expect(isBasicKitNeeded(makeView(loadout))).toBe(false);
+    }
   });
 
-  it('armado sem 9mm recebe só munição (sem pistola/medkit)', () => {
-    const view = makeView(PISTOL_FIRST);
+  for (const slot of GRID_SLOTS) {
+    it(`arma na grade ${slot} bloqueia o kit (anti-exploit)`, () => {
+      const view = viewWithInstance(slot, PISTOL);
 
-    expect(computeBasicKitGrant(view)).toEqual({
-      equipPistol: false,
-      ammo9mm: 45,
-      ammo12g: 0,
-      medkits: 0,
+      expect(computeBasicKitGrant(view)).toEqual(emptyGrant);
+      expect(isBasicKitNeeded(view)).toBe(false);
     });
-    expect(isBasicKitNeeded(view)).toBe(true);
-  });
+  }
 
-  it('pistola com 12g mas sem 9mm ainda precisa de munição', () => {
-    expect(
-      isBasicKitNeeded(makeView(PISTOL_FIRST, [ammoItem('ammo_12g', 40)])),
-    ).toBe(true);
-  });
+  for (const slot of GRID_SLOTS) {
+    it(`munição 9mm na grade ${slot} bloqueia o kit (anti-exploit)`, () => {
+      const view = viewWithInstance(slot, ammoItem('ammo_9mm', 1).instance);
 
-  it('shotgun sem 12g recebe 16× 12g; com 12g não precisa', () => {
-    expect(computeBasicKitGrant(makeView(SHOTGUN_FIRST))).toEqual({
-      equipPistol: false,
-      ammo9mm: 0,
-      ammo12g: 16,
-      medkits: 0,
+      expect(computeBasicKitGrant(view)).toEqual(emptyGrant);
+      expect(isBasicKitNeeded(view)).toBe(false);
     });
-    expect(isBasicKitNeeded(makeView(SHOTGUN_FIRST))).toBe(true);
-    expect(
-      isBasicKitNeeded(makeView(SHOTGUN_FIRST, [ammoItem('ammo_12g', 6)])),
-    ).toBe(false);
+  }
+
+  it('munição de qualquer calibre bloqueia o kit', () => {
+    for (const defId of ['ammo_12g', 'ammo_556', 'ammo_762', 'ammo_40mm']) {
+      const view = viewWithInstance('stash', ammoItem(defId, 1).instance);
+      expect(computeBasicKitGrant(view)).toEqual(emptyGrant);
+      expect(isBasicKitNeeded(view)).toBe(false);
+    }
   });
 
-  it('shotgun com 9mm mas sem 12g ainda precisa de munição', () => {
-    expect(
-      isBasicKitNeeded(makeView(SHOTGUN_FIRST, [ammoItem('ammo_9mm', 60)])),
-    ).toBe(true);
-  });
+  for (const slot of GRID_SLOTS) {
+    it(`medkit na grade ${slot} mantém o kit, mas não entrega medkit`, () => {
+      const view = viewWithInstance(slot, ammoItem('item_medkit', 1).instance);
 
-  it('considera arma equipada no slot inativo (slot 1)', () => {
-    expect(isBasicKitNeeded(makeView(SHOTGUN_SECOND))).toBe(true);
-    expect(
-      isBasicKitNeeded(makeView(SHOTGUN_SECOND, [ammoItem('ammo_12g', 6)])),
-    ).toBe(false);
-  });
-
-  it('segue a convenção do backend: primeira arma válida na ordem dos slots', () => {
-    // Slot 0 = pistola sem 9mm; slot 1 = shotgun com 12g. O grant olha a
-    // pistola (primeira válida), então pede 9mm e ignora os 12g.
-    const view = makeView(PISTOL_AND_SHOTGUN, [ammoItem('ammo_12g', 10)]);
-
-    expect(computeBasicKitGrant(view)).toEqual({
-      equipPistol: false,
-      ammo9mm: 45,
-      ammo12g: 0,
-      medkits: 0,
+      expect(computeBasicKitGrant(view)).toEqual(medkitGrant);
+      expect(isBasicKitNeeded(view)).toBe(true);
     });
-    expect(isBasicKitNeeded(view)).toBe(true);
+  }
+
+  it('vários medkits em grades diferentes também zeram `medkits` do grant', () => {
+    const view: BaseShelterView = {
+      ...makeView(EMPTY_LOADOUT, [gridItem(ammoItem('item_medkit', 1).instance)]),
+      safeGrid: { items: [gridItem(ammoItem('item_medkit', 1).instance)] },
+    };
+
+    expect(computeBasicKitGrant(view)).toEqual(medkitGrant);
   });
 
-  it('munição na stash não conta: só a mochila é utilizável na raid', () => {
-    const view = makeView(PISTOL_FIRST, [], [ammoItem('ammo_9mm', 60)]);
-
-    expect(isBasicKitNeeded(view)).toBe(true);
+  it('ammo12g nunca é entregue', () => {
+    expect(computeBasicKitGrant(makeView(EMPTY_LOADOUT)).ammo12g).toBe(0);
+    expect(
+      computeBasicKitGrant(
+        viewWithInstance('stash', ammoItem('item_medkit', 1).instance),
+      ).ammo12g,
+    ).toBe(0);
   });
 
   it('usa os slots, não o espelho `weapon` do LoadoutState', () => {
-    const loadout: LoadoutState = {
+    // O espelho sugere shotgun, mas os slots estão vazios: sem arma real ⇒ grant cheio.
+    const unarmedMirror: LoadoutState = {
+      weapon: SHOTGUN,
+      weapons: [null, null],
+      activeIndex: 0,
+    };
+    expect(computeBasicKitGrant(makeView(unarmedMirror))).toEqual(fullGrant);
+
+    // O espelho sugere shotgun (12g), mas o slot real é pistola (arma) ⇒ bloqueia.
+    const armed: LoadoutState = {
       weapon: SHOTGUN,
       weapons: [PISTOL, null],
       activeIndex: 0,
     };
-
-    // O espelho sugere shotgun (12g), mas o slot real é pistola (9mm).
     expect(
-      isBasicKitNeeded(makeView(loadout, [ammoItem('ammo_9mm', 10)])),
+      isBasicKitNeeded(makeView(armed, [ammoItem('ammo_9mm', 10)])),
     ).toBe(false);
-    expect(isBasicKitNeeded(makeView(loadout))).toBe(true);
   });
 
   it('reconhece grant vazio', () => {
@@ -249,7 +292,7 @@ describe('baseViewMath — contagem de slots', () => {
   });
 
   it('conta 2 armas', () => {
-    expect(countArmedSlots(PISTOL_AND_SHOTGUN)).toBe(2);
+    expect(countArmedSlots({ weapons: [PISTOL, SHOTGUN] })).toBe(2);
   });
 });
 
@@ -262,7 +305,7 @@ describe('baseViewMath — rótulo do loadout', () => {
   it('rotula uma ou duas armas', () => {
     expect(baseLoadoutLabel(PISTOL_FIRST)).toBe('1 ARMA');
     expect(baseLoadoutLabel(PISTOL_SECOND)).toBe('1 ARMA');
-    expect(baseLoadoutLabel(PISTOL_AND_SHOTGUN)).toBe('2 ARMAS');
+    expect(baseLoadoutLabel({ weapons: [PISTOL, SHOTGUN] })).toBe('2 ARMAS');
   });
 });
 
@@ -286,16 +329,16 @@ describe('baseViewMath — resumo do abrigo', () => {
     });
   });
 
-  it('abrigo armado sem munição sinaliza kit necessário', () => {
+  it('abrigo armado sem munição NÃO sinaliza kit necessário (regra estrita)', () => {
     expect(summarizeBase(makeView(PISTOL_FIRST))).toEqual({
       stashItems: 0,
       backpackItems: 0,
       armedSlots: 1,
-      basicKitNeeded: true,
+      basicKitNeeded: false,
     });
   });
 
-  it('lida com grades vazias', () => {
+  it('abrigo desarmado e sem recursos sinaliza kit necessário', () => {
     expect(summarizeBase(makeView(EMPTY_LOADOUT))).toEqual({
       stashItems: 0,
       backpackItems: 0,
@@ -304,8 +347,41 @@ describe('baseViewMath — resumo do abrigo', () => {
     });
   });
 
+  it('reflete armas/munição escondidas na stash e no cofre do Pet', () => {
+    const stashWeapon = viewWithInstance('stash', PISTOL);
+    expect(summarizeBase(stashWeapon)).toEqual({
+      stashItems: 1,
+      backpackItems: 0,
+      armedSlots: 0,
+      basicKitNeeded: false,
+    });
+
+    const safeAmmo = viewWithInstance(
+      'safeGrid',
+      ammoItem('ammo_9mm', 20).instance,
+    );
+    expect(summarizeBase(safeAmmo)).toEqual({
+      stashItems: 0,
+      backpackItems: 0,
+      armedSlots: 0,
+      basicKitNeeded: false,
+    });
+  });
+
+  it('lida com grades vazias', () => {
+    expect(summarizeBase(makeView(EMPTY_LOADOUT, [], [], {
+      belt: { grid: { items: [] } },
+      safeGrid: { items: [] },
+    }))).toEqual({
+      stashItems: 0,
+      backpackItems: 0,
+      armedSlots: 0,
+      basicKitNeeded: true,
+    });
+  });
+
   it('não muta a visão de entrada', () => {
-    const view = makeView(PISTOL_AND_SHOTGUN, [ammoItem('ammo_9mm', 10)]);
+    const view = makeView({ weapons: [PISTOL, SHOTGUN] }, [ammoItem('ammo_9mm', 10)]);
 
     summarizeBase(view);
 
@@ -343,29 +419,19 @@ describe('baseViewMath — munição do cinto (WP0.2)', () => {
   });
 
   it('arma de calibre novo sem munição não recebe kit 9mm/12g', () => {
-    const carbine: ItemInstance = {
-      instanceId: 'test-carbine',
-      defId: 'weapon_carbine',
-      quantity: 1,
-    };
-    const view = makeView({ weapons: [carbine, null] });
+    const view = makeView({ weapons: [CARBINE, null] });
 
     expect(computeBasicKitGrant(view)).toEqual(emptyGrant);
     expect(isBasicKitNeeded(view)).toBe(false);
   });
 
-  it('o grant do kit conta munição no cinto', () => {
+  it('desarmado com munição apenas no cinto não recebe kit', () => {
     const view: BaseShelterView = {
-      ...makeView(PISTOL_FIRST),
+      ...makeView(EMPTY_LOADOUT),
       belt: { grid: { items: [ammoItem('ammo_9mm', 8)] } },
     };
 
+    expect(computeBasicKitGrant(view)).toEqual(emptyGrant);
     expect(isBasicKitNeeded(view)).toBe(false);
-    expect(
-      isBasicKitNeeded({
-        ...makeView(SHOTGUN_FIRST),
-        belt: { grid: { items: [ammoItem('ammo_12g', 2)] } },
-      }),
-    ).toBe(false);
   });
 });

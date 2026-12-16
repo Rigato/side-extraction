@@ -205,13 +205,14 @@ describe('resultViewMath — textos do resultado', () => {
     expect(RESULT_KILLS_LABEL).toBe('BAIXAS NO SETOR');
   });
 
-  it('avisa que o kit padrão é restaurado só em morte', () => {
-    expect(resultKitNotice('killed')).toBe('KIT PADRÃO RESTAURADO NO ABRIGO');
-    expect(resultKitNotice('timeout')).toBe('KIT PADRÃO RESTAURADO NO ABRIGO');
+  it('avisa que mochila e cinto foram perdidos sem kit de reposição só em morte/timeout', () => {
+    const notice = 'MOCHILA E CINTO PERDIDOS — SEM KIT DE REPOSIÇÃO';
+
+    expect(resultKitNotice('killed')).toBe(notice);
+    expect(resultKitNotice('timeout')).toBe(notice);
     expect(resultKitNotice('extraction')).toBeNull();
-    expect(resultKitNotice(RUN_STATS_DEAD.cause)).toBe(
-      'KIT PADRÃO RESTAURADO NO ABRIGO',
-    );
+    expect(resultKitNotice(RUN_STATS_DEAD.cause)).toBe(notice);
     expect(resultKitNotice(RUN_STATS_EXTRACTED.cause)).toBeNull();
+    expect(notice).not.toContain('KIT PADRÃO RESTAURADO');
   });
 });

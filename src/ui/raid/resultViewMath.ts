@@ -180,12 +180,12 @@ export function resultCauseLabel(cause: RunEndCause): string {
 }
 
 /**
- * Nota de copy da morte: o kit padrão é restaurado no abrigo, então parte do
- * que a lista "CARGA PERDIDA" mostra volta com o operador. Na extração nada é
- * restaurado, logo a nota não aparece.
+ * Nota de copy da morte (P5.1): mochila e cinto são perdidos e NÃO há kit de
+ * reposição — armas equipadas, stash e cofre do Pet são preservados. Na
+ * extração nada é perdido, logo a nota não aparece.
  */
 export function resultKitNotice(cause: RunEndCause): string | null {
-  return cause === 'extraction' ? null : 'KIT PADRÃO RESTAURADO NO ABRIGO';
+  return cause === 'extraction' ? null : 'MOCHILA E CINTO PERDIDOS — SEM KIT DE REPOSIÇÃO';
 }
 
 /**

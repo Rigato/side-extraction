@@ -19,7 +19,10 @@ import {
   SAVE_STORAGE_KEY,
   SAVE_VERSION,
   createDefaultBackpack,
+  createDefaultEquipment,
   createDefaultSave,
+  createEmptyBelt,
+  createEmptySafeGrid,
   parseSave,
   serializeSave,
 } from '../src/shared/persistence';
@@ -99,32 +102,112 @@ describe('chaves e versão do save', () => {
 });
 
 describe('SaveV4 — defaults e round-trip', () => {
-  it('createDefaultSave gera v4 com mochila kit, equipamento e raidWasActive=false', () => {
+  it('createDefaultSave gera o save P5.1: stash vazia, pistola, mochila compacta 6×5 e kit 2× medkit + 120× 9mm', () => {
     const save = createDefaultSave({ now: FIXED_NOW });
 
     expect(save.version).toBe(4);
     expect(save.savedAt).toBe(FIXED_NOW().toISOString());
     expect(save.raidWasActive).toBe(false);
-    // 18 itens da v0.3 + armadura + cinto básicos (E5).
-    expect(save.stash.items).toHaveLength(20);
-    expect(save.stash.items.map((entry) => entry.instance.defId)).toEqual(
-      expect.arrayContaining(['equip_body_armor_basic', 'equip_belt_basic']),
-    );
-    expect(save.backpack.width).toBe(8);
-    expect(save.backpack.height).toBe(6);
-    expect(save.backpack.items.map((entry) => entry.instance.defId).sort()).toEqual([
-      'ammo_9mm',
-      'item_medkit',
-      'loot_scrap',
-    ]);
-    expect(save.belt).toEqual({ width: 3, height: 1, items: [] });
-    expect(save.loadout.weapons[0]?.defId).toBe('weapon_smg');
+
+    // Stash 100% vazia (P5.1).
+    expect(save.stash).toEqual({ width: 12, height: 8, items: [] });
+
+    // Loadout inicial: pistola no slot 0, resto vazio.
+    expect(save.loadout.weapons).toHaveLength(2);
+    expect(save.loadout.weapons[0]?.defId).toBe('weapon_pistol');
     expect(save.loadout.weapons[1]).toBeNull();
     expect(save.loadout.activeIndex).toBe(0);
     expect(save.loadout.equipment.armor).toBeNull();
     expect(save.loadout.equipment.helmet).toBeNull();
     expect(save.loadout.equipment.belt).toBeNull();
-    expect(save.loadout.equipment.backpack?.defId).toBe('equip_backpack_basic');
+    expect(save.loadout.equipment.backpack?.defId).toBe('equip_backpack_small');
+
+    // Mochila compacta 6×5 com exatamente 3 entradas: 2 medkits separados + 1 pilha de 120× 9mm.
+    expect(save.backpack.width).toBe(6);
+    expect(save.backpack.height).toBe(5);
+    expect(save.backpack.items).toHaveLength(3);
+
+    const medkitEntries = save.backpack.items.filter(
+      (entry) => entry.instance.defId === 'item_medkit',
+    );
+    expect(medkitEntries).toHaveLength(2);
+    expect(medkitEntries.map((entry) => entry.instance.quantity)).toEqual([1, 1]);
+    expect(medkitEntries[0]?.instance.instanceId).not.toBe(
+      medkitEntries[1]?.instance.instanceId,
+    );
+
+    const ammoEntries = save.backpack.items.filter(
+      (entry) => entry.instance.defId === 'ammo_9mm',
+    );
+    expect(ammoEntries).toHaveLength(1);
+    expect(ammoEntries[0]?.instance.quantity).toBe(120);
+
+    expect(
+      save.backpack.items.map((entry) => entry.instance.defId).sort(),
+    ).toEqual(['ammo_9mm', 'item_medkit', 'item_medkit']);
+    expect(save.belt).toEqual({ width: 3, height: 1, items: [] });
+    expect(save.safeGrid).toEqual({ width: 2, height: 2, items: [] });
+    expect(save.credits).toBe(STARTING_CREDITS);
+    expect(save.credits).toBe(500);
+  });
+
+  it('round-trip serializeSave → parseSave do save padrão P5.1 passa sem erro de stackMax', () => {
+    const save = createDefaultSave({ now: FIXED_NOW });
+    const parsed = parseSave(serializeSave(save));
+
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) {
+      return;
+    }
+
+    expect(parsed.save).toEqual(save);
+    expect(parsed.save.stash.items).toEqual([]);
+    expect(parsed.save.backpack).toEqual(save.backpack);
+    expect(parsed.save.loadout.equipment.backpack?.defId).toBe('equip_backpack_small');
+    expect(
+      parsed.save.backpack.items
+        .filter((entry) => entry.instance.defId === 'item_medkit')
+        .map((entry) => entry.instance.quantity),
+    ).toEqual([1, 1]);
+    expect(
+      parsed.save.backpack.items.find((entry) => entry.instance.defId === 'ammo_9mm')
+        ?.instance.quantity,
+    ).toBe(120);
+  });
+
+  it('createDefaultEquipment mantém basic 8×6 por default e aceita backpackDefId small', () => {
+    const legacyDefault = createDefaultEquipment();
+    expect(legacyDefault.backpack?.defId).toBe('equip_backpack_basic');
+    expect(legacyDefault.armor).toBeNull();
+    expect(legacyDefault.helmet).toBeNull();
+    expect(legacyDefault.belt).toBeNull();
+
+    const small = createDefaultEquipment({ backpackDefId: 'equip_backpack_small' });
+    expect(small.backpack?.defId).toBe('equip_backpack_small');
+  });
+
+  it('createDefaultBackpack mantém o grid padrão 8×6 para migração', () => {
+    const backpack = createDefaultBackpack();
+
+    expect(backpack.width).toBe(8);
+    expect(backpack.height).toBe(6);
+    expect(backpack.items).toHaveLength(3);
+    expect(backpack.items.map((entry) => entry.instance.defId).sort()).toEqual([
+      'ammo_9mm',
+      'item_medkit',
+      'item_medkit',
+    ]);
+    expect(
+      backpack.items
+        .filter((entry) => entry.instance.defId === 'item_medkit')
+        .map((entry) => entry.instance.quantity),
+    ).toEqual([1, 1]);
+    expect(
+      backpack.items.find((entry) => entry.instance.defId === 'ammo_9mm')?.instance
+        .quantity,
+    ).toBe(120);
+    expect(createEmptyBelt()).toEqual({ width: 3, height: 1, items: [] });
+    expect(createEmptySafeGrid()).toEqual({ width: 2, height: 2, items: [] });
   });
 
   it('createDefaultSave não repete instanceIds entre stash, mochila, loadout e equipamento', () => {
@@ -227,8 +310,17 @@ describe('migração v1/v2/v3 → v4', () => {
     expect(parsed.backpack.items.map((entry) => entry.instance.defId).sort()).toEqual([
       'ammo_9mm',
       'item_medkit',
-      'loot_scrap',
+      'item_medkit',
     ]);
+    expect(
+      parsed.backpack.items
+        .filter((entry) => entry.instance.defId === 'item_medkit')
+        .map((entry) => entry.instance.quantity),
+    ).toEqual([1, 1]);
+    expect(
+      parsed.backpack.items.find((entry) => entry.instance.defId === 'ammo_9mm')
+        ?.instance.quantity,
+    ).toBe(120);
     expect(parsed.loadout.equipment.armor).toBeNull();
     expect(parsed.loadout.equipment.belt).toBeNull();
     expect(parsed.loadout.equipment.backpack?.defId).toBe('equip_backpack_basic');
@@ -261,7 +353,23 @@ describe('migração v1/v2/v3 → v4', () => {
     expect(parsed.loadout.weapons[1]?.instanceId).toBe('v2-shotgun');
     expect(parsed.loadout.activeIndex).toBe(1);
     expect(parsed.raidWasActive).toBe(false);
+    expect(parsed.backpack.width).toBe(8);
+    expect(parsed.backpack.height).toBe(6);
     expect(parsed.backpack.items).toHaveLength(3);
+    expect(parsed.backpack.items.map((entry) => entry.instance.defId).sort()).toEqual([
+      'ammo_9mm',
+      'item_medkit',
+      'item_medkit',
+    ]);
+    expect(
+      parsed.backpack.items
+        .filter((entry) => entry.instance.defId === 'item_medkit')
+        .map((entry) => entry.instance.quantity),
+    ).toEqual([1, 1]);
+    expect(
+      parsed.backpack.items.find((entry) => entry.instance.defId === 'ammo_9mm')
+        ?.instance.quantity,
+    ).toBe(120);
     expect(parsed.loadout.equipment.backpack?.defId).toBe('equip_backpack_basic');
 
     const ids = collectSaveIds(parsed);
@@ -734,8 +842,10 @@ describe('compatibilidade de escrita (InventorySystem/SaveSystem pré-WP1)', () 
     expect(parsed.backpack.items.map((entry) => entry.instance.defId).sort()).toEqual([
       'ammo_9mm',
       'item_medkit',
-      'loot_scrap',
+      'item_medkit',
     ]);
+    expect(parsed.backpack.width).toBe(8);
+    expect(parsed.backpack.height).toBe(6);
     // Writer legado omite o cinto: serializeSave grava a grade vazia.
     expect(parsed.belt).toEqual({ width: 3, height: 1, items: [] });
     expect(parsed.raidWasActive).toBe(false);
@@ -752,6 +862,23 @@ describe('compatibilidade de escrita (InventorySystem/SaveSystem pré-WP1)', () 
     const parsed = requireOk(raw);
 
     expect(parsed.backpack.items).toHaveLength(3);
+    expect(parsed.backpack.width).toBe(8);
+    expect(parsed.backpack.height).toBe(6);
+    expect(parsed.backpack.items.map((entry) => entry.instance.defId).sort()).toEqual([
+      'ammo_9mm',
+      'item_medkit',
+      'item_medkit',
+    ]);
+    expect(
+      parsed.backpack.items
+        .filter((entry) => entry.instance.defId === 'item_medkit')
+        .map((entry) => entry.instance.quantity),
+    ).toEqual([1, 1]);
+    expect(
+      parsed.backpack.items.find((entry) => entry.instance.defId === 'ammo_9mm')
+        ?.instance.quantity,
+    ).toBe(120);
+    expect(parsed.loadout.equipment.backpack?.defId).toBe('equip_backpack_basic');
     expect(parsed.raidWasActive).toBe(false);
   });
 

@@ -13,12 +13,6 @@ import { SAVE_V4_FIXTURE } from './fixtures/etapa4';
 const NOW = new Date('2026-12-10T08:30:00.000Z');
 const OLD_SAVED_AT = SAVE_V3_FIXTURE.savedAt;
 
-const KIT_CONTENTS = [
-  { defId: 'item_medkit', quantity: 1 },
-  { defId: 'ammo_9mm', quantity: 60 },
-  { defId: 'loot_scrap', quantity: 1 },
-];
-
 function cloneFixture(): SaveV3 {
   return JSON.parse(JSON.stringify(SAVE_V3_FIXTURE)) as SaveV3;
 }
@@ -96,10 +90,11 @@ describe('applyAbandonedRun — run abandonada por reload', () => {
     expect(result.savedAt).not.toBe(OLD_SAVED_AT);
   });
 
-  it('reseta a mochila para o kit inicial (medkit, 60× 9mm, sucata)', () => {
+  it('esvazia a mochila sem refill de kit (P5.1)', () => {
     const result = applyAbandonedRun(activeSave(), NOW);
 
-    expect(backpackContents(result)).toEqual(KIT_CONTENTS);
+    expect(backpackContents(result)).toEqual([]);
+    expect(result.backpack.items).toEqual([]);
   });
 
   it('mantém a mochila 8×6', () => {
@@ -112,6 +107,7 @@ describe('applyAbandonedRun — run abandonada por reload', () => {
   it('descarta o conteúdo antigo da mochila', () => {
     const result = applyAbandonedRun(activeSave(), NOW);
 
+    expect(backpackIds(result)).toEqual([]);
     expect(backpackIds(result)).not.toContain('fixture-bag-medkit');
     expect(backpackIds(result)).not.toContain('fixture-bag-ammo');
     expect(backpackIds(result)).not.toContain('fixture-bag-scrap');
@@ -176,20 +172,20 @@ describe('applyAbandonedRun — imutabilidade', () => {
   });
 });
 
-describe('applyAbandonedRun — instanceIds sem colisão', () => {
-  it('evita ids do stash', () => {
+describe('applyAbandonedRun — sem geração de itens (P5.1)', () => {
+  it('não cria itens na mochila e preserva o id do stash sem colisão', () => {
     const save = activeSave();
     firstStashEntry(save).instance.instanceId = 'kit-0001';
 
     const result = applyAbandonedRun(save, NOW);
     const ids = backpackIds(result);
 
-    expect(ids).toHaveLength(3);
+    expect(ids).toEqual([]);
     expect(ids).not.toContain('kit-0001');
-    expect(new Set(ids).size).toBe(3);
+    expect(firstStashEntry(result).instance.instanceId).toBe('kit-0001');
   });
 
-  it('evita ids do loadout e dos mods aninhados', () => {
+  it('não cria itens que colidam com o loadout e mods aninhados', () => {
     const save = activeSave();
     firstLoadoutWeapon(save).instanceId = 'kit-0001';
     firstLoadoutWeapon(save).mods = {
@@ -199,9 +195,10 @@ describe('applyAbandonedRun — instanceIds sem colisão', () => {
     const result = applyAbandonedRun(save, NOW);
     const ids = backpackIds(result);
 
+    expect(ids).toEqual([]);
     expect(ids).not.toContain('kit-0001');
     expect(ids).not.toContain('kit-0002');
-    expect(new Set(ids).size).toBe(3);
+    expect(result.loadout.weapons[0]?.mods?.optic?.instanceId).toBe('kit-0002');
   });
 
   it('não colide com nenhuma instância existente do stash/loadout', () => {
@@ -210,6 +207,7 @@ describe('applyAbandonedRun — instanceIds sem colisão', () => {
 
     const result = applyAbandonedRun(save, NOW);
 
+    expect(backpackIds(result)).toEqual([]);
     for (const id of backpackIds(result)) {
       expect(taken.has(id)).toBe(false);
     }
@@ -217,7 +215,7 @@ describe('applyAbandonedRun — instanceIds sem colisão', () => {
 });
 
 describe('applyAbandonedRun — casos de borda', () => {
-  it('funciona com stash vazio e loadout sem armas', () => {
+  it('funciona com stash vazio e loadout sem armas (mochila esvaziada)', () => {
     const save: SaveV3 = {
       ...activeSave(),
       stash: { width: 12, height: 8, items: [] },
@@ -226,7 +224,7 @@ describe('applyAbandonedRun — casos de borda', () => {
 
     const result = applyAbandonedRun(save, NOW);
 
-    expect(backpackContents(result)).toEqual(KIT_CONTENTS);
+    expect(backpackContents(result)).toEqual([]);
     expect(result.loadout.weapons).toEqual([null, null]);
   });
 
@@ -235,7 +233,36 @@ describe('applyAbandonedRun — casos de borda', () => {
 
     expect(result.raidWasActive).toBe(false);
     expect(Number.isFinite(Date.parse(result.savedAt))).toBe(true);
-    expect(backpackContents(result)).toEqual(KIT_CONTENTS);
+    expect(backpackContents(result)).toEqual([]);
+  });
+
+  it('preenche o cinto vazio 3×1 quando o save de entrada não tem belt', () => {
+    const result = applyAbandonedRun(activeSave(), NOW);
+
+    expect(result.belt).toEqual({ width: 3, height: 1, items: [] });
+  });
+
+  it('preserva dimensões da mochila compacta 6×5 equipada ao esvaziar', () => {
+    const save: SaveV3 = {
+      ...activeSave(),
+      loadout: {
+        ...activeSave().loadout,
+        equipment: {
+          armor: null,
+          helmet: null,
+          belt: null,
+          backpack: {
+            instanceId: 'abandon-bag-small',
+            defId: 'equip_backpack_small',
+            quantity: 1,
+          },
+        },
+      },
+    } as unknown as SaveV3;
+
+    const result = applyAbandonedRun(save, NOW);
+
+    expect(result.backpack).toEqual({ width: 6, height: 5, items: [] });
   });
 });
 
@@ -309,7 +336,7 @@ describe('applyAbandonedRun — save v4 (WP5/5B)', () => {
     );
   });
 
-  it('a mochila abandonada volta ao kit dentro do save v4', () => {
+  it('a mochila abandonada fica vazia (sem refill de kit) dentro do save v4', () => {
     const stored = parseSave(
       serializeSave(applyAbandonedRun(abandonedV4(), NOW)),
     );
@@ -319,12 +346,9 @@ describe('applyAbandonedRun — save v4 (WP5/5B)', () => {
       return;
     }
 
-    expect(
-      stored.save.backpack.items.map((entry) => ({
-        defId: entry.instance.defId,
-        quantity: entry.instance.quantity,
-      })),
-    ).toEqual(KIT_CONTENTS);
+    expect(stored.save.backpack.items).toEqual([]);
+    expect(stored.save.backpack.width).toBe(8);
+    expect(stored.save.backpack.height).toBe(6);
   });
 });
 
@@ -385,10 +409,8 @@ describe('applyAbandonedRun — cofre do Pet (WP1.4)', () => {
     expect(
       stored.save.safeGrid.items.map((entry) => entry.instance.instanceId),
     ).toEqual(['safe-keycard', 'safe-ammo', 'safe-scrap', 'safe-meds']);
-    // A mochila da run continua sendo perdida/restaurada pelo kit.
-    expect(stored.save.backpack.items.map((entry) => entry.instance.defId).sort()).toEqual(
-      KIT_CONTENTS.map((item) => item.defId).sort(),
-    );
+    // A mochila da run continua sendo perdida (esvaziada sem refill).
+    expect(stored.save.backpack.items).toEqual([]);
   });
 
   it('save v4 sem safeGrid mantém a migração para a grade vazia', () => {
@@ -451,7 +473,7 @@ describe('applyAbandonedRun — cofre do Pet (WP1.4)', () => {
 
 
 describe('applyAbandonedRun — mochila de tier P2.1', () => {
-  it('recria o kit na grade da mochila grande 10×7 equipada (parse v4 continua válido)', () => {
+  it('esvazia a mochila na grade 10×7 equipada (sem refill; parse v4 continua válido)', () => {
     const source = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as SaveV4;
     const withLarge: SaveV4 = {
       ...source,
@@ -479,9 +501,7 @@ describe('applyAbandonedRun — mochila de tier P2.1', () => {
     }
     expect(stored.save.backpack.width).toBe(10);
     expect(stored.save.backpack.height).toBe(7);
-    expect(
-      stored.save.backpack.items.map((entry) => entry.instance.defId).sort(),
-    ).toEqual(['ammo_9mm', 'item_medkit', 'loot_scrap']);
+    expect(stored.save.backpack.items).toEqual([]);
     expect(stored.save.loadout.equipment.backpack?.defId).toBe('equip_backpack_large');
     expect(stored.save.loadout.equipment.helmet).toBeNull();
   });
@@ -538,7 +558,9 @@ describe('applyAbandonedRun — P2.1 grids dinâmicos e colisão de ids no cofre
     const recovered = applyAbandonedRun(withTier as unknown as SaveV3, NOW);
     // O cinto da run é descartado (vazio) e o writer precisa usar 5×1 — não o
     // default legado 3×1, que corrompia o save no próximo reload.
-    expect(recovered).not.toHaveProperty('belt');
+    expect(recovered).toMatchObject({
+      belt: { width: 5, height: 1, items: [] },
+    });
     const serialized = serializeSave(recovered);
     const stored = parseSave(serialized);
 
@@ -555,7 +577,7 @@ describe('applyAbandonedRun — P2.1 grids dinâmicos e colisão de ids no cofre
     expect(stored.save.loadout.activeIndex).toBe(1);
   });
 
-  it('não duplica instanceId do kit novo com item kit-0001 preservado no safeGrid', () => {
+  it('não cria itens com id kit-0001 quando o cofre preserva esse id', () => {
     const source = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as SaveV4;
     const withSafe: SaveV4 = {
       ...source,
@@ -583,6 +605,7 @@ describe('applyAbandonedRun — P2.1 grids dinâmicos e colisão de ids no cofre
     const safeIds = stored.save.safeGrid.items.map((entry) => entry.instance.instanceId);
     const backpackIds = stored.save.backpack.items.map((entry) => entry.instance.instanceId);
     expect(safeIds).toEqual(['kit-0001']);
+    expect(backpackIds).toEqual([]);
     expect(backpackIds).not.toContain('kit-0001');
     expect(new Set(backpackIds).size).toBe(backpackIds.length);
     // O cofre sobrevive intacto ao abandono.

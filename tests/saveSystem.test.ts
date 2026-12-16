@@ -75,6 +75,69 @@ function makeV1Save(
   };
 }
 
+/**
+ * Fixture explícita P5.1 para testes de persistência que precisam de duas
+ * armas na stash, SMG equipada e kit legado 8×6 (o default novo é vazio/6×5).
+ */
+function legacyIntegrationSave(): SaveData {
+  const base = createDefaultSave({ now: FIXED_NOW });
+  return {
+    ...base,
+    stash: {
+      width: 12,
+      height: 8,
+      items: [
+        {
+          instance: { instanceId: 'int-stash-pistol', defId: 'weapon_pistol', quantity: 1 },
+          x: 0,
+          y: 0,
+        },
+        {
+          instance: { instanceId: 'int-stash-shotgun', defId: 'weapon_shotgun', quantity: 1 },
+          x: 2,
+          y: 0,
+        },
+      ],
+    },
+    backpack: {
+      width: 8,
+      height: 6,
+      items: [
+        {
+          instance: { instanceId: 'int-bag-medkit', defId: 'item_medkit', quantity: 1 },
+          x: 0,
+          y: 0,
+        },
+        {
+          instance: { instanceId: 'int-bag-ammo', defId: 'ammo_9mm', quantity: 60 },
+          x: 1,
+          y: 0,
+        },
+        {
+          instance: { instanceId: 'int-bag-scrap', defId: 'loot_scrap', quantity: 1 },
+          x: 2,
+          y: 0,
+        },
+      ],
+    },
+    loadout: {
+      weapons: [
+        { instanceId: 'int-weapon-smg', defId: 'weapon_smg', quantity: 1 },
+        null,
+      ],
+      activeIndex: 0,
+      equipment: {
+        ...base.loadout.equipment,
+        backpack: {
+          instanceId: 'int-eq-backpack',
+          defId: 'equip_backpack_basic',
+          quantity: 1,
+        },
+      },
+    },
+  };
+}
+
 function activeWeaponOf(save: SaveData): ItemInstance | null {
   return save.loadout.weapons[save.loadout.activeIndex];
 }
@@ -137,13 +200,45 @@ describe('parseSave / serializeSave', () => {
 
     expect(parsed.save).toEqual(save);
     expect(parsed.save.version).toBe(4);
-    expect(parsed.save.stash.items).toHaveLength(20);
+    expect(parsed.save.stash.items).toEqual([]);
+    expect(parsed.save.backpack).toMatchObject({ width: 6, height: 5 });
     expect(parsed.save.backpack.items).toHaveLength(3);
+    expect(
+      parsed.save.backpack.items
+        .filter((entry) => entry.instance.defId === 'item_medkit')
+        .map((entry) => entry.instance.quantity),
+    ).toEqual([1, 1]);
+    expect(
+      parsed.save.backpack.items.find((entry) => entry.instance.defId === 'ammo_9mm')
+        ?.instance.quantity,
+    ).toBe(120);
     expect(parsed.save.raidWasActive).toBe(false);
-    expect(parsed.save.loadout.weapons[0]?.defId).toBe('weapon_smg');
+    expect(parsed.save.loadout.weapons[0]?.defId).toBe('weapon_pistol');
     expect(parsed.save.loadout.weapons[1]).toBeNull();
     expect(parsed.save.loadout.activeIndex).toBe(0);
-    expect(loadoutEquipBackpack(parsed.save)).toBe('equip_backpack_basic');
+    expect(loadoutEquipBackpack(parsed.save)).toBe('equip_backpack_small');
+  });
+
+  it('round-trip do save padrão P5.1 não viola stackMax de medkit', () => {
+    const save = createDefaultSave({ now: FIXED_NOW });
+    const parsed = parseSave(serializeSave(save));
+
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) {
+      return;
+    }
+    expect(parsed.save).toEqual(save);
+    expect(parsed.save.backpack.items).toHaveLength(3);
+    expect(
+      parsed.save.backpack.items.filter(
+        (entry) => entry.instance.defId === 'item_medkit',
+      ),
+    ).toHaveLength(2);
+    expect(
+      parsed.save.backpack.items
+        .filter((entry) => entry.instance.defId === 'item_medkit')
+        .every((entry) => entry.instance.quantity === 1),
+    ).toBe(true);
   });
 
   it('faz round-trip de dois slots com o índice ativo preservado', () => {
@@ -446,11 +541,17 @@ describe('SaveSystem — carga e recuperação', () => {
     const system = new SaveSystem({ storage, bus: new GameBus(), now: FIXED_NOW });
 
     const save = system.load();
-    expect(save.stash.items).toHaveLength(20);
-    expect(save.loadout.weapons[0]?.defId).toBe('weapon_smg');
+    expect(save.stash.items).toEqual([]);
+    expect(save.loadout.weapons[0]?.defId).toBe('weapon_pistol');
     expect(save.loadout.weapons[1]).toBeNull();
     expect(save.loadout.activeIndex).toBe(0);
-    expect(loadoutEquipBackpack(save)).toBe('equip_backpack_basic');
+    expect(loadoutEquipBackpack(save)).toBe('equip_backpack_small');
+    expect(save.backpack?.width).toBe(6);
+    expect(save.backpack?.height).toBe(5);
+    expect(save.backpack?.items).toHaveLength(3);
+    expect(save.belt).toEqual({ width: 3, height: 1, items: [] });
+    expect(save.safeGrid).toEqual({ width: 2, height: 2, items: [] });
+    expect(save.credits).toBe(STARTING_CREDITS);
     expect(storage.getItem(SAVE_STORAGE_KEY)).toBeNull();
   });
 
@@ -522,7 +623,9 @@ describe('SaveSystem — carga e recuperação', () => {
     const system = new SaveSystem({ storage, bus, now: FIXED_NOW });
     const save = system.load();
 
-    expect(save.stash.items).toHaveLength(20);
+    expect(save.stash.items).toEqual([]);
+    expect(save.loadout.weapons[0]?.defId).toBe('weapon_pistol');
+    expect(save.backpack?.items).toHaveLength(3);
     expect(storage.getItem(SAVE_CORRUPT_KEY)).toBe(corrupt);
     expect(storage.getItem(SAVE_STORAGE_KEY)).toBeNull();
     expect(toasts.some((toast) => toast.tone === 'warning')).toBe(true);
@@ -572,8 +675,9 @@ describe('SaveSystem — carga e recuperação', () => {
     const system = new SaveSystem({ storage, bus, now: FIXED_NOW });
     const save = system.load();
 
-    expect(save.stash.items).toHaveLength(20);
-    expect(save.loadout.weapons[0]?.defId).toBe('weapon_smg');
+    expect(save.stash.items).toEqual([]);
+    expect(save.loadout.weapons[0]?.defId).toBe('weapon_pistol');
+    expect(save.backpack?.items).toHaveLength(3);
     expect(storage.getItem(SAVE_CORRUPT_KEY)).toBe(corrupt);
     expect(storage.getItem(SAVE_STORAGE_KEY)).toBeNull();
     expect(
@@ -630,7 +734,9 @@ describe('SaveSystem — carga e recuperação', () => {
     const system = new SaveSystem({ storage, bus, now: FIXED_NOW });
     const save = system.load();
 
-    expect(save.stash.items).toHaveLength(20);
+    expect(save.stash.items).toEqual([]);
+    expect(save.loadout.weapons[0]?.defId).toBe('weapon_pistol');
+    expect(save.backpack?.items).toHaveLength(3);
     expect(storage.getItem(SAVE_CORRUPT_KEY)).toBe(JSON.stringify(raw));
     expect(storage.getItem(SAVE_STORAGE_KEY)).toBeNull();
   });
@@ -651,7 +757,7 @@ describe('SaveSystem — carga e recuperação', () => {
     const system = new SaveSystem({ storage: throwing, bus, now: FIXED_NOW });
 
     expect(() => system.load()).not.toThrow();
-    expect(system.load().stash.items).toHaveLength(20);
+    expect(system.load().stash.items).toEqual([]);
     expect(system.saveNow(makeSave())).toBe(false);
     expect(() => system.reset()).not.toThrow();
   });
@@ -659,7 +765,8 @@ describe('SaveSystem — carga e recuperação', () => {
   it('sem storage (Node/ambiente bloqueado) opera só em memória', () => {
     const system = new SaveSystem({ storage: null, bus: new GameBus(), now: FIXED_NOW });
 
-    expect(system.load().stash.items).toHaveLength(20);
+    expect(system.load().stash.items).toEqual([]);
+    expect(system.load().loadout.weapons[0]?.defId).toBe('weapon_pistol');
     expect(system.saveNow(makeSave())).toBe(false);
     expect(() => system.reset()).not.toThrow();
   });
@@ -746,6 +853,7 @@ describe('Integração InventorySystem + SaveSystem', () => {
     const storage = new MemoryStorage();
     const busA = new GameBus();
     const savesA = new SaveSystem({ storage, bus: busA, now: FIXED_NOW });
+    expect(savesA.saveNow(legacyIntegrationSave())).toBe(true);
     const inventoryA = new InventorySystem({
       bus: busA,
       initialSave: savesA.load(),
@@ -801,6 +909,7 @@ describe('Integração InventorySystem + SaveSystem', () => {
     const storage = new MemoryStorage();
     const busA = new GameBus();
     const savesA = new SaveSystem({ storage, bus: busA, now: FIXED_NOW });
+    expect(savesA.saveNow(legacyIntegrationSave())).toBe(true);
     const inventoryA = new InventorySystem({
       bus: busA,
       initialSave: savesA.load(),
@@ -876,13 +985,13 @@ describe('SaveSystem — cofre do Pet entre sessões (WP1.4)', () => {
       now: FIXED_NOW,
     });
 
-    const scrap = inventoryA
+    const medkit = inventoryA
       .getBackpack()
-      .items.find((entry) => entry.instance.defId === 'loot_scrap');
-    expect(scrap).toBeDefined();
+      .items.find((entry) => entry.instance.defId === 'item_medkit');
+    expect(medkit).toBeDefined();
 
     expect(
-      inventoryA.moveSafeItem('toSafe', scrap?.instance.instanceId ?? ''),
+      inventoryA.moveSafeItem('toSafe', medkit?.instance.instanceId ?? ''),
     ).toBe(true);
     inventoryA.saveNow();
 
@@ -897,7 +1006,7 @@ describe('SaveSystem — cofre do Pet entre sessões (WP1.4)', () => {
 
     expect(
       inventoryB.getSafeGrid().items.map((entry) => entry.instance.defId),
-    ).toEqual(['loot_scrap']);
+    ).toEqual(['item_medkit']);
     expect(inventoryB.createSaveData().safeGrid?.width).toBe(2);
     expect(inventoryB.createSaveData().safeGrid?.height).toBe(2);
 
@@ -1161,16 +1270,24 @@ describe('HARD RESET — todas as chaves de save/run, defaults e áudio preserva
       expect(storage.getItem('side-extraction:audio:v1')).toBe('{"volume":0.5}');
 
       expect(inventory.getCredits()).toBe(STARTING_CREDITS);
-      expect(inventory.getStash().items).toHaveLength(20);
+      expect(inventory.getStash().items).toEqual([]);
       expect(inventory.getBackpack().items).toHaveLength(3);
+      expect(inventory.getBackpack().width).toBe(6);
+      expect(inventory.getBackpack().height).toBe(5);
+      expect(inventory.getBackpack().items.map((entry) => entry.instance.defId).sort()).toEqual([
+        'ammo_9mm',
+        'item_medkit',
+        'item_medkit',
+      ]);
+      expect(inventory.getBeltGrid()).toBeNull();
       expect(inventory.getSafeGrid()).toEqual({ width: 2, height: 2, items: [] });
-      expect(inventory.getWeaponSlots()[0]?.defId).toBe('weapon_smg');
+      expect(inventory.getWeaponSlots()[0]?.defId).toBe('weapon_pistol');
       expect(inventory.getWeaponSlots()[1]).toBeNull();
       expect(inventory.getActiveWeaponSlot()).toBe(0);
       expect(inventory.getEquipment().armor).toBeNull();
       expect(inventory.getEquipment().helmet).toBeNull();
       expect(inventory.getEquipment().belt).toBeNull();
-      expect(inventory.getEquipment().backpack?.defId).toBe('equip_backpack_basic');
+      expect(inventory.getEquipment().backpack?.defId).toBe('equip_backpack_small');
       expect(inventory.getRaidWasActive()).toBe(false);
       expect(toasts.at(-1)).toMatchObject({ tone: 'success' });
       expect(toasts.at(-1)?.message).toContain('HARD RESET');
@@ -1185,11 +1302,13 @@ describe('HARD RESET — todas as chaves de save/run, defaults e áudio preserva
         now: FIXED_NOW,
       }).load();
       expect(reloaded.credits).toBe(STARTING_CREDITS);
-      expect(reloaded.stash.items).toHaveLength(20);
+      expect(reloaded.stash.items).toEqual([]);
+      expect(reloaded.backpack).toMatchObject({ width: 6, height: 5 });
       expect(reloaded.backpack?.items).toHaveLength(3);
       expect(reloaded.safeGrid).toEqual({ width: 2, height: 2, items: [] });
-      expect(reloaded.loadout.weapons[0]?.defId).toBe('weapon_smg');
+      expect(reloaded.loadout.weapons[0]?.defId).toBe('weapon_pistol');
       expect(reloaded.loadout.weapons[1]).toBeNull();
+      expect(reloaded.loadout.equipment?.backpack?.defId).toBe('equip_backpack_small');
       expect(reloadToasts).toHaveLength(0);
     }
   });

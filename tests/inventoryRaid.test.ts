@@ -110,14 +110,20 @@ describe('InventorySystem v0.3 — mochila persistente', () => {
     expect(system.countAmmo('9mm')).toBe(17);
   });
 
-  it('cai no kit inicial quando o save legado não tem backpack', () => {
+  it('cai no kit inicial P5.1 quando o save legado não tem backpack', () => {
     const legacy: SaveData = saveWith();
     delete (legacy as { backpack?: SerializedGrid }).backpack;
 
     const { system } = makeSystem(legacy);
 
     expect(system.getBackpack().items).toHaveLength(3);
-    expect(countInGrid(system.getBackpack(), 'ammo_9mm')).toBe(60);
+    expect(countInGrid(system.getBackpack(), 'ammo_9mm')).toBe(120);
+    expect(countInGrid(system.getBackpack(), 'item_medkit')).toBe(2);
+    expect(
+      system
+        .getBackpack()
+        .items.filter((entry) => entry.instance.defId === 'item_medkit'),
+    ).toHaveLength(2);
   });
 
   it('createSaveData inclui backpack real e raidWasActive', () => {
@@ -260,7 +266,7 @@ describe('InventorySystem v0.3 — EQUIPAMENTO BÁSICO (D17)', () => {
     expect(toasts.at(-1)?.message).toContain('45× 9mm');
   });
 
-  it('armado sem munição do tipo: entrega só 9mm, sem pistola/medkit', () => {
+  it('armado sem munição: regra estrita desabilita o kit (sem 9mm, sem pistola)', () => {
     const { system } = makeSystem(
       saveWith({
         stash: emptyGrid(STASH_GRID.w, STASH_GRID.h),
@@ -272,11 +278,12 @@ describe('InventorySystem v0.3 — EQUIPAMENTO BÁSICO (D17)', () => {
       }),
     );
 
-    expect(system.requestBasicKit()).toBe(true);
+    expect(system.requestBasicKit()).toBe(false);
 
     expect(system.getEquippedWeapon()?.defId).toBe('weapon_smg');
     expect(system.getWeaponSlots()[0]?.defId).toBe('weapon_smg');
-    expect(system.countAmmo('9mm')).toBe(45);
+    expect(system.countAmmo('9mm')).toBe(0);
+    expect(system.countAmmo('12g')).toBe(0);
     expect(countInGrid(system.getBackpack(), 'item_medkit')).toBe(0);
   });
 
@@ -307,7 +314,7 @@ describe('InventorySystem v0.3 — EQUIPAMENTO BÁSICO (D17)', () => {
     expect(vi.mocked(sink.schedule)).not.toHaveBeenCalled();
     expect(toasts.at(-1)).toEqual({
       tone: 'info',
-      message: 'Equipamento básico não necessário.',
+      message: 'Equipamento básico indisponível: você ainda possui arma ou munição.',
     });
   });
 
@@ -342,5 +349,237 @@ describe('InventorySystem v0.3 — EQUIPAMENTO BÁSICO (D17)', () => {
 
     expect(system.getEquippedWeapon()?.defId).toBe('weapon_pistol');
     expect(system.countAmmo('9mm')).toBe(45);
+  });
+});
+
+describe('InventorySystem — P5.1 regra estrita do Equipamento Básico', () => {
+  const UNAVAILABLE_TOAST: ToastPayload = {
+    tone: 'info',
+    message: 'Equipamento básico indisponível: você ainda possui arma ou munição.',
+  };
+
+  function strictSave(options: {
+    stash?: GridItem[];
+    backpack?: GridItem[];
+    belt?: GridItem[];
+    safeGrid?: GridItem[];
+    weapons?: [ItemInstance | null, ItemInstance | null];
+  } = {}): SaveData {
+    const base = createDefaultSave({ now: FIXED_NOW });
+    const hasBeltItems = (options.belt?.length ?? 0) > 0;
+    return {
+      ...base,
+      stash: {
+        width: STASH_GRID.w,
+        height: STASH_GRID.h,
+        items: options.stash ?? [],
+      },
+      backpack: { width: 6, height: 5, items: options.backpack ?? [] },
+      belt: { width: 3, height: 1, items: options.belt ?? [] },
+      safeGrid: { width: 2, height: 2, items: options.safeGrid ?? [] },
+      loadout: {
+        ...base.loadout,
+        weapons: options.weapons ?? [null, null],
+        activeIndex: 0,
+        equipment: {
+          ...base.loadout.equipment,
+          belt: hasBeltItems
+            ? item('strict-belt-eq', 'equip_belt_basic', 1)
+            : null,
+        },
+      },
+    };
+  }
+
+  function gridItem(
+    instanceId: string,
+    defId: ItemInstance['defId'],
+    quantity = 1,
+    x = 0,
+    y = 0,
+  ): GridItem {
+    return { instance: item(instanceId, defId, quantity), x, y };
+  }
+
+  it('elegível (sem arma/munição): pistola + 45× 9mm + 1 medkit, nunca 12g', () => {
+    const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
+    const { system, bus } = makeSystem(strictSave(), sink);
+    const toasts = captureToasts(bus);
+
+    expect(system.requestBasicKit()).toBe(true);
+
+    expect(system.getWeaponSlots()[0]?.defId).toBe('weapon_pistol');
+    expect(system.getActiveWeaponSlot()).toBe(0);
+    expect(system.countAmmo('9mm')).toBe(45);
+    expect(countInGrid(system.getBackpack(), 'item_medkit')).toBe(1);
+    expect(system.countAmmo('12g')).toBe(0);
+    expect(countInGrid(system.getBackpack(), 'ammo_12g')).toBe(0);
+    expect(vi.mocked(sink.schedule)).toHaveBeenCalledTimes(1);
+    expect(toasts.at(-1)?.tone).toBe('success');
+  });
+
+  it('com ≥1 medkit em qualquer grade (backpack/belt/stash/safeGrid): entrega 0 medkits', () => {
+    const cases: Array<{
+      label: string;
+      build: () => SaveData;
+      medkitsInBackpack: number;
+    }> = [
+      {
+        label: 'backpack',
+        build: () =>
+          strictSave({
+            backpack: [gridItem('med-bag', 'item_medkit')],
+          }),
+        medkitsInBackpack: 1,
+      },
+      {
+        label: 'belt',
+        build: () => strictSave({ belt: [gridItem('med-belt', 'item_medkit')] }),
+        medkitsInBackpack: 0,
+      },
+      {
+        label: 'stash',
+        build: () => strictSave({ stash: [gridItem('med-stash', 'item_medkit')] }),
+        medkitsInBackpack: 0,
+      },
+      {
+        label: 'safeGrid',
+        build: () =>
+          strictSave({ safeGrid: [gridItem('med-safe', 'item_medkit')] }),
+        medkitsInBackpack: 0,
+      },
+    ];
+
+    for (const testCase of cases) {
+      const { system } = makeSystem(testCase.build());
+
+      expect(system.requestBasicKit(), testCase.label).toBe(true);
+      expect(system.getWeaponSlots()[0]?.defId, testCase.label).toBe('weapon_pistol');
+      expect(system.countAmmo('9mm'), testCase.label).toBe(45);
+      expect(countInGrid(system.getBackpack(), 'item_medkit'), testCase.label).toBe(
+        testCase.medkitsInBackpack,
+      );
+      expect(system.countAmmo('12g'), testCase.label).toBe(0);
+      expect(
+        countInGrid(system.getBackpack(), 'ammo_9mm'),
+        testCase.label,
+      ).toBe(45);
+    }
+  });
+
+  it('arma escondida no loadout/stash/mochila/cinto desabilita e não muta', () => {
+    const cases: Array<{
+      label: string;
+      build: () => SaveData;
+      hasWeapon: (system: InventorySystem) => boolean;
+    }> = [
+      {
+        label: 'loadout',
+        build: () =>
+          strictSave({
+            weapons: [item('hidden-loadout', 'weapon_pistol', 1), null],
+          }),
+        hasWeapon: (system) =>
+          system.getWeaponSlots()[0]?.defId === 'weapon_pistol',
+      },
+      {
+        label: 'stash',
+        build: () =>
+          strictSave({
+            stash: [gridItem('hidden-stash', 'weapon_pistol')],
+          }),
+        hasWeapon: (system) =>
+          countInGrid(system.getStash(), 'weapon_pistol') > 0,
+      },
+      {
+        label: 'backpack',
+        build: () =>
+          strictSave({
+            backpack: [gridItem('hidden-bag', 'weapon_pistol')],
+          }),
+        hasWeapon: (system) =>
+          countInGrid(system.getBackpack(), 'weapon_pistol') > 0,
+      },
+      {
+        label: 'belt',
+        build: () =>
+          strictSave({ belt: [gridItem('hidden-belt', 'weapon_pistol')] }),
+        hasWeapon: (system) =>
+          (system.getBeltGrid()?.items.some(
+            (entry) => entry.instance.defId === 'weapon_pistol',
+          ) ?? false),
+      },
+    ];
+
+    for (const testCase of cases) {
+      const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
+      const { system, bus } = makeSystem(testCase.build(), sink);
+      const toasts = captureToasts(bus);
+      const snapshot = JSON.stringify(system.createSaveData());
+
+      expect(system.requestBasicKit(), testCase.label).toBe(false);
+      expect(testCase.hasWeapon(system), testCase.label).toBe(true);
+      expect(system.countAmmo('9mm'), testCase.label).toBe(0);
+      expect(system.countAmmo('12g'), testCase.label).toBe(0);
+      expect(countInGrid(system.getBackpack(), 'item_medkit'), testCase.label).toBe(0);
+      expect(JSON.stringify(system.createSaveData()), testCase.label).toBe(snapshot);
+      expect(vi.mocked(sink.schedule), testCase.label).not.toHaveBeenCalled();
+      expect(toasts.at(-1), testCase.label).toEqual(UNAVAILABLE_TOAST);
+    }
+  });
+
+  it('munição de qualquer calibre escondida em stash/mochila/cinto/safeGrid desabilita e não muta', () => {
+    const calibers: Array<{
+      label: string;
+      defId: ItemInstance['defId'];
+      ammoType: string;
+    }> = [
+      { label: '9mm', defId: 'ammo_9mm', ammoType: '9mm' },
+      { label: '12g', defId: 'ammo_12g', ammoType: '12g' },
+      { label: '5.56', defId: 'ammo_556', ammoType: '5.56' },
+      { label: '7.62', defId: 'ammo_762', ammoType: '7.62' },
+      { label: '40mm', defId: 'ammo_40mm', ammoType: '40mm' },
+    ];
+    const locations = ['stash', 'backpack', 'belt', 'safeGrid'] as const;
+
+    for (const caliber of calibers) {
+      for (const location of locations) {
+        const entry = gridItem(
+          `hidden-${location}-${caliber.label}`,
+          caliber.defId,
+          1,
+        );
+        const save =
+          location === 'stash'
+            ? strictSave({ stash: [entry] })
+            : location === 'backpack'
+              ? strictSave({ backpack: [entry] })
+              : location === 'belt'
+                ? strictSave({ belt: [entry] })
+                : strictSave({ safeGrid: [entry] });
+        const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
+        const { system, bus } = makeSystem(save, sink);
+        const toasts = captureToasts(bus);
+        const snapshot = JSON.stringify(system.createSaveData());
+        const message = `${caliber.label}@${location}`;
+
+        expect(system.requestBasicKit(), message).toBe(false);
+        const grid =
+          location === 'stash'
+            ? system.getStash()
+            : location === 'backpack'
+              ? system.getBackpack()
+              : location === 'belt'
+                ? system.getBeltGrid()
+                : system.getSafeGrid();
+        expect(grid, message).not.toBeNull();
+        expect(countInGrid(grid!, caliber.defId), message).toBe(1);
+        expect(system.getEquippedWeapon(), message).toBeNull();
+        expect(countInGrid(system.getBackpack(), 'item_medkit'), message).toBe(0);
+        expect(JSON.stringify(system.createSaveData()), message).toBe(snapshot);
+        expect(vi.mocked(sink.schedule), message).not.toHaveBeenCalled();
+        expect(toasts.at(-1), message).toEqual(UNAVAILABLE_TOAST);
+      }
+    }
   });
 });

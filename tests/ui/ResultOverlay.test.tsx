@@ -61,7 +61,10 @@ describe('ResultOverlay — morte/extração (T1/T3)', () => {
     expect(document.body.textContent).toContain(
       'SINAL PERDIDO — MOCHILA E CINTO EXTRAVIADOS',
     );
-    expect(document.body.textContent).toContain('KIT PADRÃO RESTAURADO NO ABRIGO');
+    expect(document.body.textContent).toContain(
+      'MOCHILA E CINTO PERDIDOS — SEM KIT DE REPOSIÇÃO',
+    );
+    expect(document.body.textContent).not.toContain('KIT PADRÃO RESTAURADO');
     expect(screen.getByRole('region', { name: 'Carga perdida' })).toBeTruthy();
     expect(document.body.textContent).toContain('Sucata');
     expect(document.body.textContent).toContain('Medkit');
@@ -80,6 +83,25 @@ describe('ResultOverlay — morte/extração (T1/T3)', () => {
     ).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Carga perdida' })).toBeNull();
     expect(document.body.textContent).toContain('0x0000002A');
+    expect(document.body.textContent).not.toContain('SEM KIT DE REPOSIÇÃO');
+  });
+
+  it('timeout exibe a mesma nota de perda de mochila/cinto sem kit de reposição', () => {
+    const timeout: GameEventMap['run:ended'] = {
+      ...death,
+      cause: 'timeout',
+      stats: { ...death.stats, cause: 'timeout' },
+    };
+
+    render(<ResultOverlay result={timeout} />);
+
+    expect(document.body.textContent).toContain(
+      'TEMPO ESGOTADO — MOCHILA E CINTO EXTRAVIADOS',
+    );
+    expect(document.body.textContent).toContain(
+      'MOCHILA E CINTO PERDIDOS — SEM KIT DE REPOSIÇÃO',
+    );
+    expect(document.body.textContent).not.toContain('KIT PADRÃO RESTAURADO');
   });
 
   it('sem resultado, mostra o placeholder acessível e recebe o foco', () => {

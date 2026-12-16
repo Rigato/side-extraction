@@ -14,6 +14,7 @@ import type {
   ItemInstance,
 } from '../src/shared/items';
 import type { SaveData, SaveV3 } from '../src/shared/persistence';
+import { addItem } from '../src/shared/inventoryMath';
 import {
   createDefaultSave,
   parseSave,
@@ -39,6 +40,99 @@ import {
   safeRejectionReason,
 } from '../src/shared/safeContainer';
 
+/**
+ * Fixture explícita no formato do save padrão pré-P5.1 (stash rica, SMG
+ * equipada, kit 8×6). Testes de mecânicas antigas usam-na via makeSystem;
+ * testes do contrato P5.1 passam `initialSave: createDefaultSave()`.
+ */
+function legacyRichSave(overrides: Partial<SaveData> = {}): SaveData {
+  const base = createDefaultSave({
+    now: () => new Date('2026-12-09T12:00:00.000Z'),
+  });
+  const stash: InventoryGrid = {
+    width: STASH_GRID.w,
+    height: STASH_GRID.h,
+    items: [],
+  };
+  const stashDefs: ReadonlyArray<{
+    defId: ItemInstance['defId'];
+    quantity: number;
+  }> = [
+    { defId: 'weapon_pistol', quantity: 1 },
+    { defId: 'weapon_shotgun', quantity: 1 },
+    { defId: 'mod_suppressor', quantity: 1 },
+    { defId: 'mod_compensator', quantity: 1 },
+    { defId: 'mod_optic', quantity: 1 },
+    { defId: 'mod_foregrip', quantity: 1 },
+    { defId: 'mod_extended_mag', quantity: 1 },
+    { defId: 'item_medkit', quantity: 1 },
+    { defId: 'item_medkit', quantity: 1 },
+    { defId: 'item_grenade', quantity: 1 },
+    { defId: 'ammo_9mm', quantity: 120 },
+    { defId: 'ammo_12g', quantity: 24 },
+    { defId: 'loot_scrap', quantity: 1 },
+    { defId: 'loot_scrap', quantity: 1 },
+    { defId: 'loot_scrap', quantity: 1 },
+    { defId: 'loot_scrap', quantity: 1 },
+    { defId: 'loot_electronics', quantity: 1 },
+    { defId: 'loot_electronics', quantity: 1 },
+    { defId: 'equip_body_armor_basic', quantity: 1 },
+    { defId: 'equip_belt_basic', quantity: 1 },
+  ];
+  stashDefs.forEach((entry, index) => {
+    const result = addItem(stash, {
+      instanceId: `legacy-stash-${index.toString().padStart(2, '0')}`,
+      defId: entry.defId,
+      quantity: entry.quantity,
+    });
+    if (result.remainingQuantity > 0) {
+      throw new Error(`Fixture legada não comportou ${entry.defId}`);
+    }
+  });
+
+  return {
+    ...base,
+    stash: { width: stash.width, height: stash.height, items: stash.items },
+    backpack: {
+      width: BACKPACK_GRID.w,
+      height: BACKPACK_GRID.h,
+      items: [
+        {
+          instance: { instanceId: 'legacy-bag-medkit', defId: 'item_medkit', quantity: 1 },
+          x: 0,
+          y: 0,
+        },
+        {
+          instance: { instanceId: 'legacy-bag-ammo', defId: 'ammo_9mm', quantity: 60 },
+          x: 1,
+          y: 0,
+        },
+        {
+          instance: { instanceId: 'legacy-bag-scrap', defId: 'loot_scrap', quantity: 1 },
+          x: 2,
+          y: 0,
+        },
+      ],
+    },
+    loadout: {
+      weapons: [
+        { instanceId: 'legacy-weapon-smg', defId: 'weapon_smg', quantity: 1 },
+        null,
+      ],
+      activeIndex: 0,
+      equipment: {
+        ...base.loadout.equipment,
+        backpack: {
+          instanceId: 'legacy-eq-backpack',
+          defId: 'equip_backpack_basic',
+          quantity: 1,
+        },
+      },
+    },
+    ...overrides,
+  };
+}
+
 function makeSystem(options: Partial<InventorySystemOptions> = {}): {
   system: InventorySystem;
   bus: GameBus;
@@ -48,6 +142,7 @@ function makeSystem(options: Partial<InventorySystemOptions> = {}): {
   const ratios: number[] = [];
   const system = new InventorySystem({
     ...options,
+    initialSave: options.initialSave ?? legacyRichSave(),
     bus,
     onWeightRatioChanged: (ratio) => {
       ratios.push(ratio);
@@ -165,39 +260,55 @@ function makeGridSave(
 }
 
 describe('InventorySystem — estado inicial', () => {
-  it('carrega stash 12×8, mochila 8×6, SMG equipada e kit inicial', () => {
-    const { system, bus, ratios } = makeSystem();
+  it('carrega o save padrão P5.1: stash vazia, mochila 6×5, pistola e kit 2× medkit + 120× 9mm', () => {
+    const { system, bus, ratios } = makeSystem({
+      initialSave: createDefaultSave({
+        now: () => new Date('2026-12-09T12:00:00.000Z'),
+      }),
+    });
 
     expect(system.getStash().width).toBe(STASH_GRID.w);
     expect(system.getStash().height).toBe(STASH_GRID.h);
-    expect(system.getBackpack().width).toBe(BACKPACK_GRID.w);
-    expect(system.getBackpack().height).toBe(BACKPACK_GRID.h);
+    expect(system.getStash().items).toEqual([]);
+    expect(system.getBackpack().width).toBe(6);
+    expect(system.getBackpack().height).toBe(5);
 
-    expect(system.getEquippedWeapon()?.defId).toBe('weapon_smg');
+    expect(system.getEquippedWeapon()?.defId).toBe('weapon_pistol');
     expect(system.getActiveWeaponSlot()).toBe(0);
-    expect(system.getWeaponSlots()[0]?.defId).toBe('weapon_smg');
+    expect(system.getWeaponSlots()[0]?.defId).toBe('weapon_pistol');
     expect(system.getWeaponSlots()[1]).toBeNull();
-    expect(ratios[0]).toBeCloseTo(0.05);
+    expect(ratios[0]).toBeCloseTo(0.075);
 
-    expect(countBackpack(system, 'item_medkit')).toBe(1);
-    expect(countBackpack(system, 'ammo_9mm')).toBe(60);
-    expect(countBackpack(system, 'loot_scrap')).toBe(1);
+    const medkits = system
+      .getBackpack()
+      .items.filter((entry) => entry.instance.defId === 'item_medkit');
+    expect(medkits).toHaveLength(2);
+    expect(medkits.map((entry) => entry.instance.quantity)).toEqual([1, 1]);
+    expect(countBackpack(system, 'item_medkit')).toBe(2);
+    expect(countBackpack(system, 'ammo_9mm')).toBe(120);
+    expect(countBackpack(system, 'loot_scrap')).toBe(0);
 
-    expect(system.getBackpackWeightKg()).toBeCloseTo(2);
+    expect(system.getBackpackWeightKg()).toBeCloseTo(3);
+    expect(system.getBeltGrid()).toBeNull();
+    expect(system.getSafeGrid().items).toEqual([]);
+    expect(system.getEquipment().armor).toBeNull();
+    expect(system.getEquipment().helmet).toBeNull();
+    expect(system.getEquipment().belt).toBeNull();
+    expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_small');
 
     const summary = system.getInventorySummary();
-    expect(summary.weightKg).toBeCloseTo(2, 6);
+    expect(summary.weightKg).toBeCloseTo(3, 6);
     expect(summary.maxWeightKg).toBe(40);
-    expect(summary.usedSlots).toBe(4);
-    expect(summary.totalSlots).toBe(48);
+    expect(summary.usedSlots).toBe(5);
+    expect(summary.totalSlots).toBe(30);
     expect(summary.itemCount).toBe(3);
 
     const ui = bus.getInventory();
     expect(ui).not.toBeNull();
     expect(ui?.revision).toBe(1);
     expect(ui?.weight.band).toBe('light');
-    expect(ui?.loadout.weapon?.defId).toBe('weapon_smg');
-    expect(ui?.loadout.weapons[0]?.defId).toBe('weapon_smg');
+    expect(ui?.loadout.weapon?.defId).toBe('weapon_pistol');
+    expect(ui?.loadout.weapons[0]?.defId).toBe('weapon_pistol');
     expect(ui?.loadout.weapons[1]).toBeNull();
     expect(ui?.loadout.activeIndex).toBe(0);
   });
@@ -277,7 +388,7 @@ describe('InventorySystem — loot, pilhas e peso', () => {
     expect(countBackpack(system, 'loot_scrap')).toBe(before);
   });
 
-  it('notifica o ratio em cada mudança de conteúdo e restaura o kit na morte', () => {
+  it('notifica o ratio em cada mudança de conteúdo e zera a mochila na morte (sem refill)', () => {
     const { system, ratios } = makeSystem();
 
     expect(ratios.at(-1)).toBeCloseTo(0.05);
@@ -285,12 +396,14 @@ describe('InventorySystem — loot, pilhas e peso', () => {
     expect(ratios.at(-1)).toBeCloseTo(0.0625);
 
     system.handleDeath();
-    expect(ratios.at(-1)).toBeCloseTo(0.05);
-    expect(system.getBackpack().items).toHaveLength(3);
-    expect(countBackpack(system, 'item_medkit')).toBe(1);
-    expect(countBackpack(system, 'ammo_9mm')).toBe(60);
-    expect(countBackpack(system, 'loot_scrap')).toBe(1);
-    expect(system.getInventorySummary().weightKg).toBeCloseTo(2);
+    expect(ratios.at(-1)).toBeCloseTo(0);
+    expect(system.getBackpack().items).toEqual([]);
+    expect(countBackpack(system, 'item_medkit')).toBe(0);
+    expect(countBackpack(system, 'ammo_9mm')).toBe(0);
+    expect(countBackpack(system, 'loot_scrap')).toBe(0);
+    expect(system.getBackpack().width).toBe(8);
+    expect(system.getBackpack().height).toBe(6);
+    expect(system.getInventorySummary().weightKg).toBeCloseTo(0);
   });
 });
 
@@ -823,7 +936,7 @@ describe('InventorySystem — uso, morte e comandos', () => {
     });
   });
 
-  it('morte restaura o kit inicial e preserva stash, arma e mods', () => {
+  it('morte esvazia a mochila sem refill e preserva stash, arma e mods', () => {
     const { system } = makeSystem();
     const pistolId = stashId(system, 'weapon_pistol');
     const opticId = stashId(system, 'mod_optic');
@@ -835,11 +948,11 @@ describe('InventorySystem — uso, morte e comandos', () => {
     const stashCount = system.getStash().items.length;
     system.handleDeath();
 
-    expect(system.getBackpack().items).toHaveLength(3);
-    expect(countBackpack(system, 'item_medkit')).toBe(1);
-    expect(countBackpack(system, 'ammo_9mm')).toBe(60);
-    expect(countBackpack(system, 'loot_scrap')).toBe(1);
-    expect(system.getWeightRatio()).toBeCloseTo(0.05);
+    expect(system.getBackpack().items).toEqual([]);
+    expect(countBackpack(system, 'item_medkit')).toBe(0);
+    expect(countBackpack(system, 'ammo_9mm')).toBe(0);
+    expect(countBackpack(system, 'loot_scrap')).toBe(0);
+    expect(system.getWeightRatio()).toBeCloseTo(0);
     expect(system.getStash().items).toHaveLength(stashCount);
     expect(system.getEquippedWeapon()?.defId).toBe('weapon_pistol');
     expect(system.getAttachedMods().optic?.defId).toBe('mod_optic');
@@ -907,12 +1020,16 @@ describe('InventorySystem — uso, morte e comandos', () => {
 
     expect(sink.reset).toHaveBeenCalledTimes(1);
     expect(vi.mocked(sink.schedule).mock.calls).toHaveLength(scheduledBeforeReset);
-    expect(system.getStash().items).toHaveLength(20);
-    expect(system.getEquippedWeapon()?.defId).toBe('weapon_smg');
+    expect(system.getStash().items).toEqual([]);
+    expect(system.getEquippedWeapon()?.defId).toBe('weapon_pistol');
     expect(system.getActiveWeaponSlot()).toBe(0);
     expect(system.getWeaponSlots()[1]).toBeNull();
+    expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_small');
+    expect(system.getBackpack().width).toBe(6);
+    expect(system.getBackpack().height).toBe(5);
     expect(system.getBackpack().items).toHaveLength(3);
-    expect(countBackpack(system, 'ammo_9mm')).toBe(60);
+    expect(countBackpack(system, 'ammo_9mm')).toBe(120);
+    expect(countBackpack(system, 'item_medkit')).toBe(2);
   });
 
   it('saveNow agenda e força a gravação do stash/loadout', () => {
@@ -944,7 +1061,10 @@ describe('InventorySystem — empilhamento, munição no cinto e auto-sort (WP0.
   function defaultSaveWithStash(
     items: SaveData['stash']['items'],
   ): SaveData {
-    return { ...createDefaultSave(), stash: { width: STASH_GRID.w, height: STASH_GRID.h, items } };
+    return {
+      ...legacyRichSave(),
+      stash: { width: STASH_GRID.w, height: STASH_GRID.h, items },
+    };
   }
 
   function saveWithBelt(): SaveData {
@@ -1344,8 +1464,7 @@ describe('InventorySystem — economia e comerciante (WP0.4)', () => {
 
 describe('InventorySystem — Bancada e desmontagem (WP1.3)', () => {
   function craftingSave(overrides: Partial<SaveData> = {}): SaveData {
-    const base = createDefaultSave({ now: () => new Date('2026-12-10T12:00:00.000Z') });
-    return { ...base, ...overrides };
+    return { ...legacyRichSave(), ...overrides };
   }
 
   function entry(instanceId: string, defId: string, x: number, y: number): GridItemLike {
@@ -1633,7 +1752,11 @@ describe('InventorySystem — cofre seguro do Pet (WP1.4)', () => {
           backpack:
             options.backpackEquipped === false
               ? null
-              : base.loadout.equipment.backpack,
+              : {
+                  instanceId: 'safe-eq-backpack',
+                  defId: 'equip_backpack_basic',
+                  quantity: 1,
+                },
         },
       },
       raidWasActive: false,
@@ -1835,7 +1958,7 @@ describe('InventorySystem — cofre seguro do Pet (WP1.4)', () => {
     expect(system.getSafeGrid().items).toHaveLength(1);
   });
 
-  it('a morte conserva o cofre e restaura só a mochila/cinto', () => {
+  it('a morte conserva o cofre e esvazia só a mochila/cinto (sem refill)', () => {
     const { system } = makeSystem({
       initialSave: safeSave({
         backpack: [gridItem('bp-scrap', 'loot_scrap')],
@@ -1848,7 +1971,9 @@ describe('InventorySystem — cofre seguro do Pet (WP1.4)', () => {
 
     system.handleDeath();
 
-    expect(system.getBackpack().items).toHaveLength(3);
+    expect(system.getBackpack().items).toEqual([]);
+    expect(system.getBackpack().width).toBe(8);
+    expect(system.getBackpack().height).toBe(6);
     expect(system.getSafeGrid()).toMatchObject({ width: 2, height: 2 });
     expect(system.getSafeGrid().items.map((entry) => entry.instance.instanceId)).toEqual(
       ['safe-scrap', 'safe-ammo'],
@@ -1917,6 +2042,11 @@ describe('InventorySystem — WP2.1 munições, calibres e coronha', () => {
         activeIndex: 0,
         equipment: {
           ...base.loadout.equipment,
+          backpack: {
+            instanceId: 'wp21-eq-backpack',
+            defId: 'equip_backpack_basic',
+            quantity: 1,
+          },
           belt: item('equip-belt-wp21', 'equip_belt_basic'),
         },
       },
@@ -2059,15 +2189,16 @@ describe('InventorySystem — WP2.1 munições, calibres e coronha', () => {
     expect(system.getBackpack().items).toHaveLength(backpackBefore);
   });
 
-  it('kit básico legado segue igual: SMG sem 9mm recebe 45× 9mm', () => {
+  it('regra estrita: SMG armada sem 9mm não recebe mais 45× 9mm do kit', () => {
     const { system } = makeSystem({
       initialSave: saveWithLoadout([item('w-smg', 'weapon_smg'), null]),
     });
 
-    expect(system.requestBasicKit()).toBe(true);
-    expect(system.countAmmo('9mm')).toBe(45);
+    expect(system.requestBasicKit()).toBe(false);
+    expect(system.countAmmo('9mm')).toBe(0);
     expect(system.countAmmo('12g')).toBe(0);
     expect(system.countAmmo('5.56')).toBe(0);
+    expect(countBackpack(system, 'item_medkit')).toBe(0);
   });
 
   it('HUD publica durabilidade/maxDurability e aplica ×1,5 na dispersão abaixo de 25%', () => {
@@ -2368,7 +2499,7 @@ describe('InventorySystem — Progressão RPG (WP3.2)', () => {
   it('logistics_capacity aumenta a capacidade nominal (+6 kg) e o teto efetivo', () => {
     const progress = progressionWithXp(5950, ['logistics_capacity']);
     const { system } = makeSystem({
-      initialSave: saveWithProgression(progress),
+      initialSave: { ...legacyRichSave(), progression: progress },
     });
 
     expect(system.getMaxCarryWeightKg()).toBe(46);
@@ -2724,6 +2855,11 @@ describe('WP3.3 — Arena de Sobrevivência (passe, extração, morte e abandono
           ...base.loadout.equipment,
           armor,
           belt: beltEquipped,
+          backpack: {
+            instanceId: 'arena-eq-backpack',
+            defId: 'equip_backpack_basic',
+            quantity: 1,
+          },
         },
       },
     };
@@ -3023,12 +3159,10 @@ describe('WP3.3 — Arena de Sobrevivência (passe, extração, morte e abandono
       parsed.save.stash.items.some((e) => e.instance.defId === 'mod_optic'),
     ).toBe(false);
     expect(parsed.save.progression?.xp).toBe(150);
-    // Mochila volta ao kit padrão na política D14.
-    expect(parsed.save.backpack.items.map((e) => e.instance.defId).sort()).toEqual([
-      'ammo_9mm',
-      'item_medkit',
-      'loot_scrap',
-    ]);
+    // Mochila volta vazia na política D14 (P5.1), preservando a grade 8×6.
+    expect(parsed.save.backpack.items).toEqual([]);
+    expect(parsed.save.backpack.width).toBe(8);
+    expect(parsed.save.backpack.height).toBe(6);
   });
 
   it('Passe da Arena não pode ser vendido nem usado como consumível comum', () => {
@@ -3040,5 +3174,144 @@ describe('WP3.3 — Arena de Sobrevivência (passe, extração, morte e abandono
     expect(system.useItem('pass-sale')).toBe(false);
     expect(toasts.at(-1)?.message).toContain('Portão da Arena');
     expect(totalIn(system, 'item_arena_pass')).toBe(1);
+  });
+});
+
+describe('InventorySystem — P5.1 morte sem refill, dimensões e posses preservadas', () => {
+  function deathSave(
+    backpackDefId: 'equip_backpack_small' | 'equip_backpack_large',
+    width: number,
+    height: number,
+  ): SaveData {
+    const base = createDefaultSave({
+      now: () => new Date('2026-12-14T12:00:00.000Z'),
+    });
+    return {
+      ...base,
+      credits: 777,
+      stash: {
+        width: STASH_GRID.w,
+        height: STASH_GRID.h,
+        items: [
+          {
+            instance: { instanceId: 'death-stash-scrap', defId: 'loot_scrap', quantity: 1 },
+            x: 0,
+            y: 0,
+          },
+          {
+            instance: { instanceId: 'death-stash-smg', defId: 'weapon_smg', quantity: 1 },
+            x: 2,
+            y: 0,
+          },
+        ],
+      },
+      backpack: {
+        width,
+        height,
+        items: [
+          {
+            instance: { instanceId: 'death-bag-medkit', defId: 'item_medkit', quantity: 1 },
+            x: 0,
+            y: 0,
+          },
+          {
+            instance: { instanceId: 'death-bag-ammo', defId: 'ammo_9mm', quantity: 60 },
+            x: 1,
+            y: 0,
+          },
+          {
+            instance: { instanceId: 'death-bag-scrap', defId: 'loot_scrap', quantity: 1 },
+            x: 2,
+            y: 0,
+          },
+        ],
+      },
+      belt: {
+        width: 3,
+        height: 1,
+        items: [
+          {
+            instance: { instanceId: 'death-belt-ammo', defId: 'ammo_12g', quantity: 5 },
+            x: 0,
+            y: 0,
+          },
+        ],
+      },
+      safeGrid: {
+        width: 2,
+        height: 2,
+        items: [
+          {
+            instance: { instanceId: 'death-safe-key', defId: 'item_keycard', quantity: 1 },
+            x: 0,
+            y: 0,
+          },
+        ],
+      },
+      loadout: {
+        weapons: [
+          { instanceId: 'death-w0', defId: 'weapon_pistol', quantity: 1 },
+          { instanceId: 'death-w1', defId: 'weapon_shotgun', quantity: 1 },
+        ],
+        activeIndex: 0,
+        equipment: {
+          armor: { instanceId: 'death-armor', defId: 'equip_body_armor_basic', quantity: 1 },
+          helmet: null,
+          belt: { instanceId: 'death-belt', defId: 'equip_belt_basic', quantity: 1 },
+          backpack: { instanceId: 'death-bag', defId: backpackDefId, quantity: 1 },
+        },
+      },
+    };
+  }
+
+  it('mochila compacta 6×5: esvazia sem refill e preserva stash/safe/loadout/equipamento/credits', () => {
+    const { system } = makeSystem({
+      initialSave: deathSave('equip_backpack_small', 6, 5),
+    });
+
+    system.handleDeath();
+
+    expect(system.getBackpack()).toEqual({ width: 6, height: 5, items: [] });
+    expect(system.getBeltGrid()).toEqual({ width: 3, height: 1, items: [] });
+    expect(countBackpack(system, 'item_medkit')).toBe(0);
+    expect(countBackpack(system, 'ammo_9mm')).toBe(0);
+    expect(countBackpack(system, 'loot_scrap')).toBe(0);
+
+    expect(system.getStash().items.map((entry) => entry.instance.instanceId)).toEqual([
+      'death-stash-scrap',
+      'death-stash-smg',
+    ]);
+    expect(system.getSafeGrid().items.map((entry) => entry.instance.instanceId)).toEqual([
+      'death-safe-key',
+    ]);
+    expect(system.getWeaponSlots()[0]?.instanceId).toBe('death-w0');
+    expect(system.getWeaponSlots()[0]?.defId).toBe('weapon_pistol');
+    expect(system.getWeaponSlots()[1]?.instanceId).toBe('death-w1');
+    expect(system.getActiveWeaponSlot()).toBe(0);
+    expect(system.getEquipment().armor?.instanceId).toBe('death-armor');
+    expect(system.getEquipment().belt?.defId).toBe('equip_belt_basic');
+    expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_small');
+    expect(system.getCredits()).toBe(777);
+    expect(system.getBeltGrid()?.items).toEqual([]);
+  });
+
+  it('mochila grande 10×7: esvazia preservando dimensões e equipamento', () => {
+    const { system } = makeSystem({
+      initialSave: deathSave('equip_backpack_large', 10, 7),
+    });
+
+    system.handleDeath();
+
+    expect(system.getBackpack()).toEqual({ width: 10, height: 7, items: [] });
+    expect(system.getBeltGrid()).toEqual({ width: 3, height: 1, items: [] });
+    expect(countBackpack(system, 'item_medkit')).toBe(0);
+    expect(countBackpack(system, 'ammo_9mm')).toBe(0);
+    expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_large');
+    expect(system.getCredits()).toBe(777);
+    expect(system.createSaveData().backpack).toEqual({
+      width: 10,
+      height: 7,
+      items: [],
+    });
   });
 });

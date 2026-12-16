@@ -309,9 +309,11 @@ export function BaseOverlay({
                     ? 'Inventário indisponível: botão liberado; o backend valida o grant e responde com toast.'
                     : kitNeeded
                       ? kitGrant.equipPistol
-                        ? 'Sem arma nos 2 slots: solicita pistola, 45× 9mm e 1 medkit.'
-                        : 'Arma equipada sem munição do tipo na mochila: solicita apenas a munição correspondente.'
-                      : 'Grant vazio: arma equipada e munição do tipo já na mochila; nada a repor.'
+                        ? kitGrant.medkits > 0
+                          ? 'Sem arma nem munição em nenhuma grade (loadout, mochila, cinto, stash ou cofre do Pet): solicita pistola, 45× 9mm e 1 medkit.'
+                          : 'Sem arma nem munição em nenhuma grade (loadout, mochila, cinto, stash ou cofre do Pet): solicita pistola e 45× 9mm; não entrega medkit porque já existe ao menos 1 medkit em alguma grade.'
+                        : 'Grant indisponível: o backend valida a regra estrita e responde com toast.'
+                      : 'Grant vazio: há arma ou munição em alguma grade (loadout, mochila, cinto, stash ou cofre do Pet); nada a repor.'
                 }
                 className={`${KIT_ACTION} ${
                   kitNeeded

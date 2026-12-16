@@ -46,6 +46,7 @@ import {
 } from './biomes';
 import {
   BACKPACK_GRID,
+  BACKPACK_GRID_SMALL,
   BELT_GRID,
   ITEM_DEFS,
   SAFE_GRID,
@@ -63,7 +64,7 @@ import type {
   ItemInstance,
 } from './items';
 import { STARTING_CREDITS } from './economy';
-import { addItem, autoPlace, canPlace, placeItem } from './inventoryMath';
+import { addItem, autoPlace, canPlace } from './inventoryMath';
 import {
   isSafeEligibleDef,
   LEGACY_SAFE_GRID,
@@ -289,17 +290,17 @@ export type SaveParseResult =
 /* -------------------------------------------------------------------------- */
 
 /**
- * Kit inicial da mochila, replicado puro a partir de `INITIAL_BACKPACK_KIT`
- * privado do `InventorySystem` (src/game): medkit ×1, 9mm ×60, sucata ×1.
- * Assim a migração v1/v2→v4 e o save padrão não dependem de src/game.
+ * Kit inicial da mochila (P5.1): 2× `item_medkit` em instâncias separadas
+ * (`stackMax === 1`, portanto duas entradas de `quantity: 1`) + 120×
+ * `ammo_9mm` (uma pilha cheia). Nada mais.
  */
 export const INITIAL_BACKPACK_KIT: readonly {
   readonly defId: ItemId;
   readonly quantity: number;
 }[] = [
   { defId: 'item_medkit', quantity: 1 },
-  { defId: 'ammo_9mm', quantity: 60 },
-  { defId: 'loot_scrap', quantity: 1 },
+  { defId: 'item_medkit', quantity: 1 },
+  { defId: 'ammo_9mm', quantity: 120 },
 ];
 
 export interface DefaultBackpackOptions {
@@ -439,6 +440,12 @@ export interface DefaultEquipmentOptions {
   readonly nextInstanceId?: (index: number) => string;
   /** IDs já usados em grades/loadout; o equipamento nunca os repete. */
   readonly takenIds?: ReadonlySet<string>;
+  /**
+   * Mochila equipada (default legado `equip_backpack_basic`, 8×6). A migração
+   * v1..v3→v4 e fallbacks v4 mantêm o básico; `createDefaultSave` usa
+   * `equip_backpack_small` (6×5).
+   */
+  readonly backpackDefId?: ItemId;
 }
 
 /**
@@ -473,7 +480,7 @@ export function createDefaultEquipment(
     belt: null,
     backpack: {
       instanceId: nextId(),
-      defId: 'equip_backpack_basic',
+      defId: options.backpackDefId ?? 'equip_backpack_basic',
       quantity: 1,
     },
   };
@@ -1750,11 +1757,11 @@ export interface DefaultSaveOptions {
 }
 
 /**
- * Save padrão da v0.3.2: stash completo (armadura e cinto básicos incluídos),
- * SMG equipada, mochila com o kit inicial e mochila básica EQUIPADA (E5).
+ * Save padrão (P5.1): stash VAZIA, pistola equipada, mochila compacta
+ * (`equip_backpack_small`, grade 6×5) com o kit inicial (2× medkit + 120× 9mm),
+ * cinto e cofre do Pet vazios e créditos iniciais.
  */
 export function createDefaultSave(options: DefaultSaveOptions = {}): SaveV4 {
-  const grid: InventoryGrid = { width: STASH_GRID.w, height: STASH_GRID.h, items: [] };
   const makeId =
     options.nextInstanceId ??
     ((index: number): string => `save-${index.toString().padStart(4, '0')}`);
@@ -1772,51 +1779,11 @@ export function createDefaultSave(options: DefaultSaveOptions = {}): SaveV4 {
     }
   };
 
-  const add = (defId: ItemId, quantity: number): void => {
-    const instance: ItemInstance = { instanceId: nextId(), defId, quantity };
-    const placement = autoPlace(grid, instance);
-    if (!placement || !placeItem(grid, instance, placement.x, placement.y)) {
-      throw new Error(`Save padrão não comporta ${quantity}× ${defId}`);
-    }
-  };
-
-  // Armas.
-  add('weapon_pistol', 1);
-  add('weapon_shotgun', 1);
-
-  // Mods: um de cada.
-  add('mod_suppressor', 1);
-  add('mod_compensator', 1);
-  add('mod_optic', 1);
-  add('mod_foregrip', 1);
-  add('mod_extended_mag', 1);
-
-  // Consumíveis/explosivos.
-  add('item_medkit', 1);
-  add('item_medkit', 1);
-  add('item_grenade', 1);
-
-  // Munição.
-  add('ammo_9mm', 120);
-  add('ammo_12g', 24);
-
-  // Loot.
-  add('loot_scrap', 1);
-  add('loot_scrap', 1);
-  add('loot_scrap', 1);
-  add('loot_scrap', 1);
-  add('loot_electronics', 1);
-  add('loot_electronics', 1);
-
-  // Equipamento vestível (E5): armadura e cinto na stash para o jogador
-  // equipar; a mochila básica já vai EQUIPADA (preserva a grade 8×6).
-  add('equip_body_armor_basic', 1);
-  add('equip_belt_basic', 1);
-
-  const weapon: ItemInstance = { instanceId: nextId(), defId: 'weapon_smg', quantity: 1 };
+  const weapon: ItemInstance = { instanceId: nextId(), defId: 'weapon_pistol', quantity: 1 };
   const backpack = createDefaultBackpack({
     nextInstanceId: makeId,
     takenIds: usedIds,
+    grid: BACKPACK_GRID_SMALL,
   });
   // `createDefaultBackpack` usa uma cópia interna de `takenIds`; registre os
   // ids do kit antes de gerar o equipamento para não haver colisão.
@@ -1826,13 +1793,14 @@ export function createDefaultSave(options: DefaultSaveOptions = {}): SaveV4 {
   const equipment = createDefaultEquipment({
     nextInstanceId: makeId,
     takenIds: usedIds,
+    backpackDefId: 'equip_backpack_small',
   });
   const now = options.now ? options.now() : new Date();
 
   return {
     version: SAVE_VERSION,
     savedAt: now.toISOString(),
-    stash: { width: grid.width, height: grid.height, items: grid.items },
+    stash: { width: STASH_GRID.w, height: STASH_GRID.h, items: [] },
     backpack,
     belt: createEmptyBelt(),
     safeGrid: createEmptySafeGrid(),

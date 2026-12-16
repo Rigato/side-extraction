@@ -6,13 +6,12 @@
  */
 import type { BaseWings, PreRaidBuff } from './baseExpansion';
 import type { BiomeProgress } from './biomes';
-import { getItemDef, ITEM_DEFS } from './items';
-import type { AmmoType, GridItem, ItemInstance } from './items';
+import { BACKPACK_GRID, getItemDef, ITEM_DEFS } from './items';
+import type { GridItem, ItemInstance } from './items';
 import { itemWeight } from './inventoryMath';
-import { createDefaultBackpack } from './persistence';
-import type { SaveV3, SerializedGrid } from './persistence';
+import { createEmptyBelt, type SerializedGrid } from './persistence';
+import type { SaveV3 } from './persistence';
 import type { Progression } from './skills';
-import { getWeaponDef } from './weapons';
 
 export type RunOutcome = 'extracted' | 'dead';
 
@@ -77,6 +76,16 @@ export interface BasicKitGrant {
   ammo9mm: number;
   ammo12g: number;
   medkits: number;
+}
+
+/**
+ * Contexto global (todas as grades: loadout, mochila, cinto, stash, safeGrid)
+ * para a regra estrita do kit básico (P5.1).
+ */
+export interface BasicKitContext {
+  readonly hasAnyWeapon: boolean;
+  readonly totalAmmo: number;
+  readonly totalMedkits: number;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -184,76 +193,29 @@ export function tickChannel(
   return { extractionId, heldMs };
 }
 
-/**
- * Localiza a arma "ativa" do loadout para o kit básico.
- *
- * A assinatura congelada recebe apenas os slots (sem `activeIndex`); a
- * convenção adotada é a primeira arma válida na ordem dos slots. O chamador
- * que quiser priorizar outro slot deve reordenar o array antes da chamada.
- */
-function findEquippedWeaponAmmoType(
-  weapons: ReadonlyArray<ItemInstance | null>,
-): AmmoType | null {
-  for (const weapon of weapons) {
-    if (!weapon) {
-      continue;
-    }
-
-    const def = getWeaponDef(weapon.defId);
-    if (def) {
-      return def.ammoType;
-    }
-  }
-
-  return null;
-}
-
 function emptyGrant(): BasicKitGrant {
   return { equipPistol: false, ammo9mm: 0, ammo12g: 0, medkits: 0 };
 }
 
 /**
- * Regra D17 do kit básico.
+ * Regra estrita do kit básico (P5.1).
  *
- * (a) Sem nenhuma arma válida nos slots: equipa a pistola e entrega o kit
- *     completo (45× 9mm + 1 medkit; nada de 12g).
- * (b) Armado, mas a munição do tipo da arma ativa é 0 ou negativa: entrega
- *     somente munição do tipo certo (45× 9mm ou 16× 12g), sem pistola/medkit.
- * (c) Armado e com munição do tipo: grant vazio.
- *
- * "Arma presente" é uma instância não-nula cujo `defId` resolve em
- * `WEAPON_DEFS`; itens de outra categoria no slot são ignorados. `weapons` e
- * `activeAmmoByType` não são mutados.
+ * Elegível somente quando `!hasAnyWeapon && totalAmmo <= 0`:
+ * equipa a pistola, entrega `BASIC_KIT.ammo9mm` (45× 9mm) e `1` medkit apenas
+ * se `totalMedkits === 0`; `ammo12g` é sempre 0. Com qualquer arma ou munição
+ * total positiva, devolve grant vazio (o chamador não entrega nada).
  */
-export function buildBasicKitGrant(
-  weapons: ReadonlyArray<ItemInstance | null>,
-  activeAmmoByType: Readonly<Record<string, number>>,
-): BasicKitGrant {
-  const ammoType = findEquippedWeaponAmmoType(weapons);
-
-  if (!ammoType) {
-    return {
-      equipPistol: true,
-      ammo9mm: BASIC_KIT.ammo9mm,
-      ammo12g: 0,
-      medkits: BASIC_KIT.medkits,
-    };
-  }
-
-  const reserve = activeAmmoByType[ammoType] ?? 0;
-  if (reserve > 0) {
+export function buildBasicKitGrant(context: BasicKitContext): BasicKitGrant {
+  if (context.hasAnyWeapon || context.totalAmmo > 0) {
     return emptyGrant();
   }
 
-  // O kit básico só fornece os calibres legados (9mm/12g). Armas dos novos
-  // calibres (5.56/7.62/40mm) não recebem munição de outro calibre.
-  if (ammoType === '9mm') {
-    return { equipPistol: false, ammo9mm: BASIC_KIT.ammo9mm, ammo12g: 0, medkits: 0 };
-  }
-  if (ammoType === '12g') {
-    return { equipPistol: false, ammo9mm: 0, ammo12g: BASIC_KIT.ammo12g, medkits: 0 };
-  }
-  return emptyGrant();
+  return {
+    equipPistol: true,
+    ammo9mm: BASIC_KIT.ammo9mm,
+    ammo12g: 0,
+    medkits: context.totalMedkits === 0 ? 1 : 0,
+  };
 }
 
 /** Valor de uma instância, incluindo mods acoplados recursivamente. */
@@ -325,95 +287,27 @@ export function computeLost(
 /* Política de run abandonada (D14)                                           */
 /* -------------------------------------------------------------------------- */
 
-/** Coleta os instanceIds de uma instância e dos mods aninhados. */
-function collectInstanceIds(instance: ItemInstance, into: Set<string>): void {
-  into.add(instance.instanceId);
-
-  if (instance.mods) {
-    for (const mod of Object.values(instance.mods)) {
-      if (mod) {
-        collectInstanceIds(mod, into);
-      }
-    }
-  }
-}
-
-function collectTakenIds(save: SaveV3): Set<string> {
-  const taken = new Set<string>();
-
-  for (const entry of save.stash.items) {
-    collectInstanceIds(entry.instance, taken);
-  }
-
-  for (const weapon of save.loadout.weapons) {
-    if (weapon) {
-      collectInstanceIds(weapon, taken);
-    }
-  }
-
-  // v4/P2.1: equipamento vestível também reserva instanceIds (inclui helmet).
-  const equipment = (
-    save.loadout as unknown as {
-      equipment?: Partial<Record<string, ItemInstance | null>>;
-    }
-  ).equipment;
-  if (equipment) {
-    for (const slot of ['armor', 'helmet', 'belt', 'backpack']) {
-      const instance = equipment[slot];
-      if (instance) {
-        collectInstanceIds(instance, taken);
-      }
-    }
-  }
-
-  // WP1.4/P2.1: o cofre seguro sobrevive ao abandono — os ids das instâncias
-  // preservadas precisam entrar em `taken` para o kit novo (`kit-0001..`) não
-  // duplicar um id já gravado no cofre. O conteúdo do cinto é descartado no
-  // abandono, mas reservar seus ids também evita colisões futuras.
-  const belt = (
-    save as SaveV3 & {
-      readonly belt?: {
-        readonly items?: readonly { readonly instance: ItemInstance }[];
-      };
-    }
-  ).belt;
-  if (belt?.items) {
-    for (const entry of belt.items) {
-      collectInstanceIds(entry.instance, taken);
-    }
-  }
-  if (save.safeGrid) {
-    for (const entry of save.safeGrid.items) {
-      collectInstanceIds(entry.instance, taken);
-    }
-  }
-
-  return taken;
-}
-
 /**
  * Aplica a política D14 no boot: `raidWasActive === true` significa reload no
- * meio de uma run, então a mochila é perdida (como na morte) e volta ao kit
- * inicial. `stash` e `loadout` são preservados por referência; a mochila é
- * recriada com `createDefaultBackpack`, evitando colisão de `instanceId` com
- * instâncias do stash/loadout (inclusive mods).
+ * meio de uma run, então a mochila e o cinto são esvaziados (como na morte),
+ * preservando as dimensões das grades. `stash`, `loadout` (armas/equipamento),
+ * `safeGrid`, `credits`, `biomeProgress`, `progression`, `baseWings` e
+ * `preRaidBuff` são preservados.
  *
  * Retorna um save NOVO (não muta a entrada) e zera `raidWasActive`. Sem a flag,
  * devolve o mesmo save sem alterações — o chamador pode usar a função no boot
- * sem checar a flag antes. `savedAt` é renovado a partir de `now`; o default
- * `new Date()` espelha `createDefaultSave`, e os testes injetam uma data fixa.
+ * sem checar a flag antes. `savedAt` é renovado a partir de `now`.
  *
- * WP1.4: `safeGrid` (cofre do Pet) é preservado junto de `credits` — abandonar
- * a run é uma morte, e o cofre é imune a ela. O `belt` continua fora do shell
- * v3, então o cinto esvazia na regravação, como antes.
- *
- * WP2.3: `biomeProgress` também é preservado: abandono não é extração (não
- * incrementa), mas não desfaz os desbloqueios já conquistados.
+ * WP1.4: `safeGrid` (cofre do Pet) é preservado junto de `credits`.
+ * WP2.3: `biomeProgress` também é preservado: abandono não é extração.
+ * P5.1: a mochila volta VAZIA (sem `INITIAL_BACKPACK_KIT`), usando a grade da
+ * mochila equipada (fallback: dimensões existentes ou `BACKPACK_GRID`).
  */
 export function applyAbandonedRun(
   save: SaveV3,
   now: Date = new Date(),
 ): SaveV3 & {
+  readonly belt?: SerializedGrid;
   readonly credits?: number;
   readonly safeGrid?: SerializedGrid;
   readonly biomeProgress?: BiomeProgress;
@@ -428,30 +322,27 @@ export function applyAbandonedRun(
   // WP0.4: `credits` é aditivo na v4 (fora do tipo SaveV3). Preservá-lo aqui
   // evita que abandonar uma run zere o saldo do comerciante na regravação.
   const credits = (save as SaveV3 & { readonly credits?: number }).credits;
-  // WP1.4: o cofre do Pet SOBREVIVE ao abandono (assim como à morte). `belt`
-  // não é preservado: o conteúdo do cinto da run se perde, como antes.
+  // WP1.4: o cofre do Pet SOBREVIVE ao abandono (assim como à morte).
   const safeGrid = save.safeGrid;
-  // WP2.3: o progresso de biomas também SOBREVIVE ao abandono (assim como
-  // credits/safeGrid). Abandonar não conta como extração, mas não pode zerar
-  // os desbloqueios já conquistados.
+  // WP2.3: o progresso de biomas também SOBREVIVE ao abandono.
   const biomeProgress = (
     save as SaveV3 & { readonly biomeProgress?: BiomeProgress }
   ).biomeProgress;
-  // WP3.2: XP/níveis/talentos também SOBREVIVEM ao abandono (abandonar não
-  // concede XP, mas não pode desfazer a progressão já conquistada).
+  // WP3.2: XP/níveis/talentos também SOBREVIVEM ao abandono.
   const progression = (
     save as SaveV3 & { readonly progression?: Progression }
   ).progression;
-  // WP3.1: alas construídas e buff pré-raid do Médico também sobrevivem ao
-  // abandono (o buff não é devolvido se já foi consumido ao iniciar a raid;
-  // um buff ainda presente no save é preservado).
+  // WP3.1: alas construídas e buff pré-raid do Médico também sobrevivem.
   const baseWings = (
     save as SaveV3 & { readonly baseWings?: BaseWings }
   ).baseWings;
   const preRaidBuff = (
     save as SaveV3 & { readonly preRaidBuff?: PreRaidBuff | null }
   ).preRaidBuff;
-  // P2.1: a mochila recriada acompanha a grade da mochila equipada (6×5/8×6/10×7).
+
+  // P2.1/P5.1: a mochila esvaziada acompanha a grade da mochila equipada
+  // (6×5/8×6/10×7); sem equipamento, preserva as dimensões existentes ou cai
+  // na grade padrão 8×6.
   const equipment = (
     save.loadout as unknown as {
       equipment?: { backpack?: ItemInstance | null };
@@ -461,15 +352,25 @@ export function applyAbandonedRun(
     ? getItemDef(equipment.backpack.defId)
     : undefined;
   const backpackGrid = equippedBackpackDef?.equipment?.backpackGrid;
+  const existingBackpack = (
+    save as SaveV3 & { readonly backpack?: SerializedGrid }
+  ).backpack;
+  const backpackWidth = backpackGrid?.w ?? existingBackpack?.width ?? BACKPACK_GRID.w;
+  const backpackHeight = backpackGrid?.h ?? existingBackpack?.height ?? BACKPACK_GRID.h;
+
+  const existingBelt = (
+    save as SaveV3 & { readonly belt?: SerializedGrid }
+  ).belt;
+  const belt: SerializedGrid = existingBelt
+    ? { width: existingBelt.width, height: existingBelt.height, items: [] }
+    : createEmptyBelt();
 
   return {
     version: save.version,
     savedAt: now.toISOString(),
     stash: save.stash,
-    backpack: createDefaultBackpack({
-      takenIds: collectTakenIds(save),
-      ...(backpackGrid ? { grid: backpackGrid } : {}),
-    }),
+    backpack: { width: backpackWidth, height: backpackHeight, items: [] },
+    belt,
     loadout: save.loadout,
     raidWasActive: false,
     ...(credits === undefined ? {} : { credits }),

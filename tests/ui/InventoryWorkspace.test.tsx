@@ -83,7 +83,7 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
     expect(system.getEquipment().backpack).toBeNull();
     expect(
       system.getStash().items.some(
-        (entry) => entry.instance.defId === 'equip_backpack_basic',
+        (entry) => entry.instance.defId === 'equip_backpack_small',
       ),
     ).toBe(true);
   });
@@ -209,7 +209,7 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
       message:
         'Só é possível desequipar a mochila no abrigo (stash indisponível durante a incursão).',
     });
-    expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_basic');
+    expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_small');
     expect(system.getBackpack().items).toHaveLength(0);
   });
 

@@ -14,6 +14,71 @@ import { GameBus } from '../src/shared/gameBus';
 import { BACKPACK_GRID, STASH_GRID } from '../src/shared/items';
 import type { InventoryGrid, ItemInstance } from '../src/shared/items';
 import type { SaveData } from '../src/shared/persistence';
+import { createDefaultSave } from '../src/shared/persistence';
+
+function legacyStashLockSave(): SaveData {
+  const base = createDefaultSave({ now: () => new Date('2026-12-09T12:00:00.000Z') });
+  return {
+    ...base,
+    stash: {
+      width: STASH_GRID.w,
+      height: STASH_GRID.h,
+      items: [
+        {
+          instance: { instanceId: 'lock-stash-pistol', defId: 'weapon_pistol', quantity: 1 },
+          x: 0,
+          y: 0,
+        },
+        {
+          instance: { instanceId: 'lock-stash-medkit', defId: 'item_medkit', quantity: 1 },
+          x: 2,
+          y: 0,
+        },
+        {
+          instance: { instanceId: 'lock-stash-optic', defId: 'mod_optic', quantity: 1 },
+          x: 3,
+          y: 0,
+        },
+      ],
+    },
+    backpack: {
+      width: BACKPACK_GRID.w,
+      height: BACKPACK_GRID.h,
+      items: [
+        {
+          instance: { instanceId: 'lock-bag-medkit', defId: 'item_medkit', quantity: 1 },
+          x: 0,
+          y: 0,
+        },
+        {
+          instance: { instanceId: 'lock-bag-ammo', defId: 'ammo_9mm', quantity: 60 },
+          x: 1,
+          y: 0,
+        },
+        {
+          instance: { instanceId: 'lock-bag-scrap', defId: 'loot_scrap', quantity: 1 },
+          x: 2,
+          y: 0,
+        },
+      ],
+    },
+    loadout: {
+      weapons: [
+        { instanceId: 'lock-weapon-smg', defId: 'weapon_smg', quantity: 1 },
+        null,
+      ],
+      activeIndex: 0,
+      equipment: {
+        ...base.loadout.equipment,
+        backpack: {
+          instanceId: 'lock-equip-backpack',
+          defId: 'equip_backpack_basic',
+          quantity: 1,
+        },
+      },
+    },
+  };
+}
 
 const LOCKED_TOAST: ToastPayload = {
   tone: 'warning',
@@ -25,7 +90,11 @@ function makeSystem(options: Partial<InventorySystemOptions> = {}): {
   bus: GameBus;
 } {
   const bus = options.bus ?? new GameBus();
-  const system = new InventorySystem({ ...options, bus });
+  const system = new InventorySystem({
+    initialSave: legacyStashLockSave(),
+    ...options,
+    bus,
+  });
   return { system, bus };
 }
 

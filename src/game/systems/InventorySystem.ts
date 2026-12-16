@@ -3561,21 +3561,18 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * EQUIPAMENTO BÁSICO (D17). O grant é decidido por `buildBasicKitGrant`:
-   * desarmado ⇒ pistola + 45× 9mm + 1 medkit; armado sem munição do tipo ⇒ só
-   * munição; armado e com munição ⇒ grant vazio (toast informativo, nada muda).
+   * EQUIPAMENTO BÁSICO (D17 / P5.1). A decisão usa a posse GLOBAL do jogador
+   * (armas no loadout/mochila/cinto/stash/safeGrid; munição e medkits em todas
+   * as grades) via `buildBasicKitGrant`: só entrega com zero armas e zero
+   * munição no total; medkits só se não houver nenhum em lugar algum.
    *
-   * Fonte de munição: `countAmmo` (reserva real de mochila + cinto, a mesma
-   * que o `WeaponSystem` consome). Munição parada na stash não conta — não é
-   * utilizável durante a raid.
+   * Grant vazio ⇒ toast informativo e nenhuma mutação.
    */
   requestBasicKit(): boolean {
-    const grant = buildBasicKitGrant(this.weapons, {
-      '9mm': this.countAmmo('9mm'),
-      '12g': this.countAmmo('12g'),
-      '5.56': this.countAmmo('5.56'),
-      '7.62': this.countAmmo('7.62'),
-      '40mm': this.countAmmo('40mm'),
+    const grant = buildBasicKitGrant({
+      hasAnyWeapon: this.hasAnyWeaponOwned(),
+      totalAmmo: this.countAmmoInAllGrids(),
+      totalMedkits: this.countMedkitsInAllGrids(),
     });
 
     const empty =
@@ -3585,12 +3582,85 @@ export class InventorySystem implements InventoryPort {
       grant.medkits <= 0;
 
     if (empty) {
-      this.toast('info', 'Equipamento básico não necessário.');
+      this.toast(
+        'info',
+        'Equipamento básico indisponível: você ainda possui arma ou munição.',
+      );
       return false;
     }
 
     this.applyBasicKit(grant);
     return true;
+  }
+
+  private static safeQuantity(quantity: number): number {
+    return Number.isFinite(quantity) && quantity > 0 ? quantity : 0;
+  }
+
+  private hasAnyWeaponInGrid(grid: InventoryGrid | null | undefined): boolean {
+    if (!grid) {
+      return false;
+    }
+
+    return grid.items.some(
+      (entry) => getWeaponDef(entry.instance.defId) !== undefined,
+    );
+  }
+
+  private hasAnyWeaponOwned(): boolean {
+    if (
+      this.weapons.some(
+        (weapon) => weapon !== null && getWeaponDef(weapon.defId) !== undefined,
+      )
+    ) {
+      return true;
+    }
+
+    return (
+      this.hasAnyWeaponInGrid(this.backpack) ||
+      this.hasAnyWeaponInGrid(this.beltGrid) ||
+      this.hasAnyWeaponInGrid(this.stash) ||
+      this.hasAnyWeaponInGrid(this.safeGrid)
+    );
+  }
+
+  private allOwnedGrids(): readonly (InventoryGrid | null | undefined)[] {
+    return [this.backpack, this.beltGrid, this.stash, this.safeGrid];
+  }
+
+  private countAmmoInAllGrids(): number {
+    let total = 0;
+
+    for (const grid of this.allOwnedGrids()) {
+      if (!grid) {
+        continue;
+      }
+      for (const entry of grid.items) {
+        const def = getItemDef(entry.instance.defId);
+        if (def?.ammoType !== undefined) {
+          total += InventorySystem.safeQuantity(entry.instance.quantity);
+        }
+      }
+    }
+
+    return total;
+  }
+
+  private countMedkitsInAllGrids(): number {
+    let total = 0;
+
+    for (const grid of this.allOwnedGrids()) {
+      if (!grid) {
+        continue;
+      }
+      for (const entry of grid.items) {
+        if (entry.instance.defId === 'item_medkit') {
+          total += InventorySystem.safeQuantity(entry.instance.quantity);
+        }
+      }
+    }
+
+    return total;
   }
 
   /**
@@ -3704,16 +3774,27 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * Regra de morte (v0.3.2, E4): a mochila perdida volta ao kit inicial; o
-   * conteúdo do cinto é perdido (a grade vestível esvazia); itens EQUIPADOS
-   * (armas, armadura, cinto, mochila) e a stash são preservados. O `lost[]` do
-   * resultado é capturado pela cena ANTES desta chamada.
+   * Regra de morte (v0.3.2, E4 / P5.1): a mochila é esvaziada preservando as
+   * dimensões da mochila EQUIPADA (fallback: dimensões atuais / 8×6) e o
+   * conteúdo do cinto é perdido (grade vestível esvaziada). Itens EQUIPADOS
+   * (armas, armadura, cinto, mochila), stash, safeGrid, credits e progressão
+   * são preservados. O `lost[]` do resultado é capturado pela cena ANTES desta
+   * chamada.
    *
    * WP1.4: o `safeGrid` é a EXCEÇÃO explícita — o cofre do Pet volta intacto
    * para o Abrigo, então nada é limpo aqui.
    */
   handleDeath(): void {
-    this.backpack = this.createInitialBackpack();
+    const equippedDef = this.equipment.backpack
+      ? getItemDef(this.equipment.backpack.defId)
+      : undefined;
+    const equippedSize = equippedDef?.equipment?.backpackGrid;
+    const currentBackpack = this.backpack;
+    this.backpack = {
+      width: equippedSize?.w ?? currentBackpack?.width ?? BACKPACK_GRID.w,
+      height: equippedSize?.h ?? currentBackpack?.height ?? BACKPACK_GRID.h,
+      items: [],
+    };
     if (this.beltGrid) {
       this.beltGrid = { width: this.beltGrid.width, height: this.beltGrid.height, items: [] };
     }

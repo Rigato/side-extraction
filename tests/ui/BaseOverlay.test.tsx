@@ -8,6 +8,7 @@ import { createDefaultBiomeProgress } from '../../src/shared/biomes';
 import type { GameEventMap } from '../../src/shared/events';
 import { gameBus } from '../../src/shared/gameBus';
 import type { ItemInstance } from '../../src/shared/items';
+import type { InventoryUiState } from '../../src/shared/state';
 import { BaseOverlay } from '../../src/ui/base/BaseOverlay';
 import { fixedNow, makeGrid, makeInventoryState, makeItem, makeSave } from './helpers';
 
@@ -26,6 +27,38 @@ class MemoryStorage implements StorageLike {
     this.values.delete(key);
   }
 }
+
+/**
+ * Inventário elegível ao EQUIPAMENTO BÁSICO (regra estrita P5.1): nenhuma arma
+ * e nenhuma munição em loadout, mochila, cinto, stash ou cofre do Pet.
+ * `withMedkit` simula um medkit já guardado (o grant então não entrega um).
+ */
+function makeKitEligibleState(withMedkit = false): InventoryUiState {
+  const base = makeInventoryState();
+  return makeInventoryState({
+    stash: makeGrid(12, 8, []),
+    backpack: makeGrid(
+      8,
+      6,
+      withMedkit
+        ? [{ instance: makeItem('kit-medkit', 'item_medkit'), x: 0, y: 0 }]
+        : [],
+    ),
+    belt: { slots: 3, grid: makeGrid(3, 1, []) },
+    safeGrid: makeGrid(2, 2, []),
+    loadout: {
+      ...base.loadout,
+      weapon: null,
+      weapons: [null, null],
+      activeIndex: 0,
+    },
+  });
+}
+
+const NO_AMMO_TOOLTIP =
+  'Sem arma nem munição em nenhuma grade (loadout, mochila, cinto, stash ou cofre do Pet)';
+const EMPTY_GRANT_TOOLTIP =
+  'Grant vazio: há arma ou munição em alguma grade (loadout, mochila, cinto, stash ou cofre do Pet); nada a repor.';
 
 function ShelterHarness() {
   const [open, setOpen] = useState(false);
@@ -97,38 +130,154 @@ describe('BaseOverlay — abrigo (T1/T3)', () => {
   it('EQUIPAMENTO BÁSICO publica cmd:requestBasicKit quando há grant', async () => {
     const user = userEvent.setup();
     const commands: GameEventMap['cmd:requestBasicKit'][] = [];
-    gameBus.on('cmd:requestBasicKit', (payload) => {
+    const unsubscribe = gameBus.on('cmd:requestBasicKit', (payload) => {
       commands.push(payload);
     });
 
-    // WP0.2: munição no CINTO conta como reserva. O fixture padrão tem 12× 9mm
-    // no cinto, então esvaziamos o cinto para o grant continuar necessário.
-    const state = makeInventoryState();
-    render(
-      <BaseOverlay
-        state={{
-          ...state,
-          belt: state.belt ? { ...state.belt, grid: { ...state.belt.grid, items: [] } } : null,
-        }}
-        seed={null}
-      />,
-    );
-    const button = screen.getByRole('button', { name: 'EQUIPAMENTO BÁSICO' });
-    expect((button as HTMLButtonElement).disabled).toBe(false);
+    // Regra estrita (P5.1): o fixture padrão tem SMG e munição em várias grades,
+    // então usamos um inventário sem arma e sem munição em nenhuma delas.
+    render(<BaseOverlay state={makeKitEligibleState()} seed={null} />);
+    const button = screen.getByRole('button', {
+      name: 'EQUIPAMENTO BÁSICO',
+    }) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
 
     await user.click(button);
 
     expect(commands).toEqual([undefined]);
+    unsubscribe();
   });
 
   it('munição no cinto conta na reserva e desabilita o kit básico', () => {
-    render(<BaseOverlay state={makeInventoryState()} seed={null} />);
+    const state = makeKitEligibleState();
+    render(
+      <BaseOverlay
+        state={{
+          ...state,
+          belt: {
+            slots: 3,
+            grid: makeGrid(3, 1, [
+              { instance: makeItem('kit-belt-ammo', 'ammo_9mm', 12), x: 0, y: 0 },
+            ]),
+          },
+        }}
+        seed={null}
+      />,
+    );
     const button = screen.getByRole('button', {
       name: 'EQUIPAMENTO BÁSICO',
-    });
+    }) as HTMLButtonElement;
 
-    // SMG (9mm) + 12× 9mm no cinto ⇒ não há grant pendente.
-    expect((button as HTMLButtonElement).disabled).toBe(true);
+    // Desarmado, mas 12× 9mm no cinto ⇒ grant vazio.
+    expect(button.disabled).toBe(true);
+    expect(button.title).toBe(EMPTY_GRANT_TOOLTIP);
+  });
+});
+
+describe('BaseOverlay — EQUIPAMENTO BÁSICO (regra estrita P5.1)', () => {
+  function kitButton(): HTMLButtonElement {
+    return screen.getByRole('button', {
+      name: 'EQUIPAMENTO BÁSICO',
+    }) as HTMLButtonElement;
+  }
+
+  it('habilitado sem arma/munição promete pistola, 45× 9mm e 1 medkit', () => {
+    render(<BaseOverlay state={makeKitEligibleState()} seed={null} />);
+
+    expect(kitButton().disabled).toBe(false);
+    expect(kitButton().title).toBe(
+      `${NO_AMMO_TOOLTIP}: solicita pistola, 45× 9mm e 1 medkit.`,
+    );
+  });
+
+  it('habilitado com medkit existente não promete medkit', () => {
+    render(<BaseOverlay state={makeKitEligibleState(true)} seed={null} />);
+
+    expect(kitButton().disabled).toBe(false);
+    expect(kitButton().title).toBe(
+      `${NO_AMMO_TOOLTIP}: solicita pistola e 45× 9mm; não entrega medkit porque já existe ao menos 1 medkit em alguma grade.`,
+    );
+  });
+
+  it('desabilitado quando há arma na stash', () => {
+    const state = makeKitEligibleState();
+    render(
+      <BaseOverlay
+        state={{
+          ...state,
+          stash: makeGrid(12, 8, [
+            { instance: makeItem('kit-stash-pistol', 'weapon_pistol'), x: 0, y: 0 },
+          ]),
+        }}
+        seed={null}
+      />,
+    );
+
+    expect(kitButton().disabled).toBe(true);
+    expect(kitButton().title).toBe(EMPTY_GRANT_TOOLTIP);
+  });
+
+  it('desabilitado quando há munição na mochila', () => {
+    const state = makeKitEligibleState();
+    render(
+      <BaseOverlay
+        state={{
+          ...state,
+          backpack: makeGrid(8, 6, [
+            { instance: makeItem('kit-bag-ammo', 'ammo_9mm', 30), x: 0, y: 0 },
+          ]),
+        }}
+        seed={null}
+      />,
+    );
+
+    expect(kitButton().disabled).toBe(true);
+    expect(kitButton().title).toBe(EMPTY_GRANT_TOOLTIP);
+  });
+
+  it('desabilitado quando há munição na stash', () => {
+    const state = makeKitEligibleState();
+    render(
+      <BaseOverlay
+        state={{
+          ...state,
+          stash: makeGrid(12, 8, [
+            { instance: makeItem('kit-stash-ammo', 'ammo_9mm', 60), x: 0, y: 0 },
+          ]),
+        }}
+        seed={null}
+      />,
+    );
+
+    expect(kitButton().disabled).toBe(true);
+    expect(kitButton().title).toBe(EMPTY_GRANT_TOOLTIP);
+  });
+
+  it('desabilitado quando há munição no cofre do Pet', () => {
+    const state = makeKitEligibleState();
+    render(
+      <BaseOverlay
+        state={{
+          ...state,
+          safeGrid: makeGrid(2, 2, [
+            { instance: makeItem('kit-safe-ammo', 'ammo_12g', 8), x: 0, y: 0 },
+          ]),
+        }}
+        seed={null}
+      />,
+    );
+
+    expect(kitButton().disabled).toBe(true);
+    expect(kitButton().title).toBe(EMPTY_GRANT_TOOLTIP);
+  });
+
+  it('sem inventário mantém o botão liberado com aviso de validação do backend', () => {
+    render(<BaseOverlay state={null} seed={null} />);
+
+    expect(kitButton().disabled).toBe(false);
+    expect(kitButton().title).toBe(
+      'Inventário indisponível: botão liberado; o backend valida o grant e responde com toast.',
+    );
   });
 });
 
@@ -477,7 +626,7 @@ describe('BaseOverlay — F1 equipar armas novas nos dois slots e iniciar a run'
           armor: null,
           helmet: null,
           belt: null,
-          backpack: makeItem('ui-base-bag', 'equip_backpack_basic'),
+          backpack: makeItem('ui-base-bag', 'equip_backpack_small'),
         },
       },
     });
