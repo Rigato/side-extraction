@@ -74,9 +74,9 @@ describe('planQuickStack — Quick-Stack puro (Mochila → Stash)', () => {
     expect(totalAfter).toBe(totalBefore);
   });
 
-  it('move item não empilhável quando existe par do mesmo defId na Stash e há espaço', () => {
+  it('funde loot empilhável (sucata stackMax 3) de instâncias separadas na pilha da Stash', () => {
     const stash = grid(4, 2, [
-      entry('s-scrap', 'loot_scrap', 0, 0),
+      entry('s-scrap', 'loot_scrap', 0, 0, 1),
       entry('s-med', 'loot_medsupplies', 1, 0),
     ]);
     const backpack = grid(4, 2, [
@@ -91,12 +91,26 @@ describe('planQuickStack — Quick-Stack puro (Mochila → Stash)', () => {
     expect(result.movedQuantity).toBe(2);
     expect(result.backpack.items).toEqual([]);
     const scraps = result.stash.items.filter((e) => e.instance.defId === 'loot_scrap');
-    expect(scraps.map((e) => e.instance.instanceId)).toEqual([
-      's-scrap',
-      'b-scrap',
-      'b-scrap-2',
-    ]);
+    expect(scraps).toHaveLength(1);
+    expect(scraps[0]?.instance.instanceId).toBe('s-scrap');
+    expect(scraps[0]?.instance.quantity).toBe(3);
     expect(result.stash.items.some((e) => e.instance.defId === 'loot_medsupplies')).toBe(true);
+  });
+
+  it('loot empilhável (medsupplies stackMax 4): completa a pilha e aloca sobra em nova célula', () => {
+    const stash = grid(3, 2, [entry('s-med', 'loot_medsupplies', 0, 0, 3)]);
+    const backpack = grid(3, 2, [entry('b-med', 'loot_medsupplies', 0, 0, 3)]);
+
+    const result = planQuickStack(stash, backpack);
+
+    expect(result.changed).toBe(true);
+    expect(result.movedInstances).toBe(1);
+    expect(result.movedQuantity).toBe(3);
+    expect(result.backpack.items).toEqual([]);
+    expect(result.stash.items).toEqual([
+      { instance: { instanceId: 's-med', defId: 'loot_medsupplies', quantity: 4 }, x: 0, y: 0 },
+      { instance: { instanceId: 'b-med', defId: 'loot_medsupplies', quantity: 2 }, x: 1, y: 0 },
+    ]);
   });
 
   it('itens sem par na Stash ficam intactos mesmo havendo espaço', () => {
@@ -137,8 +151,8 @@ describe('planQuickStack — Quick-Stack puro (Mochila → Stash)', () => {
   });
 
   it('sem espaço para item não empilhável com par: mantém na Mochila sem perda', () => {
-    const stash = grid(1, 1, [entry('s-scrap', 'loot_scrap', 0, 0)]);
-    const backpack = grid(2, 2, [entry('b-scrap', 'loot_scrap', 0, 0)]);
+    const stash = grid(1, 1, [entry('s-key', 'item_keycard', 0, 0)]);
+    const backpack = grid(2, 2, [entry('b-key', 'item_keycard', 0, 0)]);
 
     const result = planQuickStack(stash, backpack);
 

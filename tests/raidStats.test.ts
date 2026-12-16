@@ -31,7 +31,7 @@ function gridItem(instance: ItemInstance, x = 0, y = 0): GridItem {
 /**
  * Mochila de fixture: arma com dois mods, duas pilhas de 9mm, sucata e medkit.
  *
- * Peso (P5.3): 3,25 (SMG + mods) + 0,90 (60×9mm×0,015) + 0,675 (45×9mm×0,015) + 1,20 + 0,90 = 6,925 kg.
+ * Peso (P5.5): 3,25 (SMG + mods) + 0,90 (60×9mm×0,015) + 0,675 (45×9mm×0,015) + 0,45 (sucata) + 0,90 = 6,175 kg.
  * Valor: 455 (SMG + mods) + 60 + 45 + 10 + 60 = 630.
  * Instâncias: 5 (as pilhas de 9mm contam uma cada).
  */
@@ -58,7 +58,31 @@ describe('computeCarried — extração', () => {
 
   it('soma peso com quantidade de pilha e mods acoplados', () => {
     const carried = computeCarried(backpackItems());
-    expect(carried.weightKg).toBeCloseTo(6.925, 10);
+    expect(carried.weightKg).toBeCloseTo(6.175, 10);
+  });
+
+  it('soma peso e valor de pilhas cheias de loot com o stackMax vigente', () => {
+    const scrap = requireItemDef('loot_scrap');
+    const electronics = requireItemDef('loot_electronics');
+    const carried = computeCarried([
+      gridItem(makeInstance('loot_scrap', scrap.stackMax)),
+      gridItem(makeInstance('loot_electronics', electronics.stackMax)),
+    ]);
+
+    // P5.5: sucata 1×1 / 0,45 kg / stackMax 3; eletrônicos 1×1 / 0,20 kg / stackMax 5.
+    expect(scrap.stackMax).toBe(3);
+    expect(electronics.stackMax).toBe(5);
+    expect(carried.itemCount).toBe(2);
+    expect(carried.weightKg).toBeCloseTo(3 * 0.45 + 5 * 0.2, 10);
+    expect(carried.value).toBe(3 * 10 + 5 * 35);
+    // As mesmas contagens derivadas diretamente do catálogo.
+    expect(carried.weightKg).toBeCloseTo(
+      scrap.weightKg * scrap.stackMax + electronics.weightKg * electronics.stackMax,
+      10,
+    );
+    expect(carried.value).toBe(
+      scrap.value * scrap.stackMax + electronics.value * electronics.stackMax,
+    );
   });
 
   it('soma valor com quantidade de pilha e mods acoplados', () => {

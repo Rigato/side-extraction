@@ -25,6 +25,7 @@ import {
   type BiomeId,
 } from '../../shared/biomes';
 import { gameBus } from '../../shared/gameBus';
+import type { GameEventMap } from '../../shared/events';
 import {
   KEYCARD_ITEM_ID,
   type ContainerId,
@@ -432,6 +433,15 @@ export class RaidScene extends Phaser.Scene {
     Phaser.GameObjects.Container,
     Phaser.Tweens.Tween
   >();
+  /**
+   * P5.5: VFX transitórios de dano (números flutuantes + faíscas). Guardados
+   * para o cleanup parar tweens e destruir objetos sem vazar entre raids.
+   */
+  private readonly combatVfxObjects = new Set<
+    Phaser.GameObjects.Text | Phaser.GameObjects.Rectangle
+  >();
+  private readonly combatVfxTweens = new Set<Phaser.Tweens.Tween>();
+  private combatVfxSequence = 0;
   private fogTargets: FogTarget[] = [];
   private fogFades: FogFade[] = [];
   /** Origem da lanterna (muzzle recuado); reaproveitada por frame. */
@@ -574,6 +584,8 @@ export class RaidScene extends Phaser.Scene {
     this.anomalyView = null;
     this.bossTelegraphMarker = null;
     this.radioMarkers.clear();
+    this.clearCombatVfx();
+    this.combatVfxSequence = 0;
     this.fogTargets = [];
     this.fogFades = [];
     this.explosions = null;
@@ -1114,6 +1126,11 @@ export class RaidScene extends Phaser.Scene {
       // publica `inventory:state`; o HUD tático acompanha sem polling.
       gameBus.on('inventory:state', () => {
         this.publishTactical();
+      }),
+      // P5.5 (#9/#10): dano no jogador (micro shake) e VFX no inimigo
+      // (números flutuantes + faíscas); hit-flash/tint ficam nos visuais.
+      gameBus.on('combat:hit', (payload) => {
+        this.handleCombatHitVfx(payload);
       }),
     );
 
@@ -3413,6 +3430,110 @@ export class RaidScene extends Phaser.Scene {
     return targets;
   }
 
+  /** P5.5 (#9/#10): dispara VFX de dano conforme o alvo do `combat:hit`. */
+  private handleCombatHitVfx(payload: GameEventMap['combat:hit']): void {
+    if (!payload || typeof payload !== 'object') {
+      return;
+    }
+    const damage = payload.damage;
+    if (typeof damage !== 'number' || !Number.isFinite(damage) || damage <= 0) {
+      return;
+    }
+    if (payload.targetId === 'player') {
+      if (!this.player || !this.player.isAlive()) {
+        return;
+      }
+      const scale = Math.max(0.45, Math.min(1.6, damage / 25));
+      this.cameras.main.shake(110, 0.0045 * scale);
+      return;
+    }
+    if (
+      typeof payload.x !== 'number' ||
+      typeof payload.y !== 'number' ||
+      !Number.isFinite(payload.x) ||
+      !Number.isFinite(payload.y)
+    ) {
+      return;
+    }
+    this.spawnEnemyDamageVfx(payload.x, payload.y, damage);
+  }
+
+  /** P5.5 (#10): número de dano flutuante + 5 faíscas procedurais determinísticas. */
+  private spawnEnemyDamageVfx(x: number, y: number, damage: number): void {
+    const amount = Math.max(1, Math.round(damage));
+    const text = this.add
+      .text(x, y - 6, `-${amount}`, {
+        fontFamily: 'monospace',
+        fontSize: '12px',
+        fontStyle: 'bold',
+        color: '#ffe6a8',
+        stroke: '#080a09',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5, 0.5)
+      .setDepth(2000);
+    this.combatVfxObjects.add(text);
+    let textTween: Phaser.Tweens.Tween | null = null;
+    textTween = this.tweens.add({
+      targets: text,
+      y: y - 32,
+      alpha: 0,
+      duration: 550,
+      ease: 'Cubic.easeOut',
+      onComplete: () => {
+        if (textTween) {
+          this.combatVfxTweens.delete(textTween);
+        }
+        this.combatVfxObjects.delete(text);
+        text.destroy();
+      },
+    });
+    this.combatVfxTweens.add(textTween);
+
+    const sequence = this.combatVfxSequence;
+    this.combatVfxSequence += 1;
+    const colors = [0xf2c14e, 0xe06c5a, 0x8a857c] as const;
+    for (let index = 0; index < 5; index += 1) {
+      const angleDeg = (sequence * 53 + index * 72 + 11) % 360;
+      const angle = (angleDeg * Math.PI) / 180;
+      const distance = 12 + ((sequence * 7 + index * 5) % 12);
+      const rise = 4 + ((sequence + index * 3) % 6);
+      const color = colors[(sequence + index) % colors.length] ?? 0xf2c14e;
+      const particle = this.add
+        .rectangle(x, y, 3, 3, color)
+        .setDepth(1999);
+      this.combatVfxObjects.add(particle);
+      let particleTween: Phaser.Tweens.Tween | null = null;
+      particleTween = this.tweens.add({
+        targets: particle,
+        x: x + Math.cos(angle) * distance,
+        y: y + Math.sin(angle) * distance - rise,
+        alpha: 0,
+        duration: 220,
+        ease: 'Quad.easeOut',
+        onComplete: () => {
+          if (particleTween) {
+            this.combatVfxTweens.delete(particleTween);
+          }
+          this.combatVfxObjects.delete(particle);
+          particle.destroy();
+        },
+      });
+      this.combatVfxTweens.add(particleTween);
+    }
+  }
+
+  private clearCombatVfx(): void {
+    for (const tween of this.combatVfxTweens) {
+      tween.stop();
+    }
+    this.combatVfxTweens.clear();
+    for (const object of this.combatVfxObjects) {
+      object.destroy();
+    }
+    this.combatVfxObjects.clear();
+  }
+
   private cleanup(): void {
     if (this.cleanedUp) {
       return;
@@ -3467,6 +3588,7 @@ export class RaidScene extends Phaser.Scene {
       container.destroy(true);
     }
     this.radioMarkers.clear();
+    this.clearCombatVfx();
     this.fireView?.destroy();
     this.fireView = null;
     this.fireHazards?.destroy();

@@ -181,14 +181,15 @@ describe('InventorySystem — equipar armadura/cinto/mochila (E3)', () => {
     const { system } = makeSystem();
     const armorId = idOf(system.getStash(), 'equip_body_armor_basic');
     expect(system.moveItem('stash', 'backpack', armorId)).toBe(true);
-    // Base 6,7 kg + armadura básica 4,0 kg = 10,7 kg.
-    expect(system.getCarriedWeightKg()).toBeCloseTo(10.7, 6);
+    // P5.5: base 5,5 kg (SMG 2,6 + básica 0,65 + kit/ammo/sucata 2,25)
+    // + armadura básica 4,0 kg = 9,5 kg.
+    expect(system.getCarriedWeightKg()).toBeCloseTo(9.5, 6);
 
     expect(system.equipEquipment(armorId, 'armor')).toBe(true);
 
     expect(system.getEquipment().armor?.instanceId).toBe(armorId);
     expect(findEntry(system.getBackpack(), 'equip_body_armor_basic')).toBeUndefined();
-    expect(system.getCarriedWeightKg()).toBeCloseTo(10.7, 6);
+    expect(system.getCarriedWeightKg()).toBeCloseTo(9.5, 6);
   });
 
   it('recusa slot incompatível e item que não é equipamento sem mutação', () => {
@@ -526,8 +527,8 @@ describe('InventorySystem — cinto vestível (3ª grade)', () => {
     const { system } = makeSystem(
       saveWithBelt({
         backpackItems: [
-          { instance: item('scrap-a', 'loot_scrap'), x: 0, y: 0 },
-          { instance: item('scrap-b', 'loot_scrap'), x: 1, y: 0 },
+          { instance: item('scrap-a', 'item_keycard'), x: 0, y: 0 },
+          { instance: item('scrap-b', 'item_keycard'), x: 1, y: 0 },
         ],
       }),
     );
@@ -596,9 +597,10 @@ describe('InventorySystem — cinto vestível (3ª grade)', () => {
       }),
     );
     const weight = system.getCarriedWeightKg();
-    // Mochila 3,0 + sucata do cinto 1,2 + cinto equipado 0,8 + SMG 2,6 + básica 1,1 = 8,7 kg.
-    expect(weight).toBeCloseTo(8.7, 6);
-    expect(weight).toBeCloseTo(system.getBackpackWeightKg() + 1.2 + 0.8 + 2.6 + 1.1, 6);
+    // Mochila 2,25 (kit 0,9 + ammo 0,9 + sucata 0,45) + sucata do cinto 0,45
+    // + cinto equipado 0,35 + SMG 2,6 + básica 0,65 = 6,3 kg.
+    expect(weight).toBeCloseTo(6.3, 6);
+    expect(weight).toBeCloseTo(system.getBackpackWeightKg() + 0.45 + 0.35 + 2.6 + 0.65, 6);
 
     const summary = system.getInventorySummary();
     expect(summary.weightKg).toBeCloseTo(weight, 6);
@@ -624,13 +626,78 @@ describe('InventorySystem — cinto vestível (3ª grade)', () => {
     });
 
     system.setStashAvailable(true);
-    // 30 kg exatos (base 4,5 + 425×0,06 = 25,5) + 1,2 kg da sucata no cinto
-    // passa do teto de 30 kg da mochila básica.
-    expect(system.addLoot('ammo_12g', 425)).toBe(true);
+    // P5.5: teto 34,8 kg (básica 27 + cinto básico +2 = 29 nominal ×1,2).
+    // Base 3,6 (SMG 2,6 + mochila 0,65 + cinto 0,35) + 520×0,06 = 34,8 kg;
+    // + sucata 0,45 kg no cinto passa do teto.
+    expect(system.getMaxCarryWeightKg()).toBe(29);
+    expect(system.getMaxCarryLimitKg()).toBeCloseTo(34.8, 6);
+    expect(system.addLoot('ammo_12g', 520)).toBe(true);
     expect(system.moveItem('stash', 'belt', 'stash-scrap')).toBe(false);
     expect(toasts.at(-1)?.tone).toBe('warning');
     expect(system.getBeltGrid()?.items).toHaveLength(0);
     expect(findEntry(system.getStash(), 'loot_scrap')).toBeDefined();
+  });
+
+  it('equipar/remover cinto soma bônus aditivo na capacidade e no teto', () => {
+    const { system } = makeSystem(
+      saveWith({
+        stash: grid(STASH_GRID.w, STASH_GRID.h, [
+          { instance: item('belt-equip', 'equip_belt_basic'), x: 0, y: 0 },
+        ]),
+        backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, []),
+        loadout: {
+          ...baseSave().loadout,
+          weapons: [
+            { instanceId: 'base-weapon-smg', defId: 'weapon_smg', quantity: 1 },
+            null,
+          ],
+          activeIndex: 0,
+          equipment: {
+            armor: null,
+            helmet: null,
+            belt: null,
+            backpack: item('base-eq-backpack', 'equip_backpack_basic'),
+          },
+        },
+      }),
+    );
+
+    // Sem cinto: base 14 + básica +13 = 27 nominal / 32,4 teto.
+    expect(system.getMaxCarryWeightKg()).toBe(27);
+    expect(system.getMaxCarryLimitKg()).toBeCloseTo(32.4, 6);
+    expect(system.getEquipment().belt).toBeNull();
+
+    // Equipar cinto básico (+2 kg, 0,35 kg próprio) eleva para 29 / 34,8.
+    expect(system.equipEquipment('belt-equip', 'belt')).toBe(true);
+    expect(system.getMaxCarryWeightKg()).toBe(29);
+    expect(system.getMaxCarryLimitKg()).toBeCloseTo(34.8, 6);
+    expect(system.getInventoryUiState().weight.maxKg).toBe(29);
+  });
+
+  it('desequipar cinto valida com capacidade reduzida sem o bônus dele', () => {
+    const { system } = makeSystem(
+      saveWithBelt({
+        beltItems: [],
+        backpackItems: [
+          { instance: item('heavy-ammo', 'ammo_12g', 40), x: 0, y: 0 },
+        ],
+        stashItems: [],
+      }),
+    );
+    // Adiciona mais 450× 12g (27 kg): base 3,6 + 2,4 + 27 = 33,0 kg.
+    expect(system.addLoot('ammo_12g', 450)).toBe(true);
+    expect(system.getCarriedWeightKg()).toBeCloseTo(33.0, 6);
+    expect(system.getMaxCarryWeightKg()).toBe(29);
+    expect(system.getMaxCarryLimitKg()).toBeCloseTo(34.8, 6);
+
+    // Sem stash (incursão), o cinto só pode ir para a mochila. Sem o cinto o
+    // teto cai para 32,4 kg; guardar o cinto (0,35 kg) mantém 33,0 kg > 32,4,
+    // então o desequipar é recusado sem mutar.
+    system.setStashAvailable(false);
+    expect(system.unequipEquipment('belt')).toBe(false);
+    expect(system.unequipEquipment('belt')).toBe(false);
+    expect(system.getEquipment().belt?.defId).toBe('equip_belt_basic');
+    expect(system.getCarriedWeightKg()).toBeCloseTo(33.0, 6);
   });
 
   it('descarta a pilha inteira do cinto (cmd:discardItem from belt)', () => {
@@ -819,7 +886,7 @@ describe('InventorySystem — contrato WP2 (grade da mochila)', () => {
     expect(system.getBackpack()).toEqual(before);
   });
 
-  it('swapBackpackGrid recusa quando o peso com o cinto passa de 48 kg', () => {
+  it('swapBackpackGrid recusa quando o peso com o cinto passa do teto de 34,8 kg', () => {
     const { system } = makeSystem(
       saveWithBelt({
         beltItems: [{ instance: item('belt-scrap', 'loot_scrap'), x: 0, y: 0 }],
@@ -827,7 +894,7 @@ describe('InventorySystem — contrato WP2 (grade da mochila)', () => {
       }),
     );
     const heavy = system.getBackpackGrid();
-    // 30 pilhas de 40× 12g = 48 kg, +0,5 kg do cinto = acima do teto.
+    // 30 pilhas de 40× 12g = 72 kg >> teto 34,8 kg (básica 27 + cinto +2).
     for (let index = 0; index < 30; index += 1) {
       heavy.items.push({
         instance: item(`heavy-${index}`, 'ammo_12g', 40),
@@ -1406,7 +1473,8 @@ describe('InventorySystem — P5.2/BUG #6 (tryAddLoot + fallback no cinto)', () 
       saveWithBelt({ backpackItems: [], beltItems: [] }),
     );
 
-    // 1201 × 0,04 kg = 48,04 kg > 48 kg, mas 31 células 1×1 cabem na mochila.
+    // 1201 × 0,06 kg ≈ 72,06 kg > teto 34,8 kg, mas 31 células 1×1 cabem
+    // na mochila (30) + no cinto (3).
     expect(system.tryAddLoot('ammo_12g', 1201)).toEqual({
       ok: false,
       reason: 'overweight',

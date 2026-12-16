@@ -731,8 +731,17 @@ export function nextRoomToward(
 
 /**
  * Ponto de passagem (porta) da sala atual em direção à sala vizinha.
- * Cai no centro da sala vizinha quando o layout não traz porta tipada.
+ *
+ * O ponto é projetado `ROOM_TRANSITION_INSET_PX` (48 px) para DENTRO da sala
+ * destino, usando o lado da porta/conexão (`right` avança +X, `left` -X,
+ * `bottom` +Y, `top` -Y). Antes o alvo parava na fronteira/lado de `fromRoom`
+ * (ex.: 456,192 entre r1 0..480 e r2 480..960) e o inimigo ficava preso na
+ * soleira sem atualizar `runtime.roomId`; agora o mesmo exemplo retorna
+ * (528,192), já dentro de r2. O resultado é sempre limitado a
+ * `toRoom.bounds`; layouts sem porta/conexão tipada caem em `toRoom.center`.
  */
+const ROOM_TRANSITION_INSET_PX = 48;
+
 export function roomTransitionPoint(
   nav: SectorNavigation | null,
   fromRoomId: string | null,
@@ -775,9 +784,25 @@ export function roomTransitionPoint(
         }
       }
       if (best) {
+        const inset = ROOM_TRANSITION_INSET_PX;
+        const centerX = best.x + best.width / 2;
+        const floorY = best.y + best.height;
+        const exitSide = best.side ?? side;
+        const bounds = toRoom.bounds;
+        let x = centerX;
+        let y = floorY;
+        if (exitSide === 'right') {
+          x = bounds.x + inset;
+        } else if (exitSide === 'left') {
+          x = bounds.x + bounds.width - inset;
+        } else if (exitSide === 'bottom') {
+          y = bounds.y + inset;
+        } else if (exitSide === 'top') {
+          y = bounds.y + bounds.height - inset;
+        }
         return {
-          x: best.x + best.width / 2,
-          y: best.y + best.height,
+          x: clamp(x, bounds.x, bounds.x + bounds.width),
+          y: clamp(y, bounds.y, bounds.y + bounds.height),
         };
       }
     }

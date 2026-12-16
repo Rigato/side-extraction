@@ -197,7 +197,7 @@ export interface BackpackGridPort {
    * consumidores antigos; o `InventorySystem` do WP1 já o expõe.
    */
   getBeltGrid?(): InventoryGrid | null;
-  /** P5.3: teto efetivo total (mochila + talento, × 1,2). */
+  /** P5.5: teto efetivo total (base + cinto + mochila + talento, × 1,2). */
   getMaxCarryLimitKg?(): number;
   /**
    * P5.3: peso do equipamento vestido (armas/mods, armadura, capacete, cinto
@@ -275,7 +275,10 @@ function cloneGrid(grid: InventoryGrid): InventoryGrid {
   };
 }
 
-/** Texto de toast para cada `reason` estável de `containerMath`. */
+/**
+ * Texto de toast para cada `reason` estável de `containerMath`.
+ * Fallback sem porta: base 14 kg × 1,2 = 16,8 kg.
+ */
 function transferFailureMessage(
   reason: string | undefined,
   direction: 'toBackpack' | 'toContainer',
@@ -724,6 +727,7 @@ export class Container implements Interactable {
     const beltWeightKg = beltGrid ? sumGridWeight(beltGrid, ITEM_DEFS) : 0;
     const maxCarryLimitKg =
       port.getMaxCarryLimitKg?.() ??
+      // Fallback sem porta: base 14 kg × 1,2 = 16,8 kg.
       NO_BACKPACK_CARRY_CAPACITY_KG * MAX_WEIGHT_RATIO;
     const rawEquippedWeightKg = port.getEquippedWeightKg?.() ?? 0;
     const equippedWeightKg =

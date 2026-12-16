@@ -5,6 +5,7 @@ import { ArenaHud } from './arena/ArenaHud';
 import { ArenaOverlay } from './arena/ArenaOverlay';
 import { BaseHud } from './base/BaseHud';
 import { BaseOverlay } from './base/BaseOverlay';
+import { DamageVignette } from './hud/DamageVignette';
 import { DebugHud } from './hud/DebugHud';
 import { DeathOverlay } from './hud/DeathOverlay';
 import { PhaserCanvas } from './components/PhaserCanvas';
@@ -69,6 +70,7 @@ export function App() {
           <AssetLabOverlay />
         ) : arena.active ? (
           <>
+            <DamageVignette />
             <ToastStack />
             {uiMode === 'inventory' && <InventoryOverlay />}
             {arena.phase !== 'ended' && <ArenaHud />}
@@ -85,6 +87,7 @@ export function App() {
           </>
         ) : (
           <>
+            <DamageVignette />
             <DebugHud />
             <ToastStack />
             {uiMode === 'inventory' && <InventoryOverlay />}

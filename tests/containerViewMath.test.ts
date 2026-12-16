@@ -31,6 +31,7 @@ import {
   type ContainerDropInput,
   type ContainerDropReason,
 } from '../src/ui/container/containerViewMath';
+import { createDefaultProgression } from '../src/shared/skills';
 import type { InventoryUiState } from '../src/shared/state';
 
 const DEFS = ITEM_DEFS;
@@ -98,8 +99,8 @@ describe('containerViewMath — direções, zonas e rótulos', () => {
     expect(containerMoveLabel('toContainer')).toBe('MOVER PARA CAIXA');
   });
 
-  it('fallback sem mochila expõe 8 kg × 1,2 (9,6 kg), não mais 48 kg legado', () => {
-    expect(CONTAINER_TRANSFER_MAX_WEIGHT_KG).toBeCloseTo(9.6, 6);
+  it('fallback sem mochila expõe 14 kg × 1,2 (16,8 kg), não mais 48 kg legado', () => {
+    expect(CONTAINER_TRANSFER_MAX_WEIGHT_KG).toBeCloseTo(16.8, 6);
   });
 
   it('deriva o teto da mochila equipada + talento × 1,2 e desconta equipado/cinto', () => {
@@ -125,15 +126,57 @@ describe('containerViewMath — direções, zonas e rótulos', () => {
       },
       belt: { slots: 3, grid: grid(3, 1) },
       stashAvailable: true,
-      weight: { kg: 0, maxKg: 12, ratio: 0, band: 'light' },
+      weight: { kg: 0, maxKg: 18, ratio: 0, band: 'light' },
     };
     const limits = containerInventoryWeightLimits(state, DEFS);
 
-    // Pochete 12 kg + sem talento = 12; teto 14,4 kg.
-    expect(limits.maxCarryLimitKg).toBeCloseTo(14.4, 6);
-    // Pistola 1,2 + armadura leve 2,5 + cinto básico + pochete 0,4.
-    expect(limits.equippedWeightKg).toBeGreaterThan(4);
+    // P5.5: base 14 + pochete 4 + cinto básico 2 = 20 kg; teto ×1,2 = 24 kg.
+    expect(limits.maxCarryLimitKg).toBeCloseTo(24, 6);
+    // Pistola 1,2 + armadura leve 2,5 + cinto 0,35 + pochete 0,25 = 4,3.
+    expect(limits.equippedWeightKg).toBeCloseTo(4.3, 6);
     expect(limits.beltWeightKg).toBe(0);
+  });
+
+  it('soma cinto e mochila aditivos (expedition + cinto T3) e talento logistics +6 kg', () => {
+    const instance = (instanceId: string, defId: string): ItemInstance => ({
+      instanceId,
+      defId,
+      quantity: 1,
+    });
+    const state: InventoryUiState = {
+      revision: 1,
+      stash: grid(12, 8),
+      backpack: grid(10, 7),
+      loadout: {
+        weapon: null,
+        weapons: [null, null],
+        activeIndex: 0,
+        equipment: {
+          armor: null,
+          helmet: null,
+          belt: instance('ui-belt-t3', 'equip_belt_t3'),
+          backpack: instance('ui-bag-exp', 'equip_backpack_expedition'),
+        },
+      },
+      belt: { slots: 5, grid: grid(5, 1) },
+      stashAvailable: true,
+      weight: { kg: 0, maxKg: 48, ratio: 0, band: 'light' },
+      progression: {
+        level: 6,
+        xp: 5950,
+        unspentPoints: 0,
+        allocated: {
+          ...createDefaultProgression().allocated,
+          logistics_capacity: 1,
+        },
+      },
+    };
+    const limits = containerInventoryWeightLimits(state, DEFS);
+
+    // Base 14 + expedição 28 + cinto T3 6 + logistics 6 = 54 nominal;
+    // teto ×1,2 = 64,8 kg.
+    expect(limits.maxCarryLimitKg).toBeCloseTo(64.8, 6);
+    expect(limits.equippedWeightKg).toBeCloseTo(1.2 + 0.55, 6);
   });
 });
 
@@ -154,6 +197,22 @@ describe('containerViewMath — queda caixa → mochila', () => {
   it('prende o canto superior esquerdo dentro da grade (clamp)', () => {
     const plan = resolveContainerDrop(
       dropInput({
+        instanceId: 'box-medkit',
+        container: grid(8, 4, [
+          item('box-medkit', 'item_medkit', 0, 0),
+        ]),
+        pointerCell: { x: 7, y: 5 },
+      }),
+    );
+
+    // Medkit 1×2 no fundo da mochila 8×6: y máximo é 4.
+    expect(plan.kind).toBe('move');
+    expect(plan.cell).toEqual({ x: 7, y: 4 });
+  });
+
+  it('prende eletrônicos 1×1 no canto inferior direito (7,5)', () => {
+    const plan = resolveContainerDrop(
+      dropInput({
         instanceId: 'box-electronics',
         container: grid(8, 4, [
           item('box-electronics', 'loot_electronics', 0, 0),
@@ -162,9 +221,9 @@ describe('containerViewMath — queda caixa → mochila', () => {
       }),
     );
 
-    // 1×2 no fundo da mochila 8×6: y máximo é 4.
+    // P5.5: eletrônicos são 1×1; o canto máximo na mochila 8×6 é (7,5).
     expect(plan.kind).toBe('move');
-    expect(plan.cell).toEqual({ x: 7, y: 4 });
+    expect(plan.cell).toEqual({ x: 7, y: 5 });
   });
 
   it('desconta o deslocamento do ponto agarrado', () => {
@@ -183,9 +242,10 @@ describe('containerViewMath — queda caixa → mochila', () => {
   });
 
   it('indica swap quando a célula ocupada permite a troca', () => {
+    // Eletrônicos (diferente da sucata do destino) não fundem: o alvo vira swap.
     const plan = resolveContainerDrop({
       direction: 'toBackpack',
-      instanceId: 'fixture-swap-scrap',
+      instanceId: 'fixture-swap-electronics',
       container: CONTAINER_GRID_FOR_SWAP,
       backpack: BACKPACK_GRID_FOR_SWAP,
       pointerCell: { x: 0, y: 0 },
@@ -241,7 +301,7 @@ describe('containerViewMath — queda caixa → mochila', () => {
   });
 
   it('rejeita quando o peso projetado excede o limite da mochila', () => {
-    // 47,6 + 1,2 (sucata) = 48,8 kg > 48 kg.
+    // 47,6 + 0,45 (sucata P5.5) = 48,05 kg > 48 kg.
     const plan = resolveContainerDrop(
       dropInput({ backpackWeightKg: 47.6, pointerCell: { x: 2, y: 2 } }),
     );
@@ -251,9 +311,9 @@ describe('containerViewMath — queda caixa → mochila', () => {
   });
 
   it('aceita exatamente no limite (48 kg)', () => {
-    // 46,8 + 1,2 (sucata) = 48,0 kg.
+    // 47,55 + 0,45 (sucata P5.5) = 48,0 kg.
     const plan = resolveContainerDrop(
-      dropInput({ backpackWeightKg: 46.8, pointerCell: { x: 2, y: 2 } }),
+      dropInput({ backpackWeightKg: 47.55, pointerCell: { x: 2, y: 2 } }),
     );
 
     expect(plan.kind).toBe('move');
@@ -269,7 +329,7 @@ describe('containerViewMath — queda caixa → mochila', () => {
       }),
     );
 
-    // 47,6 + 1,2 − 4,4 = 44,4 kg: a troca libera peso.
+    // 47,6 + 0,45 − 4,4 = 43,65 kg: a troca libera peso.
     expect(plan.kind).toBe('swap');
     expect(plan.targetInstanceId).toBe('bag-shotgun');
   });
@@ -291,10 +351,10 @@ describe('containerViewMath — cinto equipado consome o teto da mochila', () =>
   });
 
   it('equipamento vestido também consome o teto da mochila', () => {
-    // Teto 48: mochila 43,5 + item 1,2 + cinto 1 + equipado 3 = 48,7 > 48.
+    // Teto efetivo 48 − cinto 1 − equipado 3 = 44; mochila 43,6 + sucata 0,45 = 44,05 > 44.
     const plan = resolveContainerDrop(
       dropInput({
-        backpackWeightKg: 43.5,
+        backpackWeightKg: 43.6,
         beltWeightKg: 1,
         equippedWeightKg: 3,
         pointerCell: { x: 2, y: 2 },
@@ -306,7 +366,7 @@ describe('containerViewMath — cinto equipado consome o teto da mochila', () =>
   });
 
   it('recusa quando mochila + cinto passariam de 48 kg', () => {
-    // Mochila 47,5 + item 1,2 = 48,7; o cinto de 1 kg deixa o teto em 47.
+    // Mochila 47,5 + sucata 0,45 = 47,95; o cinto de 1 kg deixa o teto em 47.
     const plan = resolveContainerDrop(
       dropInput({
         backpackWeightKg: 47.5,
@@ -321,11 +381,11 @@ describe('containerViewMath — cinto equipado consome o teto da mochila', () =>
 
   it('sem cinto (ausente ou 0) mantém o teto de 48 kg', () => {
     const semCinto = resolveContainerDrop(
-      dropInput({ backpackWeightKg: 46.8, pointerCell: { x: 2, y: 2 } }),
+      dropInput({ backpackWeightKg: 47.55, pointerCell: { x: 2, y: 2 } }),
     );
     const cintoZero = resolveContainerDrop(
       dropInput({
-        backpackWeightKg: 46.8,
+        backpackWeightKg: 47.55,
         beltWeightKg: 0,
         pointerCell: { x: 2, y: 2 },
       }),
@@ -336,17 +396,17 @@ describe('containerViewMath — cinto equipado consome o teto da mochila', () =>
   });
 
   it('aceita exatamente no teto reduzido pelo cinto (48 − 0,5 kg)', () => {
-    // Teto efetivo 47,5: mochila 46,3 + sucata 1,2 = 47,5.
+    // Teto efetivo 47,5: mochila 47,05 + sucata 0,45 = 47,5.
     const noLimite = resolveContainerDrop(
       dropInput({
-        backpackWeightKg: 46.3,
+        backpackWeightKg: 47.05,
         beltWeightKg: 0.5,
         pointerCell: { x: 2, y: 2 },
       }),
     );
     const acima = resolveContainerDrop(
       dropInput({
-        backpackWeightKg: 46.4,
+        backpackWeightKg: 47.06,
         beltWeightKg: 0.5,
         pointerCell: { x: 2, y: 2 },
       }),
@@ -381,7 +441,7 @@ describe('containerViewMath — cinto equipado consome o teto da mochila', () =>
       }),
     );
 
-    // 47,6 + 1,2 − 4,4 = 44,4 kg, abaixo do teto efetivo de 47 kg.
+    // 47,6 + 0,45 − 4,4 = 43,65 kg, abaixo do teto efetivo de 47 kg.
     expect(plan.kind).toBe('swap');
     expect(plan.targetInstanceId).toBe('bag-shotgun');
   });
@@ -430,9 +490,9 @@ describe('containerViewMath — autoPlace e falhas', () => {
     );
     const full = resolveContainerDrop({
       direction: 'toContainer',
-      instanceId: 'bag-scrap',
-      container: grid(1, 1, [item('box-scrap', 'loot_scrap', 0, 0)]),
-      backpack: grid(8, 6, [item('bag-scrap', 'loot_scrap', 0, 0)]),
+      instanceId: 'bag-key',
+      container: grid(1, 1, [item('box-key', 'item_keycard', 0, 0)]),
+      backpack: grid(8, 6, [item('bag-key', 'item_keycard', 0, 0)]),
       pointerCell: null,
       grabOffset: { x: 0, y: 0 },
       backpackWeightKg: 0.5,

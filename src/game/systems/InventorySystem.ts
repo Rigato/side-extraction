@@ -5,10 +5,11 @@
  * `InventoryPort` e executa os comandos `cmd:*` de inventário do Event Bus.
  *
  * Regras centrais:
- * - Peso carregado (P5.3, estilo Tarkov) = mochila + cinto + equipamento
+ * - Peso carregado (P5.3/P5.5, estilo Tarkov) = mochila + cinto + equipamento
  *   vestido (armas/mods, armadura, capacete, cinto e mochila). O `safeGrid` é
- *   isento. Aceita até a capacidade nominal da mochila (ratio 1,0) e rejeita
- *   acima de 1,2× (sem mochila: 8 kg / 9,6 kg).
+ *   isento. Capacidade nominal aditiva = base 14 kg + cinto + mochila +
+ *   talento; aceita até 1,0× (nominal) e rejeita acima de 1,2× (sem
+ *   cinto/mochila: 14 kg / 16,8 kg).
  * - Loot/pickup entra por `addLoot`/`tryAddLootPartial` (funde pilhas,
  *   fallback no cinto sem mochila, auto-equip de arma em slot livre e coleta
  *   parcial); dividir usa `splitStack` na matemática pura.
@@ -114,7 +115,7 @@ import {
   KEYCARD_ITEM_ID,
   SAFE_GRID,
   SAFE_GRID_UPGRADED,
-  getBackpackCarryCapacityKg,
+  computeCarryCapacityKg,
   getItemDef,
 } from '../../shared/items';
 import type {
@@ -204,7 +205,6 @@ import { getModDef, getWeaponDef } from '../../shared/weapons';
 import type { SaveSink } from './SaveSystem';
 import {
   effectiveMaxWeightKg,
-  effectiveNominalWeightKg,
   getWeightBand,
   kgToWeightRatio,
 } from './WeightSystem';
@@ -236,6 +236,20 @@ interface EquippedWeightOverride {
   readonly belt?: ItemInstance | null;
   readonly backpack?: ItemInstance | null;
 }
+
+/**
+ * Candidato aceito por `exceedsWeightLimit`/`weightLimitMessage`: objeto
+ * parcial `{ backpack?, belt? }` (undefined mantém o equipamento atual; null
+ * remove o slot) ou, por compatibilidade, um `ItemInstance | null` direto
+ * interpretado como candidato de mochila.
+ */
+type CarryCapacityCandidate =
+  | ItemInstance
+  | null
+  | {
+      readonly belt?: ItemInstance | null;
+      readonly backpack?: ItemInstance | null;
+    };
 
 /** Resultado aditivo de `tryAddLootPartial` (P5.4/BUG #1). */
 export interface AddLootPartialResult {
@@ -1316,9 +1330,10 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * Unidades que o destino aceita pelo peso carregado (teto efetivo da
-   * mochila equipada) num MERGE. Só restringe quando o item sai da stash para
-   * mochila/cinto; entre grades carregadas o peso total não muda.
+   * Unidades que o destino aceita pelo peso carregado (teto efetivo do
+   * operador: base + cinto + mochila + talento) num MERGE. Só restringe quando
+   * o item sai da stash para mochila/cinto; entre grades carregadas o peso
+   * total não muda.
    */
   private mergeWeightCapacity(from: ContainerId, to: ContainerId, def: ItemDef): number {
     if (from !== 'stash' || to === 'stash') {
@@ -1500,15 +1515,13 @@ export class InventorySystem implements InventoryPort {
       belt: slot === 'belt' ? entry.instance : this.equipment.belt,
       backpack: slot === 'backpack' ? entry.instance : this.equipment.backpack,
     };
-    const candidateBackpack =
-      slot === 'backpack' ? entry.instance : this.equipment.backpack;
     if (
       this.exceedsWeightLimit(
         this.carriedWeightWith(workingBackpack, workingBelt, candidateEquipment),
-        candidateBackpack,
+        candidateEquipment,
       )
     ) {
-      this.toast('warning', this.weightLimitMessage(candidateBackpack));
+      this.toast('warning', this.weightLimitMessage(candidateEquipment));
       return false;
     }
 
@@ -1565,6 +1578,13 @@ export class InventorySystem implements InventoryPort {
     const name = def?.name ?? item.defId;
     const weightBefore = this.getCarriedWeightKg();
     const canUseBackpack = slot !== 'backpack' && this.equipment.backpack !== null;
+    // Capacidade candidata sem o equipamento removido (desequipar cinto tira
+    // o bônus dele antes de validar o peso do item guardado).
+    const capacityCandidate = {
+      belt: slot === 'belt' ? null : this.equipment.belt,
+      backpack:
+        slot === 'backpack' ? null : this.equipment.backpack,
+    };
 
     if (canUseBackpack) {
       const unequippedEquipment = this.getEquippedWeightInput({
@@ -1578,6 +1598,7 @@ export class InventorySystem implements InventoryPort {
         item,
         this.backpack,
         unequippedEquipment,
+        capacityCandidate,
       );
       if (backpackCandidate) {
         this.backpack = backpackCandidate;
@@ -1587,7 +1608,13 @@ export class InventorySystem implements InventoryPort {
     }
 
     if (this.stashAvailable) {
-      const stashCandidate = this.storeInGrid('stash', item, this.stash);
+      const stashCandidate = this.storeInGrid(
+        'stash',
+        item,
+        this.stash,
+        undefined,
+        capacityCandidate,
+      );
       if (stashCandidate) {
         this.stash = stashCandidate;
         this.finishUnequip(slot, name, weightBefore);
@@ -2240,8 +2267,8 @@ export class InventorySystem implements InventoryPort {
 
   /**
    * Cofre → mochila. Exige mochila equipada, respeita o teto efetivo de peso
-   * (capacidade da mochila × 1,2) e funde pilhas compatíveis (munição) antes
-   * de alocar célula nova.
+   * (capacidade total do operador × 1,2) e funde pilhas compatíveis (munição)
+   * antes de alocar célula nova.
    */
   private retrieveFromSafe(instanceId: string): boolean {
     if (!this.petUnlocked) {
@@ -4463,7 +4490,12 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
-    if (this.exceedsWeightLimit(this.carriedWeightWith(validated, this.beltGrid))) {
+    if (
+      this.exceedsWeightLimit(
+        this.carriedWeightWith(validated, this.beltGrid),
+        { backpack: this.equipment.backpack, belt: this.equipment.belt },
+      )
+    ) {
       this.restoreInstanceIds(idsBefore);
       return false;
     }
@@ -4553,22 +4585,20 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * Capacidade nominal efetiva (P5.3): `carryCapacityKg` da mochila equipada
-   * (sem mochila = 8 kg) + bônus de talento (ex.: +6 kg `logistics_capacity`).
+   * Capacidade nominal efetiva (P5.5): base 14 kg + bônus aditivo de cinto e
+   * mochila (`computeCarryCapacityKg`) + bônus de talento (ex.: +6 kg
+   * `logistics_capacity`) aplicado uma única vez.
    */
   getMaxCarryWeightKg(): number {
-    return effectiveNominalWeightKg(
-      getBackpackCarryCapacityKg(this.equipment.backpack?.defId),
+    return computeCarryCapacityKg(
+      this.equipment,
       this.getSkillModifiers().maxCarryWeightBonusKg,
     );
   }
 
-  /** Teto absoluto efetivo em kg (nominal × 1,2). */
+  /** Teto absoluto efetivo em kg (nominal × 1,2), sem duplicar o talento. */
   getMaxCarryLimitKg(): number {
-    return effectiveMaxWeightKg(
-      getBackpackCarryCapacityKg(this.equipment.backpack?.defId),
-      this.getSkillModifiers().maxCarryWeightBonusKg,
-    );
+    return effectiveMaxWeightKg(this.getMaxCarryWeightKg(), 0);
   }
 
   /** P5.3: `true` quando o Mini-Drone foi fabricado e o cofre 2×2 liberado. */
@@ -4967,12 +4997,16 @@ export class InventorySystem implements InventoryPort {
   /**
    * Tenta guardar um item de equipamento numa grade (mochila valida o peso
    * carregado; stash não). Devolve a grade simulada ou `null`.
+   *
+   * `capacityCandidate` permite validar o peso contra o equipamento CANDIDATO
+   * (ex.: desequipar cinto remove o bônus dele antes da checagem).
    */
   private storeInGrid(
     container: 'backpack' | 'stash',
     instance: ItemInstance,
     baseGrid: InventoryGrid,
     equippedOverride?: EquippedWeightInput,
+    capacityCandidate?: CarryCapacityCandidate,
   ): InventoryGrid | null {
     const simulated = cloneGrid(baseGrid);
     const stored = cloneInstance(instance);
@@ -4982,7 +5016,7 @@ export class InventorySystem implements InventoryPort {
       const projectedWeight =
         carriedWeight(simulated, this.beltGrid, equipped) +
         itemWeight(stored, ITEM_DEFS);
-      if (this.exceedsWeightLimit(projectedWeight)) {
+      if (this.exceedsWeightLimit(projectedWeight, capacityCandidate)) {
         return null;
       }
     }
@@ -5247,30 +5281,56 @@ export class InventorySystem implements InventoryPort {
     return quantity - remaining;
   }
 
-  private weightLimitMessage(candidateBackpack?: ItemInstance | null): string {
-    const limit =
-      candidateBackpack === undefined
-        ? this.getMaxCarryLimitKg()
-        : effectiveMaxWeightKg(
-            getBackpackCarryCapacityKg(candidateBackpack?.defId),
-            this.getSkillModifiers().maxCarryWeightBonusKg,
-          );
+  /**
+   * Normaliza o candidato de capacidade: `undefined` = equipamento atual;
+   * `null`/`ItemInstance` direto = candidato de mochila (cinto atual);
+   * objeto parcial = backpack/belt informados, `undefined` mantém o atual.
+   */
+  private resolveCandidateCarryEquipment(
+    candidate: CarryCapacityCandidate,
+  ): {
+    readonly belt?: { readonly defId: ItemId } | null;
+    readonly backpack?: { readonly defId: ItemId } | null;
+  } {
+    if (candidate === null || 'defId' in candidate) {
+      return { belt: this.equipment.belt, backpack: candidate };
+    }
+    return {
+      belt: candidate.belt !== undefined ? candidate.belt : this.equipment.belt,
+      backpack:
+        candidate.backpack !== undefined
+          ? candidate.backpack
+          : this.equipment.backpack,
+    };
+  }
+
+  private getCarryLimitKgForCandidate(
+    candidate?: CarryCapacityCandidate,
+  ): number {
+    if (candidate === undefined) {
+      return this.getMaxCarryLimitKg();
+    }
+    return effectiveMaxWeightKg(
+      computeCarryCapacityKg(
+        this.resolveCandidateCarryEquipment(candidate),
+        this.getSkillModifiers().maxCarryWeightBonusKg,
+      ),
+      0,
+    );
+  }
+
+  private weightLimitMessage(candidate?: CarryCapacityCandidate): string {
+    const limit = this.getCarryLimitKgForCandidate(candidate);
     return `Peso máximo da mochila excedido (${limit} kg).`;
   }
 
   private exceedsWeightLimit(
     weightKg: number,
-    candidateBackpack?: ItemInstance | null,
+    candidate?: CarryCapacityCandidate,
   ): boolean {
     // Comparar a massa antes do clamp: kgToWeightRatio satura em 1,2 e
     // esconderia qualquer excesso acima do teto efetivo (nominal × 1,2).
-    const limit =
-      candidateBackpack === undefined
-        ? this.getMaxCarryLimitKg()
-        : effectiveMaxWeightKg(
-            getBackpackCarryCapacityKg(candidateBackpack?.defId),
-            this.getSkillModifiers().maxCarryWeightBonusKg,
-          );
+    const limit = this.getCarryLimitKgForCandidate(candidate);
     return weightKg > limit + WEIGHT_EPSILON;
   }
 

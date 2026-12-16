@@ -87,3 +87,43 @@ describe('P5.4 — BaseScene: E abre somente o painel do totem', () => {
     expect(bind).toContain('this.closeBaseOverlay();');
   });
 });
+
+describe('P5.5 — BaseScene: mobilidade 100% leve, peso real apenas na UI', () => {
+  it('fixa weightRatio=0 no boot e no callback, mantendo publishInventory do peso real', () => {
+    const create = blockBetween('  create(): void {', '  override update(');
+
+    // Spawn centralizado vem da matemática pura da Base.
+    expect(create).toContain('BASE_SPAWN.x');
+    expect(create).toContain('BASE_SPAWN.y');
+
+    // O callback do InventorySystem ignora o ratio recebido e zera a física do
+    // jogador/locomotion: a Base é sempre leve, mesmo com mochila pesada.
+    expect(create).toContain('onWeightRatioChanged: (_ratio) => {');
+    expect(create).toContain('this.player?.setWeightRatio(0);');
+    expect(create).toContain('this.locomotion?.setWeightRatio(0);');
+    // ...e o boot aplica o zero diretamente (antes de qualquer publicação).
+    expect(create).toContain('this.player.setWeightRatio(0);');
+    expect(create).toContain('this.locomotion.setWeightRatio(0);');
+    expect(countOccurrences('setWeightRatio(0);')).toBe(4);
+
+    // Nenhum repasse do ratio real para a física.
+    expect(source).not.toContain('setWeightRatio(_ratio)');
+    expect(source).not.toContain('setWeightRatio(ratio)');
+    expect(source).not.toContain('setWeightRatio(this.inventory');
+
+    // O InventorySystem continua calculando/publicando o peso real para a UI.
+    expect(create).toContain('new InventorySystem({');
+    expect(create).toContain('this.inventory.publishInventory();');
+    expect(countOccurrences('this.inventory.publishInventory();')).toBeGreaterThanOrEqual(3);
+  });
+
+  it('não referencia os ids removidos (ammo_crate/elevador único); totens usam panel/action', () => {
+    expect(source).not.toContain("'ammo_crate'");
+    expect(source).not.toContain("'elevator'");
+
+    const interact = blockBetween('private interactNearest()', 'private openPanel(');
+    expect(interact).toContain('if (station.panel) {');
+    expect(interact).toContain('this.openPanel(station.panel);');
+    expect(interact).toContain("if (station.action === 'arenaGate')");
+  });
+});

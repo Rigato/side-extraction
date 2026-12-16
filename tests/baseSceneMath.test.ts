@@ -3,6 +3,7 @@ import {
   BASE_INTERACTION_RANGE_PX,
   BASE_SCENE_ASSET_SPECS,
   BASE_SHORTCUTS,
+  BASE_SPAWN,
   BASE_STATIONS,
   BASE_WORLD,
   applyShortcutIntent,
@@ -14,21 +15,34 @@ import {
 import { GameBus } from '../src/shared/gameBus';
 
 describe('baseSceneMath — estações/NPCs por ala', () => {
-  it('Ala 1 inicial expõe exatamente os 6 totens do abrigo inicial, em ordem', () => {
+  it('Ala 1 inicial expõe exatamente os 6 totens simétricos do abrigo inicial, em ordem', () => {
     const ids = resolveBaseStations({ unlocked: [1] }).map((s) => s.id);
     expect(ids).toEqual([
+      'elevator_left',
       'improvised_workbench',
-      'elevator',
       'trader',
-      'ammo_crate',
       'stash',
       'base_terminal',
+      'elevator_right',
     ]);
   });
 
-  it('Ala 1: BANCADA IMPROVISADA e TERMINAL DA BASE têm contrato congelado (P5.4)', () => {
+  it('Ala 1: contrato congelado das 6 estações (posições/painéis/rótulos) e dois elevadores', () => {
     const byId = new Map(BASE_STATIONS.map((s) => [s.id, s]));
+    const wing1 = resolveBaseStations({ unlocked: [1] });
 
+    expect(byId.get('elevator_left')).toMatchObject({
+      id: 'elevator_left',
+      wing: 1,
+      kind: 'prop',
+      spriteKey: 'prop_base_elevator',
+      label: 'ELEVADOR DE INCURSÃO',
+      prompt: '[E] ELEVADOR — SELECIONAR SETOR',
+      x: 120,
+      y: BASE_WORLD.floorTop,
+      action: 'panel',
+      panel: 'raid',
+    });
     expect(byId.get('improvised_workbench')).toMatchObject({
       id: 'improvised_workbench',
       wing: 1,
@@ -36,10 +50,34 @@ describe('baseSceneMath — estações/NPCs por ala', () => {
       spriteKey: 'prop_base_workbench',
       label: 'BANCADA IMPROVISADA',
       prompt: '[E] BANCADA IMPROVISADA — FABRICAR',
-      x: 80,
+      x: 290,
       y: BASE_WORLD.floorTop,
       action: 'panel',
       panel: 'craft',
+    });
+    expect(byId.get('trader')).toMatchObject({
+      id: 'trader',
+      wing: 1,
+      kind: 'npc',
+      spriteKey: 'npc_trader_idle',
+      label: 'COMERCIANTE',
+      prompt: '[E] COMERCIANTE — NEGOCIAR',
+      x: 460,
+      y: BASE_WORLD.floorTop,
+      action: 'panel',
+      panel: 'trader',
+    });
+    expect(byId.get('stash')).toMatchObject({
+      id: 'stash',
+      wing: 1,
+      kind: 'prop',
+      spriteKey: 'prop_locker',
+      label: 'STASH PRINCIPAL',
+      prompt: '[E] STASH PRINCIPAL — ABRIR',
+      x: 780,
+      y: BASE_WORLD.floorTop,
+      action: 'panel',
+      panel: 'stash',
     });
     expect(byId.get('base_terminal')).toMatchObject({
       id: 'base_terminal',
@@ -48,26 +86,63 @@ describe('baseSceneMath — estações/NPCs por ala', () => {
       spriteKey: 'prop_locker',
       label: 'TERMINAL DA BASE',
       prompt: '[E] TERMINAL DA BASE — EXPANSÃO',
-      x: 1135,
+      x: 950,
       y: BASE_WORLD.floorTop,
       action: 'panel',
       panel: 'expansion',
     });
+    expect(byId.get('elevator_right')).toMatchObject({
+      id: 'elevator_right',
+      wing: 1,
+      kind: 'prop',
+      spriteKey: 'prop_base_elevator',
+      label: 'ELEVADOR DE INCURSÃO',
+      prompt: '[E] ELEVADOR — SELECIONAR SETOR',
+      x: 1120,
+      y: BASE_WORLD.floorTop,
+      action: 'panel',
+      panel: 'raid',
+    });
+
+    // P5.5: um elevador em cada ponta; `ammo_crate`/`elevator` não são estações.
+    const ids = BASE_STATIONS.map((s) => s.id);
+    expect(ids).not.toContain('ammo_crate');
+    expect(ids).not.toContain('elevator');
+    expect(wing1.filter((s) => s.spriteKey === 'prop_base_elevator')).toHaveLength(2);
+    expect(wing1.filter((s) => s.panel === 'raid').map((s) => s.id)).toEqual([
+      'elevator_left',
+      'elevator_right',
+    ]);
   });
 
-  it('os 6 totens da Ala 1 ficam dentro do mundo, apoiados no piso e bem espaçados', () => {
+  it('Ala 1 é simétrica em torno do spawn central (x=620), com passo 170 px sem sobreposição de prompt', () => {
+    expect(BASE_SPAWN).toEqual({ x: 620, y: BASE_WORLD.floorTop });
     const wing1 = resolveBaseStations({ unlocked: [1] });
     expect(wing1).toHaveLength(6);
+
+    const xs = wing1.map((s) => s.x);
+    expect(xs).toEqual([120, 290, 460, 780, 950, 1120]);
+
     for (const station of wing1) {
       expect(station.wing).toBe(1);
       expect(station.x).toBeGreaterThan(0);
       expect(station.x).toBeLessThan(BASE_WORLD.width);
       expect(station.y).toBe(BASE_WORLD.floorTop);
     }
-    for (let index = 1; index < wing1.length; index += 1) {
-      expect(wing1[index]!.x - wing1[index - 1]!.x).toBeGreaterThan(
+
+    // Passo uniforme de 170 px; o vão sobre o spawn é de dois passos (320 px).
+    expect(xs.slice(1).map((x, i) => x - xs[i]!)).toEqual([170, 170, 320, 170, 170]);
+    for (let index = 1; index < xs.length; index += 1) {
+      expect(xs[index]! - xs[index - 1]!).toBeGreaterThan(
         BASE_INTERACTION_RANGE_PX,
       );
+    }
+
+    // Simetria exata: elevador ↔ elevador, bancada ↔ terminal, comerciante ↔ stash.
+    const left = xs.slice(0, 3);
+    const right = xs.slice(3).reverse();
+    for (let i = 0; i < 3; i += 1) {
+      expect(BASE_SPAWN.x - left[i]!).toBe(right[i]! - BASE_SPAWN.x);
     }
   });
 
@@ -106,9 +181,9 @@ describe('baseSceneMath — estações/NPCs por ala', () => {
     const byId = new Map(BASE_STATIONS.map((s) => [s.id, s]));
     expect(byId.get('improvised_workbench')?.panel).toBe('craft');
     expect(byId.get('base_terminal')?.panel).toBe('expansion');
-    expect(byId.get('elevator')?.panel).toBe('raid');
+    expect(byId.get('elevator_left')?.panel).toBe('raid');
+    expect(byId.get('elevator_right')?.panel).toBe('raid');
     expect(byId.get('trader')?.panel).toBe('trader');
-    expect(byId.get('ammo_crate')?.panel).toBe('trader');
     expect(byId.get('stash')?.panel).toBe('stash');
     expect(byId.get('npc_mechanic')?.panel).toBe('craft');
     expect(byId.get('workbench')?.panel).toBe('craft');
@@ -117,6 +192,7 @@ describe('baseSceneMath — estações/NPCs por ala', () => {
     expect(byId.get('med_cabinet')?.panel).toBe('infirmary');
     expect(byId.get('npc_pet_handler')?.panel).toBe('expansion');
     expect(byId.get('pet_station')?.panel).toBe('expansion');
+    expect(BASE_STATIONS.some((s) => (s.id as string) === 'ammo_crate')).toBe(false);
   });
 
   it('todas as estações ficam dentro do mundo e apoiadas no piso', () => {
@@ -142,12 +218,14 @@ describe('baseSceneMath — proximidade (E)', () => {
     expect(found?.id).toBe('trader');
   });
 
-  it('encontra os novos totens da Ala 1 (BANCADA IMPROVISADA e TERMINAL DA BASE)', () => {
+  it('encontra os totens simétricos da Ala 1 (BANCADA/TERMINAL e elevadores)', () => {
     const byId = new Map(stations.map((s) => [s.id, s]));
     const bench = byId.get('improvised_workbench');
     const terminal = byId.get('base_terminal');
-    expect(bench && terminal).toBeTruthy();
-    if (!bench || !terminal) return;
+    const left = byId.get('elevator_left');
+    const right = byId.get('elevator_right');
+    expect(bench && terminal && left && right).toBeTruthy();
+    if (!bench || !terminal || !left || !right) return;
 
     expect(findNearestStation({ x: bench.x + 10, y: bench.y }, stations)?.id).toBe(
       'improvised_workbench',
@@ -155,6 +233,12 @@ describe('baseSceneMath — proximidade (E)', () => {
     expect(
       findNearestStation({ x: terminal.x - 10, y: terminal.y }, stations)?.id,
     ).toBe('base_terminal');
+    expect(findNearestStation({ x: left.x + 10, y: left.y }, stations)?.id).toBe(
+      'elevator_left',
+    );
+    expect(findNearestStation({ x: right.x - 10, y: right.y }, stations)?.id).toBe(
+      'elevator_right',
+    );
   });
 
   it('retorna null quando nenhuma estação está no raio', () => {
@@ -167,16 +251,31 @@ describe('baseSceneMath — proximidade (E)', () => {
     ).toBeNull();
   });
 
-  it('escolhe a mais próxima entre duas candidatas e respeita alcance customizado', () => {
-    const a = BASE_STATIONS.find((s) => s.id === 'trader');
-    const b = BASE_STATIONS.find((s) => s.id === 'ammo_crate');
-    expect(a && b).toBeTruthy();
-    if (!a || !b) return;
-    const nearA = findNearestStation({ x: a.x + 10, y: a.y }, [a, b]);
-    expect(nearA?.id).toBe('trader');
-    const nearB = findNearestStation({ x: b.x - 10, y: b.y }, [a, b]);
-    expect(nearB?.id).toBe('ammo_crate');
-    expect(findNearestStation({ x: a.x + 30, y: a.y }, [a], 10)).toBeNull();
+  it('os dois elevadores não competem entre si e respeitam alcance customizado', () => {
+    const left = BASE_STATIONS.find((s) => s.id === 'elevator_left');
+    const right = BASE_STATIONS.find((s) => s.id === 'elevator_right');
+    expect(left && right).toBeTruthy();
+    if (!left || !right) return;
+
+    expect(
+      findNearestStation({ x: left.x + 10, y: left.y }, [left, right])?.id,
+    ).toBe('elevator_left');
+    expect(
+      findNearestStation({ x: right.x - 10, y: right.y }, [left, right])?.id,
+    ).toBe('elevator_right');
+    expect(findNearestStation({ x: left.x + 30, y: left.y }, [left], 10)).toBeNull();
+  });
+
+  it('spawn central fica a 160 px de trader/stash, sem ambiguidade de interação', () => {
+    const byId = new Map(BASE_STATIONS.map((s) => [s.id, s]));
+    const trader = byId.get('trader')!;
+    const stash = byId.get('stash')!;
+    expect(BASE_SPAWN.x - trader.x).toBe(160);
+    expect(stash.x - BASE_SPAWN.x).toBe(160);
+    // Ambos fora do raio padrão (≈162 px > 118 px): nenhum totem no spawn.
+    expect(findNearestStation(BASE_SPAWN, [trader, stash])).toBeNull();
+    // Com raio maior, o desempate é determinístico pela ordem de BASE_STATIONS.
+    expect(findNearestStation(BASE_SPAWN, [trader, stash], 200)?.id).toBe('trader');
   });
 });
 
@@ -304,6 +403,17 @@ describe('baseSceneMath — assets P3 e fallback', () => {
         y: 1,
       });
     }
+  });
+
+  it('prop_base_ammo_crate permanece nas specs para futuros baús, mas não é estação', () => {
+    expect(BASE_SCENE_ASSET_SPECS.prop_base_ammo_crate).toMatchObject({
+      key: 'prop_base_ammo_crate',
+      width: 40,
+      height: 32,
+      pivot: { x: 20, y: 32 },
+      kind: 'prop',
+    });
+    expect(BASE_STATIONS.map((s) => s.id)).not.toContain('ammo_crate');
   });
 
   it('GameBus retém ui:basePanel/ui:baseScene e incrementa requestId', () => {

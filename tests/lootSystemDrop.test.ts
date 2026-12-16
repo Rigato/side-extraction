@@ -415,19 +415,9 @@ function makeGrid(
   return { width, height, items };
 }
 
-/** Pochete 3×3 com 14,2 kg carregados (teto 14,4 ⇒ cabem 3× 0,06 kg). */
+/** Pochete 3×3 + cinto básico com 23,8 kg carregados (teto 24 ⇒ cabem 3× 0,06 kg). */
 function heavyPouchSave(): SaveData {
   const base = createDefaultSave({ now: () => new Date('2026-12-16T10:00:00.000Z') });
-  const scrapPositions = [
-    [0, 0],
-    [1, 0],
-    [2, 0],
-    [0, 1],
-    [1, 1],
-    [2, 1],
-    [0, 2],
-    [1, 2],
-  ] as const;
   const equipment: SerializedEquipment = {
     armor: makeItem('real-armor-light', 'equip_body_armor_light'),
     helmet: null,
@@ -437,13 +427,16 @@ function heavyPouchSave(): SaveData {
   return {
     ...base,
     stash: makeGrid(STASH_GRID.w, STASH_GRID.h, []),
-    backpack: makeGrid(
-      3,
-      3,
-      scrapPositions.map(([x, y], index) =>
-        makeEntry(`scrap-${index}`, 'loot_scrap', x, y),
-      ),
-    ),
+    backpack: makeGrid(3, 3, [
+      makeEntry('ammo40-0', 'ammo_40mm', 0, 0, 10),
+      makeEntry('ammo40-1', 'ammo_40mm', 1, 0, 10),
+      makeEntry('ammo40-2', 'ammo_40mm', 2, 0, 10),
+      makeEntry('ammo40-3', 'ammo_40mm', 0, 1, 10),
+      makeEntry('scrap-full', 'loot_scrap', 1, 1, 3),
+      makeEntry('ammo556-full', 'ammo_556', 2, 1, 90),
+      makeEntry('ammo762-full', 'ammo_762', 0, 2, 60),
+      makeEntry('key', 'item_keycard', 1, 2),
+    ]),
     belt: makeGrid(3, 1, [
       makeEntry('belt-multi-0', 'item_multitool', 0, 0),
       makeEntry('belt-multi-1', 'item_multitool', 1, 0),
@@ -526,8 +519,8 @@ describe('LootSystem — P5.4/BUG #1 (coleta parcial)', () => {
     try {
       expect(realInventory.tryAddLootPartial).toBeTypeOf('function');
       expect(system.collect(pickup)).toBe(true);
-      expect(realInventory.getMaxCarryLimitKg()).toBeCloseTo(14.4, 6);
-      expect(realInventory.getCarriedWeightKg()).toBeCloseTo(14.38, 6);
+      expect(realInventory.getMaxCarryLimitKg()).toBeCloseTo(24, 6);
+      expect(realInventory.getCarriedWeightKg()).toBeCloseTo(23.98, 6);
       expect(countDefInGrid(realInventory.getBackpack(), 'ammo_12g')).toBe(3);
       expect(system.getPickupCount()).toBe(1);
       expect(pickup.quantity).toBe(7);

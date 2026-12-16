@@ -77,8 +77,11 @@ describe('InventoryOverlay — desmontagem em campo (WP4.7)', () => {
     expect(commands).toEqual([
       { instanceId: 'raid-pistol', source: 'backpack' },
     ]);
-    // 2 sucatas de campo, carga consumida e ferramenta ainda na mochila.
-    expect(system.getBackpack().items.filter((e) => e.instance.defId === 'loot_scrap')).toHaveLength(2);
+    // 2 sucatas de campo em UMA pilha (stackMax=3), carga consumida e
+    // ferramenta ainda na mochila.
+    const scrap = system.getBackpack().items.filter((e) => e.instance.defId === 'loot_scrap');
+    expect(scrap).toHaveLength(1);
+    expect(scrap.reduce((sum, e) => sum + e.instance.quantity, 0)).toBe(2);
     expect(
       system.getBackpack().items.find((e) => e.instance.defId === 'item_multitool')?.instance.durability,
     ).toBe(2);

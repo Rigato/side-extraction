@@ -407,8 +407,8 @@ describe('InventorySystem — consumo e grants com a stash travada', () => {
     const { system, bus } = makeSystem();
     const toasts = captureToasts(bus);
 
-    // Base 6,7 + 388×0,06 = 29,98 kg: mochila básica no teto de 30 kg.
-    expect(system.addLoot('ammo_12g', 388)).toBe(true);
+    // Base 5,5 + 448×0,06 = 32,38 kg: mochila básica no teto de 32,4 kg.
+    expect(system.addLoot('ammo_12g', 448)).toBe(true);
     const stashMedkitsBefore = countStash(system, 'item_medkit');
     system.setStashAvailable(false);
 

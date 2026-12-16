@@ -3,11 +3,12 @@ import { MAX_WEIGHT_RATIO, NO_BACKPACK_CARRY_CAPACITY_KG } from '../../shared/it
 import type { WeightBand } from '../../shared/state';
 
 /**
- * Faixas de peso do GDD (plano, seção 9.4) + capacidade por mochila (P5.3).
+ * Faixas de peso do GDD (plano, seção 9.4) + capacidade de carga (P5.5).
  *
  * `weightRatio` é um número de debug 0..1.2: 1.0 = 100% da capacidade nominal
- * da mochila equipada (sem mochila = 8 kg; bônus de talento soma em cima).
- * Acima de 1.0 o operador fica sobrecarregado e não pode usar o grappling hook.
+ * total do operador (base 14 kg + cinto + mochila + talento; sem cinto/mochila
+ * = 14 kg). Acima de 1.0 o operador fica sobrecarregado e não pode usar o
+ * grappling hook.
  *
  * O tipo canônico vive em `state.ts` (contrato do snapshot) e é reexportado
  * aqui para consumidores do WeightSystem.
@@ -119,10 +120,11 @@ function resolveNominalCapacityKg(baseCapacityKg: number): number {
 }
 
 /**
- * Capacidade nominal efetiva em kg (P5.3): capacidade da mochila equipada
- * (padrão sem mochila = 8 kg) + bônus de talento (ex.: +6 kg do
- * `logistics_capacity`). Base inválida cai em 8 kg; bônus inválido/negativo é
- * ignorado.
+ * Capacidade nominal efetiva em kg (P5.5): capacidade total do operador
+ * (padrão base sem cinto/mochila = 14 kg) + bônus de talento (ex.: +6 kg do
+ * `logistics_capacity`). Base inválida cai em 14 kg; bônus inválido/negativo é
+ * ignorado. Consumidores passam a capacidade já computada por
+ * `computeCarryCapacityKg` e `bonusKg = 0` para não contar o bônus duas vezes.
  */
 export function effectiveNominalWeightKg(
   baseCapacityKg: number = NO_BACKPACK_CARRY_CAPACITY_KG,
@@ -156,9 +158,9 @@ export function weightRatioToKg(
 /**
  * Converte massa em kg para o ratio de peso: `clamp(kg / capacidade, 0, 1.2)`.
  *
- * Sem mochila (capacidade padrão 8 kg): 8 kg ⇒ 1.0 (nominal) e 9,6 kg ⇒ 1.2
- * (teto). Com a Pochete (12 kg): 12 kg ⇒ 1.0 e 14,4 kg ⇒ 1.2. `NaN` cai em 0;
- * infinito satura no limite correspondente.
+ * Sem cinto/mochila (capacidade padrão 14 kg): 14 kg ⇒ 1.0 (nominal) e 16,8 kg
+ * ⇒ 1.2 (teto). Com a Pochete (18 kg): 18 kg ⇒ 1.0 e 21,6 kg ⇒ 1.2. `NaN` cai
+ * em 0; infinito satura no limite correspondente.
  */
 export function kgToWeightRatio(
   kg: number,

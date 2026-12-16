@@ -403,6 +403,7 @@ interface FakeGo {
   depth: number;
   rotation: number;
   tint: number | null;
+  tintFill: number | null;
   text: string;
   color: string;
   children: FakeGo[];
@@ -419,6 +420,7 @@ interface FakeGo {
   setColor(value: string): FakeGo;
   setTexture(key: string): FakeGo;
   setTint(value: number): FakeGo;
+  setTintFill(value: number): FakeGo;
   clearTint(): FakeGo;
   setBlendMode(): FakeGo;
   setRadius(): FakeGo;
@@ -454,7 +456,7 @@ function fakeGo(key: string, onGenerate?: OnGenerate): FakeGo {
     originX: 0.5, originY: 0.5,
     scaleX: 1, scaleY: 1,
     visible: true, alpha: 1, flipX: false,
-    depth: 0, rotation: 0, tint: null, text: '', color: '',
+    depth: 0, rotation: 0, tint: null, tintFill: null, text: '', color: '',
     children: [],
     setOrigin(x, y) { this.originX = x; this.originY = y; return this; },
     setScale(x, y) { this.scaleX = x; this.scaleY = y; return this; },
@@ -468,8 +470,9 @@ function fakeGo(key: string, onGenerate?: OnGenerate): FakeGo {
     setText(value) { this.text = value; return this; },
     setColor(value) { this.color = value; return this; },
     setTexture(next) { this.key = next; return this; },
-    setTint(value) { this.tint = value; return this; },
-    clearTint() { this.tint = null; return this; },
+    setTint(value) { this.tint = value; this.tintFill = null; return this; },
+    setTintFill(value) { this.tintFill = value; this.tint = null; return this; },
+    clearTint() { this.tint = null; this.tintFill = null; return this; },
     setBlendMode() { return this; },
     setRadius() { return this; },
     add(...items) {
@@ -501,10 +504,19 @@ function fakeGo(key: string, onGenerate?: OnGenerate): FakeGo {
   };
 }
 
+interface FakeTimerEvent {
+  readonly delayMs: number;
+  readonly callback: () => void;
+  removed: boolean;
+  fired: boolean;
+  remove(dispatch?: boolean): void;
+}
+
 interface FakeSceneResult {
   readonly scene: Phaser.Scene;
   readonly images: FakeGo[];
   readonly generated: Map<string, { width: number; height: number }>;
+  readonly timers: FakeTimerEvent[];
 }
 
 /** Só registra texturas HD para entradas `available`; as demais viram fallback 1×. */
@@ -512,6 +524,7 @@ function fakeEnemyScene(assets: Record<string, AssetEntry>): FakeSceneResult {
   const images: FakeGo[] = [];
   const generated = new Map<string, { width: number; height: number }>();
   const textures = new Map<string, { width: number; height: number }>();
+  const timers: FakeTimerEvent[] = [];
 
   for (const [key, entry] of Object.entries(assets)) {
     if (entry.key !== key || entry.available === false) {
@@ -561,10 +574,32 @@ function fakeEnemyScene(assets: Record<string, AssetEntry>): FakeSceneResult {
       container: addContainer,
       graphics: () => makeGraphics(),
     },
+    time: {
+      delayedCall: (delayMs: number, callback: () => void) => {
+        const timer: FakeTimerEvent = {
+          delayMs,
+          callback,
+          removed: false,
+          fired: false,
+          remove(dispatch = false) {
+            if (timer.removed) {
+              return;
+            }
+            timer.removed = true;
+            if (dispatch) {
+              timer.fired = true;
+              timer.callback();
+            }
+          },
+        };
+        timers.push(timer);
+        return timer;
+      },
+    },
     tweens: { killTweensOf: () => undefined, add: () => undefined },
   } as unknown as Phaser.Scene;
 
-  return { scene, images, generated };
+  return { scene, images, generated, timers };
 }
 
 function archetypeOf(id: EnemyArchetypeId) {
@@ -694,5 +729,143 @@ describe('WP2.2 — integração visual em EnemyVisual (cena fake)', () => {
       preview.update(0, 16);
       preview.destroy();
     }
+  });
+});
+
+describe('P5.5 (#10) — hit-flash branco em EnemyVisual', () => {
+  const TRACKED_HEAVY_KEYS = new Set([
+    'char_heavy_body',
+    'char_heavy_backpack',
+    'char_heavy_foot',
+  ]);
+
+  function trackedParts(images: FakeGo[]): FakeGo[] {
+    return images.filter((image) => TRACKED_HEAVY_KEYS.has(image.key));
+  }
+
+  it('flashHit aplica setTintFill(0xffffff) nas partImages e restaura o tint base após ~75ms', () => {
+    const { scene, images, timers } = fakeEnemyScene(catalog.assets);
+    const visual = new EnemyVisual(scene, archetypeOf('heavy'), catalog);
+    visual.setSelectedAsset('char_heavy_body');
+    const parts = trackedParts(images);
+    expect(parts.length).toBeGreaterThanOrEqual(4);
+
+    visual.flashHit();
+
+    expect(timers).toHaveLength(1);
+    expect(timers[0]?.delayMs).toBe(75);
+    for (const part of parts) {
+      expect(part.tintFill, `${part.key} em flash`).toBe(0xffffff);
+    }
+
+    timers[0]?.callback();
+    // Restaura o tint base: seleção do lab, bota traseira e clearTint demais.
+    const body = parts.find((part) => part.key === 'char_heavy_body');
+    const backpack = parts.find((part) => part.key === 'char_heavy_backpack');
+    const feet = parts.filter((part) => part.key === 'char_heavy_foot');
+    expect(body?.tint).toBe(0xfff0a0);
+    expect(body?.tintFill).toBeNull();
+    expect(backpack?.tint).toBeNull();
+    expect(backpack?.tintFill).toBeNull();
+    expect(feet.map((foot) => foot.tint).sort()).toEqual(
+      [0xc4ccc4, null].sort(),
+    );
+    for (const foot of feet) {
+      expect(foot.tintFill).toBeNull();
+    }
+    expect(() => {
+      visual.destroy();
+      visual.destroy();
+    }).not.toThrow();
+  });
+
+  it('setDead, reset e destroy cancelam o timer e restauram o tint sem deixar flash preso', () => {
+    const first = fakeEnemyScene(catalog.assets);
+    const visual = new EnemyVisual(first.scene, archetypeOf('heavy'), catalog);
+    visual.setSelectedAsset('char_heavy_body');
+    const parts = trackedParts(first.images);
+
+    visual.flashHit();
+    const deadTimer = first.timers[0];
+    expect(deadTimer).toBeDefined();
+    visual.setDead();
+    expect(deadTimer?.removed).toBe(true);
+    for (const part of parts) {
+      expect(part.tintFill, `${part.key} após setDead`).toBeNull();
+    }
+
+    visual.reset();
+    expect(visual.getState()).toBe('patrol');
+    const body = parts.find((part) => part.key === 'char_heavy_body');
+    expect(body?.tint).toBe(0xfff0a0);
+
+    visual.flashHit();
+    const resetTimer = first.timers.at(-1);
+    expect(resetTimer).not.toBe(deadTimer);
+    expect(resetTimer?.delayMs).toBe(75);
+    visual.reset();
+    expect(resetTimer?.removed).toBe(true);
+    expect(body?.tint).toBe(0xfff0a0);
+
+    visual.flashHit();
+    const destroyTimer = first.timers.at(-1);
+    visual.destroy();
+    expect(destroyTimer?.removed).toBe(true);
+    // flashHit após destroy é no-op (não agenda novo timer).
+    const timersBefore = first.timers.length;
+    visual.flashHit();
+    expect(first.timers.length).toBe(timersBefore);
+  });
+
+  it('fallback sem setTintFill/time não lança e restaura o tint base; fallback geométrico também pisca', () => {
+    const { scene, images, timers } = fakeEnemyScene(catalog.assets);
+    delete (scene as unknown as { time?: unknown }).time;
+    const visual = new EnemyVisual(scene, archetypeOf('heavy'), catalog);
+    visual.setSelectedAsset('char_heavy_body');
+    const parts = trackedParts(images);
+    for (const part of parts) {
+      delete (part as unknown as { setTintFill?: unknown }).setTintFill;
+    }
+    const body = parts.find((part) => part.key === 'char_heavy_body');
+    expect(body).toBeDefined();
+    const seenTints: number[] = [];
+    const originalSetTint = body!.setTint;
+    body!.setTint = function setTintSpy(value: number): FakeGo {
+      seenTints.push(value);
+      return originalSetTint.call(this, value);
+    };
+
+    expect(() => visual.flashHit()).not.toThrow();
+    expect(seenTints).toEqual([0xffffff, 0xfff0a0]);
+    expect(body!.tint).toBe(0xfff0a0);
+    expect(timers).toHaveLength(0);
+    visual.destroy();
+
+    const reducedCatalog: AssetCatalog = {
+      ...catalog,
+      assets: (() => {
+        const assets: Record<string, AssetEntry> = { ...catalog.assets };
+        assets['char_heavy_body'] = {
+          ...entryOf('char_heavy_body'),
+          available: false,
+        };
+        return assets;
+      })(),
+    };
+    const geometric = fakeEnemyScene(reducedCatalog.assets);
+    const fallbackVisual = new EnemyVisual(
+      geometric.scene,
+      archetypeOf('heavy'),
+      reducedCatalog,
+    );
+    const fallbackBody = geometric.images.find(
+      (image) => image.key === 'char_heavy_body',
+    );
+    expect(fallbackBody).toBeDefined();
+    fallbackVisual.flashHit();
+    expect(fallbackBody?.tintFill).toBe(0xffffff);
+    geometric.timers.at(-1)?.callback();
+    expect(fallbackBody?.tintFill).toBeNull();
+    fallbackVisual.destroy();
   });
 });

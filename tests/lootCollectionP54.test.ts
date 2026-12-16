@@ -277,21 +277,28 @@ describe('P5.4/BUG #1 — coleta de 1× ammo_12g na Pochete 3×3', () => {
     const nextInstanceId = vi.fn(() => 'unused');
     const { system } = makeSystem(
       pouchSave({
-        // Pochete 0,4 + armadura pesada 9,0 + 4 sucatas (4,8) + 2 cartões
-        // (0,2) = 14,4 kg exatos (teto 14,4). Ainda restam 3 células livres.
+        // P5.5: equipamento 9,0 + capacete 1,2 + pochete 0,25 = 10,45 kg;
+        // 3 pilhas de 40mm (10,5) + 2 cartões (0,2) + 30× 9mm (0,45) = 11,15 kg;
+        // total 21,6 kg exatos (teto 21,6: base 14 + pochete 4 = 18 ×1,2).
+        // Ainda restam 3 células livres na Pochete 3×3.
         equipment: {
           armor: item('eq-heavy', 'equip_body_armor_heavy'),
+          helmet: item('eq-helmet', 'equip_helmet_tactical'),
         },
         weapons: [null, null],
         backpackItems: [
-          ...gridItems('scrap', 'loot_scrap', 4),
-          ...gridItems('key', 'item_keycard', 2, 4),
+          entry('ammo40-0', 'ammo_40mm', 0, 0, 10),
+          entry('ammo40-1', 'ammo_40mm', 1, 0, 10),
+          entry('ammo40-2', 'ammo_40mm', 2, 0, 10),
+          ...gridItems('key', 'item_keycard', 2, 3),
+          entry('ammo9', 'ammo_9mm', 2, 1, 30),
         ],
       }),
       { nextInstanceId },
     );
-    expect(system.getCarriedWeightKg()).toBeCloseTo(14.4, 6);
-    expect(system.getMaxCarryLimitKg()).toBeCloseTo(14.4, 6);
+    expect(system.getCarriedWeightKg()).toBeCloseTo(21.6, 6);
+    expect(system.getMaxCarryWeightKg()).toBe(18);
+    expect(system.getMaxCarryLimitKg()).toBeCloseTo(21.6, 6);
     expect(system.getBackpack().items).toHaveLength(6);
 
     expect(system.tryAddLoot('ammo_12g', 1)).toEqual({
@@ -333,16 +340,27 @@ describe('P5.4/BUG #1 — coleta de 1× ammo_12g na Pochete 3×3', () => {
 
 describe('P5.4/BUG #1 — tryAddLootPartial', () => {
   function weightLimitedSave(): SaveData {
-    // Pochete 0,4 + armadura leve 2,5 + cinto 0,8 = 3,7 kg
-    // 8 sucatas 9,6 + 2 multiferramentas no cinto 0,9 = 10,5 kg
-    // Total 14,2 kg (teto 14,4): cabe exatamente 3× ammo_12g (0,18 kg).
+    // P5.5: pochete 0,25 + cinto básico 0,35 + armadura leve 2,5 = 3,1 kg;
+    // 2 multitools no cinto = 0,9 kg; 8 células da Pochete = 19,8 kg
+    // (4× 40mm 14,0 + sucata 1,35 + 5.56 2,25 + 7.62 2,1 + cartão 0,1).
+    // Total 23,8 kg (teto 24 = base 14 + pochete 4 + cinto 2 = 20 ×1,2):
+    // cabe exatamente 3× ammo_12g (0,18 kg), a 4ª unidade estouraria 24,04 kg.
     return pouchSave({
       equipment: {
         armor: item('eq-armor-light', 'equip_body_armor_light'),
         belt: item('eq-belt', 'equip_belt_basic'),
       },
       weapons: [null, null],
-      backpackItems: gridItems('scrap', 'loot_scrap', 8),
+      backpackItems: [
+        entry('ammo40-0', 'ammo_40mm', 0, 0, 10),
+        entry('ammo40-1', 'ammo_40mm', 1, 0, 10),
+        entry('ammo40-2', 'ammo_40mm', 2, 0, 10),
+        entry('ammo40-3', 'ammo_40mm', 0, 1, 10),
+        entry('scrap-full', 'loot_scrap', 1, 1, 3),
+        entry('ammo556-full', 'ammo_556', 2, 1, 90),
+        entry('ammo762-full', 'ammo_762', 0, 2, 60),
+        entry('key', 'item_keycard', 1, 2),
+      ],
       beltItems: [
         entry('belt-multi-0', 'item_multitool', 0, 0),
         entry('belt-multi-1', 'item_multitool', 1, 0),
@@ -354,7 +372,9 @@ describe('P5.4/BUG #1 — tryAddLootPartial', () => {
     const nextInstanceId = vi.fn(() => 'partial-stack-id');
     const { system } = makeSystem(weightLimitedSave(), { nextInstanceId });
     const beforeWeight = system.getCarriedWeightKg();
-    expect(beforeWeight).toBeCloseTo(14.2, 6);
+    expect(beforeWeight).toBeCloseTo(23.8, 6);
+    expect(system.getMaxCarryWeightKg()).toBe(20);
+    expect(system.getMaxCarryLimitKg()).toBeCloseTo(24, 6);
 
     expect(system.tryAddLootPartial('ammo_12g', 10)).toEqual({
       absorbed: 3,
@@ -362,7 +382,7 @@ describe('P5.4/BUG #1 — tryAddLootPartial', () => {
       reason: 'overweight',
     });
     expect(countInGrid(system.getBackpack(), 'ammo_12g')).toBe(3);
-    expect(system.getCarriedWeightKg()).toBeCloseTo(14.38, 6);
+    expect(system.getCarriedWeightKg()).toBeCloseTo(23.98, 6);
     expect(nextInstanceId).toHaveBeenCalledTimes(1);
     expect(
       entriesOf(system.getBackpack(), 'ammo_12g')[0]?.instance.instanceId,
@@ -435,14 +455,20 @@ describe('P5.4/BUG #1 — tryAddLootPartial', () => {
     });
     expect(full.system.getBackpack()).toEqual(backpackBefore);
 
-    // overweight: peso no teto com células livres.
+    // overweight: peso no teto 21,6 kg com células livres (mesmo cenário acima).
     const heavy = makeSystem(
       pouchSave({
-        equipment: { armor: item('eq-heavy', 'equip_body_armor_heavy') },
+        equipment: {
+          armor: item('eq-heavy', 'equip_body_armor_heavy'),
+          helmet: item('eq-helmet', 'equip_helmet_tactical'),
+        },
         weapons: [null, null],
         backpackItems: [
-          ...gridItems('scrap', 'loot_scrap', 4),
-          ...gridItems('key', 'item_keycard', 2, 4),
+          entry('ammo40-0', 'ammo_40mm', 0, 0, 10),
+          entry('ammo40-1', 'ammo_40mm', 1, 0, 10),
+          entry('ammo40-2', 'ammo_40mm', 2, 0, 10),
+          ...gridItems('key', 'item_keycard', 2, 3),
+          entry('ammo9', 'ammo_9mm', 2, 1, 30),
         ],
       }),
       { nextInstanceId },
@@ -522,19 +548,19 @@ describe('P5.4/BUG #1 — usedIds/nextId transacionais', () => {
     expect(system.getBackpack().items.every((gridEntry) => !gridEntry.instance.instanceId.startsWith('inv-'))).toBe(true);
 
     expect(system.discardItem('backpack', 'key-0')).toBe(true);
-    expect(system.tryAddLoot('loot_scrap', 1)).toEqual({ ok: true });
-    const first = entriesOf(system.getBackpack(), 'loot_scrap');
+    expect(system.tryAddLoot('mod_optic', 1)).toEqual({ ok: true });
+    const first = entriesOf(system.getBackpack(), 'mod_optic');
     expect(first).toHaveLength(1);
     expect(first[0]?.instance.instanceId).toBe('inv-0001');
 
     // Rejeição intermediária não pula a sequência (libera outra célula antes).
     expect(system.discardItem('backpack', 'key-1')).toBe(true);
-    expect(system.tryAddLoot('loot_scrap', 1000)).toEqual({
+    expect(system.tryAddLoot('mod_optic', 1000)).toEqual({
       ok: false,
       reason: 'overweight',
     });
-    expect(system.tryAddLoot('loot_scrap', 1)).toEqual({ ok: true });
-    const second = entriesOf(system.getBackpack(), 'loot_scrap');
+    expect(system.tryAddLoot('mod_optic', 1)).toEqual({ ok: true });
+    const second = entriesOf(system.getBackpack(), 'mod_optic');
     expect(second).toHaveLength(2);
     expect(second[1]?.instance.instanceId).toBe('inv-0002');
   });
@@ -566,18 +592,18 @@ describe('P5.4/BUG #1 — usedIds/nextId transacionais', () => {
     });
     expect(nextInstanceId).not.toHaveBeenCalled();
 
-    expect(system.tryAddLoot('loot_scrap', 1)).toEqual({ ok: true });
+    expect(system.tryAddLoot('mod_optic', 1)).toEqual({ ok: true });
     expect(nextInstanceId).toHaveBeenCalledTimes(1);
-    expect(entriesOf(system.getBackpack(), 'loot_scrap')[0]?.instance.instanceId).toBe(
+    expect(entriesOf(system.getBackpack(), 'mod_optic')[0]?.instance.instanceId).toBe(
       'gen-1',
     );
 
     // Grade agora cheia: nova falha não consome o factory.
-    expect(system.tryAddLoot('loot_scrap', 1)).toEqual({
+    expect(system.tryAddLoot('mod_optic', 1)).toEqual({
       ok: false,
       reason: 'no_space',
     });
-    expect(system.tryAddLootPartial('loot_scrap', 1)).toEqual({
+    expect(system.tryAddLootPartial('mod_optic', 1)).toEqual({
       absorbed: 0,
       remaining: 1,
       reason: 'no_space',
@@ -599,15 +625,15 @@ describe('P5.4/BUG #1 — usedIds/nextId transacionais', () => {
     });
     expect(nextInstanceId).not.toHaveBeenCalled();
 
-    expect(system.tryAddLoot('loot_scrap', 1)).toEqual({ ok: true });
+    expect(system.tryAddLoot('mod_optic', 1)).toEqual({ ok: true });
     expect(system.tryAddLoot('ammo_12g', 100000)).toEqual({
       ok: false,
       reason: 'overweight',
     });
-    expect(system.tryAddLoot('loot_scrap', 1)).toEqual({ ok: true });
+    expect(system.tryAddLoot('mod_optic', 1)).toEqual({ ok: true });
 
     expect(
-      entriesOf(system.getBackpack(), 'loot_scrap').map(
+      entriesOf(system.getBackpack(), 'mod_optic').map(
         (gridEntry) => gridEntry.instance.instanceId,
       ),
     ).toEqual(['gen-1', 'gen-2']);
@@ -626,15 +652,15 @@ describe('P5.4/BUG #1 — usedIds/nextId transacionais', () => {
       width: BACKPACK_GRID_POUCH.w,
       height: BACKPACK_GRID_POUCH.h,
       items: [
-        entry('shared-id', 'loot_scrap', 0, 0),
-        entry('next-1', 'loot_scrap', 1, 0),
-        entry('next-2', 'loot_scrap', 2, 0),
-        entry('next-3', 'loot_scrap', 0, 1),
-        entry('next-4', 'loot_scrap', 1, 1),
+        entry('shared-id', 'ammo_40mm', 0, 0, 10),
+        entry('next-1', 'ammo_40mm', 1, 0, 10),
+        entry('next-2', 'ammo_40mm', 2, 0, 10),
+        entry('next-3', 'ammo_40mm', 0, 1, 10),
+        entry('next-4', 'ammo_40mm', 1, 1, 10),
       ],
     };
 
-    // 5 sucatas (6 kg) + armadura 9 + pochete 0,4 = 15,4 > 14,4: rejeitado.
+    // 5 pilhas de 40mm (17,5 kg) + armadura 9 + pochete 0,25 = 26,75 > 21,6: rejeitado.
     expect(system.swapBackpackGrid(next)).toBe(false);
     expect(system.getBackpack().items).toEqual([]);
     expect(
@@ -748,12 +774,19 @@ describe('P5.4/BUG #1 — auto-equip de arma no chão', () => {
         equipment: { armor: item('eq-heavy', 'equip_body_armor_heavy') },
         weapons: [item('eq-pistol', 'weapon_pistol'), null],
         activeIndex: 0,
+        backpackItems: [
+          entry('ammo40-0', 'ammo_40mm', 0, 0, 10),
+          entry('ammo40-1', 'ammo_40mm', 1, 0, 10),
+          entry('ammo40-2', 'ammo_40mm', 2, 0, 10),
+        ],
       }),
       { sink, nextInstanceId },
     );
     const slotsBefore = system.getWeaponSlots();
+    const backpackBefore = system.getBackpack();
 
-    // Peso atual 10,6 kg + Shotgun 4,4 = 15,0 > teto 14,4.
+    // Peso atual 19,75 kg (armadura 9 + pochete 0,25 + pistola 1,2 + 3×40mm 10,5)
+    // + Shotgun 4,4 = 24,15 > teto 21,6.
     expect(system.tryAddLoot('weapon_shotgun', 1)).toEqual({
       ok: false,
       reason: 'overweight',
@@ -766,7 +799,7 @@ describe('P5.4/BUG #1 — auto-equip de arma no chão', () => {
     expect(system.getWeaponSlots()).toEqual(slotsBefore);
     expect(system.getWeaponSlots()[1]).toBeNull();
     expect(system.getActiveWeaponSlot()).toBe(0);
-    expect(system.getBackpack().items).toEqual([]);
+    expect(system.getBackpack()).toEqual(backpackBefore);
     expect(vi.mocked(sink.schedule)).not.toHaveBeenCalled();
     expect(nextInstanceId).not.toHaveBeenCalled();
   });
@@ -892,12 +925,17 @@ describe('P5.4/BUG #1 — tryEquipWeaponFromLoot', () => {
     expect(fullSlots.system.getWeaponSlots()).toEqual(fullBefore);
     expect(nextInstanceId).not.toHaveBeenCalled();
 
-    // Overpeso: slot livre, mas 10,6 + 4,4 > 14,4 kg.
+    // Overpeso: slot livre, mas 19,75 + 4,4 > 21,6 kg.
     const heavy = makeSystem(
       pouchSave({
         equipment: { armor: item('eq-heavy', 'equip_body_armor_heavy') },
         weapons: [item('eq-pistol', 'weapon_pistol'), null],
         activeIndex: 0,
+        backpackItems: [
+          entry('ammo40-0', 'ammo_40mm', 0, 0, 10),
+          entry('ammo40-1', 'ammo_40mm', 1, 0, 10),
+          entry('ammo40-2', 'ammo_40mm', 2, 0, 10),
+        ],
       }),
       { sink, nextInstanceId },
     );

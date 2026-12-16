@@ -22,7 +22,7 @@ import {
   type ItemDef,
   type ItemInstance,
 } from '../../shared/items';
-import { canPlaceInBelt, stackMergeRoom } from '../../shared/inventoryMath';
+import { stackMergeRoom } from '../../shared/inventoryMath';
 import { planQuickStack } from '../../shared/quickStack';
 import { baseRepairCraftCostMultiplier } from '../../shared/baseExpansion';
 import { skillModifiers } from '../../shared/skills';
@@ -45,9 +45,6 @@ import {
   activeLoadoutWeapon,
   beltAcceptsInstance,
   beltStorageGrid,
-  canPlaceInstance,
-  clampItemCell,
-  containerLabel,
   EQUIP_SLOT_LABEL,
   findEquippedSlotIndex,
   findFreePlacement,
@@ -266,12 +263,18 @@ export function InventoryWorkspace({
   const activeWeaponSlot = state.loadout.activeIndex;
 
   const [selection, setSelection] = useState<SelectionRef | null>(null);
+  /** WP2/P5.5: seleção inicial da arma ativa roda só uma vez, na montagem. */
+  const didInitSelectionRef = useRef(false);
   /**
    * Seleção inicial útil: abre com a arma ativa na bancada em vez de um painel
-   * vazio. Clique do jogador continua vencendo; se a seleção for limpa (ex.:
-   * stash travada), volta para a arma ativa quando ela existe.
+   * vazio. Roda apenas na montagem; depois disso, clicar no vazio limpa a
+   * seleção e ela não é re-selecionada automaticamente.
    */
   useEffect(() => {
+    if (didInitSelectionRef.current) {
+      return;
+    }
+    didInitSelectionRef.current = true;
     if (selection !== null || !activeWeapon) {
       return;
     }
@@ -994,81 +997,15 @@ export function InventoryWorkspace({
     setSelection({ kind: 'safe', instanceId: item.instance.instanceId });
   };
 
-  const handleCellClick = (target: ContainerId, cell: Cell) => {
-    if (!resolved || resolved.kind !== 'container') {
+  /**
+   * WP2/P5.5: clicar em célula vazia apenas deseleciona o item — nunca move.
+   * Arraste e Ctrl+Clique continuam sendo os caminhos de movimentação.
+   */
+  const handleEmptyCellClick = () => {
+    if (pointerDrag.consumeClickSuppression() || consumeFastMoveClick()) {
       return;
     }
-    if (!stashAvailable && (resolved.container === 'stash' || target === 'stash')) {
-      reject('Essa grade não está acessível agora.');
-      return;
-    }
-
-    const targetGrid = gridFor(state, target, beltGrid);
-    if (!targetGrid) {
-      return;
-    }
-
-    const instance = resolved.item;
-    const footprint = itemFootprint(selectedDef);
-    const clamped = clampItemCell(
-      cell.x,
-      cell.y,
-      footprint.w,
-      footprint.h,
-      targetGrid.width,
-      targetGrid.height,
-    );
-
-    if (target === 'belt') {
-      if (!beltAcceptsInstance(instance, defs)) {
-        reject('O cinto só aceita itens 1×1.');
-        return;
-      }
-      // Guard canônico do backend quando a definição existe em ITEM_DEFS;
-      // previews com fixtures caem na checagem de footprint acima.
-      if (
-        resolveItemDef(ITEM_DEFS, instance.defId) &&
-        !canPlaceInBelt(targetGrid, instance, clamped.x, clamped.y)
-      ) {
-        reject('Não cabe no CINTO nessa posição.');
-        return;
-      }
-    }
-
-    if (
-      !canPlaceInstance(
-        targetGrid,
-        instance,
-        defs,
-        clamped.x,
-        clamped.y,
-        instance.instanceId,
-      )
-    ) {
-      reject(`Não cabe em ${containerLabel(target)} nessa posição.`);
-      return;
-    }
-
-    const sourceGrid = gridFor(state, resolved.container, beltGrid);
-    const sourceEntry = sourceGrid
-      ? findGridItem(sourceGrid, instance.instanceId)
-      : null;
-    if (
-      resolved.container === target &&
-      sourceEntry &&
-      isSameCell(clamped, { x: sourceEntry.x, y: sourceEntry.y })
-    ) {
-      return;
-    }
-
-    inventoryCommands.moveItem(
-      resolved.container,
-      target,
-      instance.instanceId,
-      clamped.x,
-      clamped.y,
-    );
-    emitUiSfx('ui_drop', 0.7);
+    setSelection(null);
   };
 
   const dragSession = pointerDrag.session;
@@ -1092,7 +1029,7 @@ export function InventoryWorkspace({
     onItemDoubleClick: handleItemDoubleClick,
     onItemPointerDown: (item: GridItem, event: ReactPointerEvent<HTMLButtonElement>) =>
       handleItemPointerDown(item, container, event),
-    onCellClick: (cell: Cell) => handleCellClick(container, cell),
+    onCellClick: handleEmptyCellClick,
   });
 
   /* ---------------------------------------------------------------------- */

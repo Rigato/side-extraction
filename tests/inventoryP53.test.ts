@@ -157,17 +157,17 @@ function progressionWithXp(
 /* -------------------------------------------------------------------------- */
 
 describe('P5.3 — peso estilo Tarkov', () => {
-  it('save inicial: 5,2 kg / 12 kg (43,3%) com pochete 0,4 + pistola 1,2 + kit 3,6', () => {
+  it('save inicial P5.5: 5,05 kg / 18 kg (teto 21,6) com pochete 0,25 + pistola 1,2 + kit 3,6', () => {
     const { system } = makeSystem(createDefaultSave({ now: FIXED_NOW }));
 
     expect(system.getBackpackWeightKg()).toBeCloseTo(3.6, 6);
-    expect(system.getCarriedWeightKg()).toBeCloseTo(5.2, 6);
-    expect(system.getMaxCarryWeightKg()).toBe(12);
-    expect(system.getMaxCarryLimitKg()).toBeCloseTo(14.4, 6);
-    expect(system.getWeightRatio()).toBeCloseTo(5.2 / 12, 6);
+    expect(system.getCarriedWeightKg()).toBeCloseTo(5.05, 6);
+    expect(system.getMaxCarryWeightKg()).toBe(18);
+    expect(system.getMaxCarryLimitKg()).toBeCloseTo(21.6, 6);
+    expect(system.getWeightRatio()).toBeCloseTo(5.05 / 18, 6);
     const uiWeight = system.getInventoryUiState().weight;
-    expect(uiWeight.kg).toBeCloseTo(5.2, 6);
-    expect(uiWeight.maxKg).toBe(12);
+    expect(uiWeight.kg).toBeCloseTo(5.05, 6);
+    expect(uiWeight.maxKg).toBe(18);
     expect(uiWeight.band).toBe('light');
   });
 
@@ -233,27 +233,27 @@ describe('P5.3 — peso estilo Tarkov', () => {
 
     const { system } = makeSystem(save);
     // SMG 2,6 + mods 1,55 = 4,15; pistola 1,2 + óptica 0,25 = 1,45;
-    // armadura 4,0 + capacete 1,2 + cinto 0,8 + mochila 1,1 = 7,1.
-    // Total equipado 12,7 kg; a sucata de 1,2 kg no safeGrid é isenta.
-    expect(system.getCarriedWeightKg()).toBeCloseTo(12.7, 6);
-    expect(system.getInventorySummary().weightKg).toBeCloseTo(12.7, 6);
+    // armadura 4,0 + capacete 1,2 + cinto 0,35 + mochila 0,65 = 6,2.
+    // Total equipado 11,8 kg; a sucata de 0,45 kg no safeGrid é isenta.
+    expect(system.getCarriedWeightKg()).toBeCloseTo(11.8, 6);
+    expect(system.getInventorySummary().weightKg).toBeCloseTo(11.8, 6);
   });
 
-  it('capacidade nominal por mochila (12/18/25/33/42) e sem mochila (8)', () => {
-    expect(getBackpackCarryCapacityKg('equip_backpack_pouch')).toBe(12);
-    expect(getBackpackCarryCapacityKg('equip_backpack_small')).toBe(18);
-    expect(getBackpackCarryCapacityKg('equip_backpack_basic')).toBe(25);
-    expect(getBackpackCarryCapacityKg('equip_backpack_large')).toBe(33);
+  it('capacidade nominal total por mochila (18/22/27/34/42) e sem mochila (14)', () => {
+    expect(getBackpackCarryCapacityKg('equip_backpack_pouch')).toBe(18);
+    expect(getBackpackCarryCapacityKg('equip_backpack_small')).toBe(22);
+    expect(getBackpackCarryCapacityKg('equip_backpack_basic')).toBe(27);
+    expect(getBackpackCarryCapacityKg('equip_backpack_large')).toBe(34);
     expect(getBackpackCarryCapacityKg('equip_backpack_expedition')).toBe(42);
-    expect(getBackpackCarryCapacityKg(null)).toBe(8);
-    expect(getBackpackCarryCapacityKg(undefined)).toBe(8);
-    expect(getBackpackCarryCapacityKg('loot_scrap')).toBe(8);
+    expect(getBackpackCarryCapacityKg(null)).toBe(14);
+    expect(getBackpackCarryCapacityKg(undefined)).toBe(14);
+    expect(getBackpackCarryCapacityKg('loot_scrap')).toBe(14);
 
     for (const [defId, capacity] of [
-      ['equip_backpack_pouch', 12],
-      ['equip_backpack_small', 18],
-      ['equip_backpack_basic', 25],
-      ['equip_backpack_large', 33],
+      ['equip_backpack_pouch', 18],
+      ['equip_backpack_small', 22],
+      ['equip_backpack_basic', 27],
+      ['equip_backpack_large', 34],
       ['equip_backpack_expedition', 42],
     ] as const) {
       const base = createDefaultSave({ now: FIXED_NOW });
@@ -280,7 +280,7 @@ describe('P5.3 — peso estilo Tarkov', () => {
     }
   });
 
-  it('sem mochila: 8 kg nominal e 9,6 kg de teto; logistics_capacity soma +6 kg', () => {
+  it('sem mochila: 14 kg nominal e 16,8 kg de teto; logistics_capacity soma +6 kg', () => {
     const base = createDefaultSave({ now: FIXED_NOW });
     const withoutBackpack = baseSave({
       loadout: {
@@ -298,17 +298,17 @@ describe('P5.3 — peso estilo Tarkov', () => {
     });
 
     const plain = makeSystem(withoutBackpack).system;
-    expect(plain.getMaxCarryWeightKg()).toBe(8);
-    expect(plain.getMaxCarryLimitKg()).toBeCloseTo(9.6, 6);
+    expect(plain.getMaxCarryWeightKg()).toBe(14);
+    expect(plain.getMaxCarryLimitKg()).toBeCloseTo(16.8, 6);
 
     const talented = makeSystem({
       ...withoutBackpack,
       progression: progressionWithXp(5950, ['logistics_capacity']),
     }).system;
-    expect(talented.getMaxCarryWeightKg()).toBe(14);
-    expect(talented.getMaxCarryLimitKg()).toBeCloseTo(16.8, 6);
+    expect(talented.getMaxCarryWeightKg()).toBe(20);
+    expect(talented.getMaxCarryLimitKg()).toBeCloseTo(24, 6);
 
-    // Com mochila: bônus soma sobre a capacidade do tier (18 + 6 = 24).
+    // Com mochila: bônus soma sobre a capacidade total do tier (18 + 6 = 24).
     const pouchTalented = makeSystem({
       ...baseSave(),
       loadout: {
@@ -318,8 +318,8 @@ describe('P5.3 — peso estilo Tarkov', () => {
       },
       progression: progressionWithXp(5950, ['logistics_capacity']),
     }).system;
-    expect(pouchTalented.getMaxCarryWeightKg()).toBe(18);
-    expect(pouchTalented.getMaxCarryLimitKg()).toBeCloseTo(21.6, 6);
+    expect(pouchTalented.getMaxCarryWeightKg()).toBe(24);
+    expect(pouchTalented.getMaxCarryLimitKg()).toBeCloseTo(28.8, 6);
   });
 
   it('bloqueia overweight considerando o peso equipado (armadura vestida)', () => {
@@ -341,21 +341,22 @@ describe('P5.3 — peso estilo Tarkov', () => {
       }),
     );
 
-    // Peso equipado: pistola 1,2 + pochete 0,4 + armadura 4,0 = 5,6 kg.
-    expect(system.getCarriedWeightKg()).toBeCloseTo(5.6, 6);
-    expect(system.getMaxCarryLimitKg()).toBeCloseTo(14.4, 6);
+    // Peso equipado: pistola 1,2 + pochete 0,25 + armadura 4,0 = 5,45 kg.
+    expect(system.getCarriedWeightKg()).toBeCloseTo(5.45, 6);
+    expect(system.getMaxCarryWeightKg()).toBe(18);
+    expect(system.getMaxCarryLimitKg()).toBeCloseTo(21.6, 6);
 
-    // 20× 40mm = 7,0 kg → 12,6 kg (aceito).
-    expect(system.tryAddLoot('ammo_40mm', 20)).toEqual({ ok: true });
-    expect(system.getCarriedWeightKg()).toBeCloseTo(12.6, 6);
+    // 40× 40mm = 14,0 kg → 19,45 kg (aceito; 4 pilhas de 10 encaixam na Pochete 3×3).
+    expect(system.tryAddLoot('ammo_40mm', 40)).toEqual({ ok: true });
+    expect(system.getCarriedWeightKg()).toBeCloseTo(19.45, 6);
 
-    // +10× 40mm = 3,5 kg → 16,1 kg > 14,4 kg: recusa por peso sem mutar.
+    // +10× 40mm = 3,5 kg → 22,95 kg > 21,6 kg: recusa por peso sem mutar.
     expect(system.tryAddLoot('ammo_40mm', 10)).toEqual({
       ok: false,
       reason: 'overweight',
     });
-    expect(system.countAmmo('40mm')).toBe(20);
-    expect(system.getCarriedWeightKg()).toBeCloseTo(12.6, 6);
+    expect(system.countAmmo('40mm')).toBe(40);
+    expect(system.getCarriedWeightKg()).toBeCloseTo(19.45, 6);
   });
 
   it('trocar a mochila recalcula peso carregado, capacidade nominal e teto', () => {
@@ -366,19 +367,75 @@ describe('P5.3 — peso estilo Tarkov', () => {
         ]),
       }),
     );
-    expect(system.getMaxCarryWeightKg()).toBe(12);
-    expect(system.getCarriedWeightKg()).toBeCloseTo(5.2, 6);
+    expect(system.getMaxCarryWeightKg()).toBe(18);
+    expect(system.getCarriedWeightKg()).toBeCloseTo(5.05, 6);
 
     expect(system.equipEquipment('bag-small', 'backpack')).toBe(true);
 
     expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_small');
     expect(system.getBackpack()).toMatchObject({ width: 5, height: 4 });
-    expect(system.getMaxCarryWeightKg()).toBe(18);
-    expect(system.getMaxCarryLimitKg()).toBeCloseTo(21.6, 6);
-    expect(system.getInventoryUiState().weight.maxKg).toBe(18);
-    // Kit 3,6 + pochete devolvida 0,4 na mochila + pistola 1,2 + compacta 0,7.
-    expect(system.getCarriedWeightKg()).toBeCloseTo(5.9, 6);
+    expect(system.getMaxCarryWeightKg()).toBe(22);
+    expect(system.getMaxCarryLimitKg()).toBeCloseTo(26.4, 6);
+    expect(system.getInventoryUiState().weight.maxKg).toBe(22);
+    // Kit 3,6 + pochete devolvida 0,25 na mochila + pistola 1,2 + compacta 0,45.
+    expect(system.getCarriedWeightKg()).toBeCloseTo(5.5, 6);
     expect(countDef(system.getBackpack(), 'equip_backpack_pouch')).toBe(1);
+  });
+
+  it('P5.5: loot empilha na mochila (sucata 3, eletrônicos 5, médicos 4) respeitando stackMax', () => {
+    const base = createDefaultSave({ now: FIXED_NOW });
+    const save = baseSave({
+      stash: grid(STASH_GRID.w, STASH_GRID.h),
+      backpack: grid(3, 3),
+      loadout: {
+        ...base.loadout,
+        weapons: [null, null],
+        activeIndex: 0,
+        equipment: {
+          armor: null,
+          helmet: null,
+          belt: null,
+          backpack: {
+            instanceId: 'eq-pouch-loot-stack',
+            defId: 'equip_backpack_pouch',
+            quantity: 1,
+          },
+        },
+      },
+    });
+    const { system } = makeSystem(save);
+    const quantitiesOf = (defId: ItemId): number[] =>
+      system
+        .getBackpack()
+        .items.filter((gridEntry) => gridEntry.instance.defId === defId)
+        .map((gridEntry) => gridEntry.instance.quantity)
+        .sort((a, b) => a - b);
+
+    expect(system.tryAddLoot('loot_scrap', 4)).toEqual({ ok: true });
+    expect(quantitiesOf('loot_scrap')).toEqual([1, 3]);
+    expect(countDef(system.getBackpack(), 'loot_scrap')).toBe(4);
+    expect(system.getCarriedWeightKg()).toBeCloseTo(0.25 + 4 * 0.45, 6);
+
+    // +2 completa a pilha parcial 1/3 → [3, 3] sem nova célula.
+    expect(system.tryAddLoot('loot_scrap', 2)).toEqual({ ok: true });
+    expect(quantitiesOf('loot_scrap')).toEqual([3, 3]);
+    expect(countDef(system.getBackpack(), 'loot_scrap')).toBe(6);
+    expect(system.getCarriedWeightKg()).toBeCloseTo(0.25 + 6 * 0.45, 6);
+
+    expect(system.tryAddLoot('loot_electronics', 6)).toEqual({ ok: true });
+    expect(quantitiesOf('loot_electronics')).toEqual([1, 5]);
+    expect(countDef(system.getBackpack(), 'loot_electronics')).toBe(6);
+
+    expect(system.tryAddLoot('loot_medsupplies', 5)).toEqual({ ok: true });
+    expect(quantitiesOf('loot_medsupplies')).toEqual([1, 4]);
+    expect(countDef(system.getBackpack(), 'loot_medsupplies')).toBe(5);
+
+    // 2 + 2 + 2 pilhas 1×1 = 6 células na Pochete 3×3; peso total coerente.
+    expect(system.getBackpack().items).toHaveLength(6);
+    expect(system.getCarriedWeightKg()).toBeCloseTo(
+      0.25 + 6 * 0.45 + 6 * 0.2 + 5 * 0.25,
+      6,
+    );
   });
 });
 
@@ -391,36 +448,42 @@ describe('P5.3 — 5 tiers de mochilas (guardadas 1×1)', () => {
     defId: ItemId;
     stored: { w: number; h: number };
     internal: { w: number; h: number };
+    bonus: number;
     capacity: number;
   }> = [
     {
       defId: 'equip_backpack_pouch',
       stored: BACKPACK_GRID_POUCH,
       internal: { w: 3, h: 3 },
-      capacity: 12,
+      bonus: 4,
+      capacity: 18,
     },
     {
       defId: 'equip_backpack_small',
       stored: BACKPACK_GRID_SMALL,
       internal: { w: 5, h: 4 },
-      capacity: 18,
+      bonus: 8,
+      capacity: 22,
     },
     {
       defId: 'equip_backpack_basic',
       stored: BACKPACK_GRID_BASIC,
       internal: { w: 6, h: 5 },
-      capacity: 25,
+      bonus: 13,
+      capacity: 27,
     },
     {
       defId: 'equip_backpack_large',
       stored: BACKPACK_GRID_LARGE,
       internal: { w: 8, h: 6 },
-      capacity: 33,
+      bonus: 20,
+      capacity: 34,
     },
     {
       defId: 'equip_backpack_expedition',
       stored: BACKPACK_GRID_EXPEDITION,
       internal: { w: 10, h: 7 },
+      bonus: 28,
       capacity: 42,
     },
   ];
@@ -431,7 +494,7 @@ describe('P5.3 — 5 tiers de mochilas (guardadas 1×1)', () => {
       expect(def, tier.defId).toBeDefined();
       expect(def?.grid, tier.defId).toEqual({ w: 1, h: 1 });
       expect(def?.equipment?.backpackGrid, tier.defId).toEqual(tier.internal);
-      expect(def?.equipment?.carryCapacityKg, tier.defId).toBe(tier.capacity);
+      expect(def?.equipment?.carryCapacityKg, tier.defId).toBe(tier.bonus);
     }
   });
 
@@ -497,6 +560,26 @@ describe('P5.3 — 5 tiers de mochilas (guardadas 1×1)', () => {
       },
     });
     const { system, toasts } = makeSystem(save, sink);
+
+    // P5.5: materiais já estão em pilhas (sucata stackMax 3, eletrônicos 5,
+    // médicos 4) e o craft consome por quantidade acumulada nessas pilhas.
+    const scrapStacks = system
+      .getStash()
+      .items.filter((gridEntry) => gridEntry.instance.defId === 'loot_scrap');
+    const electronicsStacks = system
+      .getStash()
+      .items.filter((gridEntry) => gridEntry.instance.defId === 'loot_electronics');
+    const medStacks = system
+      .getStash()
+      .items.filter((gridEntry) => gridEntry.instance.defId === 'loot_medsupplies');
+    expect(scrapStacks).toHaveLength(5);
+    expect(scrapStacks.map((gridEntry) => gridEntry.instance.quantity).sort((a, b) => a - b)).toEqual([
+      2, 3, 3, 3, 3,
+    ]);
+    expect(electronicsStacks.map((gridEntry) => gridEntry.instance.quantity)).toEqual([5, 5]);
+    expect(medStacks.map((gridEntry) => gridEntry.instance.quantity).sort((a, b) => a - b)).toEqual([
+      2, 4,
+    ]);
 
     expect(system.craftItem('craft_backpack_expedition')).toBe(true);
 
@@ -645,13 +728,12 @@ describe('P5.3 — Pet bloqueado até fabricar o Mini-Drone', () => {
     });
     const { system } = makeSystem(save, sink);
 
-    for (let index = 0; index < 4; index += 1) {
-      const med = findDef(system.getStash(), 'loot_medsupplies');
-      expect(med, `med ${index}`).toBeDefined();
-      expect(
-        system.moveItem('stash', 'backpack', med?.instance.instanceId ?? ''),
-      ).toBe(true);
-    }
+    const med = findDef(system.getStash(), 'loot_medsupplies');
+    expect(med).toBeDefined();
+    expect(med?.instance.quantity).toBe(4);
+    expect(
+      system.moveItem('stash', 'backpack', med?.instance.instanceId ?? ''),
+    ).toBe(true);
     expect(countDef(system.getBackpack(), 'loot_medsupplies')).toBe(4);
 
     expect(system.craftItem('craft_pet_drone')).toBe(true);

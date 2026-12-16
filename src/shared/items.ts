@@ -72,7 +72,10 @@ export interface EquipmentDef {
   readonly beltSlots?: number;
   /** Mochila: grade de armazenamento que ela fornece ao ser equipada. */
   readonly backpackGrid?: GridSize;
-  /** Mochila: capacidade nominal de peso do operador em kg (P5.3). */
+  /**
+   * Capacidade de carga em kg (P5.5): bônus ADITIVO sobre a base de 14 kg do
+   * operador (mochila ou cinto; ausente = 0). Nunca é um total absoluto.
+   */
   readonly carryCapacityKg?: number;
   /**
    * Capacete/máscara: fração de resistência a gás tóxico (0,85 = 85%).
@@ -142,10 +145,13 @@ export const STASH_GRID: GridSize = { w: 12, h: 8 };
 /** Capacidade legada da mochila em kg para ratio 1,0 (P5.3 usa a capacidade da mochila). */
 export const MAX_CARRY_WEIGHT_KG = 40;
 
-/** Capacidade nominal sem mochila equipada (P5.3): 8 kg. */
-export const NO_BACKPACK_CARRY_CAPACITY_KG = 8;
+/** Capacidade nominal base do operador sem cinto/mochila (P5.5): 14 kg. */
+export const BASE_OPERATOR_CARRY_CAPACITY_KG = 14;
 
-/** Ratio máximo aceito pelo WeightSystem (48 kg). */
+/** Capacidade nominal sem mochila equipada (alias da base do operador): 14 kg. */
+export const NO_BACKPACK_CARRY_CAPACITY_KG = BASE_OPERATOR_CARRY_CAPACITY_KG;
+
+/** Ratio máximo aceito pelo WeightSystem (teto = nominal × 1,2). */
 export const MAX_WEIGHT_RATIO = 1.2;
 
 /** Redução de dano do colete básico (E3): 25% fixo, sem durabilidade. */
@@ -514,12 +520,13 @@ const ITEM_DEFINITIONS = {
     name: 'Cinto Tático',
     category: 'equipment',
     grid: { w: 2, h: 1 },
-    weightKg: 0.8,
+    weightKg: 0.35,
     stackMax: 1,
     value: 25,
     equipment: {
       slot: 'belt',
       beltSlots: BELT_SLOTS_BASIC,
+      carryCapacityKg: 2,
     },
   },
   equip_belt_t2: {
@@ -528,12 +535,13 @@ const ITEM_DEFINITIONS = {
     description: 'Cinto tático de 4 slots 1×1 para reserva de campo.',
     category: 'equipment',
     grid: { w: 2, h: 1 },
-    weightKg: 0.9,
+    weightKg: 0.45,
     stackMax: 1,
     value: 70,
     equipment: {
       slot: 'belt',
       beltSlots: BELT_SLOTS_T2,
+      carryCapacityKg: 4,
     },
   },
   equip_belt_t3: {
@@ -542,87 +550,88 @@ const ITEM_DEFINITIONS = {
     description: 'Cinto de assalto com 5 slots 1×1 para munição e itens rápidos.',
     category: 'equipment',
     grid: { w: 2, h: 1 },
-    weightKg: 1.0,
+    weightKg: 0.55,
     stackMax: 1,
     value: 140,
     equipment: {
       slot: 'belt',
       beltSlots: BELT_SLOTS_T3,
+      carryCapacityKg: 6,
     },
   },
   equip_backpack_pouch: {
     id: 'equip_backpack_pouch',
     name: 'Pochete Improvisada',
-    description: 'Pochete leve de 3×3 com capacidade de 12 kg para o início da jornada.',
+    description: 'Pochete leve de 3×3 com capacidade total de 18 kg para o início da jornada.',
     category: 'equipment',
     grid: { w: 1, h: 1 },
-    weightKg: 0.4,
+    weightKg: 0.25,
     stackMax: 1,
     value: 35,
     equipment: {
       slot: 'backpack',
       backpackGrid: { ...BACKPACK_GRID_POUCH },
-      carryCapacityKg: 12,
+      carryCapacityKg: 4,
     },
   },
   equip_backpack_basic: {
     id: 'equip_backpack_basic',
     name: 'Mochila Tática',
-    description: 'Mochila tática de 6×5 com capacidade de 25 kg.',
+    description: 'Mochila tática de 6×5 com capacidade total de 27 kg.',
     category: 'equipment',
     grid: { w: 1, h: 1 },
-    weightKg: 1.1,
+    weightKg: 0.65,
     stackMax: 1,
     value: 40,
     equipment: {
       slot: 'backpack',
       backpackGrid: { ...BACKPACK_GRID_BASIC },
-      carryCapacityKg: 25,
+      carryCapacityKg: 13,
     },
   },
   equip_backpack_small: {
     id: 'equip_backpack_small',
     name: 'Mochila Compacta',
-    description: 'Mochila leve de 5×4 com capacidade de 18 kg para cargas enxutas.',
+    description: 'Mochila leve de 5×4 com capacidade total de 22 kg para cargas enxutas.',
     category: 'equipment',
     grid: { w: 1, h: 1 },
-    weightKg: 0.7,
+    weightKg: 0.45,
     stackMax: 1,
     value: 30,
     equipment: {
       slot: 'backpack',
       backpackGrid: { ...BACKPACK_GRID_SMALL },
-      carryCapacityKg: 18,
+      carryCapacityKg: 8,
     },
   },
   equip_backpack_large: {
     id: 'equip_backpack_large',
     name: 'Mochila de Carga',
-    description: 'Mochila grande de 8×6 com capacidade de 33 kg para extrações longas.',
+    description: 'Mochila grande de 8×6 com capacidade total de 34 kg para extrações longas.',
     category: 'equipment',
     grid: { w: 1, h: 1 },
-    weightKg: 1.6,
+    weightKg: 0.9,
     stackMax: 1,
     value: 190,
     equipment: {
       slot: 'backpack',
       backpackGrid: { ...BACKPACK_GRID_LARGE },
-      carryCapacityKg: 33,
+      carryCapacityKg: 20,
     },
   },
   equip_backpack_expedition: {
     id: 'equip_backpack_expedition',
     name: 'Mochila de Expedição',
-    description: 'Mochila de expedição de 10×7 com capacidade de 42 kg; não vendida no Comerciante.',
+    description: 'Mochila de expedição de 10×7 com capacidade total de 42 kg; não vendida no Comerciante.',
     category: 'equipment',
     grid: { w: 1, h: 1 },
-    weightKg: 2.2,
+    weightKg: 1.2,
     stackMax: 1,
     value: 400,
     equipment: {
       slot: 'backpack',
       backpackGrid: { ...BACKPACK_GRID_EXPEDITION },
-      carryCapacityKg: 42,
+      carryCapacityKg: 28,
     },
   },
   equip_helmet_tactical: {
@@ -711,17 +720,17 @@ const ITEM_DEFINITIONS = {
     name: 'Sucata',
     category: 'loot',
     grid: { w: 1, h: 1 },
-    weightKg: 1.2,
-    stackMax: 1,
+    weightKg: 0.45,
+    stackMax: 3,
     value: 10,
   },
   loot_electronics: {
     id: 'loot_electronics',
     name: 'Eletrônicos',
     category: 'loot',
-    grid: { w: 1, h: 2 },
-    weightKg: 1.4,
-    stackMax: 1,
+    grid: { w: 1, h: 1 },
+    weightKg: 0.2,
+    stackMax: 5,
     value: 35,
   },
   loot_medsupplies: {
@@ -729,8 +738,8 @@ const ITEM_DEFINITIONS = {
     name: 'Suprimentos médicos',
     category: 'loot',
     grid: { w: 1, h: 1 },
-    weightKg: 0.8,
-    stackMax: 1,
+    weightKg: 0.25,
+    stackMax: 4,
     value: 20,
   },
 } as const satisfies Readonly<Record<ItemId, ItemDef>>;
@@ -767,14 +776,53 @@ export function isStackable(def: ItemDef): boolean {
 }
 
 /**
- * Capacidade nominal de peso do operador pela mochila informada.
- * Sem mochila (ou defId desconhecido/não-mochila) = `NO_BACKPACK_CARRY_CAPACITY_KG` (8 kg).
+ * Capacidade nominal de carga do operador (P5.5): base 14 kg + bônus aditivo
+ * de cinto + bônus aditivo de mochila + bônus de talento sanitizado (finito e
+ * positivo; caso contrário 0).
+ *
+ * Aceita estruturalmente `EquipmentState`, `inventory.loadout.equipment` ou
+ * objetos parciais `{ belt?, backpack? }`.
+ */
+export function computeCarryCapacityKg(
+  equipment:
+    | {
+        readonly belt?: { readonly defId: ItemId } | null;
+        readonly backpack?: { readonly defId: ItemId } | null;
+      }
+    | null
+    | undefined,
+  skillBonusKg = 0,
+): number {
+  const beltDefId = equipment?.belt?.defId;
+  const backpackDefId = equipment?.backpack?.defId;
+  const beltBonusKg = beltDefId
+    ? (getItemDef(beltDefId)?.equipment?.carryCapacityKg ?? 0)
+    : 0;
+  const backpackBonusKg = backpackDefId
+    ? (getItemDef(backpackDefId)?.equipment?.carryCapacityKg ?? 0)
+    : 0;
+  const safeSkillBonusKg =
+    typeof skillBonusKg === 'number' &&
+    Number.isFinite(skillBonusKg) &&
+    skillBonusKg > 0
+      ? skillBonusKg
+      : 0;
+  return (
+    BASE_OPERATOR_CARRY_CAPACITY_KG +
+    beltBonusKg +
+    backpackBonusKg +
+    safeSkillBonusKg
+  );
+}
+
+/**
+ * Capacidade nominal TOTAL considerando só a mochila informada (sem cinto e
+ * sem talento): base 14 kg + bônus da mochila (18/22/27/34/42 kg).
+ * Sem mochila (ou defId desconhecido/não-mochila) = 14 kg.
+ * Consumidores novos devem usar `computeCarryCapacityKg`.
  */
 export function getBackpackCarryCapacityKg(
   defId: string | null | undefined,
 ): number {
-  if (!defId) {
-    return NO_BACKPACK_CARRY_CAPACITY_KG;
-  }
-  return getItemDef(defId)?.equipment?.carryCapacityKg ?? NO_BACKPACK_CARRY_CAPACITY_KG;
+  return computeCarryCapacityKg({ backpack: defId ? { defId } : null }, 0);
 }

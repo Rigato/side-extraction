@@ -5,7 +5,7 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { ITEM_DEFS } from '../../src/shared/items';
+import { ITEM_DEFS, computeCarryCapacityKg } from '../../src/shared/items';
 import { CraftingPanel } from '../../src/ui/base/CraftingPanel';
 import { ItemDetails } from '../../src/ui/inventory/ItemDetails';
 import {
@@ -14,18 +14,21 @@ import {
   PetSafePanel,
 } from '../../src/ui/inventory/PetSafePanel';
 import { InventoryWorkspace } from '../../src/ui/inventory/InventoryWorkspace';
+import type { InventoryUiState } from '../../src/shared/state';
 import { makeGrid, makeInventoryState, makeItem } from './helpers';
 
 const BACKPACK_TIERS: ReadonlyArray<{
   defId: string;
   name: string;
   grid: string;
+  bonus: number;
+  total: number;
 }> = [
-  { defId: 'equip_backpack_pouch', name: 'Pochete Improvisada', grid: '3×3' },
-  { defId: 'equip_backpack_small', name: 'Mochila Compacta', grid: '5×4' },
-  { defId: 'equip_backpack_basic', name: 'Mochila Tática', grid: '6×5' },
-  { defId: 'equip_backpack_large', name: 'Mochila de Carga', grid: '8×6' },
-  { defId: 'equip_backpack_expedition', name: 'Mochila de Expedição', grid: '10×7' },
+  { defId: 'equip_backpack_pouch', name: 'Pochete Improvisada', grid: '3×3', bonus: 4, total: 18 },
+  { defId: 'equip_backpack_small', name: 'Mochila Compacta', grid: '5×4', bonus: 8, total: 22 },
+  { defId: 'equip_backpack_basic', name: 'Mochila Tática', grid: '6×5', bonus: 13, total: 27 },
+  { defId: 'equip_backpack_large', name: 'Mochila de Carga', grid: '8×6', bonus: 20, total: 34 },
+  { defId: 'equip_backpack_expedition', name: 'Mochila de Expedição', grid: '10×7', bonus: 28, total: 42 },
 ];
 
 function withBackpack(defId: string) {
@@ -106,14 +109,21 @@ describe('Mochilas P5.3 — 5 tiers na faixa de equipamento e nos detalhes', () 
       );
       expect(container.textContent, tier.defId).toContain('GRADE1×1');
       expect(container.textContent, tier.defId).toContain(`CAPACIDADEgrade ${tier.grid}`);
+      expect(container.textContent, tier.defId).toContain('CARGA');
+      expect(container.textContent, tier.defId).toContain(`+${tier.bonus} kg`);
       unmount();
     }
   });
 
-  it('capacidades nominais por tier seguem o contrato (12/18/25/33/42 kg)', () => {
+  it('bônus aditivos por tier (4/8/13/20/28) e totais com base 14 (18/22/27/34/42 kg)', () => {
     expect(
       BACKPACK_TIERS.map((tier) => ITEM_DEFS[tier.defId]?.equipment?.carryCapacityKg),
-    ).toEqual([12, 18, 25, 33, 42]);
+    ).toEqual([4, 8, 13, 20, 28]);
+    expect(
+      BACKPACK_TIERS.map((tier) =>
+        computeCarryCapacityKg({ backpack: { defId: tier.defId } }),
+      ),
+    ).toEqual([18, 22, 27, 34, 42]);
   });
 });
 
@@ -134,17 +144,45 @@ describe('CraftingPanel — teto de peso acompanha a mochila equipada (P5.3)', (
     { instance: makeItem('p5-scrap-b', 'loot_scrap'), x: 1, y: 0 },
   ]);
 
-  function stateWith(defId: string, kg: number) {
+  function stateWith(
+    defId: string,
+    kg: number,
+    overrides: {
+      readonly beltDefId?: string | null;
+      readonly logistics?: boolean;
+    } = {},
+  ) {
+    const baseLoadout = withBackpack(defId).loadout;
+    const equipment = baseLoadout.equipment!;
+    const belt =
+      overrides.beltDefId === null
+        ? null
+        : overrides.beltDefId
+          ? makeItem(`p5-belt-${overrides.beltDefId}`, overrides.beltDefId)
+          : equipment.belt;
     return makeInventoryState({
       stash: fullStash,
       backpack: ingredients,
-      // 2 sucatas ⇒ 2,4 kg na mochila; 42,4 − 2,4 = 40 kg de cinto/equipamento.
+      // P5.5: 2 sucatas = 0,9 kg na mochila; beltWeightKg do painel = kg − 0,9.
       weight: { kg, maxKg: 48, ratio: kg / 48, band: 'light' },
-      loadout: withBackpack(defId).loadout,
+      loadout: {
+        ...baseLoadout,
+        equipment: { ...equipment, belt },
+      },
+      ...(overrides.logistics
+        ? {
+            progression: {
+              xp: 5950,
+              level: 6,
+              unspentPoints: 0,
+              allocated: { logistics_capacity: 1 },
+            } as InventoryUiState['progression'],
+          }
+        : {}),
     });
   }
 
-  it('pochete (12 kg) recusa craft por peso; expedição (42 kg) libera o mesmo craft', () => {
+  it('pochete (18 + cinto 2 = 20 ⇒ teto 24) recusa; expedição (14+28+2=44 ⇒ 52,8) libera', () => {
     const { rerender } = render(
       <CraftingPanel state={stateWith('equip_backpack_pouch', 42.4)} />,
     );
@@ -157,6 +195,34 @@ describe('CraftingPanel — teto de peso acompanha a mochila equipada (P5.3)', (
 
     rerender(
       <CraftingPanel state={stateWith('equip_backpack_expedition', 42.4)} />,
+    );
+    expect(button().disabled).toBe(false);
+  });
+
+  it('cinto soma bônus no teto e logistics_capacity (+6 kg) libera o craft excedido', () => {
+    // Pochete 18 + cinto T3 6 = 24 nominal (teto 28,8). Mochila(kg)-0,9 = 27,9
+    // de cinto/equipado + saída 0,45 = 28,35 ≤ 28,8 ⇒ aceita.
+    const withBeltT3 = stateWith('equip_backpack_pouch', 28.8, {
+      beltDefId: 'equip_belt_t3',
+    });
+    const { rerender } = render(<CraftingPanel state={withBeltT3} />);
+    const button = () =>
+      screen.getByRole('button', {
+        name: 'Fabricar Munição 9mm ×30',
+      }) as HTMLButtonElement;
+    expect(button().disabled).toBe(false);
+
+    // Sem cinto: base 14 + pochete 4 = 18 nominal (teto 21,6) ⇒ peso excedido.
+    rerender(<CraftingPanel state={stateWith('equip_backpack_pouch', 28.8, { beltDefId: null })} />);
+    expect(button().disabled).toBe(true);
+    expect(document.body.textContent).toContain('PESO EXCEDIDO');
+
+    // Pochete + cinto básico (20 nominal, teto 24) com logistics (+6) = 26
+    // nominal, teto 31,2: o mesmo peso 27,9 + 0,45 = 28,35 passa a caber.
+    rerender(<CraftingPanel state={stateWith('equip_backpack_pouch', 27.9)} />);
+    expect(button().disabled).toBe(true);
+    rerender(
+      <CraftingPanel state={stateWith('equip_backpack_pouch', 27.9, { logistics: true })} />,
     );
     expect(button().disabled).toBe(false);
   });

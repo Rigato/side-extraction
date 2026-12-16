@@ -259,6 +259,8 @@ interface EnemyRuntime {
   lastDamageAtMs: number;
   stateEnteredAtMs: number;
   repositionTarget: Vec2 | null;
+  /** `true` quando `repositionTarget.y` já é o nível do piso (não centro do corpo). */
+  repositionTargetFloorY: boolean;
   repositionRoomId: string | null;
   flankReached: boolean;
   flankReadyAtMs: number;
@@ -305,7 +307,8 @@ function lootCapacityFor(archetype: EnemyArchetype): number {
 const SHOT_RNG_SALT = 0x9e3779b9;
 const ROAM_RNG_SALT = 0x85ebca6b;
 const HEAL_SAFE_AFTER_DAMAGE_MS = 600;
-const ASSAULT_ORDER_DURATION_MS = 15_000;
+const ASSAULT_ORDER_DURATION_MS = 45_000;
+const ASSAULT_ARRIVAL_DISTANCE_PX = 48;
 const FLANK_REACHED_DISTANCE_PX = 30;
 const COMBAT_TRACKING_STATES: ReadonlySet<string> = new Set([
   'engage',
@@ -536,6 +539,8 @@ export class EnemyAiSystem {
           runtime.repositionTarget = plan.flankPoint
             ? { x: plan.flankPoint.x, y: plan.flankPoint.y }
             : { x: plan.targetPoint.x, y: plan.targetPoint.y };
+          // `targetPoint`/`flankPoint` de reforço vêm no nível do piso.
+          runtime.repositionTargetFloorY = true;
           runtime.repositionRoomId = null;
           runtime.flankReached = false;
           runtime.flankReadyAtMs = now + runtime.profile.flankCooldownMs;
@@ -596,6 +601,7 @@ export class EnemyAiSystem {
       runtime.lastDamageAtMs = 0;
       runtime.stateEnteredAtMs = now;
       runtime.repositionTarget = null;
+      runtime.repositionTargetFloorY = false;
       runtime.repositionRoomId = null;
       runtime.flankReached = false;
       runtime.flankReadyAtMs = 0;
@@ -734,6 +740,7 @@ export class EnemyAiSystem {
       lastDamageAtMs: 0,
       stateEnteredAtMs: now,
       repositionTarget: null,
+      repositionTargetFloorY: false,
       repositionRoomId: null,
       flankReached: false,
       flankReadyAtMs: 0,
@@ -922,12 +929,26 @@ export class EnemyAiSystem {
       isBehindTarget(enemy.eye, visible.center, aimDeg, 110);
     const canFlank =
       profile.flanks && this.canFlank(runtime, visible?.center ?? runtime.alertPoint);
+    const flankTarget = runtime.repositionTarget;
+    const flankTargetRoom = flankTarget && nav
+      ? runtime.repositionRoomId ?? roomIdAtPoint(nav, flankTarget)
+      : null;
+    const flankSameRoom =
+      !nav ||
+      !runtime.roomId ||
+      !flankTargetRoom ||
+      flankTargetRoom === runtime.roomId;
+    const flankTargetFeetY = flankTarget
+      ? flankTarget.y +
+        (runtime.repositionTargetFloorY ? 0 : ENEMY_PHYSICS.height / 2)
+      : 0;
     const flankReached =
       runtime.state === 'reposition_flank' &&
-      runtime.repositionTarget !== null &&
+      flankTarget !== null &&
+      flankSameRoom &&
       Math.hypot(
-        runtime.repositionTarget.x - enemy.x,
-        runtime.repositionTarget.y - enemy.y,
+        flankTarget.x - enemy.x,
+        flankTargetFeetY - enemy.y,
       ) <= FLANK_REACHED_DISTANCE_PX;
     if (flankReached) {
       runtime.flankReached = true;
@@ -962,7 +983,12 @@ export class EnemyAiSystem {
       vaultRoomId: nav?.vaultRoomId ?? null,
       behindTarget,
       assaultOrder,
-      assaultRemainingMs: Math.max(0, runtime.assaultUntilMs - now),
+      // A FSM desconta `delta` internamente: passar o restante no início do
+      // tick evita expirar a ordem um tick antes dos 45 s.
+      assaultRemainingMs: Math.max(
+        0,
+        runtime.assaultUntilMs - now + delta,
+      ),
       flankReached: runtime.flankReached || flankReached,
     });
 
@@ -1534,8 +1560,15 @@ export class EnemyAiSystem {
 
   /**
    * Move em direção a um ponto usando sonda de terreno + pulo em plataforma
-   * one-way + drop-through. `target.y` é normalizado como centro de corpo
-   * (mesmo referencial de `AiTargetCandidate.center`).
+   * one-way + drop-through.
+   *
+   * Convenção de coordenadas: por padrão `target.y` é o CENTRO do corpo
+   * (mesmo referencial de `AiTargetCandidate.center`), então somamos
+   * `height / 2` para chegar aos pés. Pontos já no nível do piso — transição
+   * de sala, porta, cobertura e alvos `floor` de flanco — passam
+   * `targetYMode: 'floor'` e NÃO recebem o offset vertical (antes o
+   * `+halfHeight` fazia o inimigo achar que o alvo estava meio corpo abaixo e
+   * disparava drop-through/pulo indevidos na soleira).
    */
   private moveToward(
     runtime: EnemyRuntime,
@@ -1546,6 +1579,7 @@ export class EnemyAiSystem {
       readonly stopDistancePx?: number;
       readonly allowJump?: boolean;
       readonly allowDrop?: boolean;
+      readonly targetYMode?: 'center' | 'floor';
     } = {},
   ): void {
     const enemy = runtime.enemy;
@@ -1555,7 +1589,8 @@ export class EnemyAiSystem {
       return;
     }
     const halfHeight = ENEMY_PHYSICS.height / 2;
-    const targetFeetY = target.y + halfHeight;
+    const targetFeetY =
+      target.y + (options.targetYMode === 'floor' ? 0 : halfHeight);
     const dx = target.x - enemy.x;
     const dy = targetFeetY - enemy.y;
     const stop = Math.max(0, options.stopDistancePx ?? 0);
@@ -1702,6 +1737,7 @@ export class EnemyAiSystem {
           stopDistancePx: 6,
           allowJump: true,
           allowDrop: true,
+          targetYMode: 'floor',
         });
         return;
       }
@@ -1745,6 +1781,7 @@ export class EnemyAiSystem {
         stopDistancePx: 6,
         allowJump: true,
         allowDrop: true,
+        targetYMode: 'floor',
       });
     } else {
       enemy.arcadeBody.setVelocityX(0);
@@ -1787,6 +1824,9 @@ export class EnemyAiSystem {
       x: plan.targetPoint.x,
       y: plan.targetPoint.y,
     };
+    // `platform`/`room` apontam para topo de plataforma ou ponto de transição
+    // (piso); `side` herda o âncora do alvo (centro do corpo).
+    runtime.repositionTargetFloorY = plan.kind !== 'side';
     runtime.repositionRoomId = plan.roomId;
     runtime.flankReached = false;
     runtime.flankReadyAtMs = now + runtime.profile.flankCooldownMs;
@@ -1798,7 +1838,7 @@ export class EnemyAiSystem {
     tuning: EnemyAiTuning,
     now: number,
     speedFactor: number,
-    _nav: SectorNavigation | null,
+    nav: SectorNavigation | null,
   ): void {
     const enemy = runtime.enemy;
     const target = runtime.repositionTarget;
@@ -1812,21 +1852,58 @@ export class EnemyAiSystem {
     } else if (runtime.alertPoint) {
       enemy.setAimTarget(runtime.alertPoint);
     }
-    const distance = Math.hypot(target.x - enemy.x, target.y - enemy.y);
-    if (distance <= FLANK_REACHED_DISTANCE_PX) {
-      runtime.flankReached = true;
-      enemy.arcadeBody.setVelocityX(0);
-      return;
-    }
     const speed =
       enemy.archetype.speed *
       tuning.approachSpeedFactor *
       1.05 *
       speedFactor *
       this.aggression();
+
+    // Navegação entre salas: se o alvo do flanco está em outra sala, cruza as
+    // portas pelo grafo (`nextRoomToward` + `roomTransitionPoint`) até entrar
+    // na sala destino; só então considera chegada/`flankReached`.
+    const targetRoomId = nav
+      ? runtime.repositionRoomId ?? roomIdAtPoint(nav, target)
+      : null;
+    const inTargetRoom =
+      !nav ||
+      !runtime.roomId ||
+      !targetRoomId ||
+      targetRoomId === runtime.roomId;
+    if (!inTargetRoom && nav && runtime.roomId && targetRoomId) {
+      const next = nextRoomToward(nav, runtime.roomId, targetRoomId);
+      if (next) {
+        const transition = roomTransitionPoint(
+          nav,
+          runtime.roomId,
+          next,
+          { x: enemy.x, y: enemy.y },
+        );
+        if (transition) {
+          runtime.flankReached = false;
+          this.moveToward(runtime, transition, speed, now, {
+            allowJump: runtime.profile.verticalTraversal,
+            allowDrop: runtime.profile.verticalTraversal,
+            targetYMode: 'floor',
+          });
+          return;
+        }
+      }
+    }
+
+    const targetFeetY =
+      target.y +
+      (runtime.repositionTargetFloorY ? 0 : ENEMY_PHYSICS.height / 2);
+    const distance = Math.hypot(target.x - enemy.x, targetFeetY - enemy.y);
+    if (inTargetRoom && distance <= FLANK_REACHED_DISTANCE_PX) {
+      runtime.flankReached = true;
+      enemy.arcadeBody.setVelocityX(0);
+      return;
+    }
     this.moveToward(runtime, target, speed, now, {
       allowJump: runtime.profile.verticalTraversal,
       allowDrop: runtime.profile.verticalTraversal,
+      targetYMode: runtime.repositionTargetFloorY ? 'floor' : 'center',
     });
   }
 
@@ -1937,6 +2014,7 @@ export class EnemyAiSystem {
             stopDistancePx: 8,
             allowJump: profile.verticalTraversal,
             allowDrop: profile.verticalTraversal,
+            targetYMode: 'floor',
           });
           if (threatPoint) {
             enemy.setAimTarget(threatPoint);
@@ -1957,6 +2035,7 @@ export class EnemyAiSystem {
         stopDistancePx: 14,
         allowJump: profile.verticalTraversal,
         allowDrop: profile.verticalTraversal,
+        targetYMode: 'floor',
       });
       if (threatPoint) {
         enemy.setAimTarget(threatPoint);
@@ -2094,8 +2173,8 @@ export class EnemyAiSystem {
 
     enemy.setAimTarget(point);
 
-    let targetX = point.x;
-    let targetY = point.y;
+    let destination: Vec2 = point;
+    let overTransition = false;
     if (nav && runtime.roomId) {
       const pointRoom = roomIdAtPoint(nav, point);
       if (pointRoom && pointRoom !== runtime.roomId) {
@@ -2108,16 +2187,19 @@ export class EnemyAiSystem {
             { x: enemy.x, y: enemy.y },
           );
           if (transition) {
-            targetX = transition.x;
-            targetY = transition.y;
+            destination = transition;
+            overTransition = true;
           }
         }
       }
     }
 
-    const dx = targetX - enemy.x;
-    const dy = targetY - enemy.y;
-    if (Math.abs(dx) <= tuning.stopDistancePx && Math.abs(dy) <= 40) {
+    const dx = destination.x - enemy.x;
+    const dy = destination.y - enemy.y;
+    // Em trânsito entre salas, exige chegar perto do ponto projetado (48 px
+    // dentro da sala destino) para não parar na fronteira sem atualizar a sala.
+    const stopDistancePx = overTransition ? 8 : tuning.stopDistancePx;
+    if (Math.abs(dx) <= stopDistancePx && Math.abs(dy) <= 40) {
       enemy.arcadeBody.setVelocityX(0);
       return;
     }
@@ -2127,14 +2209,11 @@ export class EnemyAiSystem {
       tuning.alertSpeedFactor *
       speedFactor *
       this.aggression();
-    const destination: Vec2 =
-      targetX === point.x && targetY === point.y
-        ? point
-        : { x: targetX, y: targetY };
     this.moveToward(runtime, destination, speed, now, {
-      stopDistancePx: tuning.stopDistancePx,
+      stopDistancePx,
       allowJump: runtime.profile.verticalTraversal,
       allowDrop: runtime.profile.verticalTraversal,
+      targetYMode: overTransition ? 'floor' : 'center',
     });
   }
 
@@ -2159,26 +2238,35 @@ export class EnemyAiSystem {
         now < runtime.assaultUntilMs &&
         (runtime.state as TacticalAiState) === 'engage'
       ) {
+        const objRoom = nav ? roomIdAtPoint(nav, objective) : null;
+        const inObjectiveRoom =
+          !nav || !runtime.roomId || !objRoom || objRoom === runtime.roomId;
         let destination: Vec2 = objective;
-        if (nav && runtime.roomId) {
-          const objRoom = roomIdAtPoint(nav, objective);
-          if (objRoom && objRoom !== runtime.roomId) {
-            const next = nextRoomToward(nav, runtime.roomId, objRoom);
-            if (next) {
-              const transition = roomTransitionPoint(
-                nav,
-                runtime.roomId,
-                next,
-                { x: enemy.x, y: enemy.y },
-              );
-              if (transition) {
-                destination = transition;
-              }
+        let overTransition = false;
+        if (!inObjectiveRoom && nav && runtime.roomId && objRoom) {
+          const next = nextRoomToward(nav, runtime.roomId, objRoom);
+          if (next) {
+            const transition = roomTransitionPoint(
+              nav,
+              runtime.roomId,
+              next,
+              { x: enemy.x, y: enemy.y },
+            );
+            if (transition) {
+              destination = transition;
+              overTransition = true;
             }
           }
         }
+        // Ordem de assalto só conclui/cancela NA SALA do objetivo e perto
+        // dele. Alcançar uma porta intermediária (destination === transition)
+        // apenas continua a navegação entre salas até a extração.
         if (
-          Math.hypot(destination.x - enemy.x, destination.y - enemy.y) <= 40
+          inObjectiveRoom &&
+          Math.hypot(
+            objective.x - enemy.x,
+            objective.y - enemy.y,
+          ) <= ASSAULT_ARRIVAL_DISTANCE_PX
         ) {
           enemy.arcadeBody.setVelocityX(0);
           runtime.assaultOrder = false;
@@ -2193,6 +2281,7 @@ export class EnemyAiSystem {
         this.moveToward(runtime, destination, speed, now, {
           allowJump: profile.verticalTraversal,
           allowDrop: profile.verticalTraversal,
+          targetYMode: overTransition ? 'floor' : 'center',
         });
         return;
       }

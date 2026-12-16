@@ -235,3 +235,118 @@ describe('P5.3 — Pet/Mini-Drone condicionado a petUnlocked na RaidScene', () =
     );
   });
 });
+
+describe('P5.5 — VFX de dano na RaidScene (shake, número flutuante, faíscas e cleanup)', () => {
+  it('assina combat:hit no Event Bus dentro do bloco de unsubscribers e limpa VFX em create/cleanup', () => {
+    expect(source).toContain("gameBus.on('combat:hit', (payload) => {");
+    expect(source).toContain('this.handleCombatHitVfx(payload);');
+    const createAt = source.indexOf('create(): void {');
+    const pushAt = source.indexOf('this.unsubscribers.push(', createAt);
+    const pageHideAt = source.indexOf('this.onPageHide = () => {', createAt);
+    expect(pushAt).toBeGreaterThan(createAt);
+    expect(pageHideAt).toBeGreaterThan(pushAt);
+    expect(source.slice(pushAt, pageHideAt)).toContain(
+      "gameBus.on('combat:hit', (payload) => {",
+    );
+    expect(source).toContain('private readonly combatVfxObjects = new Set<');
+    expect(source).toContain('private readonly combatVfxTweens = new Set<');
+    expect(source).toContain('private combatVfxSequence = 0;');
+    expect(source).toContain('this.combatVfxSequence = 0;');
+    expect(countOccurrences('this.clearCombatVfx();')).toBe(2);
+    const cleanup = source.slice(source.indexOf('private cleanup(): void {'));
+    expect(cleanup).toContain('for (const unsubscribe of this.unsubscribers) {');
+    expect(cleanup).toContain('this.clearCombatVfx();');
+  });
+
+  it('jogador: micro camera shake 110ms escalado pelo dano com clamp', () => {
+    const handle = blockBetween(
+      'private handleCombatHitVfx(',
+      'private spawnEnemyDamageVfx(',
+    );
+    expect(handle).toContain(
+      "private handleCombatHitVfx(payload: GameEventMap['combat:hit']): void",
+    );
+    expect(handle).toContain('typeof damage !== \'number\'');
+    expect(handle).toContain('!Number.isFinite(damage)');
+    expect(handle).toContain('damage <= 0');
+    expect(handle).toContain("if (payload.targetId === 'player') {");
+    expect(handle).toContain('if (!this.player || !this.player.isAlive()) {');
+    expect(handle).toContain(
+      'const scale = Math.max(0.45, Math.min(1.6, damage / 25));',
+    );
+    expect(handle).toContain('this.cameras.main.shake(110, 0.0045 * scale);');
+    expect(handle).toContain("typeof payload.x !== 'number'");
+    expect(handle).toContain("typeof payload.y !== 'number'");
+    expect(handle).toContain('!Number.isFinite(payload.x)');
+    expect(handle).toContain('!Number.isFinite(payload.y)');
+    expect(handle).toContain(
+      'this.spawnEnemyDamageVfx(payload.x, payload.y, damage);',
+    );
+  });
+
+  it('inimigo: número -N monospace subindo 26px em 550ms + 5 faíscas 3×3 em 220ms sem random', () => {
+    const vfx = blockBetween(
+      'private spawnEnemyDamageVfx(',
+      'private clearCombatVfx(',
+    );
+    expect(vfx).toContain('const amount = Math.max(1, Math.round(damage));');
+    expect(vfx).toContain('.text(x, y - 6, `-${amount}`, {');
+    expect(vfx).toContain("fontFamily: 'monospace'");
+    expect(vfx).toContain("color: '#ffe6a8'");
+    expect(vfx).toContain('strokeThickness: 3');
+    expect(vfx).toContain('.setDepth(2000)');
+    expect(vfx).toContain('y: y - 32,');
+    expect(vfx).toContain('duration: 550,');
+    expect(vfx).toContain('text.destroy();');
+    expect(vfx).toContain('for (let index = 0; index < 5; index += 1)');
+    expect(vfx).toContain('.rectangle(x, y, 3, 3, color)');
+    expect(vfx).toContain('.setDepth(1999)');
+    expect(vfx).toContain('duration: 220,');
+    expect(vfx).toContain('particle.destroy();');
+    expect(vfx).toContain('const colors = [0xf2c14e, 0xe06c5a, 0x8a857c] as const;');
+    // Direção/distância determinísticas por sequência + índice, sem Math.random.
+    expect(vfx).toContain('const sequence = this.combatVfxSequence;');
+    expect(vfx).toContain('this.combatVfxSequence += 1;');
+    expect(vfx).toContain('const angleDeg = (sequence * 53 + index * 72 + 11) % 360;');
+    expect(vfx).toContain('const distance = 12 + ((sequence * 7 + index * 5) % 12);');
+    expect(vfx).not.toContain('Math.random');
+    // Rastreamento para cleanup: ambos os tipos entram nos sets.
+    expect(vfx).toContain('this.combatVfxObjects.add(text);');
+    expect(vfx).toContain('this.combatVfxTweens.add(textTween);');
+    expect(vfx).toContain('this.combatVfxObjects.add(particle);');
+    expect(vfx).toContain('this.combatVfxTweens.add(particleTween);');
+    expect(vfx).toContain('this.combatVfxObjects.delete(text);');
+    expect(vfx).toContain('this.combatVfxObjects.delete(particle);');
+  });
+
+  it('clearCombatVfx para tweens, destrói objetos e limpa os sets', () => {
+    const clear = blockBetween(
+      'private clearCombatVfx(): void {',
+      'private cleanup(): void {',
+    );
+    expect(clear).toContain('for (const tween of this.combatVfxTweens) {');
+    expect(clear).toContain('tween.stop();');
+    expect(clear).toContain('this.combatVfxTweens.clear();');
+    expect(clear).toContain('for (const object of this.combatVfxObjects) {');
+    expect(clear).toContain('object.destroy();');
+    expect(clear).toContain('this.combatVfxObjects.clear();');
+    expect(clear.indexOf('tween.stop();')).toBeLessThan(
+      clear.indexOf('this.combatVfxTweens.clear();'),
+    );
+    expect(clear.indexOf('object.destroy();')).toBeLessThan(
+      clear.indexOf('this.combatVfxObjects.clear();'),
+    );
+  });
+
+  it('Enemy.takeDamage encadeia EnemyVisual.flashHit', () => {
+    const enemySource = readFileSync(
+      resolve(ROOT, 'src/game/entities/Enemy.ts'),
+      'utf8',
+    );
+    const start = enemySource.indexOf('takeDamage(amount: number');
+    const end = enemySource.indexOf('heal(amount: number', start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    expect(enemySource.slice(start, end)).toContain('this.visual.flashHit();');
+  });
+});

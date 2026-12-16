@@ -194,7 +194,7 @@ export class StatePublisher {
     }
 
     // Fallback de compatibilidade: sem inventário injetado, deriva do ratio
-    // e usa a capacidade sem mochila equipada (P5.3: 8 kg).
+    // e usa a capacidade base do operador sem cinto/mochila (P5.5: 14 kg).
     return {
       weightKg: weightRatioToKg(weightRatio),
       maxWeightKg: NO_BACKPACK_CARRY_CAPACITY_KG,

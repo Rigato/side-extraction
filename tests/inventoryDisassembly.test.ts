@@ -203,6 +203,7 @@ describe('InventorySystem — desmontagem em campo com Multitool (WP4.7)', () =>
         petUnlocked: true,
         backpack: grid(2, 1, [
           item('field-pistol', 'weapon_pistol', 0, 0),
+          item('field-key-a', 'item_keycard', 0, 0),
           item('field-key', 'item_keycard', 1, 0),
         ]),
         safeGrid: grid(2, 2, [item('safe-tool', 'item_multitool', 0, 0)]),

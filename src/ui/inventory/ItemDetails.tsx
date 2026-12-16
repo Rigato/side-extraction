@@ -542,6 +542,7 @@ export function ItemDetails({
   const useLabel = def?.id === BREACH_CHARGE_ITEM_ID ? 'PLANTAR' : 'USAR';
   const weight = item ? instanceWeightKg(item.instance, defs) : 0;
   const value = item ? (def?.value ?? 0) * item.instance.quantity : 0;
+  const carryCapacityBonusKg = def?.equipment?.carryCapacityKg ?? null;
   const modSlot =
     item && category === 'mod' ? modSlotForDef(item.instance.defId) : null;
   const activeWeaponName = equippedWeapon
@@ -687,6 +688,9 @@ export function ItemDetails({
                   label="CAPACIDADE"
                   value={`grade ${def.equipment.backpackGrid.w}×${def.equipment.backpackGrid.h}`}
                 />
+              )}
+              {carryCapacityBonusKg !== null && (
+                <StatRow label="CARGA" value={`+${carryCapacityBonusKg} kg`} />
               )}
               {def?.id === BREACH_CHARGE_ITEM_ID && (
                 <>

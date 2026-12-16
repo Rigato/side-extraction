@@ -482,8 +482,11 @@ describe('crafting — desmontagem em campo', () => {
   });
 
   it('recusa sem espaço e preserva o item de origem', () => {
+    // P5.5: a pistola rende 2 sucatas numa pilha 1×1; o espaço liberado fica
+    // coberto por cartões sobrepostos (grade 2×1 lotada sem célula livre).
     const backpack = grid(2, 1, [
       { instance: item('pistol', 'weapon_pistol'), x: 0, y: 0 },
+      { instance: item('key-a', 'item_keycard'), x: 0, y: 0 },
       { instance: item('key', 'item_keycard'), x: 1, y: 0 },
     ]);
 
@@ -491,6 +494,7 @@ describe('crafting — desmontagem em campo', () => {
     expect(plan).toMatchObject({ ok: false, reason: 'no-space', target: null });
     expect(backpack.items.map((entry) => entry.instance.instanceId)).toEqual([
       'pistol',
+      'key-a',
       'key',
     ]);
   });
@@ -505,14 +509,15 @@ describe('crafting — desmontagem em campo', () => {
     });
   });
 
-  it('entrega 1×2 eletrônicos antes da sucata 1×1 (pacote 2×2 sem fragmentar)', () => {
+  it('entrega outputs 1×1 em ordem estável (sucata antes de eletrônicos no empate) e desmonta pacote 2×2', () => {
+    // P5.5: loot_scrap e loot_electronics são ambos 1×1; o desempate
+    // determinístico por defId decrescente coloca a sucata primeiro.
     expect(
       disassemblyOutputs({ scrap: 2, electronics: 1 }).map((entry) => entry.defId),
-    ).toEqual(['loot_electronics', 'loot_scrap']);
+    ).toEqual(['loot_scrap', 'loot_electronics']);
 
     // Mochila cheia (keycards 1×1) exceto a armadura leve 2×2 em (4,0) e uma
-    // célula livre em (2,0): a ordem antiga (sucata, sucata, eletrônicos)
-    // fragmentava a área liberada e falhava.
+    // célula livre em (2,0): os 3 materiais 1×1 cabem no espaço liberado.
     const items: GridItem[] = [];
     const reserved = new Set([
       '4,0',

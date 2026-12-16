@@ -349,9 +349,9 @@ describe('carriedWeight (v0.3.2)', () => {
     expect(placeItem(backpack, makeItem('item_medkit'), 1, 0)).toBe(true);
     expect(placeItem(belt, makeItem('ammo_9mm', 50), 0, 0)).toBe(true);
 
-    // 1,2 (sucata) + 0,9 (medkit) + 0,75 (50×9mm×0,015) = 2,85 kg.
-    expect(carriedWeight(backpack, belt)).toBeCloseTo(2.85, 6);
-    expect(carriedWeight(backpack, null)).toBeCloseTo(2.1, 6);
+    // 0,45 (sucata) + 0,9 (medkit) = 1,35 sem cinto; + 0,75 (50×9mm) = 2,10 kg.
+    expect(carriedWeight(backpack, belt)).toBeCloseTo(2.1, 6);
+    expect(carriedWeight(backpack, null)).toBeCloseTo(1.35, 6);
   });
 
   it('conta o mods acoplados como no peso da grade', () => {
@@ -370,7 +370,7 @@ describe('carriedWeight (v0.3.2)', () => {
     const beltGrid = makeGrid(3, 1);
     expect(placeItem(backpack, makeItem('ammo_9mm', 120), 0, 0)).toBe(true); // 1,8
     expect(placeItem(backpack, makeItem('item_medkit'), 1, 0)).toBe(true); // 0,9
-    expect(placeItem(beltGrid, makeItem('loot_scrap'), 0, 0)).toBe(true); // 1,2
+    expect(placeItem(beltGrid, makeItem('loot_scrap'), 0, 0)).toBe(true); // 0,45
 
     const suppressor = makeItem('mod_suppressor'); // 0,4
     suppressor.mods = { optic: makeItem('mod_optic') }; // 0,25 aninhado
@@ -378,21 +378,21 @@ describe('carriedWeight (v0.3.2)', () => {
     pistol.mods = { muzzle: suppressor, optic: makeItem('mod_optic') }; // +0,25
     const armor = makeItem('equip_body_armor_basic'); // 4,0
     const helmet = makeItem('equip_helmet_tactical'); // 1,2
-    const belt = makeItem('equip_belt_basic'); // 0,8
-    const bag = makeItem('equip_backpack_pouch'); // 0,4
+    const belt = makeItem('equip_belt_basic'); // 0,35
+    const bag = makeItem('equip_backpack_pouch'); // 0,25
 
     const equipped = { weapons: [pistol, null], armor, helmet, belt, backpack: bag };
-    // Arma 1,2 + 0,4 + 0,25 + 0,25 = 2,1; resto 4,0 + 1,2 + 0,8 + 0,4 = 6,4.
-    expect(equippedWeightKg(equipped)).toBeCloseTo(8.5, 6);
+    // Arma 1,2 + 0,4 + 0,25 + 0,25 = 2,1; resto 4,0 + 1,2 + 0,35 + 0,25 = 5,8.
+    expect(equippedWeightKg(equipped)).toBeCloseTo(7.9, 6);
     expect(equippedWeightKg(null)).toBe(0);
     expect(equippedWeightKg({})).toBe(0);
 
-    // Grades 2,7 + 1,2 = 3,9; equipado 8,5; total 12,4 kg.
-    expect(carriedWeight(backpack, beltGrid, equipped)).toBeCloseTo(12.4, 6);
+    // Grades 2,7 + 0,45 = 3,15; equipado 7,9; total 11,05 kg.
+    expect(carriedWeight(backpack, beltGrid, equipped)).toBeCloseTo(11.05, 6);
     // Chamada de 2 args continua somando só as grades.
-    expect(carriedWeight(backpack, beltGrid)).toBeCloseTo(3.9, 6);
+    expect(carriedWeight(backpack, beltGrid)).toBeCloseTo(3.15, 6);
     // Equipado nulo/ausente não altera.
-    expect(carriedWeight(backpack, beltGrid, null)).toBeCloseTo(3.9, 6);
+    expect(carriedWeight(backpack, beltGrid, null)).toBeCloseTo(3.15, 6);
   });
 
   it('P5.3: safeGrid do Pet não participa do carriedWeight', () => {
@@ -400,7 +400,7 @@ describe('carriedWeight (v0.3.2)', () => {
     const belt = makeGrid(3, 1);
     expect(placeItem(backpack, makeItem('item_medkit'), 0, 0)).toBe(true); // 0,9
     const safeGrid = makeGrid(2, 2);
-    expect(placeItem(safeGrid, makeItem('loot_electronics'), 0, 0)).toBe(true); // 1,4 no cofre
+    expect(placeItem(safeGrid, makeItem('loot_electronics'), 0, 0)).toBe(true); // 0,2 no cofre
 
     const equipped = { weapons: [makeItem('weapon_pistol')] }; // 1,2
     // 0,9 (mochila) + 1,2 (pistola equipada); o eletrônico do safeGrid fica isento.
@@ -474,7 +474,11 @@ describe('empilhamento — itemAtCell / stackMergeRoom (WP0.2)', () => {
     expect(stackMergeRoom(makeItem('ammo_9mm', 60), makeItem('ammo_9mm', 60))).toBe(60);
     expect(stackMergeRoom(makeItem('ammo_9mm', 60), makeItem('ammo_9mm', 120))).toBe(0);
     expect(stackMergeRoom(makeItem('ammo_9mm', 60), makeItem('ammo_12g', 0))).toBe(0);
-    expect(stackMergeRoom(makeItem('loot_scrap'), makeItem('loot_scrap'))).toBe(0);
+    // P5.5: loot empilha (sucata stackMax 3; 1 + 1 ainda aceita mais 1).
+    expect(stackMergeRoom(makeItem('loot_scrap'), makeItem('loot_scrap'))).toBe(1);
+    expect(stackMergeRoom(makeItem('loot_scrap', 3), makeItem('loot_scrap', 3))).toBe(0);
+    expect(stackMergeRoom(makeItem('loot_electronics', 5), makeItem('loot_electronics', 5))).toBe(0);
+    expect(stackMergeRoom(makeItem('loot_medsupplies', 2), makeItem('loot_medsupplies', 3))).toBe(1);
 
     const same = makeItem('ammo_9mm', 10);
     expect(stackMergeRoom(same, same)).toBe(0);
@@ -613,15 +617,29 @@ describe('mergeInstanceIntoGrid — transferência rápida (WP0.2)', () => {
     expect(grid.items.map((entry) => entry.instance.quantity)).toEqual([120, 105]);
   });
 
-  it('não consome nada para itens não empilháveis', () => {
+  it('não consome nada para itens não empilháveis (stackMax 1)', () => {
     const grid = makeGrid(4, 4);
-    placeItem(grid, makeItem('loot_scrap'), 0, 0);
+    placeItem(grid, makeItem('item_keycard'), 0, 0);
 
-    const incoming = makeItem('loot_scrap');
+    const incoming = makeItem('item_keycard');
     expect(mergeInstanceIntoGrid(grid, incoming)).toEqual({
       mergedQuantity: 0,
       remainingQuantity: 1,
     });
+  });
+
+  it('funde loot empilhável respeitando o stackMax (loot_scrap 3)', () => {
+    const grid = makeGrid(4, 4);
+    const target = makeItem('loot_scrap', 2);
+    placeItem(grid, target, 0, 0);
+
+    const incoming = makeItem('loot_scrap', 3);
+    expect(mergeInstanceIntoGrid(grid, incoming)).toEqual({
+      mergedQuantity: 1,
+      remainingQuantity: 2,
+    });
+    expect(target.quantity).toBe(3);
+    expect(incoming.quantity).toBe(2);
   });
 });
 

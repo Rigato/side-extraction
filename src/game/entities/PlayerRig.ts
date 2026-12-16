@@ -57,6 +57,12 @@ const RIG_KEYS_BY_FACTION: Readonly<Record<BaseRigFaction, {
 
 const WEAPON_KEY = 'weapon_smg';
 
+/** VFX de dano no operador: tint vermelho por ~120 ms (abaixo dos i-frames). */
+export const DAMAGE_FLASH_DURATION_MS = 120;
+const DAMAGE_FLASH_TINT = 0xff5555;
+const FOOT_BACK_TINT = 0xc4ccc4;
+const SELECTED_ASSET_TINT = 0xfff0a0;
+
 const MARKER_PIVOT_COLOR = 0xf2c14e;
 const MARKER_SOCKET_COLOR = 0x4fd1c5;
 const MARKER_BG = 'rgba(8, 10, 9, 0.78)';
@@ -178,6 +184,10 @@ export class PlayerRig implements IRigPreview {
   private torsoScaleY = 1;
   private markersVisible = false;
   private selectedKey: string | null = null;
+  private footBackImage: Phaser.GameObjects.Image | null = null;
+  private damageFlashTimer: Phaser.Time.TimerEvent | null = null;
+  private damageFlashActive = false;
+  private destroyed = false;
 
   constructor(
     scene: Phaser.Scene,
@@ -201,7 +211,8 @@ export class PlayerRig implements IRigPreview {
     this.footFrontPivot = scene.add.container(CHIBI_PROPORTIONS.footStanceX, 0);
     const footBackImage = this.createPart(scene, foot, ' B');
     const footFrontImage = this.createPart(scene, foot, ' F');
-    footBackImage.setTint(0xc4ccc4);
+    footBackImage.setTint(FOOT_BACK_TINT);
+    this.footBackImage = footBackImage;
     this.footBackPivot.add(footBackImage);
     this.footFrontPivot.add(footFrontImage);
 
@@ -281,13 +292,75 @@ export class PlayerRig implements IRigPreview {
 
   setSelectedAsset(key: string | null): void {
     this.selectedKey = key;
+    if (!this.damageFlashActive) {
+      this.restoreBaseTint();
+    }
+  }
+
+  /** Restaura o tint normal (seleção do Asset Lab + bota traseira base). */
+  private restoreBaseTint(): void {
     for (const part of this.parts) {
-      if (key !== null && part.key === key) {
-        part.image.setTint(0xfff0a0);
+      if (this.selectedKey !== null && part.key === this.selectedKey) {
+        part.image.setTint(SELECTED_ASSET_TINT);
+      } else if (part.image === this.footBackImage) {
+        part.image.setTint(FOOT_BACK_TINT);
       } else {
         part.image.clearTint();
       }
     }
+  }
+
+  /**
+   * Flash vermelho de dano no rig inteiro (`setTint(0xff5555)`) por
+   * `durationMs` (default 120 ms). Restaura o tint base depois; chamadas
+   * repetidas reiniciam o timer. Seguro após `destroy()`.
+   */
+  flashDamage(durationMs: number = DAMAGE_FLASH_DURATION_MS): void {
+    if (this.destroyed) {
+      return;
+    }
+    this.cancelDamageFlash();
+    this.damageFlashActive = true;
+    for (const part of this.parts) {
+      if (typeof part.image.setTint === 'function') {
+        part.image.setTint(DAMAGE_FLASH_TINT);
+      }
+    }
+    const duration =
+      Number.isFinite(durationMs) && durationMs > 0
+        ? durationMs
+        : DAMAGE_FLASH_DURATION_MS;
+    const time = this.scene?.time as
+      | { delayedCall?: (ms: number, cb: () => void) => Phaser.Time.TimerEvent }
+      | undefined;
+    if (time && typeof time.delayedCall === 'function') {
+      this.damageFlashTimer = time.delayedCall(duration, () => {
+        this.damageFlashTimer = null;
+        this.damageFlashActive = false;
+        if (!this.destroyed) {
+          this.restoreBaseTint();
+        }
+      });
+    } else {
+      this.damageFlashActive = false;
+      this.restoreBaseTint();
+    }
+  }
+
+  /** Cancela o flash de dano e restaura o tint base (morte/revive/reset). */
+  clearDamageFlash(): void {
+    this.cancelDamageFlash();
+    if (!this.destroyed) {
+      this.restoreBaseTint();
+    }
+  }
+
+  private cancelDamageFlash(): void {
+    if (this.damageFlashTimer) {
+      this.damageFlashTimer.remove(false);
+      this.damageFlashTimer = null;
+    }
+    this.damageFlashActive = false;
   }
 
   setLocomotion(state: RigLocomotionState): void {
@@ -408,6 +481,11 @@ export class PlayerRig implements IRigPreview {
   }
 
   destroy(): void {
+    if (this.destroyed) {
+      return;
+    }
+    this.destroyed = true;
+    this.cancelDamageFlash();
     this.root.destroy(true);
   }
 

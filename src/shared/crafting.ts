@@ -845,10 +845,12 @@ export function formatDisassemblyYield(value: DisassemblyYield | null): string {
 /**
  * Materiais entregues por uma desmontagem, na ordem de alocação.
  *
- * Itens maiores vêm primeiro (1×2 eletrônicos antes dos 1×1 de sucata) porque
- * `autoPlace` varre a grade em ordem linha a linha: entregar os 1×1 primeiro
- * podia fragmentar uma área 2×2 liberada e fazer os eletrônicos 1×2 falharem
- * mesmo com espaço total suficiente (ex.: segunda armadura leve na mesma run).
+ * Itens de maior área vêm primeiro porque `autoPlace` varre a grade em ordem
+ * linha a linha: entregar os 1×1 primeiro podia fragmentar uma área 2×2
+ * liberada e fazer um item maior falhar mesmo com espaço total suficiente
+ * (ex.: segunda armadura leve na mesma run). Na P5.5 sucata, eletrônicos e
+ * suprimentos médicos são todos 1×1, então o desempate decrescente por `defId`
+ * mantém ordem estável (sucata antes de eletrônicos).
  * Compartilhado por `planDisassembly` e pelo backend (`InventorySystem`) para
  * planejamento e aplicação usarem exatamente a mesma ordem.
  */

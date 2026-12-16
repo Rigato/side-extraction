@@ -28,6 +28,13 @@ const box: ContainerUiState = {
   ]),
 };
 
+function cardIn(gridLabel: RegExp, namePattern: RegExp): HTMLElement {
+  return within(screen.getByRole('group', { name: gridLabel })).getByRole(
+    'button',
+    { name: namePattern },
+  );
+}
+
 describe('ContainerOverlay — caixa (T1/T3)', () => {
   it('entra no dialog, cicla com Tab e devolve o foco ao fechar', async () => {
     const user = userEvent.setup();
@@ -298,5 +305,122 @@ describe('ContainerOverlay — títulos temáticos WP4.9', () => {
 
     expect(screen.getByRole('dialog', { name: `Caixa ${title}` })).toBeTruthy();
     expect(screen.getByText(display)).toBeTruthy();
+  });
+});
+
+describe('ContainerOverlay — P5.5: clique no vazio deseleciona sem mover', () => {
+  it('célula vazia da caixa limpa selectedId (SEM SELEÇÃO) e não emite cmd:moveContainerItem', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:moveContainerItem'][] = [];
+    const unsubscribe = gameBus.on('cmd:moveContainerItem', (payload) => {
+      commands.push(payload);
+    });
+
+    try {
+      render(<ContainerOverlay state={box} inventory={makeInventoryState()} />);
+      const details = screen.getByRole('region', {
+        name: 'Detalhes do item selecionado',
+      });
+      const boxGrid = screen.getByRole('group', {
+        name: /^CAIXA, grade 8 por 4$/,
+      });
+
+      // Seleção por clique no item da caixa continua funcionando.
+      await user.click(within(boxGrid).getByRole('button', { name: /^Sucata, LOOT/ }));
+      expect(details.textContent).toContain('Sucata');
+      expect(
+        screen.getByRole('button', { name: 'MOVER PARA MOCHILA' }),
+      ).toBeTruthy();
+
+      // P5.5: clicar no vazio só deseleciona — nenhum movimento é disparado.
+      await user.click(
+        within(boxGrid).getByRole('button', {
+          name: /linha 1, coluna 5, vazia/,
+        }),
+      );
+      expect(details.textContent).toContain('SEM SELEÇÃO');
+      expect(
+        screen.queryByRole('button', { name: 'MOVER PARA MOCHILA' }),
+      ).toBeNull();
+      expect(commands).toEqual([]);
+      expect(
+        box.grid.items.some((e) => e.instance.instanceId === 'box-scrap'),
+      ).toBe(true);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('célula vazia da mochila também deseleciona, sem transferência', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:moveContainerItem'][] = [];
+    const unsubscribe = gameBus.on('cmd:moveContainerItem', (payload) => {
+      commands.push(payload);
+    });
+
+    const inventory = makeInventoryState();
+    try {
+      render(<ContainerOverlay state={box} inventory={inventory} />);
+      const details = screen.getByRole('region', {
+        name: 'Detalhes do item selecionado',
+      });
+
+      await user.click(
+        cardIn(/^MOCHILA, grade 8 por 6$/, /^Sucata, LOOT/),
+      );
+      expect(details.textContent).toContain('Sucata');
+
+      const bagGrid = screen.getByRole('group', {
+        name: /^MOCHILA, grade 8 por 6$/,
+      });
+      await user.click(
+        within(bagGrid).getByRole('button', {
+          name: /linha 1, coluna 6, vazia/,
+        }),
+      );
+      expect(details.textContent).toContain('SEM SELEÇÃO');
+      expect(commands).toEqual([]);
+      expect(
+        inventory.backpack.items.some((e) => e.instance.instanceId === 'ui-scrap'),
+      ).toBe(true);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('após deselecionar, re-seleção volta a mover pelo botão', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:moveContainerItem'][] = [];
+    const unsubscribe = gameBus.on('cmd:moveContainerItem', (payload) => {
+      commands.push(payload);
+    });
+
+    try {
+      render(<ContainerOverlay state={box} inventory={makeInventoryState()} />);
+      const boxGrid = screen.getByRole('group', {
+        name: /^CAIXA, grade 8 por 4$/,
+      });
+      const details = screen.getByRole('region', {
+        name: 'Detalhes do item selecionado',
+      });
+
+      await user.click(within(boxGrid).getByRole('button', { name: /^Sucata, LOOT/ }));
+      await user.click(
+        within(boxGrid).getByRole('button', {
+          name: /linha 1, coluna 5, vazia/,
+        }),
+      );
+      expect(details.textContent).toContain('SEM SELEÇÃO');
+
+      // Re-seleção pelo card: botão MOVER segue emitindo.
+      await user.click(within(boxGrid).getByRole('button', { name: /^Sucata, LOOT/ }));
+      await user.click(screen.getByRole('button', { name: 'MOVER PARA MOCHILA' }));
+      expect(commands.at(-1)).toEqual({
+        direction: 'toBackpack',
+        instanceId: 'box-scrap',
+      });
+    } finally {
+      unsubscribe();
+    }
   });
 });

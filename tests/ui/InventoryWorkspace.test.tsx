@@ -216,7 +216,7 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
     expect(system.getBackpack().items).toHaveLength(0);
   });
 
-  it('cinto só aceita 1×1: recusa medkit 2×1 e move sucata por clique', async () => {
+  it('cinto só aceita 1×1: clique no vazio deseleciona (sem recusa) e o botão MOVER PARA CINTO move a sucata', async () => {
     const user = userEvent.setup();
     const { system } = setup({
       loadout: {
@@ -240,20 +240,26 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
     });
     render(<InventoryOverlay />);
 
-    // 2×1: sem destino CINTO no painel; clique na célula vazia recusa.
+    // 2×1: sem destino CINTO no painel.
     await user.click(cardIn(/^MOCHILA,/, /^Medkit, CONS/));
     expect(
       screen.queryByRole('button', { name: 'MOVER PARA CINTO' }),
     ).toBeNull();
 
+    // P5.5: clicar na célula vazia do cinto APENAS deseleciona — sem reject
+    // ("O cinto só aceita itens 1×1."), sem sfx de recusa e sem comando.
     const beltGrid = screen.getByRole('group', { name: /^CINTO, grade 3 por 1$/ });
     await user.click(
       within(beltGrid).getByRole('button', { name: /CINTO linha 1, coluna 1/ }),
     );
-    expect(screen.getByRole('alert').textContent).toContain(
-      'O cinto só aceita itens 1×1.',
-    );
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(
+      within(screen.getByRole('region', { name: 'Item e detalhes' })).getByText(
+        'SELECIONE UM ITEM',
+      ),
+    ).toBeTruthy();
     expect(system.getBeltGrid()?.items).toHaveLength(0);
+    expect(commands).toEqual([]);
 
     // 1×1: botão disponível; o comando chega ao backend e a grade muda.
     await user.click(cardIn(/^MOCHILA,/, /^Sucata, LOOT/));
@@ -271,9 +277,9 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
     ).toBe(true);
   });
 
-  it('clique numa célula da mochila emite moveItem com coordenadas', async () => {
+  it('P5.5: clique numa célula vazia da mochila só deseleciona, sem cmd:moveItem', async () => {
     const user = userEvent.setup();
-    setup({
+    const { system } = setup({
       backpack: makeGrid(8, 6, [
         { instance: makeItem('move-scrap', 'loot_scrap'), x: 0, y: 0 },
       ]),
@@ -285,6 +291,10 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
     render(<InventoryOverlay />);
 
     await user.click(cardIn(/^MOCHILA,/, /^Sucata, LOOT/));
+    expect(
+      screen.getByRole('region', { name: 'Item e detalhes' }).textContent,
+    ).toContain('Sucata');
+
     const bagGrid = screen.getByRole('group', {
       name: /^MOCHILA, grade 8 por 6$/,
     });
@@ -294,13 +304,19 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
       }),
     );
 
-    expect(commands.at(-1)).toEqual({
-      from: 'backpack',
-      to: 'backpack',
-      instanceId: 'move-scrap',
-      x: 2,
-      y: 0,
-    });
+    expect(commands).toEqual([]);
+    expect(
+      screen.getByRole('region', { name: 'Item e detalhes' }).textContent,
+    ).toContain('SELECIONE UM ITEM');
+    // A sucata permanece na célula original — nada foi movido ou mesclado.
+    expect(
+      system.getBackpack().items.some(
+        (entry) =>
+          entry.instance.instanceId === 'move-scrap' &&
+          entry.x === 0 &&
+          entry.y === 0,
+      ),
+    ).toBe(true);
   });
 });
 
@@ -389,12 +405,19 @@ describe('InventoryWorkspace — desmontagem em campo (WP1.3)', () => {
       screen.getByRole('button', { name: 'Confirmar desmontagem de Pistola 9mm' }),
     );
 
-    expect(system.getBackpack().items).toHaveLength(3);
+    // WP1: `loot_scrap` agora empilha até 3 — as 2 sucatas cabem numa pilha
+    // única (antes eram 2 instâncias). O contrato é o rendimento total.
     expect(
       system
         .getBackpack()
-        .items.filter((entry) => entry.instance.defId === 'loot_scrap'),
-    ).toHaveLength(2);
+        .items.some((entry) => entry.instance.defId === 'weapon_pistol'),
+    ).toBe(false);
+    expect(
+      system
+        .getBackpack()
+        .items.filter((entry) => entry.instance.defId === 'loot_scrap')
+        .reduce((total, entry) => total + entry.instance.quantity, 0),
+    ).toBe(2);
     // A Multitool permanece, agora com 2 das 3 cargas.
     expect(
       system.getBackpack().items.find((entry) => entry.instance.defId === 'item_multitool')
@@ -435,7 +458,8 @@ describe('InventoryWorkspace — desmontagem em campo (WP1.3)', () => {
       y: 0,
     });
     // A ferramenta ocupa a célula extra reservada em (2,0); o rendimento de
-    // campo (2 sucatas + 1 eletrônico 1×2) cabe nas 4 células liberadas.
+    // campo (2 sucatas + 1 eletrônico, agora 1×1 e empilhável) cabe nas
+    // células liberadas.
     items.push({
       instance: makeItem('ui-multitool', 'item_multitool'),
       x: 2,
@@ -977,5 +1001,239 @@ describe('InventoryWorkspace — Cofre Pet oculto quando bloqueado (P5.4)', () =
     await user.click(button);
     expect(commands).toEqual([{ direction: 'toSafe', instanceId: 'p5-scrap' }]);
     unsubscribe();
+  });
+});
+
+describe('InventoryWorkspace — P5.5: clique no vazio deseleciona', () => {
+  function p55Loadout() {
+    return {
+      weapons: [null, null] as [null, null],
+      activeIndex: 0 as const,
+      equipment: {
+        armor: null,
+        helmet: null,
+        belt: makeItem('p55-equipped-belt', 'equip_belt_basic'),
+        backpack: makeItem('p55-equipped-bag', 'equip_backpack_basic'),
+      },
+    };
+  }
+
+  it('célula vazia em Stash, Mochila e Cinto só limpa a seleção — sem comando, sem mover/merge', async () => {
+    const user = userEvent.setup();
+    const { system } = setup({
+      loadout: p55Loadout(),
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('p55-stash-ammo', 'ammo_9mm', 20), x: 0, y: 0 },
+      ]),
+      backpack: makeGrid(8, 6, [
+        { instance: makeItem('p55-bag-scrap', 'loot_scrap'), x: 2, y: 0 },
+      ]),
+      belt: makeGrid(3, 1, [
+        { instance: makeItem('p55-belt-scrap', 'loot_scrap'), x: 0, y: 0 },
+      ]),
+    });
+    const commands: GameEventMap['cmd:moveItem'][] = [];
+    const unsubscribe = gameBus.on('cmd:moveItem', (payload) => {
+      commands.push(payload);
+    });
+
+    try {
+      render(<InventoryOverlay />);
+      const details = () => screen.getByRole('region', { name: 'Item e detalhes' });
+      expect(details().textContent).toContain('SELECIONE UM ITEM');
+
+      const cases = [
+        {
+          card: () => cardIn(/^STASH,/, /^Munição 9mm/),
+          grid: /^STASH, grade 12 por 8$/,
+          cell: /STASH linha 1, coluna 5/,
+        },
+        {
+          card: () => cardIn(/^MOCHILA,/, /^Sucata, LOOT/),
+          grid: /^MOCHILA, grade 8 por 6$/,
+          cell: /MOCHILA linha 1, coluna 6/,
+        },
+        {
+          card: () => cardIn(/^CINTO,/, /^Sucata, LOOT/),
+          grid: /^CINTO, grade 3 por 1$/,
+          cell: /CINTO linha 1, coluna 3/,
+        },
+      ];
+
+      for (const entry of cases) {
+        await user.click(entry.card());
+        expect(details().textContent).not.toContain('SELECIONE UM ITEM');
+        await user.click(
+          within(screen.getByRole('group', { name: entry.grid })).getByRole(
+            'button',
+            { name: entry.cell },
+          ),
+        );
+        expect(details().textContent).toContain('SELECIONE UM ITEM');
+      }
+
+      expect(commands).toEqual([]);
+      expect(
+        system.getStash().items.some(
+          (e) => e.instance.instanceId === 'p55-stash-ammo' && e.x === 0 && e.y === 0,
+        ),
+      ).toBe(true);
+      expect(
+        system.getBackpack().items.some(
+          (e) => e.instance.instanceId === 'p55-bag-scrap' && e.x === 2 && e.y === 0,
+        ),
+      ).toBe(true);
+      expect(
+        system.getBeltGrid()?.items.some(
+          (e) => e.instance.instanceId === 'p55-belt-scrap' && e.x === 0 && e.y === 0,
+        ),
+      ).toBe(true);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('seleciona a arma ativa só na montagem; após clicar no vazio, updates não a re-selecionam', async () => {
+    const user = userEvent.setup();
+    setup({
+      loadout: {
+        weapons: [makeItem('p55-weapon', 'weapon_smg'), null],
+        activeIndex: 0,
+        equipment: p55Loadout().equipment,
+      },
+      backpack: makeGrid(8, 6, [
+        { instance: makeItem('p55-bag-scrap-2', 'loot_scrap'), x: 0, y: 0 },
+      ]),
+    });
+    const { rerender } = render(<InventoryOverlay />);
+    const details = () => screen.getByRole('region', { name: 'Item e detalhes' });
+
+    // Montagem inicial: arma ativa vem selecionada na bancada.
+    expect(details().textContent).toContain('SMG 9mm');
+
+    await user.click(cardIn(/^MOCHILA,/, /^Sucata, LOOT/));
+    expect(details().textContent).toContain('Sucata');
+
+    const bagGrid = screen.getByRole('group', { name: /^MOCHILA, grade 8 por 6$/ });
+    await user.click(
+      within(bagGrid).getByRole('button', {
+        name: /MOCHILA linha 1, coluna 4/,
+      }),
+    );
+    expect(details().textContent).toContain('SELECIONE UM ITEM');
+
+    // Re-render/update com a mesma arma ativa: nada de auto-reseleção.
+    rerender(<InventoryOverlay />);
+    expect(details().textContent).toContain('SELECIONE UM ITEM');
+  });
+
+  it('clicar em célula ocupada continua selecionando o item, sem mover nem emitir comando', async () => {
+    const user = userEvent.setup();
+    const { system } = setup({
+      loadout: p55Loadout(),
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('p55-occ-stash', 'item_medkit'), x: 0, y: 0 },
+      ]),
+      backpack: makeGrid(8, 6, [
+        { instance: makeItem('p55-occ-scrap', 'loot_scrap'), x: 0, y: 0 },
+      ]),
+    });
+    const commands: GameEventMap['cmd:moveItem'][] = [];
+    const unsubscribe = gameBus.on('cmd:moveItem', (payload) => {
+      commands.push(payload);
+    });
+
+    try {
+      render(<InventoryOverlay />);
+      const details = () => screen.getByRole('region', { name: 'Item e detalhes' });
+      await user.click(cardIn(/^STASH,/, /^Medkit, CONS/));
+      expect(details().textContent).toContain('Medkit');
+
+      // Célula OCUPADA da mochila (botão de fundo, não o card do item).
+      const bagGrid = screen.getByRole('group', { name: /^MOCHILA, grade 8 por 6$/ });
+      await user.click(
+        within(bagGrid).getByRole('button', {
+          name: /MOCHILA linha 1, coluna 1, Sucata/,
+        }),
+      );
+      expect(details().textContent).toContain('Sucata');
+      expect(commands).toEqual([]);
+      expect(
+        system.getStash().items.some((e) => e.instance.instanceId === 'p55-occ-stash'),
+      ).toBe(true);
+      expect(
+        system.getBackpack().items.some((e) => e.instance.instanceId === 'p55-occ-scrap'),
+      ).toBe(true);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('drag-and-drop continua movendo item entre grades com cmd:moveItem coordenado', () => {
+    const { system } = setup({
+      loadout: p55Loadout(),
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('p55-drag-scrap', 'loot_scrap'), x: 0, y: 0 },
+      ]),
+      backpack: makeGrid(8, 6, []),
+    });
+    const commands: GameEventMap['cmd:moveItem'][] = [];
+    const unsubscribe = gameBus.on('cmd:moveItem', (payload) => {
+      commands.push(payload);
+    });
+
+    try {
+      render(<InventoryOverlay />);
+      const stashGrid = document.querySelector<HTMLElement>(
+        '[data-drop-grid="stash"]',
+      );
+      const bagGrid = document.querySelector<HTMLElement>(
+        '[data-drop-grid="backpack"]',
+      );
+      const card = stashGrid?.querySelector<HTMLButtonElement>(
+        'button[title*="p55-drag-scrap"]',
+      );
+      if (!stashGrid || !bagGrid || !card) {
+        throw new Error('Grade/card de origem não renderizado');
+      }
+
+      const pointer = (type: string, clientX: number, clientY: number): Event => {
+        const event = new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          clientX,
+          clientY,
+          button: 0,
+        });
+        Object.defineProperty(event, 'pointerId', { value: 1 });
+        return event;
+      };
+      const originalElementFromPoint = document.elementFromPoint;
+      document.elementFromPoint = () => bagGrid;
+      try {
+        fireEvent(card, pointer('pointerdown', 100, 100));
+        fireEvent(window, pointer('pointermove', 5, 5));
+        fireEvent(window, pointer('pointerup', 5, 5));
+      } finally {
+        document.elementFromPoint = originalElementFromPoint;
+      }
+
+      expect(commands).toEqual([
+        {
+          from: 'stash',
+          to: 'backpack',
+          instanceId: 'p55-drag-scrap',
+          x: 0,
+          y: 0,
+        },
+      ]);
+      expect(
+        system.getBackpack().items.some(
+          (e) => e.instance.instanceId === 'p55-drag-scrap',
+        ),
+      ).toBe(true);
+    } finally {
+      unsubscribe();
+    }
   });
 });

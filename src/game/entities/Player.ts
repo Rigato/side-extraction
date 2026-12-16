@@ -27,8 +27,8 @@ export const PLAYER_COMBAT = {
   invulnerabilityMs: 400,
 } as const;
 
-/** Duração do feedback visual de dano, abaixo dos i-frames. */
-const HIT_FLASH_MS = 130;
+/** Duração do feedback visual de dano (flash vermelho), abaixo dos i-frames. */
+const HIT_FLASH_MS = 120;
 const DEAD_ALPHA = 0.55;
 
 const BODY_TEXTURE_KEY = 'fx:player-body';
@@ -224,6 +224,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite implements Damageable {
     this.hp = this.maxHp;
     this.invulnerableUntil = 0;
     this.releaseDropThrough();
+    this.rig.clearDamageFlash?.();
     this.rig.root.setAlpha(1);
     this.arcadeBody.setVelocity(0, 0);
   }
@@ -383,22 +384,21 @@ export class Player extends Phaser.Physics.Arcade.Sprite implements Damageable {
     this.facing = 1;
     this.grounded = false;
     this.aimAngle = 0;
+    this.rig.clearDamageFlash?.();
     this.rig.root.setAlpha(1);
     this.rig.setAim(this.aimAngle, this.facing);
     this.rig.root.setPosition(x, y);
   }
 
   private flashHit(): void {
-    this.rig.root.setAlpha(0.35);
-    this.scene.time.delayedCall(HIT_FLASH_MS, () => {
-      if (this.isAlive()) {
-        this.rig.root.setAlpha(1);
-      }
-    });
+    // Flash vermelho no rig (~120 ms, sem alpha 0.35); o alpha de morte
+    // (`DEAD_ALPHA`) continua sendo aplicado só em `applyDeathVisual`.
+    this.rig.flashDamage?.(HIT_FLASH_MS);
   }
 
   private applyDeathVisual(): void {
     this.arcadeBody.setVelocity(0, 0);
+    this.rig.clearDamageFlash?.();
     this.rig.root.setAlpha(DEAD_ALPHA);
   }
 }

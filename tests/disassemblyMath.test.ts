@@ -183,10 +183,14 @@ describe('desmontagem em campo — exige Multitool', () => {
 
   it('recusa sem espaço e por peso sem consumir a carga', () => {
     const pistol = item('pistol', 'weapon_pistol');
+    // Com stackMax=3 as 2 sucatas cabem em UMA única pilha. Para forçar
+    // 'no-space' a grade precisa ficar sem nenhuma célula livre depois que a
+    // origem é removida: os dois cartões ocupam as duas células da grade 2×1.
     const noSpace: MultitoolGrids = {
       backpack: grid(2, 1, [
         entry(pistol, 0, 0),
-        entry(item('key', 'item_keycard'), 1, 0),
+        entry(item('key-a', 'item_keycard'), 0, 0),
+        entry(item('key-b', 'item_keycard'), 1, 0),
       ]),
       belt: grid(3, 1, [entry(tool('tool', 2))]),
       safeGrid: null,
@@ -198,12 +202,13 @@ describe('desmontagem em campo — exige Multitool', () => {
     expect(noSpace.belt?.items[0]?.instance.durability).toBe(2);
 
     const heavy = fieldGrids([entry(pistol), entry(tool('tool', 3), 2, 0)]);
-    // Após remover a pistola e entregar 2 sucatas (2 × 1,2 = 2,4) + multitool (0,45): 2,85 kg.
+    // Após remover a pistola (1,2 kg) e entregar 2 sucatas em uma pilha
+    // (2 × 0,45 = 0,90 kg) + multitool (0,45 kg): 1,35 kg.
     expect(
-      planFieldDisassembly(pistol, heavy, { beltWeightKg: 0, maxWeightKg: 2.84 }).reason,
+      planFieldDisassembly(pistol, heavy, { beltWeightKg: 0, maxWeightKg: 1.34 }).reason,
     ).toBe('overweight');
     expect(
-      planFieldDisassembly(pistol, heavy, { beltWeightKg: 0, maxWeightKg: 2.85 }).ok,
+      planFieldDisassembly(pistol, heavy, { beltWeightKg: 0, maxWeightKg: 1.35 }).ok,
     ).toBe(true);
   });
 
@@ -301,26 +306,46 @@ describe('desmontagem na Base — gratuita com +20%', () => {
       target: 'stash',
       multitoolCost: 0,
     });
-    expect(plan.grid?.items.filter((entry) => entry.instance.defId === 'loot_scrap')).toHaveLength(3);
+    // 3 sucatas na Base são entregues em UMA pilha (stackMax=3), não 3 instâncias.
+    const scrap = plan.grid?.items.filter((entry) => entry.instance.defId === 'loot_scrap') ?? [];
+    expect(scrap).toHaveLength(1);
+    expect(scrap.reduce((sum, entry) => sum + entry.instance.quantity, 0)).toBe(3);
     expect(plan.grid?.items.some((entry) => entry.instance.instanceId === 'pistol')).toBe(false);
     expect(snapshot(stash)).toBe(before);
+  });
+
+  it('entrega o rendimento em pilhas que respeitam o stackMax do catálogo', () => {
+    const shotgun = item('shotgun', 'weapon_shotgun');
+    const stash = grid(6, 6, [entry(shotgun, 0, 0)]);
+
+    const plan = planBaseDisassembly(shotgun, { target: 'stash', grid: stash });
+
+    expect(plan).toMatchObject({ ok: true, yield: { scrap: 8, electronics: 2 } });
+    const scrap = plan.grid?.items.filter((entry) => entry.instance.defId === 'loot_scrap') ?? [];
+    const electronics = plan.grid?.items.filter((entry) => entry.instance.defId === 'loot_electronics') ?? [];
+    // 8 sucatas → 3+3+2 (stackMax 3); 2 eletrônicos → 1 pilha (stackMax 5).
+    expect(scrap).toHaveLength(3);
+    expect(scrap.map((entry) => entry.instance.quantity)).toEqual([3, 3, 2]);
+    expect(electronics).toHaveLength(1);
+    expect(electronics[0]?.instance.quantity).toBe(2);
   });
 
   it('entrega na Mochila de origem e respeita o limite de peso apenas nela', () => {
     const pistol = item('pistol', 'weapon_pistol');
     const backpack = grid(4, 4, [entry(pistol, 0, 0)]);
 
-    // Após remover a pistola e entregar 3 sucatas (3 × 1,2 = 3,6 kg).
+    // Após remover a pistola (1,2 kg) e entregar 3 sucatas em uma pilha
+    // (3 × 0,45 = 1,35 kg).
     const plan = planBaseDisassembly(pistol, { target: 'backpack', grid: backpack }, {
       beltWeightKg: 0,
-      maxWeightKg: 3.6,
+      maxWeightKg: 1.35,
     });
     expect(plan).toMatchObject({ ok: true, target: 'backpack', multitoolCost: 0 });
 
     expect(
       planBaseDisassembly(pistol, { target: 'backpack', grid: backpack }, {
         beltWeightKg: 0,
-        maxWeightKg: 3.59,
+        maxWeightKg: 1.34,
       }).reason,
     ).toBe('overweight');
 
@@ -328,14 +353,16 @@ describe('desmontagem na Base — gratuita com +20%', () => {
     expect(
       planBaseDisassembly(pistol, { target: 'stash', grid: backpack }, {
         beltWeightKg: 0,
-        maxWeightKg: 3.59,
+        maxWeightKg: 1.34,
       }).ok,
     ).toBe(true);
   });
 
   it('recusa sem espaço e itens não desmontáveis sem entregar nada', () => {
     const pistol = item('pistol', 'weapon_pistol');
-    const tiny = grid(1, 1, [entry(pistol)]);
+    // stackMax=3 faz as 3 sucatas caberem em uma única célula: a grade precisa
+    // estar realmente cheia (pistola + cartão na mesma célula) para falhar.
+    const tiny = grid(1, 1, [entry(pistol), entry(item('key', 'item_keycard'), 0, 0)]);
     expect(
       planBaseDisassembly(pistol, { target: 'stash', grid: tiny }).reason,
     ).toBe('no-space');

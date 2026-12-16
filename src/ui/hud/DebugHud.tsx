@@ -21,6 +21,7 @@ import { WeaponPanel } from './WeaponPanel';
 
 const FALLBACK_MAX_HP = 100;
 const FALLBACK_MAX_STAMINA = 100;
+/** P5.5: base do operador sem cinto/mochila = 14 kg. */
 const FALLBACK_MAX_WEIGHT_KG = NO_BACKPACK_CARRY_CAPACITY_KG;
 const SPRINT_WEIGHT_BLOCK_RATIO = 0.95;
 const BELT_SLOTS = 3;

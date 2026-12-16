@@ -110,6 +110,11 @@ export const ENEMY_RIG_KEYS: Readonly<
   },
 };
 
+const HIT_FLASH_DURATION_MS = 75;
+const HIT_FLASH_TINT = 0xffffff;
+const SELECTED_ASSET_TINT = 0xfff0a0;
+const FOOT_BACK_TINT = 0xc4ccc4;
+
 const STATE_COLORS = {
   alert: '#f2c14e',
   combat: '#e06c5a',
@@ -312,6 +317,11 @@ export class EnemyVisual {
   private state: EnemyAiState = 'patrol';
   private walkPhase = 0;
   private dead = false;
+  private destroyed = false;
+  private selectedKey: string | null = null;
+  private footBackImage: Phaser.GameObjects.Image | null = null;
+  private hitFlashTimer: Phaser.Time.TimerEvent | null = null;
+  private hitFlashActive = false;
 
   constructor(
     scene: Phaser.Scene,
@@ -374,7 +384,8 @@ export class EnemyVisual {
     this.footFrontPivot = scene.add.container(CHIBI_PROPORTIONS.footStanceX, 0);
     const footBack = this.createPart(scene, foot);
     const footFront = this.createPart(scene, foot);
-    footBack.setTint(0xc4ccc4);
+    footBack.setTint(FOOT_BACK_TINT);
+    this.footBackImage = footBack;
     this.footBackPivot.add(footBack);
     this.footFrontPivot.add(footFront);
     this.trackPart(foot, footBack);
@@ -531,13 +542,31 @@ export class EnemyVisual {
   }
 
   setSelectedAsset(key: string | null): void {
+    this.selectedKey = key;
+    if (!this.hitFlashActive) {
+      this.restoreBaseTint();
+    }
+  }
+
+  /** Restaura o tint normal (seleção de asset + bota traseira base). */
+  private restoreBaseTint(): void {
     for (const part of this.partImages) {
-      if (key !== null && part.key === key) {
-        part.image.setTint(0xfff0a0);
+      if (this.selectedKey !== null && part.key === this.selectedKey) {
+        part.image.setTint(SELECTED_ASSET_TINT);
+      } else if (part.image === this.footBackImage) {
+        part.image.setTint(FOOT_BACK_TINT);
       } else {
         part.image.clearTint();
       }
     }
+  }
+
+  private cancelHitFlash(): void {
+    if (this.hitFlashTimer) {
+      this.hitFlashTimer.remove(false);
+      this.hitFlashTimer = null;
+    }
+    this.hitFlashActive = false;
   }
 
   setFacing(facing: Facing): void {
@@ -692,29 +721,49 @@ export class EnemyVisual {
     this.weaponMount?.triggerRecoil(strength);
   }
 
+  /**
+   * Hit-flash branco brilhante: `setTintFill(0xffffff)` em todas as peças
+   * (rig, mutante ou fallback geométrico) por ~75 ms, restaurando o tint base
+   * (seleção do Asset Lab e bota traseira) em seguida.
+   */
   flashHit(): void {
-    if (this.dead) {
+    if (this.dead || this.destroyed) {
       return;
     }
 
-    this.scene.tweens.killTweensOf(this.root);
-    this.root.setAlpha(1);
-    this.scene.tweens.add({
-      targets: this.root,
-      alpha: 0.35,
-      duration: 45,
-      yoyo: true,
-      onComplete: () => {
-        if (!this.dead) {
-          this.root.setAlpha(1);
+    this.cancelHitFlash();
+    this.hitFlashActive = true;
+    for (const part of this.partImages) {
+      if (typeof part.image.setTintFill === 'function') {
+        part.image.setTintFill(HIT_FLASH_TINT);
+      } else if (typeof part.image.setTint === 'function') {
+        part.image.setTint(HIT_FLASH_TINT);
+      }
+    }
+
+    const time = this.scene?.time as
+      | { delayedCall?: (ms: number, cb: () => void) => Phaser.Time.TimerEvent }
+      | undefined;
+    if (time && typeof time.delayedCall === 'function') {
+      this.hitFlashTimer = time.delayedCall(HIT_FLASH_DURATION_MS, () => {
+        this.hitFlashTimer = null;
+        this.hitFlashActive = false;
+        if (!this.dead && !this.destroyed) {
+          this.restoreBaseTint();
         }
-      },
-    });
+      });
+    } else {
+      // Cena fake/minimal sem relógio: restaura imediatamente sem travar tint.
+      this.hitFlashActive = false;
+      this.restoreBaseTint();
+    }
   }
 
   setDead(): void {
     this.dead = true;
     this.state = 'dead';
+    this.cancelHitFlash();
+    this.restoreBaseTint();
     this.scene.tweens.killTweensOf(this.root);
     this.root.setAlpha(0.55);
     this.root.setRotation(this.facing * 1.35);
@@ -725,6 +774,8 @@ export class EnemyVisual {
     this.dead = false;
     this.state = 'patrol';
     this.walkPhase = 0;
+    this.cancelHitFlash();
+    this.restoreBaseTint();
     this.scene.tweens.killTweensOf(this.root);
     this.root.setAlpha(1);
     this.root.setRotation(0);
@@ -741,6 +792,11 @@ export class EnemyVisual {
   }
 
   destroy(): void {
+    if (this.destroyed) {
+      return;
+    }
+    this.destroyed = true;
+    this.cancelHitFlash();
     this.scene.tweens.killTweensOf(this.root);
     this.root.destroy(true);
   }

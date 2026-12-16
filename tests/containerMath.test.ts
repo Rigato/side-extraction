@@ -58,34 +58,35 @@ describe('moveOrSwapBetweenGrids — movimentos simples', () => {
     const container = cloneGrid(CONTAINER_GRID_FOR_SWAP);
     const backpack = cloneGrid(BACKPACK_GRID_FOR_SWAP);
 
+    // Eletrônicos 1×1 (P5.5) não fundem com a sucata da mochila: autoPlace em (1,0).
     const result = moveOrSwapBetweenGrids({
       from: container,
       to: backpack,
-      instanceId: 'fixture-swap-scrap',
+      instanceId: 'fixture-swap-electronics',
     });
 
     expect(result).toEqual({ ok: true });
-    expect(occupancy(container)).toEqual(['fixture-swap-electronics@1,0']);
+    expect(occupancy(container)).toEqual(['fixture-swap-scrap@0,0']);
     expect(occupancy(backpack)).toEqual([
       'fixture-swap-bag-scrap@0,0',
-      'fixture-swap-scrap@1,0',
+      'fixture-swap-electronics@1,0',
     ]);
   });
 
   it('move mochila → caixa sem coordenadas usando autoPlace no destino', () => {
     const container = cloneGrid(CONTAINER_GRID_FOR_SWAP);
-    const backpack = cloneGrid(BACKPACK_GRID_FOR_SWAP);
+    const backpack = makeGrid(8, 6, [entry('bag-card', 'item_keycard', 0, 0)]);
 
     const result = moveOrSwapBetweenGrids({
       from: backpack,
       to: container,
-      instanceId: 'fixture-swap-bag-scrap',
+      instanceId: 'bag-card',
     });
 
     expect(result.ok).toBe(true);
     expect(occupancy(backpack)).toEqual([]);
-    // (0,0) e (1,0)-(1,1) ocupados; primeira célula livre é (2,0).
-    expect(occupancy(container)).toContain('fixture-swap-bag-scrap@2,0');
+    // (0,0) e (1,0) ocupados pela caixa; primeira célula livre é (2,0).
+    expect(occupancy(container)).toContain('bag-card@2,0');
   });
 
   it('move com coordenadas explícitas para a célula pedida', () => {
@@ -148,7 +149,7 @@ describe('moveOrSwapBetweenGrids — movimentos simples', () => {
       from: container,
       to: backpack,
       instanceId: 'fixture-swap-electronics',
-      x: 7,
+      x: 8,
       y: 5,
     });
 
@@ -159,55 +160,45 @@ describe('moveOrSwapBetweenGrids — movimentos simples', () => {
 
 describe('moveOrSwapBetweenGrids — swap atômico', () => {
   it('troca caixa → mochila na célula ocupada nos dois sentidos', () => {
-    const container = cloneGrid(CONTAINER_GRID_FOR_SWAP);
-    const backpack = cloneGrid(BACKPACK_GRID_FOR_SWAP);
+    const container = makeGrid(4, 3, [entry('origin-key', 'item_keycard', 0, 0)]);
+    const backpack = makeGrid(8, 6, [entry('dest-scrap', 'loot_scrap', 0, 0)]);
 
     const result = moveOrSwapBetweenGrids({
       from: container,
       to: backpack,
-      instanceId: 'fixture-swap-scrap',
+      instanceId: 'origin-key',
       x: 0,
       y: 0,
     });
 
     expect(result.ok).toBe(true);
-    expect(occupancy(backpack)).toEqual(['fixture-swap-scrap@0,0']);
+    expect(occupancy(backpack)).toEqual(['origin-key@0,0']);
     // O item da mochila desceu para a posição que a origem ocupava na caixa.
-    expect(occupancy(container)).toEqual([
-      'fixture-swap-bag-scrap@0,0',
-      'fixture-swap-electronics@1,0',
-    ]);
+    expect(occupancy(container)).toEqual(['dest-scrap@0,0']);
     // As instâncias certas, não apenas a posição.
     expect(
-      backpack.items.some(
-        (item) => item.instance.instanceId === 'fixture-swap-scrap',
-      ),
+      backpack.items.some((item) => item.instance.instanceId === 'origin-key'),
     ).toBe(true);
     expect(
-      container.items.some(
-        (item) => item.instance.instanceId === 'fixture-swap-bag-scrap',
-      ),
+      container.items.some((item) => item.instance.instanceId === 'dest-scrap'),
     ).toBe(true);
   });
 
   it('troca mochila → caixa na célula ocupada', () => {
-    const container = cloneGrid(CONTAINER_GRID_FOR_SWAP);
-    const backpack = cloneGrid(BACKPACK_GRID_FOR_SWAP);
+    const container = makeGrid(4, 3, [entry('dest-scrap', 'loot_scrap', 0, 0)]);
+    const backpack = makeGrid(8, 6, [entry('origin-key', 'item_keycard', 0, 0)]);
 
     const result = moveOrSwapBetweenGrids({
       from: backpack,
       to: container,
-      instanceId: 'fixture-swap-bag-scrap',
+      instanceId: 'origin-key',
       x: 0,
       y: 0,
     });
 
     expect(result.ok).toBe(true);
-    expect(occupancy(backpack)).toEqual(['fixture-swap-scrap@0,0']);
-    expect(occupancy(container)).toEqual([
-      'fixture-swap-bag-scrap@0,0',
-      'fixture-swap-electronics@1,0',
-    ]);
+    expect(occupancy(backpack)).toEqual(['dest-scrap@0,0']);
+    expect(occupancy(container)).toEqual(['origin-key@0,0']);
   });
 
   it('falha quando o item de destino não cabe na área da origem', () => {
@@ -285,8 +276,8 @@ describe('moveOrSwapBetweenGrids — peso do destino', () => {
       to,
       instanceId: MEDSUPPLIES.instanceId,
       toMaxWeightKg: 48,
-      // 47,7 kg + 0,8 kg (medsupplies) = 48,5 kg > 48 kg.
-      fromItemsWeight: (grid) => (grid === to ? 47.7 : 0),
+      // 47,9 kg + 0,25 kg (medsupplies P5.5) = 48,15 kg > 48 kg.
+      fromItemsWeight: (grid) => (grid === to ? 47.9 : 0),
     });
 
     expect(result).toEqual({ ok: false, reason: 'peso-excedido' });
@@ -305,7 +296,7 @@ describe('moveOrSwapBetweenGrids — peso do destino', () => {
       to,
       instanceId: MEDSUPPLIES.instanceId,
       toMaxWeightKg: 48,
-      fromItemsWeight: (grid) => (grid === to ? 47.2 : 0),
+      fromItemsWeight: (grid) => (grid === to ? 47.75 : 0),
     });
 
     expect(result.ok).toBe(true);
@@ -324,7 +315,7 @@ describe('moveOrSwapBetweenGrids — peso do destino', () => {
       x: 0,
       y: 0,
       toMaxWeightKg: 48,
-      // 48,1 kg − 1,2 kg (sai) + 0,8 kg (entra) = 47,7 kg.
+      // 48,1 kg − 0,45 kg (sai) + 0,25 kg (entra) = 47,9 kg.
       fromItemsWeight: (grid) => (grid === to ? 48.1 : 0),
     });
 
@@ -334,8 +325,10 @@ describe('moveOrSwapBetweenGrids — peso do destino', () => {
   });
 
   it('no swap falha quando o saldo de peso é positivo', () => {
+    // P5.5: eletrônicos (0,2 kg) são mais leves que sucata (0,45 kg); usa a
+    // espingarda (4,4 kg) como item que entra para o saldo ser positivo.
     const from = makeGrid(4, 3, [
-      { instance: structuredClone(ELECTRONICS), x: 0, y: 0 },
+      { instance: structuredClone(SHOTGUN), x: 0, y: 0 },
     ]);
     const to = makeGrid(8, 6, [entry('bag-scrap', 'loot_scrap', 0, 0)]);
     const beforeFrom = snapshot(from);
@@ -344,11 +337,11 @@ describe('moveOrSwapBetweenGrids — peso do destino', () => {
     const result = moveOrSwapBetweenGrids({
       from,
       to,
-      instanceId: ELECTRONICS.instanceId,
+      instanceId: SHOTGUN.instanceId,
       x: 0,
       y: 0,
       toMaxWeightKg: 48,
-      // 47,9 kg − 1,2 kg + 1,4 kg = 48,1 kg.
+      // 47,9 kg − 0,45 kg + 4,4 kg = 51,85 kg.
       fromItemsWeight: (grid) => (grid === to ? 47.9 : 0),
     });
 

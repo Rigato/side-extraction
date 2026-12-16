@@ -3,8 +3,8 @@
  *
  * Abrigo subterrâneo com iluminação quente/âmbar, operador real (Player +
  * LocomotionSystem) andando/pulando entre plataformas e 3 alas construíveis:
- * - Ala 1 (sempre): Bancada Improvisada, Elevador, Comerciante, Caixa de
- *   Munição, Stash e Terminal da Base (expansão das Alas 2/3).
+ * - Ala 1 (sempre): Elevador Esq., Bancada Improvisada, Comerciante, Stash,
+ *   Terminal da Base (expansão das Alas 2/3) e Elevador Dir.
  * - Ala 2: Mecânico, Bancada, Rack de Armas (+ bônus −10% reparo/crafting).
  * - Ala 3: Médico, Armário Médico, Especialista em Drones/Doca (cofre 3×2)
  *   e Portão da Arena (gancho WP3.3).
@@ -194,9 +194,11 @@ export class BaseScene extends Phaser.Scene {
       bus: gameBus,
       initialSave,
       saveSink: this.saveSystem,
-      onWeightRatioChanged: (ratio) => {
-        this.player?.setWeightRatio(ratio);
-        this.locomotion?.setWeightRatio(ratio);
+      // P5.5: na Base a mobilidade é sempre 100% leve, independente do peso
+      // da mochila; o InventorySystem segue publicando o peso real para a UI.
+      onWeightRatioChanged: (_ratio) => {
+        this.player?.setWeightRatio(0);
+        this.locomotion?.setWeightRatio(0);
       },
     });
     this.inventory.setStashAvailable(true);
@@ -206,7 +208,8 @@ export class BaseScene extends Phaser.Scene {
       onAnchoredJump: () => undefined,
       onReset: () => undefined,
     });
-    this.locomotion.setWeightRatio(this.inventory.getWeightRatio());
+    this.player.setWeightRatio(0);
+    this.locomotion.setWeightRatio(0);
     this.gamepad = new GamepadSystem();
     this.locomotion.setGamepadInput(this.gamepad);
 

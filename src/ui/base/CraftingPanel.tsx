@@ -15,7 +15,7 @@ import {
 import { emitUiClick } from '../audio/uiSfx';
 import { gameBus } from '../../shared/gameBus';
 import {
-  getBackpackCarryCapacityKg,
+  computeCarryCapacityKg,
   ITEM_DEFS,
   MAX_WEIGHT_RATIO,
 } from '../../shared/items';
@@ -75,11 +75,13 @@ export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
   // WP3.2: talentos de logística refletem no preview (desconto de custo e
   // capacidade extra de peso) exatamente como no backend.
   const skillMods = skillModifiers(state.progression?.allocated);
-  // P5.3: o teto acompanha a capacidade nominal da mochila equipada (8 kg sem
-  // mochila) + bônus de `logistics_capacity`, não mais o 40 kg fixo legado.
-  const backpackDefId = state.loadout.equipment?.backpack?.defId ?? null;
-  const nominalCapacityKg =
-    getBackpackCarryCapacityKg(backpackDefId) + skillMods.maxCarryWeightBonusKg;
+  // P5.5: o teto acompanha a capacidade nominal aditiva do operador (base
+  // 14 kg + cinto + mochila + bônus de `logistics_capacity` uma única vez),
+  // não mais o 40 kg fixo legado.
+  const nominalCapacityKg = computeCarryCapacityKg(
+    state.loadout?.equipment,
+    skillMods.maxCarryWeightBonusKg,
+  );
   const maxWeightKg = nominalCapacityKg * MAX_WEIGHT_RATIO;
   const views: RecipeView[] = CRAFT_RECIPES.map((recipe) => ({
     recipe,

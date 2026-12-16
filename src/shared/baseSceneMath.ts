@@ -19,9 +19,9 @@ export type BasePanelId =
   | 'raid';
 
 export type BaseStationId =
-  | 'elevator'
+  | 'elevator_left'
+  | 'elevator_right'
   | 'trader'
-  | 'ammo_crate'
   | 'stash'
   | 'improvised_workbench'
   | 'base_terminal'
@@ -80,7 +80,8 @@ export const BASE_PLATFORMS: readonly BasePlatformDef[] = [
   { id: 'p3-b', x: 2680, y: 600, width: 384, height: 24 },
 ];
 
-export const BASE_SPAWN: Point = { x: 260, y: BASE_WORLD.floorTop };
+/** Spawn centralizado na Ala 1 (`x = 620`, centro de `48..1190`). */
+export const BASE_SPAWN: Point = { x: 620, y: BASE_WORLD.floorTop };
 
 /** Teto lógico da base para o fundo e as paredes. */
 export const BASE_CEILING_Y = 120;
@@ -142,7 +143,21 @@ export function baseAssetOrigin(specValue: BaseAssetSpec): Point {
 }
 
 export const BASE_STATIONS: readonly BaseStationDef[] = [
-  // Ala 1 — Abrigo Inicial (6 estações espaçadas em 0..1200; spawn x=260)
+  // Ala 1 — Abrigo Inicial simétrico (x = 48..1190, passo 170 px, spawn x=620):
+  // esquerda: elevador esq (120), bancada (290), comerciante (460);
+  // direita: stash (780), terminal (950), elevador dir (1120).
+  {
+    id: 'elevator_left',
+    wing: 1,
+    kind: 'prop',
+    spriteKey: 'prop_base_elevator',
+    label: 'ELEVADOR DE INCURSÃO',
+    prompt: '[E] ELEVADOR — SELECIONAR SETOR',
+    x: 120,
+    y: BASE_WORLD.floorTop,
+    action: 'panel',
+    panel: 'raid',
+  },
   {
     id: 'improvised_workbench',
     wing: 1,
@@ -150,22 +165,10 @@ export const BASE_STATIONS: readonly BaseStationDef[] = [
     spriteKey: 'prop_base_workbench',
     label: 'BANCADA IMPROVISADA',
     prompt: '[E] BANCADA IMPROVISADA — FABRICAR',
-    x: 80,
+    x: 290,
     y: BASE_WORLD.floorTop,
     action: 'panel',
     panel: 'craft',
-  },
-  {
-    id: 'elevator',
-    wing: 1,
-    kind: 'prop',
-    spriteKey: 'prop_base_elevator',
-    label: 'ELEVADOR DE INCURSÃO',
-    prompt: '[E] ELEVADOR — SELECIONAR SETOR',
-    x: 400,
-    y: BASE_WORLD.floorTop,
-    action: 'panel',
-    panel: 'raid',
   },
   {
     id: 'trader',
@@ -174,19 +177,7 @@ export const BASE_STATIONS: readonly BaseStationDef[] = [
     spriteKey: 'npc_trader_idle',
     label: 'COMERCIANTE',
     prompt: '[E] COMERCIANTE — NEGOCIAR',
-    x: 585,
-    y: BASE_WORLD.floorTop,
-    action: 'panel',
-    panel: 'trader',
-  },
-  {
-    id: 'ammo_crate',
-    wing: 1,
-    kind: 'prop',
-    spriteKey: 'prop_base_ammo_crate',
-    label: 'CAIXA DE MUNIÇÃO',
-    prompt: '[E] CAIXA DE MUNIÇÃO — MUNIÇÕES',
-    x: 770,
+    x: 460,
     y: BASE_WORLD.floorTop,
     action: 'panel',
     panel: 'trader',
@@ -198,7 +189,7 @@ export const BASE_STATIONS: readonly BaseStationDef[] = [
     spriteKey: 'prop_locker',
     label: 'STASH PRINCIPAL',
     prompt: '[E] STASH PRINCIPAL — ABRIR',
-    x: 955,
+    x: 780,
     y: BASE_WORLD.floorTop,
     action: 'panel',
     panel: 'stash',
@@ -210,10 +201,22 @@ export const BASE_STATIONS: readonly BaseStationDef[] = [
     spriteKey: 'prop_locker',
     label: 'TERMINAL DA BASE',
     prompt: '[E] TERMINAL DA BASE — EXPANSÃO',
-    x: 1135,
+    x: 950,
     y: BASE_WORLD.floorTop,
     action: 'panel',
     panel: 'expansion',
+  },
+  {
+    id: 'elevator_right',
+    wing: 1,
+    kind: 'prop',
+    spriteKey: 'prop_base_elevator',
+    label: 'ELEVADOR DE INCURSÃO',
+    prompt: '[E] ELEVADOR — SELECIONAR SETOR',
+    x: 1120,
+    y: BASE_WORLD.floorTop,
+    action: 'panel',
+    panel: 'raid',
   },
   // Ala 2 — Oficina & Arsenal
   {

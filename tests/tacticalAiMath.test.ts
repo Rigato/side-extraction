@@ -702,9 +702,83 @@ describe('grafo de salas, roaming e fuga', () => {
     expect(nextRoomToward(nav, 'r1', 'r1')).toBeNull();
 
     const point = roomTransitionPoint(nav, 'r1', 'r2', { x: 100, y: 200 });
-    expect(point).toEqual({ x: 456, y: 192 });
+    expect(point).toEqual({ x: 528, y: 192 });
     const fallback = roomTransitionPoint(null, 'r1', 'r2', { x: 0, y: 0 });
     expect(fallback).toBeNull();
+  });
+
+  it('projeta a transição 48 px para dentro da sala destino conforme o lado da porta', () => {
+    // right (r1→r2): x = toRoom.bounds.x + 48; y = piso da porta (144 + 48).
+    expect(roomTransitionPoint(nav, 'r1', 'r2', { x: 400, y: 200 })).toEqual({
+      x: 528,
+      y: 192,
+    });
+    // left (r2→r1): x = toRoom.right - 48.
+    expect(roomTransitionPoint(nav, 'r2', 'r1', { x: 500, y: 200 })).toEqual({
+      x: 432,
+      y: 192,
+    });
+    // right (r2→r3): toRoom r3 começa em x=960 → 1008.
+    expect(roomTransitionPoint(nav, 'r2', 'r3', { x: 900, y: 200 })).toEqual({
+      x: 1008,
+      y: 192,
+    });
+    // bottom (r2→vault): y = toRoom.bounds.y + 48, x = centro da porta.
+    expect(roomTransitionPoint(nav, 'r2', 'vault', { x: 720, y: 220 })).toEqual({
+      x: 720,
+      y: 336,
+    });
+    // top (vault→r2): y = toRoom.bottom - 48.
+    expect(roomTransitionPoint(nav, 'vault', 'r2', { x: 810, y: 300 })).toEqual({
+      x: 816,
+      y: 192,
+    });
+  });
+
+  it('limita a transição aos bounds da sala destino e cai no centro sem porta/conexão', () => {
+    const tinyLayout: SectorLayout = {
+      ...layout,
+      rooms: [
+        makeRoom('from', 'corridor', 0, 0, 480, 240, ['tiny'], {
+          doorways: [{ x: 432, y: 144, width: 48, height: 48, side: 'right' }],
+        }),
+        makeRoom('tiny', 'corridor', 500, 0, 32, 80, ['from'], {
+          doorways: [{ x: 500, y: 0, width: 32, height: 32, side: 'left' }],
+        }),
+      ],
+      connections: [
+        {
+          id: 'c-ft',
+          edgeId: 'edge-ft',
+          fromRoomId: 'from',
+          toRoomId: 'tiny',
+          stitchRoomId: null,
+          kind: 'floor',
+          fromSide: 'right',
+          toSide: 'left',
+          fromLevelTiles: 0,
+          toLevelTiles: 0,
+          cycle: false,
+        },
+      ],
+    };
+    const tinyNav = buildSectorNavigation(tinyLayout);
+    // 500 + 48 = 548 > 532 e piso 192 > 80: ambos clampados aos bounds de tiny.
+    expect(
+      roomTransitionPoint(tinyNav, 'from', 'tiny', { x: 100, y: 200 }),
+    ).toEqual({ x: 532, y: 80 });
+
+    // Sem conexão direta r1→vault: cai no centro da sala destino.
+    expect(roomTransitionPoint(nav, 'r1', 'vault', { x: 100, y: 200 })).toEqual({
+      x: 816,
+      y: 384,
+    });
+    // fromRoom desconhecida também cai no centro; toRoom desconhecida → null.
+    expect(roomTransitionPoint(nav, 'missing', 'r2', { x: 0, y: 0 })).toEqual({
+      x: 720,
+      y: 120,
+    });
+    expect(roomTransitionPoint(nav, 'r1', 'missing', { x: 0, y: 0 })).toBeNull();
   });
 
   it('perseguição escolhe sala vizinha mais perto do alvo; fuga prefere escolta e distância', () => {
@@ -889,6 +963,12 @@ describe('navegação vertical — pulo, drop-through e flanco', () => {
     });
     expect(roomPlan?.kind).toBe('room');
     expect(roomPlan?.roomId).toBe('r2');
+    // O plano de flanco usa a mesma projeção de porta (48 px dentro de r2).
+    expect(roomPlan?.targetPoint).toEqual(
+      roomTransitionPoint(nav, 'r1', 'r2', { x: 120, y: 200 }),
+    );
+    expect(roomPlan?.targetPoint).toEqual({ x: 528, y: 192 });
+    expect(roomPlan?.requiresDrop).toBe(false);
 
     const side = planFlank({
       self: { x: 120, y: 200 },

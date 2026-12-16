@@ -799,6 +799,13 @@ describe('Container + InventorySystem real — P5.4/BUG #1 (auto-equip e 1× amm
   it('peso excessivo: falha sem mutar grades/slots e publica toast warning', () => {
     const { system, toasts } = makeSystem(
       realSave({
+        // P5.5: armadura 9 + pochete 0,25 + pistola 1,2 + 3×40mm 10,5 = 20,95 kg;
+        // + Shotgun 4,4 = 25,35 > teto 21,6 (base 14 + pochete 4 = 18 ×1,2).
+        backpackItems: [
+          { instance: realItem('bag-ammo40-0', 'ammo_40mm', 10), x: 0, y: 0 },
+          { instance: realItem('bag-ammo40-1', 'ammo_40mm', 10), x: 1, y: 0 },
+          { instance: realItem('bag-ammo40-2', 'ammo_40mm', 10), x: 2, y: 0 },
+        ],
         equipment: {
           armor: realItem('real-heavy-armor', 'equip_body_armor_heavy'),
         },
@@ -821,7 +828,7 @@ describe('Container + InventorySystem real — P5.4/BUG #1 (auto-equip e 1× amm
     ]);
     expect(system.getWeaponSlots()[1]).toBeNull();
     expect(system.getActiveWeaponSlot()).toBe(0);
-    expect(system.getBackpack().items).toEqual([]);
+    expect(system.getBackpack().items).toHaveLength(3);
     expect(toasts).toHaveLength(1);
     expect(toasts[0]?.tone).toBe('warning');
     expect(toasts[0]?.message).toContain('Sem espaço na mochila');

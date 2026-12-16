@@ -277,7 +277,7 @@ function makeGridSave(
 }
 
 describe('InventorySystem — estado inicial', () => {
-  it('carrega o save padrão P5.3: stash vazia, Pochete 3×3 (12 kg), pistola e kit 2× medkit + 120× 9mm', () => {
+  it('carrega o save padrão P5.5: stash vazia, Pochete 3×3 (18 kg), pistola e kit 2× medkit + 120× 9mm', () => {
     const { system, bus, ratios } = makeSystem({
       initialSave: createDefaultSave({
         now: () => new Date('2026-12-09T12:00:00.000Z'),
@@ -296,8 +296,8 @@ describe('InventorySystem — estado inicial', () => {
     expect(system.getActiveWeaponSlot()).toBe(0);
     expect(system.getWeaponSlots()[0]?.defId).toBe('weapon_pistol');
     expect(system.getWeaponSlots()[1]).toBeNull();
-    // 5,2 kg / 12 kg ≈ 43,3% (pistola 1,2 + pochete 0,4 + kit 3,6).
-    expect(ratios[0]).toBeCloseTo(5.2 / 12);
+    // 5,05 kg / 18 kg ≈ 28,1% (pistola 1,2 + pochete 0,25 + kit 3,6).
+    expect(ratios[0]).toBeCloseTo(5.05 / 18);
 
     const medkits = system
       .getBackpack()
@@ -309,9 +309,9 @@ describe('InventorySystem — estado inicial', () => {
     expect(countBackpack(system, 'loot_scrap')).toBe(0);
 
     expect(system.getBackpackWeightKg()).toBeCloseTo(3.6);
-    expect(system.getCarriedWeightKg()).toBeCloseTo(5.2);
-    expect(system.getMaxCarryWeightKg()).toBe(12);
-    expect(system.getMaxCarryLimitKg()).toBeCloseTo(14.4);
+    expect(system.getCarriedWeightKg()).toBeCloseTo(5.05);
+    expect(system.getMaxCarryWeightKg()).toBe(18);
+    expect(system.getMaxCarryLimitKg()).toBeCloseTo(21.6);
     expect(system.getBeltGrid()).toBeNull();
     expect(system.getSafeGrid().items).toEqual([]);
     expect(system.isPetUnlocked()).toBe(false);
@@ -321,8 +321,8 @@ describe('InventorySystem — estado inicial', () => {
     expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_pouch');
 
     const summary = system.getInventorySummary();
-    expect(summary.weightKg).toBeCloseTo(5.2, 6);
-    expect(summary.maxWeightKg).toBe(12);
+    expect(summary.weightKg).toBeCloseTo(5.05, 6);
+    expect(summary.maxWeightKg).toBe(18);
     expect(summary.usedSlots).toBe(5);
     expect(summary.totalSlots).toBe(9);
     expect(summary.itemCount).toBe(3);
@@ -331,8 +331,8 @@ describe('InventorySystem — estado inicial', () => {
     expect(ui).not.toBeNull();
     expect(ui?.revision).toBe(1);
     expect(ui?.petUnlocked).toBe(false);
-    expect(ui?.weight.kg).toBeCloseTo(5.2, 6);
-    expect(ui?.weight.maxKg).toBe(12);
+    expect(ui?.weight.kg).toBeCloseTo(5.05, 6);
+    expect(ui?.weight.maxKg).toBe(18);
     expect(ui?.weight.band).toBe('light');
     expect(ui?.loadout.weapon?.defId).toBe('weapon_pistol');
     expect(ui?.loadout.weapons[0]?.defId).toBe('weapon_pistol');
@@ -379,16 +379,16 @@ describe('InventorySystem — loot, pilhas e peso', () => {
     ).toHaveLength(3);
   });
 
-  it('aceita até o teto de 30 kg (mochila básica 25 kg × 1,2) e rejeita o excedente', () => {
+  it('aceita até o teto de 32,4 kg (mochila básica 27 kg × 1,2) e rejeita o excedente', () => {
     const { system, ratios } = makeSystem();
 
-    // Base 6,7 kg (SMG 2,6 + básica 1,1 + kit 3,0) + 388 × 0,06 kg = 29,98 kg.
-    expect(system.addLoot('ammo_12g', 388)).toBe(true);
-    expect(system.getCarriedWeightKg()).toBeCloseTo(29.98, 6);
-    expect(system.getMaxCarryWeightKg()).toBe(25);
-    expect(system.getMaxCarryLimitKg()).toBe(30);
-    expect(system.getWeightRatio()).toBeCloseTo(29.98 / 25, 6);
-    expect(ratios.at(-1)).toBeCloseTo(29.98 / 25, 6);
+    // Base 5,5 kg (SMG 2,6 + básica 0,65 + kit 2,25) + 448 × 0,06 kg = 32,38 kg.
+    expect(system.addLoot('ammo_12g', 448)).toBe(true);
+    expect(system.getCarriedWeightKg()).toBeCloseTo(32.38, 6);
+    expect(system.getMaxCarryWeightKg()).toBe(27);
+    expect(system.getMaxCarryLimitKg()).toBeCloseTo(32.4, 6);
+    expect(system.getWeightRatio()).toBeCloseTo(32.38 / 27, 6);
+    expect(ratios.at(-1)).toBeCloseTo(32.38 / 27, 6);
     expect(system.getInventoryUiState().weight.band).toBe('overloaded');
 
     const before = countBackpack(system, 'ammo_12g');
@@ -396,11 +396,11 @@ describe('InventorySystem — loot, pilhas e peso', () => {
     expect(countBackpack(system, 'ammo_12g')).toBe(before);
   });
 
-  it('aceita acima da nominal (25 kg) e fica sobrecarregado', () => {
+  it('aceita acima da nominal (27 kg) e fica sobrecarregado', () => {
     const { system } = makeSystem();
 
-    // Base 6,7 kg + 350 × 0,06 = 27,7 kg (ratio 1,108).
-    expect(system.addLoot('ammo_12g', 350)).toBe(true);
+    // Base 5,5 kg + 400 × 0,06 = 29,5 kg (ratio 29,5/27 ≈ 1,093).
+    expect(system.addLoot('ammo_12g', 400)).toBe(true);
     expect(system.getWeightRatio()).toBeGreaterThan(1);
     expect(system.getWeightRatio()).toBeLessThan(1.2);
     expect(system.getInventoryUiState().weight.band).toBe('overloaded');
@@ -423,21 +423,21 @@ describe('InventorySystem — loot, pilhas e peso', () => {
   it('notifica o ratio em cada mudança de conteúdo e zera a mochila na morte (sem refill)', () => {
     const { system, ratios } = makeSystem();
 
-    // Base 6,7 kg / 25 kg = 0,268; + 1,2 kg de sucata = 7,9 kg / 25 = 0,316.
-    expect(ratios.at(-1)).toBeCloseTo(6.7 / 25);
+    // Base 5,5 kg / 27 kg; + 0,45 kg de sucata = 5,95 kg / 27.
+    expect(ratios.at(-1)).toBeCloseTo(5.5 / 27);
     expect(system.addLoot('loot_scrap', 1)).toBe(true);
-    expect(ratios.at(-1)).toBeCloseTo(7.9 / 25);
+    expect(ratios.at(-1)).toBeCloseTo(5.95 / 27);
 
     system.handleDeath();
-    // Restam apenas arma equipada (SMG 2,6) + mochila básica (1,1) = 3,7 kg.
-    expect(ratios.at(-1)).toBeCloseTo(3.7 / 25);
+    // Restam apenas arma equipada (SMG 2,6) + mochila básica (0,65) = 3,25 kg.
+    expect(ratios.at(-1)).toBeCloseTo(3.25 / 27);
     expect(system.getBackpack().items).toEqual([]);
     expect(countBackpack(system, 'item_medkit')).toBe(0);
     expect(countBackpack(system, 'ammo_9mm')).toBe(0);
     expect(countBackpack(system, 'loot_scrap')).toBe(0);
     expect(system.getBackpack().width).toBe(6);
     expect(system.getBackpack().height).toBe(5);
-    expect(system.getInventorySummary().weightKg).toBeCloseTo(3.7, 6);
+    expect(system.getInventorySummary().weightKg).toBeCloseTo(3.25, 6);
   });
 });
 
@@ -449,18 +449,18 @@ describe('InventorySystem — movimentação', () => {
     expect(system.moveItem('stash', 'backpack', pistolId)).toBe(true);
     expect(findEntry(system.getBackpack(), 'weapon_pistol')).toBeDefined();
     expect(findEntry(system.getStash(), 'weapon_pistol')).toBeUndefined();
-    // 7,9 kg / 25 kg (base 6,7 + pistola 1,2).
-    expect(ratios.at(-1)).toBeCloseTo(7.9 / 25);
+    // 6,7 kg / 27 kg (base 5,5 + pistola 1,2).
+    expect(ratios.at(-1)).toBeCloseTo(6.7 / 27);
 
     expect(system.moveItem('backpack', 'stash', pistolId)).toBe(true);
     expect(findEntry(system.getBackpack(), 'weapon_pistol')).toBeUndefined();
     expect(findEntry(system.getStash(), 'weapon_pistol')).toBeDefined();
   });
 
-  it('rejeita stash → mochila quando o peso passaria de 30 kg', () => {
+  it('rejeita stash → mochila quando o peso passaria de 32,4 kg', () => {
     const { system } = makeSystem();
-    // Base 6,7 + 388×0,06 = 29,98 kg (perto do teto de 30 kg).
-    expect(system.addLoot('ammo_12g', 388)).toBe(true);
+    // Base 5,5 + 448×0,06 = 32,38 kg (perto do teto de 32,4 kg).
+    expect(system.addLoot('ammo_12g', 448)).toBe(true);
 
     const shotgunId = stashId(system, 'weapon_shotgun');
     expect(system.moveItem('stash', 'backpack', shotgunId)).toBe(false);
@@ -648,8 +648,8 @@ describe('InventorySystem — armas e mods', () => {
     expect(findEntry(system.getBackpack(), 'weapon_smg')).toBeDefined();
     expect(findEntry(system.getStash(), 'weapon_smg')).toBeUndefined();
     expect(findEntry(system.getBackpack(), 'weapon_pistol')).toBeUndefined();
-    // Mochila: kit 3,0 kg + SMG devolvida 2,6 kg = 5,6 kg.
-    expect(system.getBackpackWeightKg()).toBeCloseTo(5.6, 6);
+    // Mochila: kit 2,25 kg + SMG devolvida 2,6 kg = 4,85 kg.
+    expect(system.getBackpackWeightKg()).toBeCloseTo(4.85, 6);
   });
 
   it('cai para a stash quando a arma substituída não cabe na mochila de origem', () => {
@@ -663,8 +663,8 @@ describe('InventorySystem — armas e mods', () => {
     expect(findEntry(system.getStash(), 'weapon_smg')).toBeDefined();
     expect(findEntry(system.getBackpack(), 'weapon_smg')).toBeUndefined();
     expect(findEntry(system.getBackpack(), 'weapon_pistol')).toBeUndefined();
-    // Mochila: kit 3,0 + 42 cartões 4,2 = 7,2 kg.
-    expect(system.getBackpackWeightKg()).toBeCloseTo(7.2, 6);
+    // Mochila: kit 2,25 + 42 cartões 4,2 = 6,45 kg.
+    expect(system.getBackpackWeightKg()).toBeCloseTo(6.45, 6);
   });
 
   it('aborta sem alterar nada quando nenhum container comporta a arma substituída', () => {
@@ -993,8 +993,8 @@ describe('InventorySystem — uso, morte e comandos', () => {
     expect(countBackpack(system, 'ammo_9mm')).toBe(0);
     expect(countBackpack(system, 'loot_scrap')).toBe(0);
     // Restam as duas armas equipadas (SMG 2,6 + pistola 1,2 + óptica 0,25)
-    // + mochila básica 1,1 = 5,15 kg (ratio 5,15/25).
-    expect(system.getWeightRatio()).toBeCloseTo(5.15 / 25);
+    // + mochila básica 0,65 = 4,7 kg (ratio 4,7/27).
+    expect(system.getWeightRatio()).toBeCloseTo(4.7 / 27);
     expect(system.getStash().items).toHaveLength(stashCount);
     expect(system.getEquippedWeapon()?.defId).toBe('weapon_pistol');
     expect(system.getAttachedMods().optic?.defId).toBe('mod_optic');
@@ -1087,7 +1087,8 @@ describe('InventorySystem — uso, morte e comandos', () => {
     expect(sink.flush).toHaveBeenCalledTimes(1);
 
     const save = vi.mocked(sink.schedule).mock.calls.at(-1)?.[0];
-    expect(save?.stash.items).toHaveLength(19);
+    // 20 defs iniciais - sucata/eletrônicos fundidos em pilhas (P5.5) - pistola equipada = 16.
+    expect(save?.stash.items).toHaveLength(16);
     expect(findEntry(system.getStash(), 'weapon_pistol')).toBeUndefined();
     expect(save?.loadout.weapons[0]?.defId).toBe('weapon_smg');
     expect(save?.loadout.weapons[1]?.defId).toBe('weapon_pistol');
@@ -1652,6 +1653,7 @@ describe('InventorySystem — Bancada e desmontagem (WP1.3)', () => {
           height: 1,
           items: [
             entry('bp-pistol', 'weapon_pistol', 0, 0),
+            entry('bp-key-a', 'item_keycard', 0, 0),
             entry('bp-key', 'item_keycard', 1, 0),
           ],
         },
@@ -1825,8 +1827,8 @@ describe('InventorySystem — cofre seguro do Pet (WP1.4)', () => {
     expect(findEntry(system.getBackpack(), 'ammo_9mm')).toBeUndefined();
     expect(system.getInventoryUiState().safeGrid?.items).toHaveLength(1);
     expect(system.createSaveData().safeGrid?.items).toHaveLength(1);
-    // O cofre não conta no peso carregado; restam pistola 1,2 + básica 1,1.
-    expect(system.getCarriedWeightKg()).toBeCloseTo(2.3, 6);
+    // O cofre não conta no peso carregado; restam pistola 1,2 + básica 0,65.
+    expect(system.getCarriedWeightKg()).toBeCloseTo(1.85, 6);
   });
 
   it('recusa armas mesmo quando o footprint cabe, sem mover nada', () => {
@@ -1985,7 +1987,7 @@ describe('InventorySystem — cofre seguro do Pet (WP1.4)', () => {
     expect(system.getSafeGrid().items).toHaveLength(1);
   });
 
-  it('retirada respeita o teto de 30 kg (básica 25×1,2) sem perder o item', () => {
+  it('retirada respeita o teto de 32,4 kg (básica 27×1,2) sem perder o item', () => {
     const bus = new GameBus();
     const toasts = captureToasts(bus);
     const { system } = makeSystem({
@@ -1995,12 +1997,12 @@ describe('InventorySystem — cofre seguro do Pet (WP1.4)', () => {
       }),
     });
 
-    // Base 2,3 kg + 461×0,06 = 29,96 kg (teto 30 kg); retirar 40×0,06 = +2,4 kg estoura.
-    expect(system.addLoot('ammo_12g', 461)).toBe(true);
+    // Base 1,85 kg + 509×0,06 = 32,39 kg (teto 32,4 kg); retirar 40×0,06 = +2,4 kg estoura.
+    expect(system.addLoot('ammo_12g', 509)).toBe(true);
     const before = countBackpack(system, 'ammo_12g');
 
     expect(system.moveSafeItem('fromSafe', 'safe-ammo12')).toBe(false);
-    expect(toasts.at(-1)?.message).toContain('30 kg');
+    expect(toasts.at(-1)?.message).toContain('32.4 kg');
     expect(countBackpack(system, 'ammo_12g')).toBe(before);
     expect(system.getSafeGrid().items).toHaveLength(1);
   });
@@ -2549,23 +2551,23 @@ describe('InventorySystem — Progressão RPG (WP3.2)', () => {
       initialSave: { ...legacyRichSave(), progression: progress },
     });
 
-    // Mochila básica 25 kg + 6 kg do talento = 31 kg; teto ×1,2 = 37,2 kg.
-    expect(system.getMaxCarryWeightKg()).toBe(31);
-    expect(system.getMaxCarryLimitKg()).toBeCloseTo(37.2, 10);
-    expect(system.getInventorySummary().maxWeightKg).toBe(31);
-    expect(system.getInventoryUiState().weight.maxKg).toBe(31);
+    // Mochila básica 27 kg + 6 kg do talento = 33 kg; teto ×1,2 = 39,6 kg.
+    expect(system.getMaxCarryWeightKg()).toBe(33);
+    expect(system.getMaxCarryLimitKg()).toBeCloseTo(39.6, 10);
+    expect(system.getInventorySummary().maxWeightKg).toBe(33);
+    expect(system.getInventoryUiState().weight.maxKg).toBe(33);
 
-    // Acima de 31 kg (limite sem talento) ainda é aceito até 37,2 kg.
-    // Base 6,7 + 490×0,06 = 36,1 kg (ratio ~1,165).
+    // Acima de 33 kg (limite sem talento) ainda é aceito até 39,6 kg.
+    // Base 5,5 + 490×0,06 = 34,9 kg (ratio ~1,058).
     expect(system.addLoot('ammo_12g', 490)).toBe(true);
-    expect(system.getCarriedWeightKg()).toBeCloseTo(36.1, 6);
+    expect(system.getCarriedWeightKg()).toBeCloseTo(34.9, 6);
     expect(system.getWeightRatio()).toBeGreaterThan(1);
     expect(system.addLoot('ammo_12g', 1)).toBe(true);
-    expect(system.getCarriedWeightKg()).toBeGreaterThan(36.1);
+    expect(system.getCarriedWeightKg()).toBeGreaterThan(34.9);
     expect(system.getWeightRatio()).toBeLessThan(1.2);
     expect(system.getInventoryUiState().weight.band).toBe('overloaded');
 
-    // Acima do teto efetivo (37,2 kg) é recusado.
+    // Acima do teto efetivo (39,6 kg) é recusado.
     expect(system.addLoot('ammo_12g', 250)).toBe(false);
   });
 
@@ -3062,11 +3064,11 @@ describe('WP3.3 — Arena de Sobrevivência (passe, extração, morte e abandono
   });
 
   it('Stash cheia cai na Mochila; sem espaço nos dois converte o excedente em CR', () => {
-    // Stash 12×8 lotada de sucata: prêmios vão para a Mochila vazia.
+    // Stash 12×8 lotada de cartões (não empilháveis): prêmios vão para a Mochila vazia.
     const fullStash: GridItem[] = [];
     for (let y = 0; y < STASH_GRID.h; y += 1) {
       for (let x = 0; x < STASH_GRID.w; x += 1) {
-        fullStash.push(arenaEntry(`stash-${x}-${y}`, 'loot_scrap', x, y));
+        fullStash.push(arenaEntry(`stash-${x}-${y}`, 'item_keycard', x, y));
       }
     }
     const fallback = makeArenaSystem({ stash: fullStash, backpack: [] });
@@ -3090,7 +3092,7 @@ describe('WP3.3 — Arena de Sobrevivência (passe, extração, morte e abandono
     const fullBackpack: GridItem[] = [];
     for (let y = 0; y < 5; y += 1) {
       for (let x = 0; x < 6; x += 1) {
-        fullBackpack.push(arenaEntry(`bag-${x}-${y}`, 'loot_scrap', x, y));
+        fullBackpack.push(arenaEntry(`bag-${x}-${y}`, 'item_keycard', x, y));
       }
     }
     const converted = makeArenaSystem({ stash: fullStash, backpack: fullBackpack });

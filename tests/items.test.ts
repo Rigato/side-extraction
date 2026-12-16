@@ -6,12 +6,15 @@ import {
   BACKPACK_GRID_LARGE,
   BACKPACK_GRID_POUCH,
   BACKPACK_GRID_SMALL,
+  BASE_OPERATOR_CARRY_CAPACITY_KG,
   ITEM_DEFS,
   NO_BACKPACK_CARRY_CAPACITY_KG,
+  computeCarryCapacityKg,
   getBackpackCarryCapacityKg,
   getItemDef,
   isStackable,
   requireItemDef,
+  type ItemId,
 } from '../src/shared/items';
 
 const EXPECTED_IDS = [
@@ -291,19 +294,19 @@ describe('ITEM_DEFS', () => {
       name: 'Cinto Tático',
       category: 'equipment',
       grid: { w: 2, h: 1 },
-      weightKg: 0.8,
+      weightKg: 0.35,
       stackMax: 1,
       value: 25,
-      equipment: { slot: 'belt', beltSlots: 3 },
+      equipment: { slot: 'belt', beltSlots: 3, carryCapacityKg: 2 },
     });
     expect(requireItemDef('equip_backpack_basic')).toMatchObject({
       name: 'Mochila Tática',
       category: 'equipment',
       grid: { w: 1, h: 1 },
-      weightKg: 1.1,
+      weightKg: 0.65,
       stackMax: 1,
       value: 40,
-      equipment: { slot: 'backpack', backpackGrid: { w: 6, h: 5 }, carryCapacityKg: 25 },
+      equipment: { slot: 'backpack', backpackGrid: { w: 6, h: 5 }, carryCapacityKg: 13 },
     });
   });
 
@@ -330,57 +333,64 @@ describe('ITEM_DEFS', () => {
     expect(requireItemDef('equip_body_armor_basic').equipment?.damageReduction).toBe(0.25);
   });
 
-  it('define cintos T2/T3 (4/5 slots)', () => {
+  it('define cintos T2/T3 (4/5 slots) com pesos e bônus de carga P5.5', () => {
     expect(requireItemDef('equip_belt_t2')).toMatchObject({
       category: 'equipment',
-      equipment: { slot: 'belt', beltSlots: 4 },
+      weightKg: 0.45,
+      equipment: { slot: 'belt', beltSlots: 4, carryCapacityKg: 4 },
     });
     expect(requireItemDef('equip_belt_t3')).toMatchObject({
       category: 'equipment',
-      equipment: { slot: 'belt', beltSlots: 5 },
+      weightKg: 0.55,
+      equipment: { slot: 'belt', beltSlots: 5, carryCapacityKg: 6 },
     });
   });
 
-  it('P5.3: define os 5 tiers de mochila (1×1 guardada, grades internas, capacidade, peso e valor)', () => {
+  it('P5.3/P5.5: define os 5 tiers de mochila (1×1 guardada, grades internas, bônus aditivo, peso e valor)', () => {
     const tiers = [
       {
         defId: 'equip_backpack_pouch',
         name: 'Pochete Improvisada',
         grid: { w: 3, h: 3 },
-        capacity: 12,
-        weightKg: 0.4,
+        bonus: 4,
+        total: 18,
+        weightKg: 0.25,
         value: 35,
       },
       {
         defId: 'equip_backpack_small',
         name: 'Mochila Compacta',
         grid: { w: 5, h: 4 },
-        capacity: 18,
-        weightKg: 0.7,
+        bonus: 8,
+        total: 22,
+        weightKg: 0.45,
         value: 30,
       },
       {
         defId: 'equip_backpack_basic',
         name: 'Mochila Tática',
         grid: { w: 6, h: 5 },
-        capacity: 25,
-        weightKg: 1.1,
+        bonus: 13,
+        total: 27,
+        weightKg: 0.65,
         value: 40,
       },
       {
         defId: 'equip_backpack_large',
         name: 'Mochila de Carga',
         grid: { w: 8, h: 6 },
-        capacity: 33,
-        weightKg: 1.6,
+        bonus: 20,
+        total: 34,
+        weightKg: 0.9,
         value: 190,
       },
       {
         defId: 'equip_backpack_expedition',
         name: 'Mochila de Expedição',
         grid: { w: 10, h: 7 },
-        capacity: 42,
-        weightKg: 2.2,
+        bonus: 28,
+        total: 42,
+        weightKg: 1.2,
         value: 400,
       },
     ] as const;
@@ -397,10 +407,10 @@ describe('ITEM_DEFS', () => {
         equipment: {
           slot: 'backpack',
           backpackGrid: tier.grid,
-          carryCapacityKg: tier.capacity,
+          carryCapacityKg: tier.bonus,
         },
       });
-      expect(getBackpackCarryCapacityKg(tier.defId), tier.defId).toBe(tier.capacity);
+      expect(getBackpackCarryCapacityKg(tier.defId), tier.defId).toBe(tier.total);
       expect(def.maxDurability).toBeUndefined();
     }
 
@@ -410,11 +420,86 @@ describe('ITEM_DEFS', () => {
     expect(BACKPACK_GRID_LARGE).toEqual({ w: 8, h: 6 });
     expect(BACKPACK_GRID_EXPEDITION).toEqual({ w: 10, h: 7 });
     expect(BACKPACK_GRID).toEqual({ w: 8, h: 6 });
-    expect(NO_BACKPACK_CARRY_CAPACITY_KG).toBe(8);
-    expect(getBackpackCarryCapacityKg(undefined)).toBe(8);
-    expect(getBackpackCarryCapacityKg(null)).toBe(8);
-    expect(getBackpackCarryCapacityKg('def_inexistente')).toBe(8);
-    expect(getBackpackCarryCapacityKg('equip_body_armor_basic')).toBe(8);
+    expect(BASE_OPERATOR_CARRY_CAPACITY_KG).toBe(14);
+    expect(NO_BACKPACK_CARRY_CAPACITY_KG).toBe(14);
+    expect(getBackpackCarryCapacityKg(undefined)).toBe(14);
+    expect(getBackpackCarryCapacityKg(null)).toBe(14);
+    expect(getBackpackCarryCapacityKg('def_inexistente')).toBe(14);
+    expect(getBackpackCarryCapacityKg('equip_body_armor_basic')).toBe(14);
+  });
+
+  it('computeCarryCapacityKg P5.5: base 14 + cintos + mochilas + talento sanitizado', () => {
+    expect(computeCarryCapacityKg(null)).toBe(14);
+    expect(computeCarryCapacityKg(undefined)).toBe(14);
+    expect(computeCarryCapacityKg({})).toBe(14);
+
+    // Cintos: bônus +2/+4/+6.
+    expect(computeCarryCapacityKg({ belt: { defId: 'equip_belt_basic' } })).toBe(16);
+    expect(computeCarryCapacityKg({ belt: { defId: 'equip_belt_t2' } })).toBe(18);
+    expect(computeCarryCapacityKg({ belt: { defId: 'equip_belt_t3' } })).toBe(20);
+
+    // Mochilas: totais 18/22/27/34/42 (bônus +4/+8/+13/+20/+28).
+    const backpacks: Array<[ItemId, number]> = [
+      ['equip_backpack_pouch', 18],
+      ['equip_backpack_small', 22],
+      ['equip_backpack_basic', 27],
+      ['equip_backpack_large', 34],
+      ['equip_backpack_expedition', 42],
+    ];
+    for (const [defId, total] of backpacks) {
+      expect(
+        computeCarryCapacityKg({ backpack: { defId } }),
+        defId,
+      ).toBe(total);
+      expect(getBackpackCarryCapacityKg(defId), defId).toBe(total);
+    }
+
+    // Combinações aditivas.
+    expect(
+      computeCarryCapacityKg({
+        backpack: { defId: 'equip_backpack_pouch' },
+        belt: { defId: 'equip_belt_basic' },
+      }),
+    ).toBe(20);
+    expect(
+      computeCarryCapacityKg({
+        backpack: { defId: 'equip_backpack_basic' },
+        belt: { defId: 'equip_belt_t3' },
+      }),
+    ).toBe(33);
+    expect(
+      computeCarryCapacityKg({
+        backpack: { defId: 'equip_backpack_expedition' },
+        belt: { defId: 'equip_belt_t3' },
+      }),
+    ).toBe(48);
+
+    // Talento logistics_capacity (+6 kg) soma uma vez.
+    expect(computeCarryCapacityKg(null, 6)).toBe(20);
+    expect(computeCarryCapacityKg({ backpack: { defId: 'equip_backpack_pouch' } }, 6)).toBe(24);
+    expect(
+      computeCarryCapacityKg(
+        {
+          backpack: { defId: 'equip_backpack_pouch' },
+          belt: { defId: 'equip_belt_basic' },
+        },
+        6,
+      ),
+    ).toBe(26);
+
+    // Bônus de talento inválido/negativo é ignorado; defIds desconhecidos/não-cinto somam 0.
+    for (const bad of [0, -5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(computeCarryCapacityKg(null, bad), String(bad)).toBe(14);
+    }
+    expect(computeCarryCapacityKg({ belt: { defId: 'nao_existe' } })).toBe(14);
+    expect(computeCarryCapacityKg({ backpack: { defId: 'equip_body_armor_basic' } })).toBe(14);
+    expect(computeCarryCapacityKg({ belt: { defId: 'equip_body_armor_basic' } })).toBe(14);
+    expect(
+      computeCarryCapacityKg({
+        backpack: { defId: 'equip_backpack_pouch' },
+        belt: null,
+      }, 6),
+    ).toBe(24);
   });
 
   it('define capacete tático e máscara de gás no slot helmet com gasResistance', () => {
@@ -436,28 +521,32 @@ describe('ITEM_DEFS', () => {
     );
   });
 
-  it('define o loot com valores da seção 7.1 e pesos recalibrados P5.3', () => {
+  it('define o loot com valores da seção 7.1 e pesos/stacks P5.5', () => {
     expect(requireItemDef('loot_scrap')).toMatchObject({
       category: 'loot',
       grid: { w: 1, h: 1 },
-      weightKg: 1.2,
-      stackMax: 1,
+      weightKg: 0.45,
+      stackMax: 3,
       value: 10,
     });
     expect(requireItemDef('loot_electronics')).toMatchObject({
       category: 'loot',
-      grid: { w: 1, h: 2 },
-      weightKg: 1.4,
-      stackMax: 1,
+      grid: { w: 1, h: 1 },
+      weightKg: 0.2,
+      stackMax: 5,
       value: 35,
     });
     expect(requireItemDef('loot_medsupplies')).toMatchObject({
       category: 'loot',
       grid: { w: 1, h: 1 },
-      weightKg: 0.8,
-      stackMax: 1,
+      weightKg: 0.25,
+      stackMax: 4,
       value: 20,
     });
+    // Peso de pilha cheia: eletrônicos 1,0 <= sucata 1,35.
+    expect(requireItemDef('loot_electronics').weightKg * requireItemDef('loot_electronics').stackMax).toBeCloseTo(1.0, 10);
+    expect(requireItemDef('loot_scrap').weightKg * requireItemDef('loot_scrap').stackMax).toBeCloseTo(1.35, 10);
+    expect(requireItemDef('loot_medsupplies').weightKg * requireItemDef('loot_medsupplies').stackMax).toBeCloseTo(1.0, 10);
   });
 
   it('só considera empilháveis os itens com stackMax > 1', () => {
@@ -467,10 +556,22 @@ describe('ITEM_DEFS', () => {
     expect(isStackable(requireItemDef('ammo_762'))).toBe(true);
     expect(isStackable(requireItemDef('ammo_40mm'))).toBe(true);
     expect(isStackable(requireItemDef('item_arena_pass'))).toBe(true);
+    expect(isStackable(requireItemDef('loot_electronics'))).toBe(true);
+    expect(isStackable(requireItemDef('loot_scrap'))).toBe(true);
+    expect(isStackable(requireItemDef('loot_medsupplies'))).toBe(true);
 
+    const stackableLootIds = new Set([
+      'loot_electronics',
+      'loot_scrap',
+      'loot_medsupplies',
+    ]);
     for (const id of EXPECTED_IDS) {
       const def = requireItemDef(id);
-      if (def.category !== 'ammo' && id !== 'item_arena_pass') {
+      if (
+        def.category !== 'ammo' &&
+        id !== 'item_arena_pass' &&
+        !stackableLootIds.has(id)
+      ) {
         expect(isStackable(def)).toBe(false);
       }
     }

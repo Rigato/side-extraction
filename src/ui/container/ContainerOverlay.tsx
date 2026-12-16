@@ -506,6 +506,14 @@ export function ContainerOverlay({
     setSelectedId(item.instance.instanceId);
   };
 
+  /** WP2/P5.5: clicar em célula vazia apenas limpa a seleção — nunca move. */
+  const handleEmptyCellClick = () => {
+    if (pointerDrag.consumeClickSuppression() || consumeFastMoveClick()) {
+      return;
+    }
+    setSelectedId(null);
+  };
+
   const moveSelection = () => {
     if (!selection || !selectionDirection) {
       return;
@@ -655,8 +663,9 @@ export function ContainerOverlay({
             }
             dropGridId={CONTAINER_DROP_GRID_ID}
             preview={previewFor('container')}
-            emptyCellsInteractive={false}
+            emptyCellsInteractive
             onSelectItem={handleSelectItem}
+            onCellClick={handleEmptyCellClick}
             onItemPointerDown={(item, event) =>
               beginItemDrag(item, 'container', event)
             }
@@ -687,8 +696,9 @@ export function ContainerOverlay({
               }
               dropGridId={BACKPACK_DROP_GRID_ID}
               preview={previewFor('backpack')}
-              emptyCellsInteractive={false}
+              emptyCellsInteractive
               onSelectItem={handleSelectItem}
+              onCellClick={handleEmptyCellClick}
               onItemPointerDown={(item, event) =>
                 beginItemDrag(item, 'backpack', event)
               }

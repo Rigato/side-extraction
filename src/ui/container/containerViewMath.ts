@@ -18,17 +18,18 @@
  * - `kind: 'auto'` (sem célula) vira comando **sem** `x`/`y`: o backend usa
  *   `autoPlace`. `reason` pode vir preenchido apenas como aviso de prévia.
  *
- * O limite de peso acompanha o backend (P5.3): capacidade nominal da mochila
- * equipada (sem mochila = 8 kg) + bônus de talento × `MAX_WEIGHT_RATIO`, menos
- * o peso do equipamento vestido (armas/mods, armadura, capacete, cinto e
- * mochila) e o da grade do cinto. O limite incide só quando o destino é a
- * mochila; o item que sai da mochila em um swap desconta do peso projetado.
+ * O limite de peso acompanha o backend (P5.5): capacidade nominal aditiva do
+ * operador (base 14 kg + cinto + mochila + bônus de talento) ×
+ * `MAX_WEIGHT_RATIO`, menos o peso do equipamento vestido (armas/mods,
+ * armadura, capacete, cinto e mochila) e o da grade do cinto. O limite incide
+ * só quando o destino é a mochila; o item que sai da mochila em um swap
+ * desconta do peso projetado.
  * O peso usado é o da grade da mochila (não o `weight.kg` publicado, que
  * também pode incluir cinto/equipamento) mais o do cinto e o equipado.
  */
 import type { GameEventMap } from '../../shared/events';
 import {
-  getBackpackCarryCapacityKg,
+  computeCarryCapacityKg,
   MAX_WEIGHT_RATIO,
   NO_BACKPACK_CARRY_CAPACITY_KG,
 } from '../../shared/items';
@@ -62,9 +63,9 @@ export const CONTAINER_DROP_GRID_ID = 'container';
 export const BACKPACK_DROP_GRID_ID = 'backpack';
 
 /**
- * Limite de transferência de fallback sem mochila equipada (8 kg × 1,2 =
- * 9,6 kg). O overlay real calcula o limite pela mochila equipada via
- * `containerInventoryWeightLimits`.
+ * Limite de transferência de fallback sem cinto/mochila (base 14 kg × 1,2 =
+ * 16,8 kg). O overlay real calcula o limite aditivo (base + cinto + mochila +
+ * talento) via `containerInventoryWeightLimits`.
  */
 export const CONTAINER_TRANSFER_MAX_WEIGHT_KG =
   NO_BACKPACK_CARRY_CAPACITY_KG * MAX_WEIGHT_RATIO;
@@ -80,7 +81,8 @@ export interface ContainerWeightLimits {
 
 /**
  * Limites de peso do inventário publicados para o overlay de saque,
- * espelhando `InventorySystem.getMaxCarryLimitKg` + `carriedWeight` (P5.3).
+ * espelhando `InventorySystem.getMaxCarryLimitKg` + `carriedWeight` (P5.5):
+ * base + cinto + mochila + talento.
  */
 export function containerInventoryWeightLimits(
   inventory: InventoryUiState | null | undefined,
@@ -93,8 +95,7 @@ export function containerInventoryWeightLimits(
   const skillBonus = skillModifiers(
     inventory?.progression?.allocated,
   ).maxCarryWeightBonusKg;
-  const nominalKg =
-    getBackpackCarryCapacityKg(equipment.backpack?.defId) + skillBonus;
+  const nominalKg = computeCarryCapacityKg(equipment, skillBonus);
   const maxCarryLimitKg = nominalKg * MAX_WEIGHT_RATIO;
   const equippedKg = equippedWeightKg(
     {
@@ -193,7 +194,7 @@ export interface ContainerDropInput {
    * mochila). Ausente ou `0` = sem equipamento (fixtures antigos).
    */
   readonly equippedWeightKg?: number;
-  /** Limite absoluto total do operador (default: sem mochila 8 × 1,2 = 9,6 kg). */
+  /** Limite absoluto total do operador (default: base 14 × 1,2 = 16,8 kg). */
   readonly backpackMaxWeightKg?: number;
   readonly defs: ItemDefLookup | null | undefined;
 }

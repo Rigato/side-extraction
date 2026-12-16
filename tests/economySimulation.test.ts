@@ -8,7 +8,7 @@
  * ## Premissas do modelo (documentadas para auditoria de calibração)
  *
  * 1. **Estado inicial**: `STARTING_CREDITS` (100 CR), pistola 9mm, 120×
- *    `ammo_9mm`, 2× `item_medkit` e mochila `equip_backpack_pouch` (3×3, 12 kg)
+ *    `ammo_9mm`, 2× `item_medkit` e mochila `equip_backpack_pouch` (3×3, 18 kg)
  *    — o kit inicial do save v4 (P5.3, seção 7.1).
  * 2. **Seeds e horizontes**: 5 seeds (`1, 42, 1337, 20261216, 777`), cada uma
  *    simulada por 30 runs; os checkpoints de 1, 5, 10, 20 e 30 runs são
@@ -33,8 +33,9 @@
  *    Isso representa uma rota de limpeza completa do setor nos 66,7% de runs
  *    extraídas; não há loot sintético fora das tabelas.
  * 6. **Capacidade e seleção de loot**: células e peso reais de `ITEM_DEFS`,
- *    capacidade nominal real por mochila (`getBackpackCarryCapacityKg`, 12→42
- *    kg) com teto `MAX_WEIGHT_RATIO` (1,2×), descontando arma, armadura,
+ *    capacidade nominal aditiva (`computeCarryCapacityKg`: base 14 + bônus da
+ *    mochila, 18→42 kg; cinto não modelado no simulador) com teto
+ *    `MAX_WEIGHT_RATIO` (1,2×), descontando arma, armadura,
  *    mochila, munição prevista e 1 medkit (2 células + 1 célula de munição
  *    reservadas). Itens são escolhidos por densidade de valor/célula; quando
  *    a mochila tem ≥20 células, até 60% das células são reservadas ao próximo
@@ -91,6 +92,7 @@ import {
 } from '../src/shared/economy';
 import {
   MAX_WEIGHT_RATIO,
+  computeCarryCapacityKg,
   getBackpackCarryCapacityKg,
   requireItemDef,
   type ItemId,
@@ -1016,7 +1018,10 @@ function simulate(seed: number, maxRuns = MAX_RUNS): SimResult {
     const reservedCells = 1 + 2 * Math.max(1, medkitsUsed);
     const freeCells = Math.max(0, totalCells - reservedCells);
     const carryLimit =
-      getBackpackCarryCapacityKg(state.backpackDefId) * MAX_WEIGHT_RATIO;
+      computeCarryCapacityKg(
+        { backpack: { defId: state.backpackDefId } },
+        0,
+      ) * MAX_WEIGHT_RATIO;
     const armorWeight = state.armorDefId
       ? requireItemDef(state.armorDefId).weightKg
       : 0;
@@ -1490,16 +1495,35 @@ describe('P5.3 — contratos reais de economia e bloqueio inicial', () => {
       extractions: 12,
       costCr: 8500,
     });
+    // P5.5: bônus aditivos sobre a base 14 kg; totais só-mochila 18/22/27/34/42.
     const capacities = [
-      ['equip_backpack_pouch', 12],
-      ['equip_backpack_small', 18],
-      ['equip_backpack_basic', 25],
-      ['equip_backpack_large', 33],
-      ['equip_backpack_expedition', 42],
+      ['equip_backpack_pouch', 4, 18],
+      ['equip_backpack_small', 8, 22],
+      ['equip_backpack_basic', 13, 27],
+      ['equip_backpack_large', 20, 34],
+      ['equip_backpack_expedition', 28, 42],
     ] as const;
-    for (const [defId, capacity] of capacities) {
-      expect(getBackpackCarryCapacityKg(defId)).toBe(capacity);
+    for (const [defId, bonus, total] of capacities) {
+      expect(requireItemDef(defId).equipment?.carryCapacityKg, defId).toBe(bonus);
+      expect(
+        computeCarryCapacityKg({ backpack: { defId } }, 0),
+        defId,
+      ).toBe(total);
+      expect(getBackpackCarryCapacityKg(defId), defId).toBe(total);
     }
+    expect(computeCarryCapacityKg(null, 0)).toBe(14);
+    expect(computeCarryCapacityKg({ belt: { defId: 'equip_belt_basic' } }, 0)).toBe(16);
+    expect(computeCarryCapacityKg({ belt: { defId: 'equip_belt_t2' } }, 0)).toBe(18);
+    expect(computeCarryCapacityKg({ belt: { defId: 'equip_belt_t3' } }, 0)).toBe(20);
+    expect(
+      computeCarryCapacityKg(
+        {
+          backpack: { defId: 'equip_backpack_pouch' },
+          belt: { defId: 'equip_belt_basic' },
+        },
+        6,
+      ),
+    ).toBe(26);
     expect(WEAPON_DURABILITY_WEAR_PER_SHOT).toBeGreaterThan(0);
     expect(ARMOR_WEAR_PER_ABSORBED_DAMAGE).toBeGreaterThan(0);
     expect(getItemMaxDurability('weapon_pistol')).toBe(110);

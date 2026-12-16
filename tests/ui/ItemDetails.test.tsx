@@ -573,3 +573,49 @@ describe('ItemDetails — slots de mod suportados por arma (P5.2 #4)', () => {
     expect(detached).toEqual(['stock']);
   });
 });
+
+describe('ItemDetails — linha CARGA (P5.5)', () => {
+  it('exibe CARGA +X kg para cada mochila e cinto conforme o bônus aditivo', () => {
+    const expected: ReadonlyArray<[string, number]> = [
+      ['equip_backpack_pouch', 4],
+      ['equip_backpack_small', 8],
+      ['equip_backpack_basic', 13],
+      ['equip_backpack_large', 20],
+      ['equip_backpack_expedition', 28],
+      ['equip_belt_basic', 2],
+      ['equip_belt_t2', 4],
+      ['equip_belt_t3', 6],
+    ];
+
+    for (const [defId, bonusKg] of expected) {
+      const { unmount } = render(
+        <ItemDetails
+          item={{ instance: makeItem(`carga-${defId}`, defId), x: 0, y: 0 }}
+          def={ITEM_DEFS[defId]}
+        />,
+      );
+      expect(screen.getByText('CARGA'), defId).toBeTruthy();
+      expect(screen.getByText(`+${bonusKg} kg`), defId).toBeTruthy();
+      unmount();
+    }
+  });
+
+  it('não exibe CARGA para itens sem carryCapacityKg (arma, armadura, loot)', () => {
+    for (const defId of [
+      'weapon_pistol',
+      'equip_body_armor_basic',
+      'equip_helmet_tactical',
+      'loot_scrap',
+    ]) {
+      const { unmount } = render(
+        <ItemDetails
+          item={{ instance: makeItem(`sem-carga-${defId}`, defId), x: 0, y: 0 }}
+          def={ITEM_DEFS[defId]}
+        />,
+      );
+      expect(screen.queryByText('CARGA'), defId).toBeNull();
+      expect(document.body.textContent, defId).not.toContain('CARGA');
+      unmount();
+    }
+  });
+});
