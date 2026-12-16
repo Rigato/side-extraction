@@ -361,7 +361,7 @@ describe('InventorySystem — loadout com a stash travada', () => {
 
     expect(toasts.at(-1)).toEqual({
       tone: 'warning',
-      message: 'Sem espaço na mochila para guardar a arma.',
+      message: 'Sem espaço na mochila — use LARGAR NO CHÃO para soltar a arma.',
     });
     expect(system.getEquippedWeapon()?.defId).toBe('weapon_smg');
     expect(countStash(system, 'weapon_smg')).toBe(0);

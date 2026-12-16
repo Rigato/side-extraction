@@ -1259,6 +1259,24 @@ export function InventoryWorkspace({
                 setSelection({ kind: 'container', instanceId: item.instanceId });
               }
             }}
+            inRaid={!stashAvailable}
+            onDropEquippedWeapon={() => {
+              inventoryCommands.dropEquippedWeapon(
+                selectedWeaponIndex ?? activeWeaponSlot,
+              );
+              setSelection(null);
+            }}
+            onDropEquippedEquipment={(slot) => {
+              inventoryCommands.dropEquippedEquipment(slot);
+              setSelection(null);
+            }}
+            dropEquipmentNeedsConfirm={
+              selectedEquipmentSlot === 'backpack'
+                ? state.backpack.items.length > 0
+                : selectedEquipmentSlot === 'belt'
+                  ? (beltGrid?.items.length ?? 0) > 0
+                  : false
+            }
             onUse={
               allowUse
                 ? () => {

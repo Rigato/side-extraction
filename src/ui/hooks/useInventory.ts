@@ -61,6 +61,14 @@ export const inventoryCommands = {
     gameBus.emit('cmd:unequipWeapon', payload);
   },
 
+  /**
+   * WP1 P5.6: larga a arma equipada no chão durante a raid (ou descarta na
+   * base). A instância completa vai para o backend preservando mods/durability.
+   */
+  dropEquippedWeapon(slot: WeaponSlotIndex): void {
+    gameBus.emit('cmd:dropEquippedWeapon', { slot });
+  },
+
   switchWeapon(index: WeaponSlotIndex): void {
     gameBus.emit('cmd:switchWeapon', { index });
   },
@@ -76,6 +84,14 @@ export const inventoryCommands = {
   /** Desequipa o item vestível do slot; o backend devolve para a mochila. */
   unequipEquipment(slot: EquipmentSlotId): void {
     gameBus.emit('cmd:unequipEquipment', { slot });
+  },
+
+  /**
+   * WP1 P5.6: larga o equipamento vestível no chão durante a raid (ou descarta
+   * na base). Mochila/cinto com conteúdo derrubam também os itens internos.
+   */
+  dropEquippedEquipment(slot: EquipmentSlotId): void {
+    gameBus.emit('cmd:dropEquippedEquipment', { slot });
   },
 
   attachMod(instanceId: string, slot: EquipSlot): void {

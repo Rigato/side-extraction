@@ -1132,6 +1132,15 @@ export class RaidScene extends Phaser.Scene {
       gameBus.on('combat:hit', (payload) => {
         this.handleCombatHitVfx(payload);
       }),
+      // P5.6: itens/armas/equipamentos largados na raid viram pickups no chão
+      // aos pés do jogador (preservando durability/mods), coletáveis com `E`.
+      gameBus.on('inventory:itemDropped', (payload) => {
+        this.loot.spawnDroppedInstance(
+          payload.instance,
+          this.player.x,
+          this.player.y,
+        );
+      }),
     );
 
     this.onPageHide = () => {
@@ -3334,7 +3343,15 @@ export class RaidScene extends Phaser.Scene {
       return;
     }
 
-    if (!this.inventory.discardItem(keycard.container, keycard.instance.instanceId)) {
+    // P5.6: keycard do cofre é CONSUMO, não descarte do jogador — nunca deve
+    // cair no chão como pickup na raid (`dropOnGround: false`).
+    if (
+      !this.inventory.discardItem(
+        keycard.container,
+        keycard.instance.instanceId,
+        { dropOnGround: false },
+      )
+    ) {
       return;
     }
 

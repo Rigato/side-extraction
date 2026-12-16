@@ -9,7 +9,13 @@
 import type Phaser from 'phaser';
 import type { AssetCatalog } from '../../shared/assets';
 import { catalogPivotOrigin, getCatalogDisplayScale } from '../assets/catalogDisplay';
-import { getItemDef, type ItemCategory, type ItemId } from '../../shared/items';
+import {
+  getItemDef,
+  type EquipSlot,
+  type ItemCategory,
+  type ItemId,
+  type ItemInstance,
+} from '../../shared/items';
 import type { LootRoll } from '../../shared/loot';
 import type { Vec2 } from '../../shared/state';
 import type { Interactable } from '../systems/InteractionSystem';
@@ -66,6 +72,40 @@ export function lootPickupPrompt(defId: ItemId, quantity: number): string {
   return `COLETAR ${name.toUpperCase()}${stack} [E]`;
 }
 
+const MOD_SLOTS: readonly EquipSlot[] = [
+  'muzzle',
+  'optic',
+  'underbarrel',
+  'magazine',
+  'stock',
+];
+
+/** Cópia segura de uma instância dropada, preservando mods e durabilidade. */
+function cloneDroppedInstance(instance: ItemInstance): ItemInstance {
+  const clone: ItemInstance = {
+    instanceId: instance.instanceId,
+    defId: instance.defId,
+    quantity: instance.quantity,
+  };
+
+  if (instance.mods) {
+    const mods: Partial<Record<EquipSlot, ItemInstance>> = {};
+    for (const slot of MOD_SLOTS) {
+      const mod = instance.mods[slot];
+      if (mod) {
+        mods[slot] = cloneDroppedInstance(mod);
+      }
+    }
+    clone.mods = mods;
+  }
+
+  if (typeof instance.durability === 'number') {
+    clone.durability = instance.durability;
+  }
+
+  return clone;
+}
+
 export interface LootPickupOptions {
   readonly id: string;
   readonly x: number;
@@ -76,6 +116,11 @@ export interface LootPickupOptions {
   readonly depth?: number;
   /** Catálogo para resolver o sprite de chão (`loot_*`). */
   readonly catalog?: AssetCatalog;
+  /**
+   * P5.6: instância completa largada no chão na raid (preserva durability e
+   * mods). `defId`/`quantity` são sincronizados com `roll`.
+   */
+  readonly droppedInstance?: ItemInstance;
 }
 
 export class LootPickup implements Interactable {
@@ -85,6 +130,7 @@ export class LootPickup implements Interactable {
   readonly interactionPoint: Vec2;
 
   private quantityValue: number;
+  private droppedInstanceValue: ItemInstance | undefined;
   private readonly scene: Phaser.Scene;
   private readonly onCollect: (pickup: LootPickup) => void;
   private visual: Phaser.GameObjects.Container | null = null;
@@ -97,6 +143,14 @@ export class LootPickup implements Interactable {
     this.id = options.id;
     this.defId = options.roll.defId;
     this.quantityValue = options.roll.quantity;
+    if (options.droppedInstance) {
+      const dropped = cloneDroppedInstance(options.droppedInstance);
+      // Consistência: o roll é a fonte da verdade de defId/quantity; a
+      // instância dropada mantém durabilidade/mods e acompanha a quantidade.
+      dropped.defId = this.defId;
+      dropped.quantity = this.quantityValue;
+      this.droppedInstanceValue = dropped;
+    }
     this.interactionPoint = { x: options.x, y: options.y };
     this.scene = scene;
     this.onCollect = options.onCollect;
@@ -173,6 +227,21 @@ export class LootPickup implements Interactable {
   }
 
   /**
+   * P5.6: instância completa dropada (cópia segura), ou `undefined` para
+   * pickups comuns de loot de inimigo.
+   */
+  getDroppedInstance(): ItemInstance | undefined {
+    return this.droppedInstanceValue
+      ? cloneDroppedInstance(this.droppedInstanceValue)
+      : undefined;
+  }
+
+  /** Alias de leitura para inspeção/testes; também devolve cópia segura. */
+  get droppedInstance(): ItemInstance | undefined {
+    return this.getDroppedInstance();
+  }
+
+  /**
    * Atualiza a quantidade restante após coleta parcial (P5.4/BUG #1).
    * `<= 1` oculta o rótulo `×N`; `<= 0` zera a quantidade. O objeto visual
    * permanece vivo — quem remove o pickup é o `LootSystem`.
@@ -182,6 +251,9 @@ export class LootPickup implements Interactable {
       ? Math.max(0, Math.trunc(quantity))
       : 0;
     this.quantityValue = normalized;
+    if (this.droppedInstanceValue) {
+      this.droppedInstanceValue.quantity = normalized;
+    }
     this.updateQuantityLabel();
   }
 

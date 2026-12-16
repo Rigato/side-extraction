@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   getItemDurability,
   getItemMaxDurability,
@@ -88,6 +89,22 @@ export interface ItemDetailsProps {
   onUnequip?: () => void;
   /** Desequipa armadura/cinto/mochila (v0.3.2). */
   onUnequipEquipment?: (slot: EquipmentSlotId) => void;
+  /**
+   * P5.6: modo raid. Mostra LARGAR NO CHÃO para itens de grade, armas
+   * equipadas e equipamentos vestidos, e troca os textos de descarte
+   * permanente pelos de largar no chão. Padrão `false` (Base).
+   */
+  inRaid?: boolean;
+  /** P5.6: larga a arma equipada selecionada no chão da raid. */
+  onDropEquippedWeapon?: () => void;
+  /** P5.6: larga o equipamento vestido selecionado no chão da raid. */
+  onDropEquippedEquipment?: (slot: EquipmentSlotId) => void;
+  /**
+   * P5.6: exige confirmação armada de 2 cliques ao largar o equipamento
+   * vestido selecionado (mochila/cinto com conteúdo). Armadura/capacete e
+   * mochila/cinto vazios largam com clique único.
+   */
+  dropEquipmentNeedsConfirm?: boolean;
   /** `false` esconde o descarte (item equipado não está em grade). */
   discardable?: boolean;
   /**
@@ -497,6 +514,10 @@ export function ItemDetails({
   onDetachMod,
   onUnequip,
   onUnequipEquipment,
+  inRaid = false,
+  onDropEquippedWeapon,
+  onDropEquippedEquipment,
+  dropEquipmentNeedsConfirm = false,
   discardable = container !== null,
   disassemble = false,
   disassembleMode = 'field',
@@ -563,13 +584,49 @@ export function ItemDetails({
       : heldModName
         ? `MOD EM MÃOS: ${heldModName} · CLIQUE EM ACOPLAR`
         : 'SELECIONE UM MOD NA MOCHILA E CLIQUE EM ACOPLAR';
+  const canDropEquippedWeapon = Boolean(
+    inRaid && equipped && onDropEquippedWeapon,
+  );
+  const canDropEquippedEquipment = Boolean(
+    inRaid && isEquippedWearable && wearableSlot && onDropEquippedEquipment,
+  );
   const hasActions =
     (moveTargets.length > 0 && onMove) ||
     canEquip ||
     canEquipWearable ||
     canUse ||
     (equipped && onUnequip) ||
-    (isEquippedWearable && onUnequipEquipment);
+    (isEquippedWearable && onUnequipEquipment) ||
+    canDropEquippedWeapon ||
+    canDropEquippedEquipment;
+
+  const [dropEquipmentArmed, setDropEquipmentArmed] = useState(false);
+
+  useEffect(() => {
+    if (!dropEquipmentArmed) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => setDropEquipmentArmed(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [dropEquipmentArmed]);
+
+  // Trocar o item selecionado (ou o modo) desarma a confirmação de drop.
+  useEffect(() => {
+    setDropEquipmentArmed(false);
+  }, [item?.instance.instanceId, equippedEquipmentSlot, inRaid]);
+
+  const handleDropEquippedEquipment = () => {
+    if (!wearableSlot || !onDropEquippedEquipment) {
+      return;
+    }
+    if (dropEquipmentNeedsConfirm && !dropEquipmentArmed) {
+      setDropEquipmentArmed(true);
+      return;
+    }
+    setDropEquipmentArmed(false);
+    onDropEquippedEquipment(wearableSlot);
+  };
 
   const statusBadge = equippedSlot !== null
     ? `SLOT ${equippedSlot + 1} ATIVO`
@@ -854,16 +911,67 @@ export function ItemDetails({
                   </button>
                 )}
 
+                {canDropEquippedWeapon && onDropEquippedWeapon && (
+                  <button
+                    type="button"
+                    onClick={onDropEquippedWeapon}
+                    className={`${ACTION} border-amber/45 text-amber hover:border-amber hover:text-amber`}
+                    aria-label={`Largar ${name} no chão`}
+                    title="Larga a arma equipada no chão, preservando mods e durabilidade."
+                  >
+                    LARGAR NO CHÃO
+                  </button>
+                )}
+
                 {isEquippedWearable && onUnequipEquipment && wearableSlot && (
                   <button
                     type="button"
                     onClick={() => onUnequipEquipment(wearableSlot)}
-                    className={`col-span-2 ${ACTION}`}
+                    className={`${
+                      canDropEquippedEquipment ? '' : 'col-span-2 '
+                    }${ACTION}`}
                   >
                     DESEQUIPAR {WEARABLE_SLOT_LABEL[wearableSlot]}
                   </button>
                 )}
+
+                {canDropEquippedEquipment && onDropEquippedEquipment && wearableSlot && (
+                  <button
+                    type="button"
+                    onClick={handleDropEquippedEquipment}
+                    aria-pressed={
+                      dropEquipmentNeedsConfirm ? dropEquipmentArmed : undefined
+                    }
+                    aria-label={
+                      dropEquipmentNeedsConfirm && dropEquipmentArmed
+                        ? `Confirmar largar ${WEARABLE_SLOT_LABEL[wearableSlot]} no chão`
+                        : `Largar ${WEARABLE_SLOT_LABEL[wearableSlot]} no chão`
+                    }
+                    title={
+                      dropEquipmentNeedsConfirm
+                        ? 'Largar no chão exige confirmação: o conteúdo interno cai junto.'
+                        : 'Larga o equipamento vestido no chão.'
+                    }
+                    className={
+                      dropEquipmentArmed
+                        ? `border border-amber bg-amber/15 px-2 py-1.5 text-[10px] tracking-[0.14em] text-amber transition-colors hover:bg-amber/25 ${FOCUS_RING}`
+                        : `${ACTION} border-amber/45 text-amber hover:border-amber hover:text-amber`
+                    }
+                  >
+                    {dropEquipmentArmed ? 'CONFIRMAR LARGAR?' : 'LARGAR NO CHÃO'}
+                  </button>
+                )}
               </div>
+
+              {dropEquipmentArmed && wearableSlot && (
+                <p
+                  className="text-[8px] leading-relaxed tracking-[0.06em] text-amber"
+                  aria-live="polite"
+                >
+                  CLIQUE DE NOVO PARA LARGAR {WEARABLE_SLOT_LABEL[wearableSlot]} NO
+                  CHÃO · 3 S
+                </p>
+              )}
             </div>
           )}
 
@@ -992,13 +1100,14 @@ export function ItemDetails({
           {discardable && (
             <div className="border-t border-line pt-2">
               <p className="text-[8px] tracking-[0.18em] text-muted">
-                DESCARTE // PERMANENTE
+                {inRaid ? 'LARGAR NO CHÃO // RAID' : 'DESCARTE // PERMANENTE'}
               </p>
               <DiscardAction
                 className="mt-1"
                 from={discardFrom}
                 instanceId={item.instance.instanceId}
                 itemLabel={name}
+                mode={inRaid ? 'drop' : 'discard'}
               />
             </div>
           )}

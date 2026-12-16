@@ -56,7 +56,9 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
     await user.click(itemCard(/^MOCHILA:/));
     await user.click(screen.getByRole('button', { name: 'DESEQUIPAR MOCHILA' }));
 
-    expect(toasts.at(-1)?.message).toBe('Esvazie a mochila antes de desequipar.');
+    expect(toasts.at(-1)?.message).toBe(
+      'Esvazie a mochila antes de desequipar ou use LARGAR NO CHÃO.',
+    );
     expect(system.getEquipment().backpack).not.toBeNull();
 
     // A recusa muda a seleção para o equipamento: reseleciona a sucata.
@@ -193,7 +195,7 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
     ).toBe(true);
   });
 
-  it('mid-raid: stash some, desequipar mochila recusado e sem MOVER PARA STASH', async () => {
+  it('mid-raid: stash some, desequipar mochila vazia larga no chão e sem MOVER PARA STASH', async () => {
     const user = userEvent.setup();
     const { system, toasts } = setup({
       backpack: makeGrid(8, 6, []),
@@ -208,12 +210,12 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
     await user.click(screen.getByRole('button', { name: 'DESEQUIPAR MOCHILA' }));
 
     expect(toasts.at(-1)).toEqual({
-      tone: 'warning',
-      message:
-        'Só é possível desequipar a mochila no abrigo (stash indisponível durante a incursão).',
+      tone: 'info',
+      message: 'Mochila largada no chão: Pochete Improvisada.',
     });
-    expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_pouch');
+    expect(system.getEquipment().backpack).toBeNull();
     expect(system.getBackpack().items).toHaveLength(0);
+    expect(system.getMaxCarryWeightKg()).toBe(14);
   });
 
   it('cinto só aceita 1×1: clique no vazio deseleciona (sem recusa) e o botão MOVER PARA CINTO move a sucata', async () => {

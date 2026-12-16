@@ -358,7 +358,7 @@ describe('InventorySystem — equipar armadura/cinto/mochila (E3)', () => {
     expect(system.unequipEquipment('backpack')).toBe(false);
     expect(toasts.at(-1)).toEqual({
       tone: 'warning',
-      message: 'Esvazie a mochila antes de desequipar.',
+      message: 'Esvazie a mochila antes de desequipar ou use LARGAR NO CHÃO.',
     });
     expect(system.getEquipment().backpack).not.toBeNull();
 
@@ -374,22 +374,42 @@ describe('InventorySystem — equipar armadura/cinto/mochila (E3)', () => {
     expect(system.getInventoryUiState().loadout.equipment?.backpack).toBeNull();
   });
 
-  it('recusa desequipar a mochila na incursão (stash travada) sem mutação', () => {
+  it('na incursão, desequipar a mochila vazia larga-a no chão e mantém a capacidade base', () => {
     const { system, bus } = makeSystem(
-      saveWith({ backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h) }),
+      saveWith({
+        backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h),
+        loadout: {
+          weapons: [null, null],
+          activeIndex: 0,
+          equipment: {
+            armor: null,
+            helmet: null,
+            belt: null,
+            backpack: item('eq-bag-raid', 'equip_backpack_basic'),
+          },
+        },
+      }),
     );
     const toasts = captureToasts(bus);
+    const dropped: ItemInstance[] = [];
+    bus.on('inventory:itemDropped', (payload) => dropped.push(payload.instance));
     system.setStashAvailable(false);
 
-    expect(system.unequipEquipment('backpack')).toBe(false);
+    expect(system.unequipEquipment('backpack')).toBe(true);
 
     expect(toasts.at(-1)).toEqual({
-      tone: 'warning',
-      message:
-        'Só é possível desequipar a mochila no abrigo (stash indisponível durante a incursão).',
+      tone: 'info',
+      message: 'Mochila largada no chão: Mochila Tática.',
     });
-    expect(system.getEquipment().backpack).not.toBeNull();
+    expect(system.getEquipment().backpack).toBeNull();
     expect(system.getBackpack().items).toHaveLength(0);
+    expect(system.getMaxCarryWeightKg()).toBe(14);
+    expect(dropped).toHaveLength(1);
+    expect(dropped[0]).toMatchObject({
+      instanceId: 'eq-bag-raid',
+      defId: 'equip_backpack_basic',
+      quantity: 1,
+    });
   });
 
   it('armadura sem mochila equipada e stash travada: recusa sem escrever em grade oculta', () => {

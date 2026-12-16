@@ -12,7 +12,7 @@ import type { AssetCatalog } from '../../shared/assets';
 import { getEnemyArchetype } from '../../shared/combat';
 import type { GameEventMap, ToastPayload } from '../../shared/events';
 import { gameBus } from '../../shared/gameBus';
-import { getItemDef } from '../../shared/items';
+import { getItemDef, type ItemInstance } from '../../shared/items';
 import { resolveDropPosition } from '../../shared/lootDropMath';
 import {
   getLootTable,
@@ -20,7 +20,11 @@ import {
   type LootRoll,
   type LootTableId,
 } from '../../shared/loot';
-import type { AddLootFailureReason, InventoryPort } from '../../shared/ports';
+import type {
+  AddLootFailureReason,
+  AddLootResult,
+  InventoryPort,
+} from '../../shared/ports';
 import { mulberry32 } from '../../shared/rng';
 import type { SectorSolid } from '../../shared/sector';
 import { LootPickup } from '../entities/LootPickup';
@@ -46,6 +50,22 @@ interface PartialLootInventory {
     readonly remaining: number;
     readonly reason: AddLootFailureReason | null;
   };
+  /**
+   * P5.6: coleta uma instância completa preservando durability/mods. O
+   * `InventoryPort` congelado não a declara, então usamos este contrato
+   * estrutural opcional (compatível com `InventorySystem.tryAddLootInstance`).
+   */
+  tryAddLootInstance?(instance: ItemInstance): AddLootResult;
+}
+
+/** Hash FNV-1a estável (uint32) para gerar seeds determinísticos de ID. */
+function hashSeed(value: string): number {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
 }
 
 export interface LootSystemOptions {
@@ -109,6 +129,17 @@ export class LootSystem {
 
   private sequence = 0;
   private destroyed = false;
+  /**
+   * P5.6: lote de drops consecutivos do jogador. O índice avança em chamadas
+   * síncronas seguidas (ex.: `dropEquippedEquipment` emite mochila + itens no
+   * mesmo tick) e zera deterministicamente (a) quando a coordenada-base muda
+   * ou (b) no próximo microtask, garantindo que eventos isolados caiam em
+   * `offsetX = 0` e lotes simultâneos se espalhem 0, +16, −16, +32, −32...
+   */
+  private droppedBatchIndex = 0;
+  private droppedBatchBaseX: number | null = null;
+  private droppedBatchBaseY: number | null = null;
+  private droppedBatchResetScheduled = false;
 
   constructor(options: LootSystemOptions) {
     this.scene = options.scene;
@@ -163,8 +194,30 @@ export class LootSystem {
     let absorbed = 0;
     let remaining = requested;
     let reason: AddLootFailureReason | null = null;
+    const droppedInstance = tracked.getDroppedInstance();
 
-    if (typeof partialInventory.tryAddLootPartial === 'function') {
+    if (
+      droppedInstance &&
+      typeof partialInventory.tryAddLootInstance === 'function'
+    ) {
+      // P5.6: instância dropada preserva durability/mods (inclusive
+      // auto-equip de arma em slot livre). `tryAddLootInstance` é tudo-ou-nada
+      // (`AddLootResult`: `{ ok: true }` | `{ ok: false, reason }`).
+      const result = partialInventory.tryAddLootInstance({
+        ...droppedInstance,
+        defId: tracked.defId,
+        quantity: requested,
+      });
+      if (result.ok) {
+        absorbed = requested;
+        remaining = 0;
+        reason = null;
+      } else {
+        absorbed = 0;
+        remaining = requested;
+        reason = result.reason;
+      }
+    } else if (typeof partialInventory.tryAddLootPartial === 'function') {
       const result = partialInventory.tryAddLootPartial(
         tracked.defId,
         requested,
@@ -251,6 +304,76 @@ export class LootSystem {
     }
   }
 
+  /**
+   * P5.6: spawna no chão uma instância completa largada na raid (item, arma ou
+   * equipamento), preservando durability/mods para a coleta via `E`.
+   * Posiciona aos pés do jogador com `resolveDropPosition` (mesma convenção do
+   * `enemy:died`: `player.y` já é o pé — origem 0.5,1 — então sem offset
+   * vertical legado) e aplica spread horizontal determinístico em lotes
+   * síncronos consecutivos.
+   */
+  spawnDroppedInstance(
+    instance: ItemInstance,
+    x: number,
+    y: number,
+  ): LootPickup | null {
+    if (this.destroyed || !instance) {
+      return null;
+    }
+
+    const quantity = Number.isFinite(instance.quantity)
+      ? Math.trunc(instance.quantity)
+      : 0;
+    if (quantity <= 0) {
+      return null;
+    }
+
+    const offsetX = this.nextDroppedSpreadOffset(x, y);
+    const solids = this.getSolids();
+    const drop = resolveDropPosition(x, y, solids, {
+      offsetX,
+      fallbackY: y,
+    });
+    const roll: LootRoll = { defId: instance.defId, quantity };
+    const seed = hashSeed(`${instance.instanceId}:${instance.defId}`);
+    return this.spawnPickup(roll, drop.x, drop.y, seed, instance);
+  }
+
+  /** Próximo `offsetX` do lote de drops: 0, +16, −16, +32, −32... */
+  private nextDroppedSpreadOffset(x: number, y: number): number {
+    const baseChanged =
+      this.droppedBatchBaseX === null ||
+      this.droppedBatchBaseY === null ||
+      Math.abs(this.droppedBatchBaseX - x) > 0.5 ||
+      Math.abs(this.droppedBatchBaseY - y) > 0.5;
+
+    if (baseChanged) {
+      this.droppedBatchIndex = 0;
+      this.droppedBatchBaseX = x;
+      this.droppedBatchBaseY = y;
+    }
+
+    const index = this.droppedBatchIndex;
+    this.droppedBatchIndex += 1;
+
+    if (!this.droppedBatchResetScheduled) {
+      this.droppedBatchResetScheduled = true;
+      void Promise.resolve().then(() => {
+        // Fim do lote síncrono: eventos isolados seguintes voltam ao centro.
+        this.droppedBatchIndex = 0;
+        this.droppedBatchBaseX = null;
+        this.droppedBatchBaseY = null;
+        this.droppedBatchResetScheduled = false;
+      });
+    }
+
+    if (index === 0) {
+      return 0;
+    }
+    const magnitude = Math.ceil(index / 2) * LOOT_PICKUP_SPREAD_X;
+    return index % 2 === 1 ? magnitude : -magnitude;
+  }
+
   reset(): void {
     this.clear();
   }
@@ -303,6 +426,7 @@ export class LootSystem {
     x: number,
     y: number,
     seed: number,
+    droppedInstance?: ItemInstance,
   ): LootPickup {
     this.sequence += 1;
     const id = `loot-${(seed >>> 0).toString(16)}-${this.sequence.toString(36)}`;
@@ -313,6 +437,7 @@ export class LootSystem {
       y,
       roll,
       catalog: this.catalog,
+      ...(droppedInstance ? { droppedInstance } : {}),
       onCollect: (collected) => {
         this.collect(collected);
       },

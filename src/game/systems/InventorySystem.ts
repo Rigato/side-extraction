@@ -267,6 +267,11 @@ interface AddQuantityGridOptions {
   readonly allocateId?: () => string;
   /** Registra a instância nova após a colocação (para materializar IDs no commit). */
   readonly onInstancePlaced?: (instance: ItemInstance) => void;
+  /**
+   * Instância-modelo (P5.6): preserva `durability` e `mods` ao materializar
+   * novas pilhas no lugar da instância limpa `{ defId, quantity }`.
+   */
+  readonly template?: ItemInstance;
 }
 
 /** Plano não mutante de adição de loot (compartilhado por full/parcial). */
@@ -288,6 +293,8 @@ interface LootAdditionPlan {
   readonly autoEquipSlot: WeaponSlotIndex | null;
   /** `true` se já havia arma na mão antes do auto-equip (preserva o ativo). */
   readonly keepActiveWeapon: boolean;
+  /** Modelo opcional (P5.6) para preservar durability/mods no commit. */
+  readonly template: ItemInstance | null;
 }
 
 /** Snapshot de IDs para transações que precisam de rollback. */
@@ -643,6 +650,13 @@ export class InventorySystem implements InventoryPort {
       this.bus.on('cmd:discardItem', (payload) => {
         this.discardItem(payload.from, payload.instanceId);
       }),
+      // WP1 P5.6: largar arma/equipamento equipado no chão durante a raid.
+      this.bus.on('cmd:dropEquippedWeapon', (payload) => {
+        this.dropEquippedWeapon(payload.slot);
+      }),
+      this.bus.on('cmd:dropEquippedEquipment', (payload) => {
+        this.dropEquippedEquipment(payload.slot);
+      }),
       this.bus.on('cmd:sortGrid', (payload) => {
         this.sortGrid(payload.target);
       }),
@@ -904,6 +918,39 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
+   * WP1 P5.6: coleta uma instância completa (ex.: item largado no chão na
+   * raid) preservando `durability` e `mods` (inclusive no auto-equip de arma).
+   * Mesma lógica transacional de `tryAddLoot`: valida estrutura, peso e
+   * espaço no plano antes de alocar IDs/mutar grades.
+   */
+  tryAddLootInstance(instance: ItemInstance): AddLootResult {
+    const quantity = instance?.quantity;
+    if (!Number.isInteger(quantity) || quantity <= 0) {
+      return { ok: false, reason: 'no_space' };
+    }
+
+    const def = getItemDef(instance.defId);
+    if (!def) {
+      return { ok: false, reason: 'no_space' };
+    }
+
+    const template = cloneInstance(instance);
+    const plan = this.planLootAddition(def.id, quantity, template);
+    if (!plan.structuralDestination) {
+      return { ok: false, reason: 'no_backpack' };
+    }
+    if (quantity > plan.maxByWeight) {
+      return { ok: false, reason: 'overweight' };
+    }
+    if (plan.absorbed < quantity) {
+      return { ok: false, reason: 'no_space' };
+    }
+
+    this.commitLootAddition(plan);
+    return { ok: true };
+  }
+
+  /**
    * P5.4/BUG #1: auto-equipa uma arma recebida de loot (container/caixa) no
    * primeiro slot livre (`weapons[0]` depois `weapons[1]`), preservando
    * durabilidade/mods e o `activeIndex` se já houver arma na mão. Valida peso
@@ -952,7 +999,11 @@ export class InventorySystem implements InventoryPort {
   }
 
   /** Simula a adição sem tocar no estado real nem em `usedIds`/`nextId`. */
-  private planLootAddition(defId: string, quantity: number): LootAdditionPlan {
+  private planLootAddition(
+    defId: string,
+    quantity: number,
+    template?: ItemInstance,
+  ): LootAdditionPlan {
     const emptyPlan = (
       overrides: Partial<LootAdditionPlan> = {},
     ): LootAdditionPlan => ({
@@ -966,6 +1017,7 @@ export class InventorySystem implements InventoryPort {
       newInstances: [],
       autoEquipSlot: null,
       keepActiveWeapon: false,
+      template: template ? cloneInstance(template) : null,
       ...overrides,
     });
 
@@ -1025,6 +1077,7 @@ export class InventorySystem implements InventoryPort {
       onInstancePlaced: (placed) => {
         newInstances.push(placed);
       },
+      ...(template ? { template } : {}),
     };
 
     let remaining = target;
@@ -1062,6 +1115,7 @@ export class InventorySystem implements InventoryPort {
       newInstances,
       autoEquipSlot,
       keepActiveWeapon: this.weapons[this.activeIndex] !== null,
+      template: template ? cloneInstance(template) : null,
     };
   }
 
@@ -1073,14 +1127,23 @@ export class InventorySystem implements InventoryPort {
 
     for (const instance of plan.newInstances) {
       instance.instanceId = this.createInstanceId();
+      this.remapNestedModIds(instance);
     }
 
     if (plan.autoEquipSlot !== null) {
-      const weapon: ItemInstance = {
-        instanceId: this.createInstanceId(),
-        defId: plan.def.id,
-        quantity: 1,
-      };
+      let weapon: ItemInstance;
+      if (plan.template) {
+        weapon = cloneInstance(plan.template);
+        weapon.instanceId = this.createInstanceId();
+        weapon.quantity = 1;
+        this.remapNestedModIds(weapon);
+      } else {
+        weapon = {
+          instanceId: this.createInstanceId(),
+          defId: plan.def.id,
+          quantity: 1,
+        };
+      }
       this.weapons[plan.autoEquipSlot] = weapon;
       if (!plan.keepActiveWeapon) {
         this.activeIndex = plan.autoEquipSlot;
@@ -1095,6 +1158,23 @@ export class InventorySystem implements InventoryPort {
     }
 
     this.commit(true, plan.autoEquipSlot !== null);
+  }
+
+  /**
+   * Remapeia IDs dos mods aninhados (P5.6) depois que o ID raiz já foi
+   * materializado; mods sem colisão mantêm o ID original.
+   */
+  private remapNestedModIds(instance: ItemInstance): void {
+    if (!instance.mods) {
+      return;
+    }
+    const seen = new Set<string>();
+    for (const slot of EQUIP_SLOTS) {
+      const mod = instance.mods[slot];
+      if (mod) {
+        this.remapCollidingIds(mod, new Set<string>(), seen);
+      }
+    }
   }
 
   getEquippedWeapon(): ItemInstance | null {
@@ -1565,7 +1645,10 @@ export class InventorySystem implements InventoryPort {
     }
 
     if (slot === 'backpack' && this.backpack.items.length > 0) {
-      this.toast('warning', 'Esvazie a mochila antes de desequipar.');
+      this.toast(
+        'warning',
+        'Esvazie a mochila antes de desequipar ou use LARGAR NO CHÃO.',
+      );
       return false;
     }
 
@@ -1577,6 +1660,21 @@ export class InventorySystem implements InventoryPort {
     const def = getItemDef(item.defId);
     const name = def?.name ?? item.defId;
     const weightBefore = this.getCarriedWeightKg();
+
+    // WP1 P5.6: na raid, desequipar uma mochila vazia larga-a no chão em vez
+    // de recusar pela stash travada; a capacidade base volta a derivar de null.
+    if (slot === 'backpack' && !this.stashAvailable) {
+      const dropped = cloneInstance(item);
+      this.equipment.backpack = null;
+      this.backpack.items = [];
+      const weightChanged =
+        Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+      this.commit(weightChanged, true);
+      this.toast('info', `Mochila largada no chão: ${name}.`);
+      this.bus.emit('inventory:itemDropped', { instance: dropped });
+      return true;
+    }
+
     const canUseBackpack = slot !== 'backpack' && this.equipment.backpack !== null;
     // Capacidade candidata sem o equipamento removido (desequipar cinto tira
     // o bônus dele antes de validar o peso do item guardado).
@@ -1661,6 +1759,76 @@ export class InventorySystem implements InventoryPort {
     return this.stashAvailable
       ? 'Sem espaço na mochila ou na stash para guardar o equipamento.'
       : 'Sem espaço para guardar: mochila cheia e stash bloqueada durante a incursão.';
+  }
+
+  /**
+   * WP1 P5.6: larga (raid) ou descarta (base) o equipamento vestível do slot.
+   *
+   * Na raid: armadura/capacete saem direto; mochila e cinto também esvaziam e
+   * emitem cada item interno (clonado antes de limpar a grade), preservando
+   * durability/mods. Eventos são emitidos após o commit. Na base: descarte
+   * permanente do equipamento e, se houver, do conteúdo interno (sem drops).
+   */
+  dropEquippedEquipment(slot: EquipmentSlotId): boolean {
+    if (!isEquipmentSlotId(slot)) {
+      this.toast('error', `Slot de equipamento inválido: ${String(slot)}.`);
+      return false;
+    }
+
+    const item = this.equipment[slot];
+    if (!item) {
+      this.toast('info', 'Nenhum equipamento nesse slot.');
+      return false;
+    }
+
+    const def = getItemDef(item.defId);
+    const name = def?.name ?? item.defId;
+    const weightBefore = this.getCarriedWeightKg();
+    const droppedItem = cloneInstance(item);
+    const dropOnGround = !this.stashAvailable;
+    const droppedExtras: ItemInstance[] = [];
+
+    if (slot === 'backpack') {
+      if (dropOnGround) {
+        for (const entry of this.backpack.items) {
+          droppedExtras.push(cloneInstance(entry.instance));
+        }
+      }
+      this.equipment.backpack = null;
+      this.backpack.items = [];
+    } else if (slot === 'belt') {
+      if (dropOnGround && this.beltGrid) {
+        for (const entry of this.beltGrid.items) {
+          droppedExtras.push(cloneInstance(entry.instance));
+        }
+      }
+      this.equipment.belt = null;
+      this.beltGrid = null;
+    } else {
+      this.equipment[slot] = null;
+    }
+
+    const weightChanged =
+      Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+    this.commit(weightChanged, true);
+
+    if (!dropOnGround) {
+      this.toast('info', `Descartado: ${name}.`);
+      return true;
+    }
+
+    const toastMessage =
+      slot === 'backpack'
+        ? `Mochila largada no chão: ${name}.`
+        : slot === 'belt'
+          ? `Cinto largado no chão: ${name}.`
+          : `Equipamento largado no chão: ${name}.`;
+    this.toast('info', toastMessage);
+    this.bus.emit('inventory:itemDropped', { instance: droppedItem });
+    for (const extra of droppedExtras) {
+      this.bus.emit('inventory:itemDropped', { instance: extra });
+    }
+    return true;
   }
 
   /**
@@ -1901,8 +2069,51 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
-    this.toast('warning', 'Sem espaço na mochila para guardar a arma.');
+    this.toast(
+      'warning',
+      'Sem espaço na mochila — use LARGAR NO CHÃO para soltar a arma.',
+    );
     return false;
+  }
+
+  /**
+   * WP1 P5.6: larga (raid) ou descarta (base) a arma equipada no slot,
+   * preservando `durability` e todos os `mods` na instância emitida.
+   */
+  dropEquippedWeapon(slot: WeaponSlotIndex): boolean {
+    if (!isWeaponSlotIndex(slot)) {
+      this.toast('error', `Slot de arma inválido: ${String(slot)}.`);
+      return false;
+    }
+
+    const weapon = this.weapons[slot];
+    if (!weapon) {
+      this.toast('info', 'Nenhuma arma nesse slot.');
+      return false;
+    }
+
+    const dropped = cloneInstance(weapon);
+    const def = getItemDef(weapon.defId);
+    const name = def?.name ?? weapon.defId;
+    const weightBefore = this.getCarriedWeightKg();
+
+    this.weapons[slot] = null;
+    if (this.activeIndex === slot) {
+      this.activeIndex = resolveActiveIndex(this.weapons, this.activeIndex);
+    }
+
+    const weightChanged =
+      Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
+    const dropOnGround = !this.stashAvailable;
+    this.commit(weightChanged, true);
+
+    if (dropOnGround) {
+      this.toast('info', `Arma largada no chão: ${name}.`);
+      this.bus.emit('inventory:itemDropped', { instance: dropped });
+    } else {
+      this.toast('info', `Descartado: ${name}.`);
+    }
+    return true;
   }
 
   /** Troca o slot ativo; só aceita um slot com arma. Peso e conteúdo não mudam. */
@@ -2141,7 +2352,11 @@ export class InventorySystem implements InventoryPort {
    * origem, publica, persiste e confirma por toast. Vale para mochila, stash e
    * cinto vestível.
    */
-  discardItem(from: ContainerId, instanceId: string): boolean {
+  discardItem(
+    from: ContainerId,
+    instanceId: string,
+    options?: { dropOnGround?: boolean },
+  ): boolean {
     if (!isContainerId(from)) {
       this.toast('error', 'Origem de descarte inválida.');
       return false;
@@ -2165,17 +2380,26 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
-    const def = getItemDef(entry.instance.defId);
-    const name = def?.name ?? entry.instance.defId;
-    const quantity = entry.instance.quantity;
-
-    if (!removeItem(grid, instanceId)) {
+    const removed = removeItem(grid, instanceId);
+    if (!removed) {
       this.toast('error', 'Item não encontrado para descarte.');
       return false;
     }
 
+    const def = getItemDef(removed.defId);
+    const name = def?.name ?? removed.defId;
+    const quantity = removed.quantity;
+    // WP1 P5.6: na raid o descarte vira item no chão; na base (ou quando o
+    // chamador pede descarte permanente, ex.: keycard do cofre) permanece.
+    const dropOnGround = !this.stashAvailable && options?.dropOnGround !== false;
+
     this.commit(from !== 'stash', true);
-    this.toast('success', `Descartado: ${name} ×${quantity}.`);
+    if (dropOnGround) {
+      this.toast('info', `Largado no chão: ${name} ×${quantity}.`);
+      this.bus.emit('inventory:itemDropped', { instance: cloneInstance(removed) });
+    } else {
+      this.toast('success', `Descartado: ${name} ×${quantity}.`);
+    }
     return true;
   }
 
@@ -5230,11 +5454,18 @@ export class InventorySystem implements InventoryPort {
 
     while (remaining > 0) {
       const chunk = Math.min(remaining, Math.max(1, def.stackMax));
-      const instance: ItemInstance = {
-        instanceId: `__pending-${placeholderSequence}`,
-        defId,
-        quantity: chunk,
-      };
+      let instance: ItemInstance;
+      if (options.template) {
+        instance = cloneInstance(options.template);
+        instance.instanceId = `__pending-${placeholderSequence}`;
+        instance.quantity = chunk;
+      } else {
+        instance = {
+          instanceId: `__pending-${placeholderSequence}`,
+          defId,
+          quantity: chunk,
+        };
+      }
       placeholderSequence += 1;
 
       const result = addItem(grid, instance);

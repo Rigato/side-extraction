@@ -26,7 +26,12 @@ import type {
   SilentExtractionStatePayload,
   SilentTriggerKind,
 } from './silentExtractionMath';
-import type { ContainerId, EquipmentSlotId, EquipSlot } from './items';
+import type {
+  ContainerId,
+  EquipmentSlotId,
+  EquipSlot,
+  ItemInstance,
+} from './items';
 import type { LootRoll } from './loot';
 import type { RunEndCause, RunOutcome, RunStats } from './raid';
 import type { SaveSlotId } from './persistence';
@@ -86,6 +91,11 @@ export interface GameEventMap {
   };
   'cmd:equipWeapon': { instanceId: string; slot?: WeaponSlotIndex };
   'cmd:unequipWeapon': { slot?: WeaponSlotIndex };
+  /**
+   * WP1 P5.6: larga (raid) ou descarta (base) a arma equipada no slot.
+   * Na raid a instância completa (durability/mods) vai para `inventory:itemDropped`.
+   */
+  'cmd:dropEquippedWeapon': { slot: WeaponSlotIndex };
   'cmd:switchWeapon': { index: WeaponSlotIndex };
   /**
    * Equipa armadura/cinto/mochila de um item da mochila/stash (v0.3.2, E3).
@@ -94,6 +104,11 @@ export interface GameEventMap {
   'cmd:equipEquipment': { instanceId: string; slot: EquipmentSlotId };
   /** Desequipa o item vestível do slot, devolvendo-o à mochila (WP1). */
   'cmd:unequipEquipment': { slot: EquipmentSlotId };
+  /**
+   * WP1 P5.6: larga (raid) ou descarta (base) o equipamento vestível do slot.
+   * Mochila/cinto com conteúdo derrubam também seus itens na raid.
+   */
+  'cmd:dropEquippedEquipment': { slot: EquipmentSlotId };
   'cmd:attachMod': { instanceId: string; slot: EquipSlot };
   'cmd:detachMod': { slot: EquipSlot };
   'cmd:useItem': { instanceId: string };
@@ -327,6 +342,11 @@ export interface GameEventMap {
 
   // Estado publicado pelo Phaser para a UI.
   'inventory:state': InventoryUiState;
+  /**
+   * WP1 P5.6: instância completa (defId, quantity, durability, mods) largada no
+   * chão durante a raid para a cena/LootSystem spawnar o pickup recolhível.
+   */
+  'inventory:itemDropped': { instance: ItemInstance };
   'container:state': ContainerUiState | null;
   'ui:mode': { mode: UiMode };
   'ui:toast': ToastPayload;

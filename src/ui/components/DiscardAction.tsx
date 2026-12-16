@@ -14,17 +14,26 @@ const CONTAINER_LABEL: Record<ContainerId, string> = {
   belt: 'CINTO',
 };
 
+/** `discard` = descarte permanente da Base; `drop` = largar no chão na raid. */
+export type DiscardActionMode = 'discard' | 'drop';
+
 export interface DiscardActionProps {
   /** Container de origem do item; o backend remove a pilha inteira. */
   from: ContainerId;
   instanceId: string;
   /** Nome legível do item, usado em aria-label/título. */
   itemLabel: string;
+  /**
+   * P5.6: `drop` (raid) muda rótulos/avisos para largar no chão; o comando
+   * emitido continua `cmd:discardItem` — o backend decide pelo modo da run.
+   * Padrão `discard` (Base) mantém os textos atuais.
+   */
+  mode?: DiscardActionMode;
   className?: string;
 }
 
 /**
- * Descarte com confirmação armada de 2 cliques.
+ * Descarte (ou largar no chão) com confirmação armada de 2 cliques.
  *
  * O primeiro clique arma o botão por 3 s; o segundo confirma e emite
  * `cmd:discardItem` (a instância inteira, inclusive a pilha). O timeout ou a
@@ -36,6 +45,7 @@ export function DiscardAction({
   from,
   instanceId,
   itemLabel,
+  mode = 'discard',
   className,
 }: DiscardActionProps) {
   const [armed, setArmed] = useState(false);
@@ -52,9 +62,10 @@ export function DiscardAction({
   // Trocar a seleção (ou o container) sempre desarma a confirmação.
   useEffect(() => {
     setArmed(false);
-  }, [from, instanceId]);
+  }, [from, instanceId, mode]);
 
   const containerLabel = CONTAINER_LABEL[from];
+  const isDrop = mode === 'drop';
 
   const handleClick = () => {
     if (!armed) {
@@ -66,40 +77,68 @@ export function DiscardAction({
     gameBus.emit('cmd:discardItem', { from, instanceId });
   };
 
+  const ariaLabel = isDrop
+    ? armed
+      ? `Confirmar largar ${itemLabel} da ${containerLabel.toLowerCase()} no chão`
+      : `Largar ${itemLabel} da ${containerLabel.toLowerCase()} no chão`
+    : armed
+      ? `Confirmar descarte de ${itemLabel} da ${containerLabel.toLowerCase()}`
+      : `Descartar ${itemLabel} da ${containerLabel.toLowerCase()}`;
+
+  const title = isDrop
+    ? armed
+      ? 'Segundo clique confirma que o item será largado no chão.'
+      : 'Primeiro clique arma a confirmação por 3 segundos.'
+    : armed
+      ? 'Segundo clique confirma o descarte permanente da pilha inteira.'
+      : 'Primeiro clique arma a confirmação por 3 segundos.';
+
+  const buttonLabel = isDrop
+    ? armed
+      ? 'CONFIRMAR LARGAR?'
+      : 'LARGAR NO CHÃO'
+    : armed
+      ? 'CONFIRMAR DESCARTE?'
+      : 'DESCARTAR';
+
+  const footer = armed
+    ? `CLIQUE DE NOVO PARA CONFIRMAR · ${containerLabel} · 3 S`
+    : isDrop
+      ? `CAI NO CHÃO · ${containerLabel}`
+      : `PERMANENTE · ${containerLabel}`;
+
   return (
     <div className={className}>
       <button
         type="button"
         onClick={handleClick}
         aria-pressed={armed}
-        aria-label={
-          armed
-            ? `Confirmar descarte de ${itemLabel} da ${containerLabel.toLowerCase()}`
-            : `Descartar ${itemLabel} da ${containerLabel.toLowerCase()}`
-        }
-        title={
-          armed
-            ? 'Segundo clique confirma o descarte permanente da pilha inteira.'
-            : 'Primeiro clique arma a confirmação por 3 segundos.'
-        }
+        aria-label={ariaLabel}
+        title={title}
         className={`w-full border px-2 py-1.5 text-[9px] tracking-[0.16em] transition-colors ${FOCUS_RING} ${
           armed
-            ? 'border-rust bg-rust/15 text-rust hover:bg-rust/25'
-            : 'border-line text-muted hover:border-rust/60 hover:text-rust'
+            ? isDrop
+              ? 'border-amber bg-amber/15 text-amber hover:bg-amber/25'
+              : 'border-rust bg-rust/15 text-rust hover:bg-rust/25'
+            : isDrop
+              ? 'border-line text-muted hover:border-amber/60 hover:text-amber'
+              : 'border-line text-muted hover:border-rust/60 hover:text-rust'
         }`}
       >
-        {armed ? 'CONFIRMAR DESCARTE?' : 'DESCARTAR'}
+        {buttonLabel}
       </button>
 
       <p
         className={`mt-1 text-[8px] leading-relaxed tracking-[0.08em] ${
-          armed ? 'text-rust' : 'text-muted/85'
+          armed
+            ? isDrop
+              ? 'text-amber'
+              : 'text-rust'
+            : 'text-muted/85'
         }`}
         aria-live="polite"
       >
-        {armed
-          ? `CLIQUE DE NOVO PARA CONFIRMAR · ${containerLabel} · 3 S`
-          : `PERMANENTE · ${containerLabel}`}
+        {footer}
       </p>
     </div>
   );
