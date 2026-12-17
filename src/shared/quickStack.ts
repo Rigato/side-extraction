@@ -52,6 +52,10 @@ function cloneInstance(instance: ItemInstance): ItemInstance {
   if (typeof instance.durability === 'number') {
     clone.durability = instance.durability;
   }
+  // P5.12: preserva `ammoInMagazine` (inclusive 0) ao mover armas à Stash.
+  if (typeof instance.ammoInMagazine === 'number') {
+    clone.ammoInMagazine = instance.ammoInMagazine;
+  }
   return clone;
 }
 

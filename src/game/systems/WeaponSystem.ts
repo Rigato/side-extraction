@@ -59,6 +59,26 @@ const MAX_RECOVERY_STEP_MS = 250;
 /** Intervalo mínimo entre cliques secos (auto vazio não vira metralhadora). */
 const DRY_FIRE_INTERVAL_MS = 240;
 
+/** Porta estrutural opcional para espelhar a munição no ItemInstance (P5.12). */
+interface WeaponAmmoWritePort {
+  setWeaponAmmoInMagazine?: (
+    instanceId: string,
+    ammoInMagazine: number,
+  ) => boolean;
+}
+
+/** Normaliza a munição persistida: ausente = cheia; 0 é preservado. */
+function sanitizeMagazineAmmo(
+  raw: number | undefined,
+  capacity: number,
+): number {
+  const cap = Number.isFinite(capacity) ? Math.max(1, Math.floor(capacity)) : 1;
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return cap;
+  }
+  return Math.min(cap, Math.max(0, Math.floor(raw)));
+}
+
 /** Mapa defId → chave procedural normal/silenciada. */
 const WEAPON_SHOT_SFX: Readonly<
   Record<string, { readonly normal: SfxKey; readonly suppressed: SfxKey }>
@@ -132,6 +152,12 @@ export class WeaponSystem {
   private readonly reloadKey: Phaser.Input.Keyboard.Key | null;
   private readonly rng: Rng;
   private readonly states = new Map<string, WeaponRuntimeState>();
+  /**
+   * P5.12: último valor persistido observado por instância. Evita que uma
+   * porta mock com escritor espião (que não muta a instância) faça o runtime
+   * voltar ao valor antigo após um tiro/recarga.
+   */
+  private readonly lastPersistedAmmo = new Map<string, number>();
   private readonly recoilProvider: () => number;
   private readonly getSkillModifiers: () => SkillModifiers;
   private readonly getCombatModifiers: () => WeaponCombatModifiers;
@@ -309,6 +335,7 @@ export class WeaponSystem {
    */
   resetRuntimeStates(): void {
     this.states.clear();
+    this.lastPersistedAmmo.clear();
     this.active = null;
     this.visualDefId = null;
     this.semiShotQueued = false;
@@ -408,7 +435,12 @@ export class WeaponSystem {
     const ammoInMagazine = active
       ? Math.min(
           magazineSize,
-          Math.max(0, Math.floor(state?.ammoInMagazine ?? magazineSize)),
+          Math.max(
+            0,
+            Math.floor(
+              state?.ammoInMagazine ?? weapon.ammoInMagazine ?? magazineSize,
+            ),
+          ),
         )
       : 0;
 
@@ -485,15 +517,64 @@ export class WeaponSystem {
   private createRuntime(
     instanceId: string,
     stats: EffectiveWeaponStats,
+    initialAmmoInMagazine?: number,
   ): WeaponRuntimeState {
     return {
       instanceId,
-      ammoInMagazine: stats.magazineSize,
+      ammoInMagazine: sanitizeMagazineAmmo(
+        initialAmmoInMagazine,
+        stats.magazineSize,
+      ),
       reloadingUntil: 0,
       nextShotAt: 0,
       spreadDeg: stats.spreadBaseDeg,
       recoil: { verticalDeg: 0, lateralDeg: 0 },
     };
+  }
+
+  private hasAmmoWriteBack(): boolean {
+    const port = this.inventoryPort as InventoryPort & WeaponAmmoWritePort;
+    return typeof port.setWeaponAmmoInMagazine === 'function';
+  }
+
+  private writeAmmoInMagazine(
+    instanceId: string,
+    ammoInMagazine: number,
+  ): void {
+    const port = this.inventoryPort as InventoryPort & WeaponAmmoWritePort;
+    if (typeof port.setWeaponAmmoInMagazine !== 'function') {
+      return;
+    }
+    port.setWeaponAmmoInMagazine(instanceId, ammoInMagazine);
+  }
+
+  /**
+   * P5.12: quando a instância equipada muda externamente (ex.: DESCARREGAR
+   * com o inventário aberto), reconcilia o runtime com o valor persistido e
+   * cancela recarga pendente. Portas mock sem o escritor mantêm só o runtime.
+   */
+  private reconcileRuntimeAmmo(
+    state: WeaponRuntimeState,
+    equipped: ItemInstance,
+    stats: EffectiveWeaponStats,
+  ): void {
+    if (!this.hasAmmoWriteBack()) {
+      return;
+    }
+    const persisted = equipped.ammoInMagazine;
+    if (typeof persisted !== 'number' || !Number.isFinite(persisted)) {
+      return;
+    }
+    const clamped = sanitizeMagazineAmmo(persisted, stats.magazineSize);
+    const previousObserved = this.lastPersistedAmmo.get(equipped.instanceId);
+    this.lastPersistedAmmo.set(equipped.instanceId, clamped);
+    if (previousObserved === clamped) {
+      return;
+    }
+    if (clamped !== state.ammoInMagazine) {
+      state.ammoInMagazine = clamped;
+      state.reloadingUntil = 0;
+    }
   }
 
   /**
@@ -537,8 +618,13 @@ export class WeaponSystem {
     ) {
       const state =
         this.states.get(equipped.instanceId) ??
-        this.createRuntime(equipped.instanceId, stats);
+        this.createRuntime(
+          equipped.instanceId,
+          stats,
+          equipped.ammoInMagazine,
+        );
       this.states.set(equipped.instanceId, state);
+      this.reconcileRuntimeAmmo(state, equipped, stats);
 
       active = {
         instanceId: equipped.instanceId,
@@ -556,6 +642,7 @@ export class WeaponSystem {
     } else {
       active.def = def;
       active.stats = stats;
+      this.reconcileRuntimeAmmo(active.state, equipped, stats);
     }
 
     return active;
@@ -626,7 +713,11 @@ export class WeaponSystem {
     // inventário recusar o consumo, desfaz para não criar munição.
     if (!this.inventoryPort.consumeAmmo(active.def.ammoType, loaded)) {
       state.ammoInMagazine = before;
+      return;
     }
+
+    // P5.12: recarga concluída com sucesso grava o carregador persistido.
+    this.writeAmmoInMagazine(active.instanceId, state.ammoInMagazine);
   }
 
   private fire(active: ActiveWeapon, now: number): void {
@@ -638,6 +729,9 @@ export class WeaponSystem {
     const aimAngle = this.player.aimAngle;
 
     registerShot(active.state, now, stats, this.rng);
+
+    // P5.12: após cada tiro grava a munição restante (inclusive 0) na instância.
+    this.writeAmmoInMagazine(active.instanceId, active.state.ammoInMagazine);
 
     // WP2.1: cada disparo consome durabilidade da arma equipada (a instância
     // vive no InventorySystem, que persiste e publica o novo estado).

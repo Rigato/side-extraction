@@ -103,6 +103,11 @@ function cloneDroppedInstance(instance: ItemInstance): ItemInstance {
     clone.durability = instance.durability;
   }
 
+  // P5.12: preserva as balas no carregador (inclusive 0) ao largar/recolher.
+  if (typeof instance.ammoInMagazine === 'number') {
+    clone.ammoInMagazine = instance.ammoInMagazine;
+  }
+
   return clone;
 }
 

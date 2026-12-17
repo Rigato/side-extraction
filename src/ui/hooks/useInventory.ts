@@ -78,6 +78,15 @@ export const inventoryCommands = {
   },
 
   /**
+   * P5.12: descarrega o carregador da arma (equipada por slot ou em container
+   * por instanceId) para mochila/cinto/stash. O backend faz descarga parcial
+   * segura e republica `inventory:state` com o `ammoInMagazine` atualizado.
+   */
+  unloadWeapon(target: GameEventMap['cmd:unloadWeapon']): void {
+    gameBus.emit('cmd:unloadWeapon', target);
+  },
+
+  /**
    * WP1 P5.6: larga a arma equipada no chão durante a raid (ou descarta na
    * base). A instância completa vai para o backend preservando mods/durability.
    */

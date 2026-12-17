@@ -27,6 +27,20 @@ export const AMMO_TYPES: readonly AmmoType[] = [
   '40mm',
 ];
 
+/** Mapa exaustivo calibre → defId da munição correspondente (P5.12). */
+const AMMO_ITEM_ID_BY_TYPE: Readonly<Record<AmmoType, ItemId>> = {
+  '9mm': 'ammo_9mm',
+  '12g': 'ammo_12g',
+  '5.56': 'ammo_556',
+  '7.62': 'ammo_762',
+  '40mm': 'ammo_40mm',
+};
+
+/** Resolve o `defId` da munição de um calibre (helper puro, P5.12). */
+export function ammoItemIdForType(ammoType: AmmoType): ItemId {
+  return AMMO_ITEM_ID_BY_TYPE[ammoType];
+}
+
 export type EquipSlot =
   | 'muzzle'
   | 'optic'
@@ -119,6 +133,13 @@ export interface ItemInstance {
    * saves antigos/itens intactos equivale a `maxDurability` da definição.
    */
   durability?: number;
+  /**
+   * Balas no carregador (P5.12). Apenas armas: opcional e ADITIVA, persistida
+   * em saves/reloads para impedir o exploit de descarregar e recarregar cheia.
+   * Ausente/undefined = carregador cheio no 1º uso; `0` é valor válido e é
+   * preservado no save (nunca coagido para "ausente").
+   */
+  ammoInMagazine?: number;
 }
 
 export interface GridItem {

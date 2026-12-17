@@ -1422,6 +1422,41 @@ export function InventoryWorkspace({
   };
 
   /**
+   * P5.12: descarga do carregador disponível para armas equipadas (slot 0/1,
+   * ativa ou inativa), na mochila ou na stash. Caixa, Cofre Pet e cinto não
+   * suportam o comando — o botão nem é passado ao ItemDetails nesses casos.
+   */
+  const canUnloadWeapon = Boolean(
+    resolved?.item &&
+      resolved.def?.category === 'weapon' &&
+      (resolved.kind === 'weapon' ||
+        (resolved.kind === 'container' &&
+          (resolved.container === 'backpack' ||
+            resolved.container === 'stash'))),
+  );
+
+  const handleUnloadWeapon = () => {
+    if (!resolved?.item || !canUnloadWeapon) {
+      return;
+    }
+    if (resolved.kind === 'weapon') {
+      inventoryCommands.unloadWeapon({
+        source: 'weaponSlot',
+        slot: resolved.weaponIndex,
+      });
+    } else if (
+      resolved.kind === 'container' &&
+      (resolved.container === 'backpack' || resolved.container === 'stash')
+    ) {
+      inventoryCommands.unloadWeapon({
+        source: resolved.container,
+        instanceId: resolved.item.instanceId,
+      });
+    }
+    emitUiSfx('ui_click', 0.6);
+  };
+
+  /**
    * WP4.7: desmontagem diferenciada. Em campo (TAB) só a Mochila é elegível e
    * a prévia usa `fieldDisassemblyAvailability` — sem ferramenta com carga o
    * botão aparece desabilitado com `REQUER MULTITOOL`. Na Base as grades
@@ -2309,6 +2344,7 @@ export function InventoryWorkspace({
             onModSocketPointerDown={
               benchWeaponTarget ? handleModSocketPointerDown : undefined
             }
+            onUnloadWeapon={canUnloadWeapon ? handleUnloadWeapon : undefined}
             dropHighlightModSlot={modSocketHighlight}
             onUnequip={() => {
               const item = resolved?.item;

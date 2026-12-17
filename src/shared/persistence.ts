@@ -81,7 +81,8 @@ import {
   type Progression,
   type SkillNodeId,
 } from './skills';
-import { getModDef, getWeaponDef } from './weapons';
+import { getModDef, getWeaponDef, type ModDef } from './weapons';
+import { effectiveWeaponStats } from './weaponMath';
 
 export const SAVE_VERSION = 4;
 export const SAVE_STORAGE_KEY = 'side-extraction:save:v1';
@@ -680,12 +681,59 @@ function parseItemInstance(
     }
   }
 
+  // P5.12: `ammoInMagazine` é aditivo/opcional. Ausente preserva saves antigos
+  // (carregador cheio no 1º uso); quando presente, só existe em armas, precisa
+  // ser inteiro >= 0 e é limitado à capacidade efetiva com os mods parseados.
+  let ammoInMagazine: number | undefined;
+  const rawAmmoInMagazine = raw['ammoInMagazine'];
+  if (rawAmmoInMagazine !== undefined) {
+    if (def.category !== 'weapon') {
+      return fail(`${context}: apenas armas podem ter ammoInMagazine`);
+    }
+
+    const weaponDef = getWeaponDef(defId);
+    if (!weaponDef) {
+      return fail(`${context}: arma sem definição de carregador (${defId})`);
+    }
+
+    if (
+      typeof rawAmmoInMagazine !== 'number' ||
+      !Number.isFinite(rawAmmoInMagazine) ||
+      !Number.isInteger(rawAmmoInMagazine) ||
+      rawAmmoInMagazine < 0
+    ) {
+      return fail(
+        `${context}: ammoInMagazine inválido (${String(rawAmmoInMagazine)}; esperado inteiro >= 0)`,
+      );
+    }
+
+    const appliedMods: Partial<Record<EquipSlot, ModDef>> = {};
+    for (const slot of EQUIP_SLOTS) {
+      const modInstance = mods?.[slot];
+      const modDef = modInstance ? getModDef(modInstance.defId) : undefined;
+      if (modDef) {
+        appliedMods[slot] = modDef;
+      }
+    }
+
+    const effectiveMagazine = Math.max(
+      0,
+      Math.floor(effectiveWeaponStats(weaponDef, appliedMods).magazineSize),
+    );
+    // Tolerância defensiva no parse: nunca rejeitar saves limítrofes/de
+    // transição; apenas clampar para a capacidade efetiva (0 permanece 0).
+    ammoInMagazine = Math.min(rawAmmoInMagazine, effectiveMagazine);
+  }
+
   const instance: ItemInstance = { instanceId, defId, quantity };
   if (durability !== undefined) {
     instance.durability = durability;
   }
   if (mods) {
     instance.mods = mods;
+  }
+  if (ammoInMagazine !== undefined) {
+    instance.ammoInMagazine = ammoInMagazine;
   }
 
   return { ok: true, value: instance };

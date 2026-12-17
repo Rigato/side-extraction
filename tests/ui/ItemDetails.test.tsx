@@ -103,7 +103,7 @@ describe('ItemDetails — WP2.1 calibre, 5 slots de mod e fallback de ícone', (
     expect(screen.getByText('CALIBRE')).toBeTruthy();
     expect(screen.getByText('5.56')).toBeTruthy();
     expect(screen.getByText('0/5 MODS')).toBeTruthy();
-    expect(container.textContent).toContain('CARREGADOR 30');
+    expect(container.textContent).toContain('CARREGADOR: 30 / 30');
 
     const socketButtons = screen.getAllByRole('button', { name: /^Acoplar em / });
     expect(socketButtons).toHaveLength(5);

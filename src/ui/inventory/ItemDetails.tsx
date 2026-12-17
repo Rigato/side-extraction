@@ -107,6 +107,12 @@ export interface ItemDetailsProps {
    * correspondente recebe `data-drop-highlight="true"` e destaque visual.
    */
   dropHighlightModSlot?: EquipSlot | null;
+  /**
+   * P5.12: descarrega o carregador da arma selecionada para mochila/cinto/stash.
+   * O chamador só passa quando a arma é descarregável (equipada, mochila ou
+   * stash); ausente esconde o botão e mantém apenas o contador.
+   */
+  onUnloadWeapon?: () => void;
   /** Desequipa a arma selecionada. */
   onUnequip?: () => void;
   /** Desequipa armadura/cinto/mochila (v0.3.2). */
@@ -280,6 +286,7 @@ function WeaponBench({
   onAttachMod,
   onDetachMod,
   onModSocketPointerDown,
+  onUnloadWeapon,
   dropHighlightModSlot = null,
 }: {
   weapon: ItemInstance;
@@ -294,11 +301,21 @@ function WeaponBench({
     slot: EquipSlot,
     event: ReactPointerEvent<HTMLElement>,
   ) => void;
+  onUnloadWeapon?: () => void;
   dropHighlightModSlot?: EquipSlot | null;
 }) {
   const bench = buildWeaponBench(weapon);
   const weaponDef = getWeaponDef(weapon.defId);
   const supportedSlotCount = bench?.supportedSlotCount ?? socketViews.length;
+  const magazineCapacity = bench?.stats.magazineSize ?? weaponDef?.magazineSize ?? 0;
+  const rawAmmo = weapon.ammoInMagazine ?? magazineCapacity;
+  const currentAmmo = Math.max(
+    0,
+    Math.min(
+      magazineCapacity,
+      Number.isFinite(rawAmmo) ? Math.floor(rawAmmo) : magazineCapacity,
+    ),
+  );
 
   return (
     <div className="space-y-2 border-t border-line pt-2">
@@ -323,8 +340,8 @@ function WeaponBench({
             </span>
           </span>
           <span>
-            CARREGADOR{' '}
-            <span className="text-ink">{bench?.stats.magazineSize ?? weaponDef.magazineSize}</span>
+            CARREGADOR:{' '}
+            <span className="text-ink">{`${currentAmmo} / ${magazineCapacity}`}</span>
           </span>
           {bench && (
             <>
@@ -340,6 +357,35 @@ function WeaponBench({
             <span className="text-rust">
               EXPLOSIVO {weaponDef.explosion.damage} / {weaponDef.explosion.radiusPx}PX
             </span>
+          )}
+        </div>
+      )}
+
+      {weaponDef && onUnloadWeapon && (
+        <div className="flex items-center justify-between gap-2 border-t border-line/70 pt-1.5">
+          <span className="text-[8px] tracking-[0.1em] text-muted">
+            MUNIÇÃO NO CARREGADOR
+          </span>
+          {currentAmmo > 0 ? (
+            <button
+              type="button"
+              onClick={onUnloadWeapon}
+              aria-label={`Descarregar ${currentAmmo} munições ${weaponDef.ammoType} do carregador`}
+              title="Transfere as balas do carregador para a mochila, cinto ou stash."
+              className={PRIMARY_ACTION}
+            >
+              {`DESCARREGAR (${currentAmmo}× ${weaponDef.ammoType})`}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled
+              aria-label="Carregador vazio"
+              title="O carregador já está vazio."
+              className={ACTION}
+            >
+              CARREGADOR VAZIO
+            </button>
           )}
         </div>
       )}
@@ -558,6 +604,7 @@ export function ItemDetails({
   onAttachMod,
   onDetachMod,
   onModSocketPointerDown,
+  onUnloadWeapon,
   dropHighlightModSlot = null,
   onUnequip,
   onUnequipEquipment,
@@ -750,6 +797,7 @@ export function ItemDetails({
               onAttachMod={onAttachMod}
               onDetachMod={onDetachMod}
               onModSocketPointerDown={onModSocketPointerDown}
+              onUnloadWeapon={onUnloadWeapon}
               dropHighlightModSlot={dropHighlightModSlot}
             />
           ) : (

@@ -302,6 +302,9 @@ function cloneInstance(instance: ItemInstance): ItemInstance {
     defId: instance.defId,
     quantity: instance.quantity,
     ...(instance.durability !== undefined ? { durability: instance.durability } : {}),
+    ...(typeof instance.ammoInMagazine === 'number'
+      ? { ammoInMagazine: instance.ammoInMagazine }
+      : {}),
   };
 
   if (instance.mods) {

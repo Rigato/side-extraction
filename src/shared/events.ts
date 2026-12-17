@@ -91,6 +91,14 @@ export interface GameEventMap {
   };
   'cmd:equipWeapon': { instanceId: string; slot?: WeaponSlotIndex };
   /**
+   * P5.12: descarrega a munição do carregador para a mochila/cinto/stash
+   * (arma equipada por slot ou arma em container por instanceId). O backend
+   * faz descarga parcial segura e atualiza `ammoInMagazine` na instância.
+   */
+  'cmd:unloadWeapon':
+    | { readonly source: 'weaponSlot'; readonly slot: WeaponSlotIndex }
+    | { readonly source: ContainerId; readonly instanceId: string };
+  /**
    * P5.7: `to`/`x`/`y` opcionais levam a arma para a célula exata do destino
    * (ou `autoPlace` quando `x`/`y` forem omitidos); sem eles mantém o fluxo
    * legado mochila → stash.

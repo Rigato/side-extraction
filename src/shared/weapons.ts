@@ -7,6 +7,9 @@
 import type { AmmoType, EquipSlot, ItemId } from './items';
 import type { Vec2 } from './state';
 
+/** Reexport do helper canônico de calibre → munição (definido em `./items`). */
+export { ammoItemIdForType } from './items';
+
 export type FireMode = 'semi' | 'auto';
 
 /**

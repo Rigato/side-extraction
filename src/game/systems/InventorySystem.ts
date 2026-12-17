@@ -119,6 +119,7 @@ import {
   KEYCARD_ITEM_ID,
   SAFE_GRID,
   SAFE_GRID_UPGRADED,
+  ammoItemIdForType,
   computeCarryCapacityKg,
   getItemDef,
 } from '../../shared/items';
@@ -208,6 +209,8 @@ import type {
   WeaponSlotIndex,
 } from '../../shared/state';
 import { getModDef, getWeaponDef } from '../../shared/weapons';
+import type { ModDef, WeaponDef } from '../../shared/weapons';
+import { effectiveWeaponStats } from '../../shared/weaponMath';
 import type { SaveSink } from './SaveSystem';
 import {
   effectiveMaxWeightKg,
@@ -412,6 +415,12 @@ function cloneInstance(instance: ItemInstance): ItemInstance {
   // significando "cheia" (compatibilidade com saves/fixtures antigos).
   if (typeof instance.durability === 'number') {
     clone.durability = instance.durability;
+  }
+
+  // P5.12: mesma regra aditiva para as balas no carregador (0 é preservado;
+  // ausente continua significando carregador cheio no 1º uso).
+  if (typeof instance.ammoInMagazine === 'number') {
+    clone.ammoInMagazine = instance.ammoInMagazine;
   }
 
   return clone;
@@ -672,6 +681,9 @@ export class InventorySystem implements InventoryPort {
       }),
       this.bus.on('cmd:dropMod', (payload) => {
         this.dropMod(payload.slot, payload.weaponSlot);
+      }),
+      this.bus.on('cmd:unloadWeapon', (payload) => {
+        this.unloadWeapon(payload);
       }),
       this.bus.on('cmd:useItem', (payload) => {
         this.useItem(payload.instanceId);
@@ -2816,6 +2828,42 @@ export class InventorySystem implements InventoryPort {
       targetIndex === 1 ? candidateWeapon : this.weapons[1],
     ];
 
+    // P5.12: ao remover um mod que reduz a capacidade (ex.: carregador
+    // estendido), o excedente de balas volta ao inventário em vez de evaporar.
+    const weaponDef = getWeaponDef(weapon.defId);
+    const rawAmmo = weapon.ammoInMagazine;
+    const numericAmmo =
+      typeof rawAmmo === 'number' && Number.isFinite(rawAmmo)
+        ? Math.max(0, Math.floor(rawAmmo))
+        : null;
+    const newCapacity =
+      weaponDef !== undefined
+        ? this.effectiveMagazineCapacity(weaponDef, candidateWeapon)
+        : null;
+    const surplus =
+      numericAmmo !== null &&
+      newCapacity !== null &&
+      numericAmmo > newCapacity
+        ? numericAmmo - newCapacity
+        : 0;
+    const surplusAmmoDefId =
+      surplus > 0 && weaponDef
+        ? ammoItemIdForType(weaponDef.ammoType)
+        : null;
+    const surplusDef = surplusAmmoDefId
+      ? getItemDef(surplusAmmoDefId)
+      : undefined;
+    if (surplus > 0 && !surplusDef) {
+      this.toast('error', 'Munição desconhecida para o excedente do carregador.');
+      return false;
+    }
+
+    const workingBackpack = cloneGrid(this.backpack);
+    const workingBelt = this.beltGrid ? cloneGrid(this.beltGrid) : null;
+    const workingStash = this.stashAvailable ? cloneGrid(this.stash) : null;
+    const touched = new Set<ContainerId>();
+    const newInstances: ItemInstance[] = [];
+
     const hasExplicitDestination =
       to !== undefined || x !== undefined || y !== undefined;
     if (hasExplicitDestination) {
@@ -2846,37 +2894,40 @@ export class InventorySystem implements InventoryPort {
         }
       }
 
-      const baseGrid =
+      const destinationGrid =
         destination === 'backpack'
-          ? this.backpack
+          ? workingBackpack
           : destination === 'stash'
-            ? this.stash
-            : this.beltGrid;
-      if (!baseGrid) {
+            ? workingStash
+            : workingBelt;
+      if (!destinationGrid) {
         this.toast('warning', 'Nenhum cinto equipado.');
         return false;
       }
 
-      const simulated = this.placeItemCopy(
-        baseGrid,
-        mod,
-        x,
-        y,
-        destination === 'belt',
-      );
-      if (!simulated) {
-        this.toast(
-          'warning',
-          x !== undefined && y !== undefined
-            ? 'Não cabe nessa posição.'
-            : this.containerSpaceMessage(destination),
-        );
-        return false;
+      const copy = cloneInstance(mod);
+      if (x !== undefined && y !== undefined) {
+        const fits =
+          destination === 'belt'
+            ? canPlaceInBelt(destinationGrid, copy, x, y)
+            : canPlace(destinationGrid, copy, x, y);
+        if (!fits || !placeItem(destinationGrid, copy, x, y)) {
+          this.toast('warning', 'Não cabe nessa posição.');
+          return false;
+        }
+      } else {
+        const placement = autoPlace(destinationGrid, copy);
+        if (
+          !placement ||
+          !placeItem(destinationGrid, copy, placement.x, placement.y)
+        ) {
+          this.toast('warning', this.containerSpaceMessage(destination));
+          return false;
+        }
       }
+      touched.add(destination);
 
       if (destination !== 'stash') {
-        const workingBackpack = destination === 'backpack' ? simulated : this.backpack;
-        const workingBelt = destination === 'belt' ? simulated : this.beltGrid;
         const projectedWeight = this.carriedWeightWith(
           workingBackpack,
           workingBelt,
@@ -2887,38 +2938,61 @@ export class InventorySystem implements InventoryPort {
           return false;
         }
       }
+    } else {
+      const projectedWeight =
+        this.carriedWeightWith(workingBackpack, workingBelt, {
+          weapons: candidateWeapons,
+        }) + itemWeight(mod, ITEM_DEFS);
+      if (this.exceedsWeightLimit(projectedWeight)) {
+        this.toast('warning', this.weightLimitMessage());
+        return false;
+      }
 
-      this.setGrid(destination, simulated);
-      const mods: Partial<Record<EquipSlot, ItemInstance>> = { ...(weapon.mods ?? {}) };
-      delete mods[slot];
-      weapon.mods = mods;
-
-      const weightChanged =
-        Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
-      this.commit(weightChanged, true);
-      return true;
+      const result = addItem(workingBackpack, cloneInstance(mod));
+      if (result.remainingQuantity > 0) {
+        this.toast('warning', 'Não há espaço na mochila para o mod.');
+        return false;
+      }
+      touched.add('backpack');
     }
 
-    const simulated = cloneGrid(this.backpack);
-    const projectedWeight =
-      this.carriedWeightWith(simulated, this.beltGrid, {
-        weapons: candidateWeapons,
-      }) + itemWeight(mod, ITEM_DEFS);
-    if (this.exceedsWeightLimit(projectedWeight)) {
-      this.toast('warning', this.weightLimitMessage());
-      return false;
+    if (surplus > 0 && surplusDef) {
+      const order = this.surplusAmmoDestinationOrder();
+      const delivered = this.deliverAmmoToGrids(
+        surplusDef.id,
+        surplus,
+        order,
+        { backpack: workingBackpack, belt: workingBelt, stash: workingStash },
+        touched,
+        newInstances,
+        { weapons: candidateWeapons },
+      );
+      if (delivered < surplus) {
+        this.toast(
+          'warning',
+          `Sem espaço ou peso para devolver o excedente de munição (${surplus}× ${surplusDef.name}).`,
+        );
+        return false;
+      }
+      this.materializeSimulatedInstances(newInstances);
     }
 
-    const result = addItem(simulated, mod);
-    if (result.remainingQuantity > 0) {
-      this.toast('warning', 'Não há espaço na mochila para o mod.');
-      return false;
+    if (touched.has('backpack')) {
+      this.backpack = workingBackpack;
+    }
+    if (touched.has('belt') && workingBelt) {
+      this.beltGrid = workingBelt;
+    }
+    if (touched.has('stash') && workingStash) {
+      this.stash = workingStash;
     }
 
-    this.backpack = simulated;
     const mods: Partial<Record<EquipSlot, ItemInstance>> = { ...(weapon.mods ?? {}) };
     delete mods[slot];
     weapon.mods = mods;
+    if (surplus > 0 && newCapacity !== null) {
+      weapon.ammoInMagazine = newCapacity;
+    }
 
     const weightChanged =
       Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
@@ -2960,6 +3034,77 @@ export class InventorySystem implements InventoryPort {
     const name = def?.name ?? mod.defId;
     const weightBefore = this.getCarriedWeightKg();
 
+    // P5.12: remover um mod que reduz a capacidade devolve o excedente de
+    // balas ao inventário atomicamente; sem espaço/peso, recusa e mantém o mod.
+    const candidateMods: Partial<Record<EquipSlot, ItemInstance>> = {
+      ...(weapon.mods ?? {}),
+    };
+    delete candidateMods[slot];
+    const candidateWeapon: ItemInstance = { ...weapon, mods: candidateMods };
+    const candidateWeapons: [ItemInstance | null, ItemInstance | null] = [
+      targetIndex === 0 ? candidateWeapon : this.weapons[0],
+      targetIndex === 1 ? candidateWeapon : this.weapons[1],
+    ];
+    const weaponDef = getWeaponDef(weapon.defId);
+    const rawAmmo = weapon.ammoInMagazine;
+    const numericAmmo =
+      typeof rawAmmo === 'number' && Number.isFinite(rawAmmo)
+        ? Math.max(0, Math.floor(rawAmmo))
+        : null;
+    const newCapacity =
+      weaponDef !== undefined
+        ? this.effectiveMagazineCapacity(weaponDef, candidateWeapon)
+        : null;
+    const surplus =
+      numericAmmo !== null &&
+      newCapacity !== null &&
+      numericAmmo > newCapacity
+        ? numericAmmo - newCapacity
+        : 0;
+
+    if (surplus > 0 && weaponDef && newCapacity !== null) {
+      const ammoDefId = ammoItemIdForType(weaponDef.ammoType);
+      const ammoDef = getItemDef(ammoDefId);
+      if (!ammoDef) {
+        this.toast('error', 'Munição desconhecida para o excedente do carregador.');
+        return false;
+      }
+
+      const workingBackpack = cloneGrid(this.backpack);
+      const workingBelt = this.beltGrid ? cloneGrid(this.beltGrid) : null;
+      const workingStash = this.stashAvailable ? cloneGrid(this.stash) : null;
+      const touched = new Set<ContainerId>();
+      const newInstances: ItemInstance[] = [];
+      const delivered = this.deliverAmmoToGrids(
+        ammoDefId,
+        surplus,
+        this.surplusAmmoDestinationOrder(),
+        { backpack: workingBackpack, belt: workingBelt, stash: workingStash },
+        touched,
+        newInstances,
+        { weapons: candidateWeapons },
+      );
+      if (delivered < surplus) {
+        this.toast(
+          'warning',
+          `Sem espaço ou peso para devolver o excedente de munição (${surplus}× ${ammoDef.name}).`,
+        );
+        return false;
+      }
+
+      this.materializeSimulatedInstances(newInstances);
+      if (touched.has('backpack')) {
+        this.backpack = workingBackpack;
+      }
+      if (touched.has('belt') && workingBelt) {
+        this.beltGrid = workingBelt;
+      }
+      if (touched.has('stash') && workingStash) {
+        this.stash = workingStash;
+      }
+      weapon.ammoInMagazine = newCapacity;
+    }
+
     const mods: Partial<Record<EquipSlot, ItemInstance>> = { ...(weapon.mods ?? {}) };
     delete mods[slot];
     weapon.mods = mods;
@@ -2976,6 +3121,355 @@ export class InventorySystem implements InventoryPort {
       this.toast('info', `Descartado: ${name}.`);
     }
     return true;
+  }
+
+  /**
+   * P5.12: descarrega a munição do carregador de uma arma (equipada em slot
+   * 0/1, na Mochila ou na Stash) para os destinos seguros do modo atual.
+   *
+   * Descarga parcial segura: move só o que cabe por espaço e peso, mantendo o
+   * restante em `instance.ammoInMagazine` (inclusive quando zera). Falha total
+   * não muta carregador/grades/IDs.
+   */
+  unloadWeapon(target: GameEventMap['cmd:unloadWeapon']): boolean {
+    if (!target || typeof target !== 'object') {
+      this.toast('error', 'Pedido de descarregamento inválido.');
+      return false;
+    }
+
+    let weapon: ItemInstance | null = null;
+    let fromStash = false;
+    let sourceContainer: ContainerId | null = null;
+    let sourceInstanceId: string | null = null;
+    let missingMessage = 'Item não encontrado.';
+
+    if (target.source === 'weaponSlot') {
+      const slot = target.slot;
+      if (!isWeaponSlotIndex(slot)) {
+        this.toast('error', `Slot de arma inválido: ${String(slot)}.`);
+        return false;
+      }
+      weapon = this.weapons[slot];
+      missingMessage = 'Nenhuma arma equipada nesse slot.';
+    } else if (isContainerId(target.source)) {
+      const source = target.source;
+      const instanceId = target.instanceId;
+      if (typeof instanceId !== 'string' || instanceId.length === 0) {
+        this.toast('error', 'Item não encontrado.');
+        return false;
+      }
+      sourceContainer = source;
+      sourceInstanceId = instanceId;
+      if (source === 'stash') {
+        if (!this.stashAvailable) {
+          this.stashLockedToast();
+          return false;
+        }
+        fromStash = true;
+        weapon = findItem(this.stash, instanceId)?.instance ?? null;
+      } else if (source === 'backpack') {
+        weapon = findItem(this.backpack, instanceId)?.instance ?? null;
+      } else {
+        if (!this.beltGrid) {
+          this.toast('warning', 'Nenhum cinto equipado.');
+          return false;
+        }
+        weapon = findItem(this.beltGrid, instanceId)?.instance ?? null;
+      }
+      missingMessage = `Item não encontrado ${this.containerLabel(source)}.`;
+    } else {
+      this.toast('error', 'Origem de descarregamento inválida.');
+      return false;
+    }
+
+    if (!weapon) {
+      this.toast('error', missingMessage);
+      return false;
+    }
+
+    const def = getItemDef(weapon.defId);
+    const weaponDef = getWeaponDef(weapon.defId);
+    if (!def || def.category !== 'weapon' || !weaponDef) {
+      this.toast('error', 'Este item não é uma arma descarregável.');
+      return false;
+    }
+
+    const capacity = this.effectiveMagazineCapacity(weaponDef, weapon);
+    const rawAmmo = weapon.ammoInMagazine;
+    const currentAmmo =
+      typeof rawAmmo === 'number' && Number.isFinite(rawAmmo)
+        ? Math.max(0, Math.floor(rawAmmo))
+        : capacity;
+    if (currentAmmo <= 0) {
+      this.toast('info', 'Carregador já está vazio.');
+      return false;
+    }
+
+    const ammoDefId = ammoItemIdForType(weaponDef.ammoType);
+    const ammoDef = getItemDef(ammoDefId);
+    if (!ammoDef) {
+      this.toast('error', 'Munição desconhecida para esta arma.');
+      return false;
+    }
+
+    // Base com arma na Stash mantém as balas na Stash e só usa a mochila como
+    // reserva; nos demais casos segue mochila → cinto → stash (raid sem stash).
+    let order: ContainerId[];
+    if (fromStash) {
+      order = ['stash'];
+      if (this.equipment.backpack !== null) {
+        order.push('backpack');
+      }
+    } else {
+      order = this.surplusAmmoDestinationOrder();
+    }
+
+    const workingBackpack = cloneGrid(this.backpack);
+    const workingBelt = this.beltGrid ? cloneGrid(this.beltGrid) : null;
+    const workingStash = this.stashAvailable ? cloneGrid(this.stash) : null;
+    const touched = new Set<ContainerId>();
+    const newInstances: ItemInstance[] = [];
+    const unloaded = this.deliverAmmoToGrids(
+      ammoDefId,
+      currentAmmo,
+      order,
+      { backpack: workingBackpack, belt: workingBelt, stash: workingStash },
+      touched,
+      newInstances,
+    );
+
+    if (unloaded <= 0) {
+      this.toast('warning', 'Sem espaço ou peso para descarregar a munição.');
+      return false;
+    }
+
+    const remaining = Math.max(0, currentAmmo - unloaded);
+    // A arma em container vive numa grade clonada: atualiza a instância
+    // correspondente na grade de trabalho (e marca a origem como alterada)
+    // antes de substituir `this.backpack`/`this.stash`/`this.beltGrid`.
+    if (sourceContainer !== null) {
+      const workingSource =
+        sourceContainer === 'backpack'
+          ? workingBackpack
+          : sourceContainer === 'belt'
+            ? workingBelt
+            : workingStash;
+      const storedWeapon =
+        workingSource && sourceInstanceId
+          ? (findItem(workingSource, sourceInstanceId)?.instance ?? null)
+          : null;
+      if (!storedWeapon) {
+        this.toast('error', missingMessage);
+        return false;
+      }
+      storedWeapon.ammoInMagazine = remaining;
+      touched.add(sourceContainer);
+    } else {
+      // Arma equipada: `weapon` referencia diretamente `this.weapons[slot]`.
+      weapon.ammoInMagazine = remaining;
+    }
+
+    this.materializeSimulatedInstances(newInstances);
+    if (touched.has('backpack')) {
+      this.backpack = workingBackpack;
+    }
+    if (touched.has('belt') && workingBelt) {
+      this.beltGrid = workingBelt;
+    }
+    if (touched.has('stash') && workingStash) {
+      this.stash = workingStash;
+    }
+
+    this.commit(true, true);
+
+    if (remaining > 0) {
+      this.toast(
+        'success',
+        `Descarregado: ${unloaded}× ${ammoDef.name} (restam ${remaining} no carregador).`,
+      );
+    } else {
+      this.toast('success', `Descarregado: ${unloaded}× ${ammoDef.name}.`);
+    }
+    return true;
+  }
+
+  /**
+   * P5.12: espelho persistido de `ammoInMagazine` para o WeaponSystem.
+   * Localiza a arma equipada por `instanceId`, faz floor/clamp em
+   * `[0, capacidade efetiva]`, grava (inclusive 0), publica e persiste.
+   */
+  setWeaponAmmoInMagazine(instanceId: string, ammoInMagazine: number): boolean {
+    const slot = this.findEquippedWeaponSlot(instanceId);
+    if (slot === null) {
+      return false;
+    }
+
+    const weapon = this.weapons[slot];
+    if (!weapon) {
+      return false;
+    }
+
+    const weaponDef = getWeaponDef(weapon.defId);
+    if (!weaponDef) {
+      return false;
+    }
+
+    if (typeof ammoInMagazine !== 'number' || !Number.isFinite(ammoInMagazine)) {
+      return false;
+    }
+
+    const capacity = this.effectiveMagazineCapacity(weaponDef, weapon);
+    const clamped = Math.min(capacity, Math.max(0, Math.floor(ammoInMagazine)));
+    if (weapon.ammoInMagazine === clamped) {
+      return true;
+    }
+
+    weapon.ammoInMagazine = clamped;
+    this.commit(false, true);
+    return true;
+  }
+
+  /** Capacidade efetiva do carregador considerando os mods acoplados (P5.12). */
+  private effectiveMagazineCapacity(
+    weaponDef: WeaponDef,
+    weapon: ItemInstance,
+  ): number {
+    const mods: Partial<Record<EquipSlot, ModDef>> = {};
+    if (weapon.mods) {
+      for (const slot of EQUIP_SLOTS) {
+        const mod = weapon.mods[slot];
+        if (!mod) {
+          continue;
+        }
+        const modDef = getModDef(mod.defId);
+        if (modDef) {
+          mods[slot] = modDef;
+        }
+      }
+    }
+
+    return Math.max(
+      1,
+      Math.floor(effectiveWeaponStats(weaponDef, mods).magazineSize),
+    );
+  }
+
+  /**
+   * Ordem segura de destinos para munição solta (descarga/excedente):
+   * raid = mochila(se equipada) → cinto; Base = mochila → cinto → stash.
+   * A stash nunca é usada na raid e não conta para o peso carregado.
+   */
+  private surplusAmmoDestinationOrder(): ContainerId[] {
+    const order: ContainerId[] = [];
+    if (this.equipment.backpack !== null) {
+      order.push('backpack');
+    }
+    if (this.beltGrid !== null) {
+      order.push('belt');
+    }
+    if (this.stashAvailable) {
+      order.push('stash');
+    }
+    return order;
+  }
+
+  /**
+   * Simula a entrega de munição nos destinos ordenados usando grades
+   * clonadas e IDs de rascunho (nenhum ID real é alocado na simulação).
+   * Respeita peso apenas em mochila/cinto e devolve quantas unidades couberam.
+   */
+  private deliverAmmoToGrids(
+    ammoDefId: ItemId,
+    quantity: number,
+    order: readonly ContainerId[],
+    working: {
+      readonly backpack: InventoryGrid;
+      readonly belt: InventoryGrid | null;
+      readonly stash: InventoryGrid | null;
+    },
+    touched: Set<ContainerId>,
+    newInstances: ItemInstance[],
+    equippedOverrides?: EquippedWeightOverride,
+  ): number {
+    const def = getItemDef(ammoDefId);
+    if (!def || !Number.isFinite(quantity) || quantity <= 0) {
+      return 0;
+    }
+
+    let remaining = Math.floor(quantity);
+    const initial = remaining;
+    let draftSequence = 0;
+    const draftOptions: AddQuantityGridOptions = {
+      allocateId: () => `__draft-ammo-${draftSequence++}`,
+      onInstancePlaced: (placed) => {
+        newInstances.push(placed);
+      },
+    };
+
+    for (const container of order) {
+      if (remaining <= 0) {
+        break;
+      }
+
+      let grid: InventoryGrid | null;
+      if (container === 'backpack') {
+        grid = working.backpack;
+      } else if (container === 'belt') {
+        if (!working.belt || def.grid.w !== 1 || def.grid.h !== 1) {
+          continue;
+        }
+        grid = working.belt;
+      } else {
+        grid = working.stash;
+      }
+      if (!grid) {
+        continue;
+      }
+
+      let allowed = remaining;
+      if (container !== 'stash') {
+        const weightNow = this.carriedWeightWith(
+          working.backpack,
+          working.belt,
+          equippedOverrides,
+        );
+        const headroom = this.getMaxCarryLimitKg() - weightNow;
+        if (def.weightKg > 0) {
+          const maxByWeight = Math.max(
+            0,
+            Math.floor((headroom + WEIGHT_EPSILON) / def.weightKg),
+          );
+          allowed = Math.min(allowed, maxByWeight);
+        }
+      }
+      if (allowed <= 0) {
+        continue;
+      }
+
+      const leftover = this.addQuantityToGrid(
+        grid,
+        ammoDefId,
+        allowed,
+        draftOptions,
+      );
+      const added = allowed - leftover;
+      if (added > 0) {
+        remaining -= added;
+        touched.add(container);
+      }
+    }
+
+    return initial - remaining;
+  }
+
+  /** Materializa IDs reais somente no commit de simulações bem-sucedidas. */
+  private materializeSimulatedInstances(
+    instances: readonly ItemInstance[],
+  ): void {
+    for (const instance of instances) {
+      instance.instanceId = this.createInstanceId();
+      this.remapNestedModIds(instance);
+    }
   }
 
   /**
