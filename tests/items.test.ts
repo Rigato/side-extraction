@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { isSellable, sellValue } from '../src/shared/economy';
 import {
   BACKPACK_GRID,
   BACKPACK_GRID_BASIC,
@@ -44,9 +45,19 @@ const EXPECTED_IDS = [
   'item_medkit',
   'item_medkit_large',
   'item_multitool',
+  'loot_blackbox',
+  'loot_copper_coil',
+  'loot_cryo_vial',
+  'loot_data_tape',
+  'loot_dosimeter',
   'loot_electronics',
+  'loot_gold_relay',
   'loot_medsupplies',
+  'loot_pressure_valve',
+  'loot_ration_tin',
   'loot_scrap',
+  'loot_silver_watch',
+  'loot_turbine_core',
   'mod_compensator',
   'mod_extended_mag',
   'mod_foregrip',
@@ -64,8 +75,39 @@ const EXPECTED_IDS = [
 ] as const;
 
 describe('ITEM_DEFS', () => {
-  it('contém exatamente os 43 itens (42 anteriores + Medkit Tático P5.9)', () => {
+  it('contém exatamente os 53 itens (43 anteriores + 10 itens valiosos P5.11)', () => {
     expect(Object.keys(ITEM_DEFS).sort()).toEqual([...EXPECTED_IDS]);
+  });
+
+  it('P5.11: define os 10 itens valiosos de loot com grade/peso/pilha/valor exatos e venda a 100%', () => {
+    const valuables = [
+      ['loot_copper_coil', 'Bobina de Cobre Selada', { w: 1, h: 1 }, 0.35, 3, 150],
+      ['loot_ration_tin', 'Ração Corporativa Lacrada', { w: 1, h: 1 }, 0.3, 4, 190],
+      ['loot_dosimeter', 'Dosímetro de Bolso', { w: 1, h: 1 }, 0.25, 2, 280],
+      ['loot_pressure_valve', 'Válvula de Titânio', { w: 2, h: 2 }, 2.4, 1, 340],
+      ['loot_data_tape', 'Fita Magnética Criptografada', { w: 1, h: 2 }, 0.4, 3, 420],
+      ['loot_silver_watch', 'Relógio Mecânico de Diretor', { w: 1, h: 1 }, 0.15, 2, 460],
+      ['loot_gold_relay', 'Relé de Contatos de Ouro', { w: 1, h: 1 }, 0.2, 5, 520],
+      ['loot_turbine_core', 'Rotor de Turbina Auxiliar', { w: 3, h: 3 }, 5.8, 1, 950],
+      ['loot_cryo_vial', 'Ampola Criogênica Selada', { w: 1, h: 2 }, 0.5, 1, 1450],
+      ['loot_blackbox', 'Caixa-Preta da Diretoria', { w: 3, h: 2 }, 3.2, 1, 2400],
+    ] as const;
+
+    for (const [defId, name, grid, weightKg, stackMax, value] of valuables) {
+      const def = requireItemDef(defId);
+      expect(def, defId).toMatchObject({
+        id: defId,
+        name,
+        category: 'loot',
+        grid,
+        weightKg,
+        stackMax,
+        value,
+      });
+      expect(isSellable(defId), defId).toBe(true);
+      expect(sellValue(defId, 1), defId).toBe(value);
+      expect(sellValue(defId, 2), defId).toBe(value * 2);
+    }
   });
 
   it('P3.3: define o Passe da Arena 1×1, empilhável até 5, consumível de alto valor', () => {
@@ -579,6 +621,13 @@ describe('ITEM_DEFS', () => {
       'loot_scrap',
       'loot_medsupplies',
       'item_medkit',
+      // P5.11: itens valiosos empilháveis (stackMax > 1).
+      'loot_copper_coil',
+      'loot_ration_tin',
+      'loot_dosimeter',
+      'loot_data_tape',
+      'loot_silver_watch',
+      'loot_gold_relay',
     ]);
     for (const id of EXPECTED_IDS) {
       const def = requireItemDef(id);

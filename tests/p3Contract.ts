@@ -7,8 +7,9 @@
  * Nenhuma arte/catálogo é alterado aqui: este arquivo apenas descreve o
  * contrato e constrói entradas sintéticas para simular o catálogo futuro.
  *
- * O lote P3 já foi publicado: com P4, os 2 ícones P5.3 e o ícone P5.9
- * `icon_medkit_large` o catálogo tem 201 entradas (192 HD 3× + 9 legadas 1×)
+ * O lote P3 já foi publicado: com P4, os 2 ícones P5.3, o ícone P5.9
+ * `icon_medkit_large` e o lote P5.11 (10 ícones `icon_loot_*` + 3 retratos
+ * NPC HD 3×) o catálogo tem 211 entradas (202 HD 3× + 9 legadas 1×)
  * — ver `p4Contract.ts`.
  */
 import type { Scale2D } from '../src/game/assets/catalogDisplay';
@@ -20,11 +21,11 @@ import type {
 } from '../src/shared/assets';
 
 /**
- * Contagem congelada do catálogo após P3 + P4 + ícones P5.3 + P5.9:
- * 201 entradas, das quais 192 em HD 3× e 9 texturas legadas 1×.
+ * Contagem congelada do catálogo após P3 + P4 + ícones P5.3/P5.9 + lote P5.11:
+ * 211 entradas, das quais 202 em HD 3× e 9 texturas legadas 1×.
  */
-export const EXPECTED_CATALOG_TOTAL = 201;
-export const EXPECTED_CATALOG_HD3 = 192;
+export const EXPECTED_CATALOG_TOTAL = 211;
+export const EXPECTED_CATALOG_HD3 = 202;
 export const EXPECTED_CATALOG_LEGACY_1X = 9;
 
 /** Onde vive o fallback enquanto a chave P3 não está publicada. */

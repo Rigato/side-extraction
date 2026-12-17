@@ -89,7 +89,7 @@ function fakeTextureScene(frames: Map<string, FakeFrame>): Phaser.Scene {
 }
 
 describe('P4 — catálogo congelado (P3 + P4)', () => {
-  it('validateCatalog OK: 201 entradas = 192 HD 3× + 9 legadas 1×, todas available', () => {
+  it('validateCatalog OK: 211 entradas = 202 HD 3× + 9 legadas 1×, todas available', () => {
     const entries = Object.values(catalog.assets);
     expect(entries).toHaveLength(EXPECTED_CATALOG_TOTAL);
     expect(entries.filter((entry) => entry.pixelDensity === 3)).toHaveLength(
@@ -173,7 +173,7 @@ describe.each(
 });
 
 describe('P4 — forward compatibility e fallback declarado', () => {
-  it('sem as 14 chaves o catálogo mantém 184 entradas e os fallbacks são declarados', () => {
+  it('sem as 14 chaves o catálogo mantém 197 entradas e os fallbacks são declarados', () => {
     const absent = catalogWithoutP4(catalog);
     expect(Object.keys(absent.assets)).toHaveLength(
       EXPECTED_CATALOG_TOTAL - P4_KEYS.length,

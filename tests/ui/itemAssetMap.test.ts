@@ -36,9 +36,9 @@ function catalogAsset(key: string): CatalogAsset {
 }
 
 describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
-  it('mapeia os 43 defIds canônicos, sem sobra nem falta', () => {
-    expect(defIds).toHaveLength(43);
-    expect(mapped).toHaveLength(43);
+  it('mapeia os 53 defIds canônicos, sem sobra nem falta', () => {
+    expect(defIds).toHaveLength(53);
+    expect(mapped).toHaveLength(53);
     expect(new Set(mapped.map((entry) => entry.defId))).toEqual(new Set(defIds));
   });
 
@@ -68,9 +68,9 @@ describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
     expect(catalogAsset('icon_multitool').available).toBe(true);
   });
 
-  it('as 29 entradas de ui/icons são HD 3× de 96×96 e os itens de arma/mods existem', () => {
+  it('as 39 entradas de ui/icons são HD 3× de 96×96 e os itens de arma/mods existem', () => {
     const icons = mapped.filter((entry) => entry.path.startsWith('assets/ui/icons/'));
-    expect(icons).toHaveLength(29);
+    expect(icons).toHaveLength(39);
 
     for (const entry of icons) {
       const asset = catalogAsset(entry.key);
@@ -137,6 +137,30 @@ describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
     expect(asset.available).toBe(true);
     expect(asset.pixelDensity).toBe(3);
     expect(asset.path).toBe('assets/ui/icons/icon_medkit_large.png');
+  });
+
+  it('P5.11: os 10 itens valiosos apontam para icon_loot_* HD 3× publicados no catálogo', () => {
+    const expected: ReadonlyArray<readonly [string, string]> = [
+      ['loot_copper_coil', 'icon_loot_copper_coil'],
+      ['loot_ration_tin', 'icon_loot_ration_tin'],
+      ['loot_dosimeter', 'icon_loot_dosimeter'],
+      ['loot_pressure_valve', 'icon_loot_pressure_valve'],
+      ['loot_data_tape', 'icon_loot_data_tape'],
+      ['loot_silver_watch', 'icon_loot_silver_watch'],
+      ['loot_gold_relay', 'icon_loot_gold_relay'],
+      ['loot_turbine_core', 'icon_loot_turbine_core'],
+      ['loot_cryo_vial', 'icon_loot_cryo_vial'],
+      ['loot_blackbox', 'icon_loot_blackbox'],
+    ];
+    for (const [defId, key] of expected) {
+      const path = `assets/ui/icons/${key}.png`;
+      expect(ITEM_DEFS[defId], defId).toBeDefined();
+      expect(itemAssetEntry(defId), defId).toMatchObject({ defId, key, path });
+      const asset = catalogAsset(key);
+      expect(asset.available, key).toBe(true);
+      expect(asset.pixelDensity, key).toBe(3);
+      expect(asset.path, key).toBe(path);
+    }
   });
 
   it('defId desconhecido devolve null e a URL respeita a raiz pública', () => {

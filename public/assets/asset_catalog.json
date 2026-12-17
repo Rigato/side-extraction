@@ -4831,8 +4831,7 @@
       "tags": [
         "ui",
         "portrait",
-        "npc",
-        "ai-upgrade-pending"
+        "npc"
       ],
       "available": true
     },
@@ -4856,8 +4855,7 @@
       "tags": [
         "ui",
         "portrait",
-        "npc",
-        "ai-upgrade-pending"
+        "npc"
       ],
       "available": true
     },
@@ -4881,8 +4879,7 @@
       "tags": [
         "ui",
         "portrait",
-        "npc",
-        "ai-upgrade-pending"
+        "npc"
       ],
       "available": true
     },
@@ -5513,6 +5510,266 @@
         "medical",
         "p5",
         "ai-upgrade-pending"
+      ],
+      "available": true
+    },
+    "icon_loot_copper_coil": {
+      "key": "icon_loot_copper_coil",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_loot_copper_coil.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#b86b3a",
+        "label": "COIL"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "loot",
+        "valuable",
+        "p5"
+      ],
+      "available": true
+    },
+    "icon_loot_ration_tin": {
+      "key": "icon_loot_ration_tin",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_loot_ration_tin.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#6a7552",
+        "label": "RAT"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "loot",
+        "valuable",
+        "p5"
+      ],
+      "available": true
+    },
+    "icon_loot_dosimeter": {
+      "key": "icon_loot_dosimeter",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_loot_dosimeter.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#a89844",
+        "label": "DOSI"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "loot",
+        "valuable",
+        "p5"
+      ],
+      "available": true
+    },
+    "icon_loot_pressure_valve": {
+      "key": "icon_loot_pressure_valve",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_loot_pressure_valve.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#7c7268",
+        "label": "VALV"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "loot",
+        "valuable",
+        "p5"
+      ],
+      "available": true
+    },
+    "icon_loot_data_tape": {
+      "key": "icon_loot_data_tape",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_loot_data_tape.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#4d5955",
+        "label": "TAPE"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "loot",
+        "valuable",
+        "p5"
+      ],
+      "available": true
+    },
+    "icon_loot_silver_watch": {
+      "key": "icon_loot_silver_watch",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_loot_silver_watch.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#b5a064",
+        "label": "WTCH"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "loot",
+        "valuable",
+        "p5"
+      ],
+      "available": true
+    },
+    "icon_loot_gold_relay": {
+      "key": "icon_loot_gold_relay",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_loot_gold_relay.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#d4a644",
+        "label": "GOLD"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "loot",
+        "valuable",
+        "p5"
+      ],
+      "available": true
+    },
+    "icon_loot_turbine_core": {
+      "key": "icon_loot_turbine_core",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_loot_turbine_core.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#8c6848",
+        "label": "TURB"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "loot",
+        "valuable",
+        "p5"
+      ],
+      "available": true
+    },
+    "icon_loot_cryo_vial": {
+      "key": "icon_loot_cryo_vial",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_loot_cryo_vial.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#56c4d4",
+        "label": "CRYO"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "loot",
+        "valuable",
+        "p5"
+      ],
+      "available": true
+    },
+    "icon_loot_blackbox": {
+      "key": "icon_loot_blackbox",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_loot_blackbox.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#d97a2b",
+        "label": "BBOX"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "loot",
+        "valuable",
+        "p5"
       ],
       "available": true
     }

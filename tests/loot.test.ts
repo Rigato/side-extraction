@@ -46,42 +46,48 @@ const THEMATIC_CRATE_TABLE_IDS: readonly LootTableId[] = [
 ];
 
 describe('LOOT_TABLES', () => {
-  it('common_crate: 2 rolagens e pesos P2.1 somando 100', () => {
+  it('common_crate: 2 rolagens e pesos P2.1+P5.11 somando 100', () => {
     expect(LOOT_TABLES.common_crate.rolls).toBe(2);
     expectWeights(LOOT_TABLES.common_crate, [
       ['ammo_9mm', 23],
       ['ammo_556', 10],
       ['loot_scrap', 20],
       ['item_multitool', 3],
-      ['loot_medsupplies', 14],
-      ['item_medkit', 8],
+      ['loot_medsupplies', 12],
+      ['item_medkit', 7],
       ['weapon_smg', 2],
-      ['mod_compensator', 4],
-      ['mod_stock_light', 3],
-      ['equip_belt_basic', 7],
-      ['equip_backpack_small', 6],
+      ['mod_compensator', 3],
+      ['mod_stock_light', 2],
+      ['equip_belt_basic', 4],
+      ['equip_backpack_small', 4],
+      ['loot_copper_coil', 3],
+      ['loot_ration_tin', 3],
+      ['loot_dosimeter', 2],
+      ['loot_pressure_valve', 2],
     ]);
   });
 
-  it('rare_crate: 3 rolagens e pesos P2.1 somando 100', () => {
+  it('rare_crate: 3 rolagens e pesos P2.1+P5.11 somando 100', () => {
     expect(LOOT_TABLES.rare_crate.rolls).toBe(3);
     expectWeights(LOOT_TABLES.rare_crate, [
-      ['loot_electronics', 12],
+      ['loot_electronics', 11],
       ['item_multitool', 4],
       ['ammo_12g', 8],
       ['ammo_556', 10],
       ['ammo_762', 8],
-      ['item_medkit', 10],
+      ['item_medkit', 9],
       ['item_medkit_large', 4],
-      ['mod_optic', 8],
-      ['mod_extended_mag', 6],
-      ['mod_stock_heavy', 4],
+      ['mod_optic', 7],
+      ['mod_extended_mag', 5],
+      ['mod_stock_heavy', 3],
       ['weapon_pistol', 4],
       ['weapon_carbine', 4],
       ['weapon_smg', 5],
       ['equip_body_armor_basic', 4],
-      ['equip_body_armor_light', 5],
+      ['equip_body_armor_light', 4],
       ['equip_belt_t2', 4],
+      ['loot_silver_watch', 4],
+      ['loot_gold_relay', 2],
     ]);
   });
 
@@ -99,34 +105,36 @@ describe('LOOT_TABLES', () => {
     expect(rare!.weight).toBeGreaterThan(common!.weight);
   });
 
-  it('scavenger_loot: 1 rolagem e pesos P2.1 somando 100', () => {
+  it('scavenger_loot: 1 rolagem e pesos P2.1+P5.11 somando 100', () => {
     expect(LOOT_TABLES.scavenger_loot.rolls).toBe(1);
     expectWeights(LOOT_TABLES.scavenger_loot, [
-      ['loot_scrap', 37],
-      ['ammo_9mm', 21],
+      ['loot_scrap', 34],
+      ['ammo_9mm', 19],
       ['ammo_556', 10],
-      ['loot_medsupplies', 12],
+      ['loot_medsupplies', 11],
       ['mod_foregrip', 4],
       ['mod_stock_light', 2],
       ['weapon_smg', 2],
       ['equip_belt_basic', 5],
-      ['equip_backpack_small', 4],
-      ['equip_body_armor_light', 3],
+      ['equip_backpack_small', 3],
+      ['equip_body_armor_light', 2],
+      ['loot_copper_coil', 4],
+      ['loot_ration_tin', 4],
     ]);
   });
 
-  it('corporate_loot: 2 rolagens e pesos P2.1+P3.3 somando 100', () => {
+  it('corporate_loot: 2 rolagens e pesos P2.1+P3.3+P5.11 somando 100', () => {
     expect(LOOT_TABLES.corporate_loot.rolls).toBe(2);
     expectWeights(LOOT_TABLES.corporate_loot, [
       ['item_arena_pass', 2],
-      ['loot_electronics', 20],
+      ['loot_electronics', 18],
       ['ammo_9mm', 12],
       ['ammo_556', 12],
       ['ammo_762', 10],
-      ['item_medkit', 9],
-      ['mod_optic', 5],
-      ['mod_extended_mag', 5],
-      ['mod_stock_heavy', 3],
+      ['item_medkit', 8],
+      ['mod_optic', 4],
+      ['mod_extended_mag', 4],
+      ['mod_stock_heavy', 2],
       ['weapon_shotgun', 3],
       ['weapon_carbine', 2],
       ['weapon_rifle', 1],
@@ -136,36 +144,42 @@ describe('LOOT_TABLES', () => {
       ['equip_belt_t2', 2],
       ['equip_helmet_tactical', 2],
       ['equip_gas_mask', 1],
+      ['loot_data_tape', 4],
+      ['loot_silver_watch', 2],
     ]);
   });
 
-  it('vault_crate: cofre concentra tiers altos e capacetes/máscaras', () => {
+  it('vault_crate: cofre concentra tiers altos, capacetes/máscaras e os valiosos míticos', () => {
     expect(LOOT_TABLES.vault_crate.rolls).toBe(3);
     expectWeights(LOOT_TABLES.vault_crate, [
       ['item_arena_pass', 2],
       ['loot_electronics', 14],
-      ['weapon_shotgun', 7],
-      ['weapon_carbine', 4],
-      ['weapon_rifle', 3],
+      ['weapon_shotgun', 6],
+      ['weapon_carbine', 3],
+      ['weapon_rifle', 2],
       ['weapon_smg', 6],
       ['weapon_sniper', 2],
       ['weapon_grenade_launcher', 1],
-      ['mod_optic', 7],
+      ['mod_optic', 6],
       ['mod_stock_light', 2],
       ['mod_stock_heavy', 3],
-      ['ammo_12g', 6],
+      ['ammo_12g', 5],
       ['ammo_556', 10],
       ['ammo_762', 8],
       ['ammo_40mm', 2],
-      ['item_medkit', 6],
-      ['item_medkit_large', 4],
-      ['mod_extended_mag', 5],
+      ['item_medkit', 5],
+      ['item_medkit_large', 3],
+      ['mod_extended_mag', 4],
       ['equip_body_armor_tactical', 2],
       ['equip_body_armor_heavy', 1],
       ['equip_belt_t3', 1],
       ['equip_backpack_large', 1],
       ['equip_helmet_tactical', 2],
       ['equip_gas_mask', 1],
+      ['loot_gold_relay', 3],
+      ['loot_turbine_core', 2],
+      ['loot_cryo_vial', 2],
+      ['loot_blackbox', 1],
     ]);
   });
 
@@ -490,6 +504,184 @@ describe('WP4.9 — tabelas de caixas temáticas', () => {
     expect(items.get('item_multitool')!.weight).toBe(3);
     expect(items.has('weapon_rifle')).toBe(false);
     expect(items.has('item_arena_pass')).toBe(false);
+  });
+});
+
+describe('P5.11 — 10 itens valiosos de loot nas tabelas', () => {
+  const EXPECTED_TABLES: Readonly<Record<string, readonly LootTableId[]>> = {
+    loot_copper_coil: ['common_crate', 'scavenger_loot'],
+    loot_ration_tin: ['common_crate', 'scavenger_loot'],
+    loot_dosimeter: ['common_crate', 'researcher_loot', 'tech_crate'],
+    loot_pressure_valve: ['common_crate', 'heavy_loot', 'military_crate'],
+    loot_data_tape: ['corporate_loot', 'researcher_loot', 'tech_crate'],
+    loot_silver_watch: ['corporate_loot', 'rare_crate'],
+    loot_gold_relay: ['rare_crate', 'tech_crate', 'vault_crate'],
+    loot_turbine_core: ['boss_warden_loot', 'heavy_loot', 'vault_crate'],
+    loot_cryo_vial: [
+      'boss_warden_loot',
+      'medical_crate',
+      'researcher_loot',
+      'vault_crate',
+    ],
+    loot_blackbox: ['boss_warden_loot', 'vault_crate'],
+  };
+
+  const EXPECTED_QTY: Readonly<Record<string, { min: number; max: number }>> = {
+    loot_copper_coil: { min: 1, max: 2 },
+    loot_ration_tin: { min: 1, max: 2 },
+    loot_dosimeter: { min: 1, max: 1 },
+    loot_pressure_valve: { min: 1, max: 1 },
+    loot_data_tape: { min: 1, max: 2 },
+    loot_silver_watch: { min: 1, max: 1 },
+    loot_gold_relay: { min: 1, max: 2 },
+    loot_turbine_core: { min: 1, max: 1 },
+    loot_cryo_vial: { min: 1, max: 1 },
+    loot_blackbox: { min: 1, max: 1 },
+  };
+
+  const NEW_LOOT_IDS = Object.keys(EXPECTED_TABLES);
+
+  function tablesContaining(defId: string): string[] {
+    return (
+      Object.entries(LOOT_TABLES) as Array<[LootTableId, LootTable]>
+    )
+      .filter(([, table]) =>
+        table.entries.some((item) => item.defId === defId) ||
+        (table.guaranteed ?? []).some((item) => item.defId === defId),
+      )
+      .map(([tableId]) => tableId)
+      .sort();
+  }
+
+  it('cada item valioso aparece exatamente nas tabelas temáticas da Seção 2', () => {
+    for (const defId of NEW_LOOT_IDS) {
+      expect(tablesContaining(defId), defId).toEqual(
+        [...EXPECTED_TABLES[defId]!].sort(),
+      );
+    }
+    // `loot_blackbox` é exclusivo do cofre e do chefe; `loot_turbine_core` não
+    // aparece em caixas comuns/médicas; cryo só em médica/cofre/pesquisador/chefe.
+    expect(tablesContaining('loot_blackbox')).toEqual([
+      'boss_warden_loot',
+      'vault_crate',
+    ]);
+    expect(tablesContaining('loot_turbine_core')).toEqual([
+      'boss_warden_loot',
+      'heavy_loot',
+      'vault_crate',
+    ]);
+    for (const tableId of [
+      'medical_crate',
+      'vault_crate',
+      'researcher_loot',
+      'boss_warden_loot',
+    ] as const) {
+      expect(tablesContaining('loot_cryo_vial'), tableId).toContain(tableId);
+    }
+  });
+
+  it('todos os 10 são alcançáveis via LOOT_TABLES, com quantidade min/max da Seção 2', () => {
+    for (const defId of NEW_LOOT_IDS) {
+      let entries = 0;
+      for (const table of Object.values(LOOT_TABLES)) {
+        for (const item of [...table.entries, ...(table.guaranteed ?? [])]) {
+          if (item.defId !== defId) continue;
+          entries += 1;
+          expect(item, `${defId} em ${table.id}`).toMatchObject(
+            EXPECTED_QTY[defId]!,
+          );
+        }
+      }
+      expect(entries, defId).toBeGreaterThan(0);
+    }
+  });
+
+  it('pesos positivos, raridade relativa (mais caros mais raros) e materiais de crafting preservados', () => {
+    const coreMaterials = new Set([
+      'loot_scrap',
+      'loot_electronics',
+      'loot_medsupplies',
+    ]);
+    const expensive = new Set([
+      'loot_turbine_core',
+      'loot_cryo_vial',
+      'loot_blackbox',
+    ]);
+
+    for (const [tableId, table] of Object.entries(LOOT_TABLES) as Array<
+      [LootTableId, LootTable]
+    >) {
+      if (tableId === 'keycard_crate') continue;
+      expect(
+        table.entries.reduce((sum, item) => sum + item.weight, 0),
+        tableId,
+      ).toBe(100);
+
+      const newEntries = table.entries.filter((item) =>
+        NEW_LOOT_IDS.includes(item.defId),
+      );
+      for (const item of newEntries) {
+        expect(item.weight, `${tableId}/${item.defId}`).toBeGreaterThan(0);
+        expect(item.weight, `${tableId}/${item.defId}`).toBeLessThanOrEqual(4);
+        if (expensive.has(item.defId)) {
+          expect(item.weight, `${tableId}/${item.defId}`).toBeLessThanOrEqual(2);
+        }
+      }
+
+      const coreEntries = table.entries.filter((item) =>
+        coreMaterials.has(item.defId),
+      );
+      for (const newEntry of newEntries) {
+        for (const coreEntry of coreEntries) {
+          expect(
+            newEntry.weight,
+            `${tableId}: ${newEntry.defId} não deve afogar ${coreEntry.defId}`,
+          ).toBeLessThan(coreEntry.weight);
+        }
+      }
+    }
+
+    const vault = new Map(
+      LOOT_TABLES.vault_crate.entries.map((item) => [item.defId, item.weight]),
+    );
+    expect(vault.get('loot_blackbox')).toBe(1);
+    expect(vault.get('loot_blackbox')!).toBeLessThan(vault.get('loot_cryo_vial')!);
+    expect(vault.get('loot_blackbox')!).toBeLessThan(vault.get('loot_turbine_core')!);
+    expect(vault.get('loot_blackbox')!).toBeLessThan(vault.get('loot_gold_relay')!);
+
+    const boss = new Map(
+      LOOT_TABLES.boss_warden_loot.entries.map((item) => [item.defId, item.weight]),
+    );
+    for (const expensiveDef of expensive) {
+      expect(boss.get(expensiveDef), expensiveDef).toBeLessThanOrEqual(2);
+      expect(boss.get(expensiveDef), expensiveDef).toBeLessThan(
+        boss.get('loot_electronics')!,
+      );
+    }
+
+    const tech = new Map(
+      LOOT_TABLES.tech_crate.entries.map((item) => [item.defId, item.weight]),
+    );
+    expect(tech.get('loot_gold_relay')!).toBeLessThan(tech.get('loot_data_tape')!);
+    expect(tech.get('loot_data_tape')!).toBeLessThan(tech.get('loot_dosimeter')!);
+    expect(tech.get('loot_dosimeter')!).toBeLessThan(tech.get('loot_electronics')!);
+
+    const common = new Map(
+      LOOT_TABLES.common_crate.entries.map((item) => [item.defId, item.weight]),
+    );
+    expect(common.get('loot_copper_coil')).toBe(3);
+    expect(common.get('loot_ration_tin')).toBe(3);
+    expect(common.get('loot_dosimeter')).toBe(2);
+    expect(common.get('loot_pressure_valve')).toBe(2);
+    expect(common.get('loot_scrap')!).toBeGreaterThan(common.get('loot_copper_coil')!);
+
+    const medical = new Map(
+      LOOT_TABLES.medical_crate.entries.map((item) => [item.defId, item.weight]),
+    );
+    expect(medical.get('loot_cryo_vial')).toBe(1);
+    expect(medical.get('loot_cryo_vial')!).toBeLessThan(
+      medical.get('loot_medsupplies')!,
+    );
   });
 });
 

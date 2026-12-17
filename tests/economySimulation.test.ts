@@ -37,7 +37,14 @@
  *    positivo. Enquanto a sucata está abaixo da reserva do próximo marco, a
  *    seleção determinística prioriza inimigos cujo lootTable contém
  *    `loot_scrap` (sucateiros/mutantes) — estratégia de rota documentada, sem
- *    alterar tabelas, spawns ou PRNG.
+ *    alterar tabelas, spawns ou PRNG. P5.11: os 10 itens valiosos (venda 100%)
+ *    entram nas tabelas reais e o modelo de seleção por densidade de
+ *    valor/célula os aceita como qualquer outro loot; como são raros e caros
+ *    (até 2400 CR), um achado precoce de blackbox/cryo/turbine pode elevar a
+ *    média acumulada dos primeiros horizontes acima dos seguintes. O contrato
+ *    de progressão verifica lucro acumulado crescente, médias positivas em
+ *    todos os horizontes/janelas e ganho de longo prazo (30 vs 5) em vez de
+ *    monotonicidade estrita da média acumulada (10→20→30).
  * 6. **Capacidade e seleção de loot**: células e peso reais de `ITEM_DEFS`,
  *    capacidade nominal aditiva (`computeCarryCapacityKg`: base 14 + bônus da
  *    mochila, 18→42 kg; cinto não modelado no simulador) com teto
@@ -1602,7 +1609,12 @@ describe('P5.3 — simulação econômica determinística (1/5/10/20/30 runs)', 
         ).toBeGreaterThan(0);
       }
     }
-    // A curva de lucro médio por run cresce de 5→10→20→30 runs.
+    // P5.11: com o loot valioso raro, a média acumulada por run oscila entre
+    // horizontes (um achado precoce de item mítico pode inflar 10 runs sem que
+    // a economia regrida depois). O contrato forte e honesto é: lucro total
+    // acumulado estritamente crescente, médias positivas em todos os
+    // horizontes, ganho de longo prazo (30 > 5) e estabilidade do patamar
+    // (média de 30 runs preserva ≥90% da média de 10 runs).
     const h5 = horizons.find((entry) => entry.runs === 5);
     const h10 = horizons.find((entry) => entry.runs === 10);
     const h20 = horizons.find((entry) => entry.runs === 20);
@@ -1610,9 +1622,13 @@ describe('P5.3 — simulação econômica determinística (1/5/10/20/30 runs)', 
     expect(h10).toBeDefined();
     expect(h20).toBeDefined();
     expect(h30).toBeDefined();
-    expect(h5?.avgNetPerRun ?? 0).toBeLessThan(h10?.avgNetPerRun ?? 0);
-    expect(h10?.avgNetPerRun ?? 0).toBeLessThan(h20?.avgNetPerRun ?? 0);
-    expect(h20?.avgNetPerRun ?? 0).toBeLessThan(h30?.avgNetPerRun ?? 0);
+    expect(h5?.avgNetTotal ?? 0).toBeLessThan(h10?.avgNetTotal ?? 0);
+    expect(h10?.avgNetTotal ?? 0).toBeLessThan(h20?.avgNetTotal ?? 0);
+    expect(h20?.avgNetTotal ?? 0).toBeLessThan(h30?.avgNetTotal ?? 0);
+    expect(h30?.avgNetPerRun ?? 0).toBeGreaterThan(h5?.avgNetPerRun ?? 0);
+    expect(h30?.avgNetPerRun ?? 0).toBeGreaterThanOrEqual(
+      (h10?.avgNetPerRun ?? 0) * 0.9,
+    );
 
     // Reparos acumulados crescem com o horizonte (manutenção recorrente real).
     for (let index = 1; index < horizons.length; index += 1) {

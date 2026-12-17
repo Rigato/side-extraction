@@ -231,6 +231,56 @@ export const ITEM_ASSET_MAP: Readonly<Record<string, ItemAssetEntry>> = {
     key: 'icon_medsupplies',
     path: 'assets/ui/icons/icon_medsupplies.png',
   },
+  loot_copper_coil: {
+    defId: 'loot_copper_coil',
+    key: 'icon_loot_copper_coil',
+    path: 'assets/ui/icons/icon_loot_copper_coil.png',
+  },
+  loot_ration_tin: {
+    defId: 'loot_ration_tin',
+    key: 'icon_loot_ration_tin',
+    path: 'assets/ui/icons/icon_loot_ration_tin.png',
+  },
+  loot_dosimeter: {
+    defId: 'loot_dosimeter',
+    key: 'icon_loot_dosimeter',
+    path: 'assets/ui/icons/icon_loot_dosimeter.png',
+  },
+  loot_pressure_valve: {
+    defId: 'loot_pressure_valve',
+    key: 'icon_loot_pressure_valve',
+    path: 'assets/ui/icons/icon_loot_pressure_valve.png',
+  },
+  loot_data_tape: {
+    defId: 'loot_data_tape',
+    key: 'icon_loot_data_tape',
+    path: 'assets/ui/icons/icon_loot_data_tape.png',
+  },
+  loot_silver_watch: {
+    defId: 'loot_silver_watch',
+    key: 'icon_loot_silver_watch',
+    path: 'assets/ui/icons/icon_loot_silver_watch.png',
+  },
+  loot_gold_relay: {
+    defId: 'loot_gold_relay',
+    key: 'icon_loot_gold_relay',
+    path: 'assets/ui/icons/icon_loot_gold_relay.png',
+  },
+  loot_turbine_core: {
+    defId: 'loot_turbine_core',
+    key: 'icon_loot_turbine_core',
+    path: 'assets/ui/icons/icon_loot_turbine_core.png',
+  },
+  loot_cryo_vial: {
+    defId: 'loot_cryo_vial',
+    key: 'icon_loot_cryo_vial',
+    path: 'assets/ui/icons/icon_loot_cryo_vial.png',
+  },
+  loot_blackbox: {
+    defId: 'loot_blackbox',
+    key: 'icon_loot_blackbox',
+    path: 'assets/ui/icons/icon_loot_blackbox.png',
+  },
 };
 
 /** Arte de um item; `null` para defId desconhecido (fixtures/testes). */

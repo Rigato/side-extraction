@@ -25,7 +25,7 @@ describe('ItemIcon — arte HD 3× com fallback seguro', () => {
     expect(img?.getAttribute('src')).toContain('assets/ui/icons/icon_medkit_large.png');
   });
 
-  it('cobre todos os 43 itens mapeados com uma imagem (sem catálogo publicado)', () => {
+  it('cobre todos os 53 itens mapeados com uma imagem (sem catálogo publicado)', () => {
     for (const entry of Object.values(ITEM_ASSET_MAP)) {
       const { container, unmount } = render(<ItemIcon defId={entry.defId} />);
       expect(
@@ -293,6 +293,67 @@ describe('ItemIcon — ícones P5.3 publicados no catálogo (fallback preservado
     const fallback = render(<ItemIcon defId="equip_backpack_pouch" />);
     expect(fallback.container.querySelector('img')).toBeNull();
     expect(fallback.container.querySelector('svg')).not.toBeNull();
+  });
+});
+
+describe('ItemIcon — ícones P5.11 dos 10 itens valiosos (catálogo real + fallback)', () => {
+  const VALUE_LOOT_DEFS = [
+    ['loot_copper_coil', 'assets/ui/icons/icon_loot_copper_coil.png'],
+    ['loot_ration_tin', 'assets/ui/icons/icon_loot_ration_tin.png'],
+    ['loot_dosimeter', 'assets/ui/icons/icon_loot_dosimeter.png'],
+    ['loot_pressure_valve', 'assets/ui/icons/icon_loot_pressure_valve.png'],
+    ['loot_data_tape', 'assets/ui/icons/icon_loot_data_tape.png'],
+    ['loot_silver_watch', 'assets/ui/icons/icon_loot_silver_watch.png'],
+    ['loot_gold_relay', 'assets/ui/icons/icon_loot_gold_relay.png'],
+    ['loot_turbine_core', 'assets/ui/icons/icon_loot_turbine_core.png'],
+    ['loot_cryo_vial', 'assets/ui/icons/icon_loot_cryo_vial.png'],
+    ['loot_blackbox', 'assets/ui/icons/icon_loot_blackbox.png'],
+  ] as const;
+
+  const realCatalog = validateCatalog(
+    JSON.parse(
+      readFileSync(join(process.cwd(), 'public/assets/asset_catalog.json'), 'utf8'),
+    ),
+  );
+
+  function catalogWithoutValueLootIcons(): AssetCatalog {
+    const assets = { ...realCatalog.assets };
+    for (const [defId] of VALUE_LOOT_DEFS) {
+      delete assets[ITEM_ASSET_MAP[defId]!.key];
+    }
+    return { ...realCatalog, assets };
+  }
+
+  it('usa o PNG HD 3× publicado dos 10 ícones icon_loot_* e cai no SVG quando ausentes', () => {
+    gameBus.publishCatalog({
+      catalog: realCatalog,
+      fallbackKeys: [],
+      failedKeys: [],
+    });
+    for (const [defId, path] of VALUE_LOOT_DEFS) {
+      const key = ITEM_ASSET_MAP[defId]!.key;
+      const entry = realCatalog.assets[key];
+      expect(entry, defId).toBeDefined();
+      expect(entry!.available, defId).toBe(true);
+      expect(entry!.pixelDensity, defId).toBe(3);
+      expect(entry!.path, defId).toBe(path);
+
+      const { container, unmount } = render(<ItemIcon defId={defId} />);
+      expect(container.querySelector('img')?.getAttribute('src'), defId).toContain(path);
+      unmount();
+    }
+
+    gameBus.publishCatalog({
+      catalog: catalogWithoutValueLootIcons(),
+      fallbackKeys: [],
+      failedKeys: [],
+    });
+    for (const [defId] of VALUE_LOOT_DEFS) {
+      const { container, unmount } = render(<ItemIcon defId={defId} />);
+      expect(container.querySelector('img'), defId).toBeNull();
+      expect(container.querySelector('svg'), defId).not.toBeNull();
+      unmount();
+    }
   });
 });
 

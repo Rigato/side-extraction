@@ -256,3 +256,40 @@ describe('TraderPanel — catálogo P2.1 (tiers e capacetes)', () => {
     unsubscribe();
   });
 });
+
+describe('TraderPanel — P5.11 itens valiosos', () => {
+  it('lista os novos valiosos a 100%, preserva o cartão-chave e emite VENDER TODO LOOT both', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:sellAllLoot'][] = [];
+    const unsubscribe = gameBus.on('cmd:sellAllLoot', (payload) => {
+      commands.push(payload);
+    });
+    const stash = makeGrid(12, 8, [
+      { instance: makeItem('bb-1', 'loot_blackbox'), x: 0, y: 0 },
+      { instance: makeItem('key-1', 'item_keycard'), x: 4, y: 0 },
+    ]);
+    const backpack = makeGrid(8, 6, [
+      { instance: makeItem('cryo-1', 'loot_cryo_vial'), x: 0, y: 0 },
+    ]);
+
+    render(
+      <TraderPanel credits={500} stash={stash} backpack={backpack} />,
+    );
+
+    expect(screen.getByText('Caixa-Preta da Diretoria')).toBeTruthy();
+    expect(screen.getByText('2400 CR · STASH')).toBeTruthy();
+    expect(screen.getByText('Ampola Criogênica Selada')).toBeTruthy();
+    expect(screen.getByText('1450 CR · MOCHILA')).toBeTruthy();
+    expect(screen.getByText(/CARTÃO-CHAVE PRESERVADO/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Vender Cartão-chave/ })).toBeNull();
+
+    const sellAll = screen.getByRole('button', {
+      name: 'VENDER TODO LOOT',
+    }) as HTMLButtonElement;
+    expect(sellAll.disabled).toBe(false);
+    expect(sellAll.title).toContain('2× loot');
+    await user.click(sellAll);
+    expect(commands).toEqual([{ from: 'both' }]);
+    unsubscribe();
+  });
+});

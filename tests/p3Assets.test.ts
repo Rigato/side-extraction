@@ -1,8 +1,8 @@
 /**
  * Auditoria forward-compatible das 24 chaves P3 (WP3.1–WP3.4).
  *
- * O lote P3 já foi publicado: com P4, os 2 ícones P5.3 e o ícone P5.9 o catálogo
- * real tem 201 entradas (192 HD 3× + 9 texturas 1×). As 24 chaves P3 são auditadas no ramo `PRESENTE`
+ * O lote P3 já foi publicado: com P4, os 2 ícones P5.3, o ícone P5.9 e o lote
+ * P5.11 o catálogo real tem 211 entradas (202 HD 3× + 9 texturas 1×). As 24 chaves P3 são auditadas no ramo `PRESENTE`
  * (available/density/dims/pivot/path/PNG físico); o ramo `AUSENTE` permanece
  * disponível para o caso de um checkout parcial, sem `it.skip`. A disponibilidade
  * das 14 chaves P4 também é conferida aqui (contrato em `p4Contract.ts`).
@@ -198,7 +198,7 @@ function fakeSceneWithAdd(frames: Map<string, FakeFrame>) {
 }
 
 describe('P3 — invariante do catálogo real e contrato das 24 chaves', () => {
-  it('validateCatalog OK: 201 entradas = 192 HD 3× + 9 legadas 1×, todas available', () => {
+  it('validateCatalog OK: 211 entradas = 202 HD 3× + 9 legadas 1×, todas available', () => {
     const entries = Object.values(catalog.assets);
     const total = entries.length;
     const hd3 = entries.filter((entry) => entry.pixelDensity === 3).length;
@@ -502,5 +502,91 @@ describe('P5.9 — ícone HD 3× do Medkit Tático publicado no catálogo real',
     const physical = pngSize(entry!.path);
     expect(physical.width, `${key} largura física`).toBe(96);
     expect(physical.height, `${key} altura física`).toBe(96);
+  });
+});
+
+describe('P5.11 — ícones HD 3× dos 10 itens valiosos e retratos IA dos NPCs', () => {
+  const LOOT_ICON_KEYS = [
+    'icon_loot_copper_coil',
+    'icon_loot_ration_tin',
+    'icon_loot_dosimeter',
+    'icon_loot_pressure_valve',
+    'icon_loot_data_tape',
+    'icon_loot_silver_watch',
+    'icon_loot_gold_relay',
+    'icon_loot_turbine_core',
+    'icon_loot_cryo_vial',
+    'icon_loot_blackbox',
+  ] as const;
+
+  it.each(LOOT_ICON_KEYS)(
+    '%s: available:true, pixelDensity 3, 32×32 lógicos, pivot central, ui/icons e PNG físico 96×96',
+    (key) => {
+      const path = `assets/ui/icons/${key}.png`;
+      const entry = catalog.assets[key];
+      expect(entry, key).toBeDefined();
+      expect(entry!.key, key).toBe(key);
+      expect(entry!.available, key).toBe(true);
+      expect(entry!.pixelDensity, key).toBe(3);
+      expect(entry!.width, key).toBe(32);
+      expect(entry!.height, key).toBe(32);
+      expect(entry!.pivot, key).toEqual({ x: 16, y: 16 });
+      expect(entry!.category, key).toBe('ui/icons');
+      expect(entry!.path, key).toBe(path);
+
+      const physical = pngSize(entry!.path);
+      expect(physical.width, `${key} largura física`).toBe(96);
+      expect(physical.height, `${key} altura física`).toBe(96);
+    },
+  );
+
+  const PORTRAITS = [
+    ['ui_portrait_mechanic', 'assets/ui/icons/portrait_mechanic.png'],
+    ['ui_portrait_medic', 'assets/ui/icons/portrait_medic.png'],
+    ['ui_portrait_pet_handler', 'assets/ui/icons/portrait_pet_handler.png'],
+  ] as const;
+
+  it.each(PORTRAITS)(
+    '%s: retrato IA HD 3× (96×112 lógicos, PNG 288×336) sem tag ai-upgrade-pending',
+    (key, path) => {
+      const entry = catalog.assets[key];
+      expect(entry, key).toBeDefined();
+      expect(entry!.key, key).toBe(key);
+      expect(entry!.available, key).toBe(true);
+      expect(entry!.pixelDensity, key).toBe(3);
+      expect(entry!.width, key).toBe(96);
+      expect(entry!.height, key).toBe(112);
+      expect(entry!.pivot, key).toEqual({ x: 48, y: 112 });
+      expect(entry!.category, key).toBe('ui/icons');
+      expect(entry!.path, key).toBe(path);
+      expect(entry!.tags, key).not.toContain('ai-upgrade-pending');
+
+      const physical = pngSize(entry!.path);
+      expect(physical.width, `${key} largura física`).toBe(288);
+      expect(physical.height, `${key} altura física`).toBe(336);
+    },
+  );
+
+  it('os 10 defIds valiosos apontam para as chaves icon_loot_* publicadas', () => {
+    const expected: ReadonlyArray<readonly [string, string]> = [
+      ['loot_copper_coil', 'icon_loot_copper_coil'],
+      ['loot_ration_tin', 'icon_loot_ration_tin'],
+      ['loot_dosimeter', 'icon_loot_dosimeter'],
+      ['loot_pressure_valve', 'icon_loot_pressure_valve'],
+      ['loot_data_tape', 'icon_loot_data_tape'],
+      ['loot_silver_watch', 'icon_loot_silver_watch'],
+      ['loot_gold_relay', 'icon_loot_gold_relay'],
+      ['loot_turbine_core', 'icon_loot_turbine_core'],
+      ['loot_cryo_vial', 'icon_loot_cryo_vial'],
+      ['loot_blackbox', 'icon_loot_blackbox'],
+    ];
+    for (const [defId, key] of expected) {
+      expect(ITEM_ASSET_MAP[defId], defId).toMatchObject({
+        defId,
+        key,
+        path: `assets/ui/icons/${key}.png`,
+      });
+      expect(catalog.assets[key]?.available, key).toBe(true);
+    }
   });
 });
