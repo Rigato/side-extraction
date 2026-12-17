@@ -429,15 +429,17 @@ describe('InventorySystem — loot, pilhas e peso', () => {
     expect(ratios.at(-1)).toBeCloseTo(5.5 / 27);
 
     system.handleDeath();
-    // Restam apenas arma equipada (SMG 2,6) + mochila básica (0,65) = 3,25 kg.
-    expect(ratios.at(-1)).toBeCloseTo(3.25 / 27);
+    // P5.10: mochila equipada é perdida; resta só a SMG equipada (2,6 kg).
+    // Sem mochila, a capacidade nominal cai para a base de 14 kg (2,6/14).
+    expect(ratios.at(-1)).toBeCloseTo(2.6 / 14);
     expect(system.getBackpack().items).toEqual([]);
     expect(countBackpack(system, 'item_medkit')).toBe(0);
     expect(countBackpack(system, 'ammo_9mm')).toBe(0);
     expect(countBackpack(system, 'loot_scrap')).toBe(0);
-    expect(system.getBackpack().width).toBe(6);
-    expect(system.getBackpack().height).toBe(5);
-    expect(system.getInventorySummary().weightKg).toBeCloseTo(3.25, 6);
+    expect(system.getEquipment().backpack).toBeNull();
+    expect(system.getBackpack().width).toBe(8);
+    expect(system.getBackpack().height).toBe(6);
+    expect(system.getInventorySummary().weightKg).toBeCloseTo(2.6, 6);
   });
 });
 
@@ -978,7 +980,7 @@ describe('InventorySystem — uso, morte e comandos', () => {
     });
   });
 
-  it('morte esvazia a mochila sem refill e preserva stash, arma e mods', () => {
+  it('morte esvazia a mochila sem refill, perde a mochila equipada e preserva stash, armas e mods', () => {
     const { system } = makeSystem();
     const pistolId = stashId(system, 'weapon_pistol');
     const opticId = stashId(system, 'mod_optic');
@@ -988,17 +990,21 @@ describe('InventorySystem — uso, morte e comandos', () => {
     expect(system.attachMod(opticId, 'optic')).toBe(true);
 
     const stashCount = system.getStash().items.length;
-    system.handleDeath();
+    system.handleDeath(0);
 
     expect(system.getBackpack().items).toEqual([]);
     expect(countBackpack(system, 'item_medkit')).toBe(0);
     expect(countBackpack(system, 'ammo_9mm')).toBe(0);
     expect(countBackpack(system, 'loot_scrap')).toBe(0);
+    expect(system.getEquipment().backpack).toBeNull();
     // Restam as duas armas equipadas (SMG 2,6 + pistola 1,2 + óptica 0,25)
-    // + mochila básica 0,65 = 4,7 kg (ratio 4,7/27).
-    expect(system.getWeightRatio()).toBeCloseTo(4.7 / 27);
+    // = 4,05 kg; sem mochila a capacidade nominal é 14 kg (ratio 4,05/14).
+    expect(system.getWeightRatio()).toBeCloseTo(4.05 / 14);
     expect(system.getStash().items).toHaveLength(stashCount);
+    // Armas nunca são perdidas; seed 0 danifica SMG (160 → 111) e pistola (110 → 88).
+    expect(system.getWeaponSlots()[0]?.durability).toBe(111);
     expect(system.getEquippedWeapon()?.defId).toBe('weapon_pistol');
+    expect(system.getEquippedWeapon()?.durability).toBe(88);
     expect(system.getAttachedMods().optic?.defId).toBe('mod_optic');
   });
 
@@ -2677,8 +2683,8 @@ describe('InventorySystem — Progressão RPG (WP3.2)', () => {
       }),
     }).system;
     expect(repair.repairItem('r-smg', 'credits')).toBe(true);
-    // 192 CR × 0,85 = 163,2 → 163 CR; restaura a nova maxDurability (160).
-    expect(repair.getCredits()).toBe(337);
+    // Curva P5.10: 458 CR (f=1, value 320) × 0,85 = 389,3 → 389 CR.
+    expect(repair.getCredits()).toBe(111);
     expect(findEntry(repair.getStash(), 'weapon_smg')?.instance.durability).toBe(160);
   });
 
@@ -3171,7 +3177,7 @@ describe('WP3.3 — Arena de Sobrevivência (passe, extração, morte e abandono
     expect(toasts.some((toast) => toast.message.includes('Nível'))).toBe(false);
   });
 
-  it('abandono por reload mantém passe consumido, equipamento/stash e save válido (sem prêmios)', () => {
+  it('abandono por reload aplica a política P5.10, mantém passe consumido/stash e save válido (sem prêmios)', () => {
     const { system } = makeArenaSystem({
       credits: 777,
       stash: [
@@ -3195,6 +3201,7 @@ describe('WP3.3 — Arena de Sobrevivência (passe, extração, morte e abandono
     const recovered = applyAbandonedRun(
       activeSave as unknown as SaveV3,
       new Date('2026-12-14T13:00:00.000Z'),
+      1,
     );
     const parsed = parseSave(
       serializeSave(recovered as unknown as SaveData),
@@ -3206,8 +3213,20 @@ describe('WP3.3 — Arena de Sobrevivência (passe, extração, morte e abandono
 
     expect(parsed.save.raidWasActive).toBe(false);
     expect(parsed.save.credits).toBe(777);
-    expect(parsed.save.loadout.equipment.armor).toEqual(equipmentBefore.armor);
-    expect(parsed.save.loadout.weapons).toEqual(activeSave.loadout.weapons);
+    // Seed 1: armadura preservada e danificada (105 → 84); mochila/cinto perdidos.
+    expect(parsed.save.loadout.equipment.armor).toEqual({
+      ...equipmentBefore.armor,
+      durability: 84,
+    });
+    expect(parsed.save.loadout.equipment.belt).toBeNull();
+    expect(parsed.save.loadout.equipment.backpack).toBeNull();
+    // Arma preservada e danificada (pistola 110 → 65).
+    expect(parsed.save.loadout.weapons[0]?.instanceId).toBe(
+      activeSave.loadout.weapons[0]?.instanceId,
+    );
+    expect(parsed.save.loadout.weapons[0]?.defId).toBe('weapon_pistol');
+    expect(parsed.save.loadout.weapons[0]?.durability).toBe(65);
+    expect(parsed.save.loadout.weapons[1]).toBeNull();
     expect(parsed.save.stash).toEqual(stashAfterEntry);
     // Passe consumido (1 de 2) continua consumido; nenhum prêmio foi creditado.
     const passes = parsed.save.stash.items
@@ -3218,8 +3237,7 @@ describe('WP3.3 — Arena de Sobrevivência (passe, extração, morte e abandono
       parsed.save.stash.items.some((e) => e.instance.defId === 'mod_optic'),
     ).toBe(false);
     expect(parsed.save.progression?.xp).toBe(150);
-    // Mochila volta vazia na política D14 (P5.1), agora na grade 6×5 da
-    // mochila básica equipada (P5.3).
+    // Mochila volta vazia; a grade 6×5 detectada no save permanece segura.
     expect(parsed.save.backpack.items).toEqual([]);
     expect(parsed.save.backpack.width).toBe(6);
     expect(parsed.save.backpack.height).toBe(5);
@@ -3325,14 +3343,14 @@ describe('InventorySystem — P5.1 morte sem refill, dimensões e posses preserv
     };
   }
 
-  it('mochila compacta 5×4: esvazia sem refill e preserva stash/safe/loadout/equipamento/credits', () => {
+  it('mochila compacta 5×4: P5.10 perde equipamentos, normaliza grade 8×6 e preserva stash/safe/armas/credits', () => {
     const { system } = makeSystem({
       initialSave: deathSave('equip_backpack_small', 5, 4),
     });
 
-    system.handleDeath();
+    const penalty = system.handleDeath(0);
 
-    expect(system.getBackpack()).toEqual({ width: 5, height: 4, items: [] });
+    expect(system.getBackpack()).toEqual({ width: 8, height: 6, items: [] });
     expect(system.getBeltGrid()).toEqual({ width: 3, height: 1, items: [] });
     expect(countBackpack(system, 'item_medkit')).toBe(0);
     expect(countBackpack(system, 'ammo_9mm')).toBe(0);
@@ -3345,29 +3363,43 @@ describe('InventorySystem — P5.1 morte sem refill, dimensões e posses preserv
     expect(system.getSafeGrid().items.map((entry) => entry.instance.instanceId)).toEqual([
       'death-safe-key',
     ]);
+    // Armas nunca são perdidas; seed 0 danifica pistola (110 → 88) e shotgun (100 → 71).
     expect(system.getWeaponSlots()[0]?.instanceId).toBe('death-w0');
     expect(system.getWeaponSlots()[0]?.defId).toBe('weapon_pistol');
+    expect(system.getWeaponSlots()[0]?.durability).toBe(88);
     expect(system.getWeaponSlots()[1]?.instanceId).toBe('death-w1');
+    expect(system.getWeaponSlots()[1]?.defId).toBe('weapon_shotgun');
+    expect(system.getWeaponSlots()[1]?.durability).toBe(71);
     expect(system.getActiveWeaponSlot()).toBe(0);
-    expect(system.getEquipment().armor?.instanceId).toBe('death-armor');
-    expect(system.getEquipment().belt?.defId).toBe('equip_belt_basic');
-    expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_small');
+    // Seed 0 perde a armadura; mochila e cinto sempre perdidos.
+    expect(system.getEquipment().armor).toBeNull();
+    expect(system.getEquipment().belt).toBeNull();
+    expect(system.getEquipment().backpack).toBeNull();
+    expect(penalty.lostEquipped.map((entry) => entry.defId)).toEqual([
+      'equip_backpack_small',
+      'equip_belt_basic',
+      'equip_body_armor_basic',
+    ]);
     expect(system.getCredits()).toBe(777);
     expect(system.getBeltGrid()?.items).toEqual([]);
   });
 
-  it('mochila grande 8×6: esvazia preservando dimensões e equipamento', () => {
+  it('mochila grande 8×6: P5.10 esvazia preservando a dimensão 8×6, mas perde a mochila equipada', () => {
     const { system } = makeSystem({
       initialSave: deathSave('equip_backpack_large', 8, 6),
     });
 
-    system.handleDeath();
+    system.handleDeath(0);
 
     expect(system.getBackpack()).toEqual({ width: 8, height: 6, items: [] });
     expect(system.getBeltGrid()).toEqual({ width: 3, height: 1, items: [] });
     expect(countBackpack(system, 'item_medkit')).toBe(0);
     expect(countBackpack(system, 'ammo_9mm')).toBe(0);
-    expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_large');
+    expect(system.getEquipment().backpack).toBeNull();
+    expect(system.getEquipment().belt).toBeNull();
+    expect(system.getEquipment().armor).toBeNull();
+    expect(system.getWeaponSlots()[0]?.durability).toBe(88);
+    expect(system.getWeaponSlots()[1]?.durability).toBe(71);
     expect(system.getCredits()).toBe(777);
     expect(system.createSaveData().backpack).toEqual({
       width: 8,

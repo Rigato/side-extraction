@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
@@ -59,5 +59,28 @@ describe('DeathOverlay — morte (T3)', () => {
     await user.click(screen.getByRole('button', { name: 'RESPAWN [BACKSPACE]' }));
 
     expect(commands).toEqual([undefined]);
+  });
+
+  it('exibe a política punitiva P5.10 (mochila/cinto, 45%, 20%–60%, armas, stash/cofre Pet)', () => {
+    render(<DeathOverlay />);
+    const dialog = screen.getByRole('dialog', { name: 'Operador morto' });
+    const copy = dialog.textContent ?? '';
+
+    expect(copy).toContain(
+      'MOCHILA E CINTO EQUIPADOS (+ CONTEÚDOS) SÃO SEMPRE PERDIDOS',
+    );
+    expect(copy).toContain('Armadura e capacete equipados têm 45% de chance de perda');
+    expect(copy).toContain('Armas equipadas nunca são perdidas');
+    expect(copy).toContain('20%–60% de dano na durabilidade');
+    expect(copy).toContain('Stash e Cofre Pet permanecem intactos');
+    expect(copy).toContain('MOCHILA / CINTO');
+    expect(copy).toContain('SEMPRE PERDIDOS');
+    expect(copy).toContain('ARMADURA / CAPACETE');
+    expect(copy).toContain('45% PERDA · 20%–60% DANO');
+    expect(copy).toContain('ARMAS EQUIPADAS');
+    expect(copy).toContain('NUNCA PERDIDAS · 20%–60% DANO');
+    expect(copy).toContain('STASH / COFRE PET');
+    expect(copy).toContain('PRESERVADOS');
+    expect(within(dialog).getByRole('button', { name: 'RESPAWN [BACKSPACE]' })).toBeTruthy();
   });
 });

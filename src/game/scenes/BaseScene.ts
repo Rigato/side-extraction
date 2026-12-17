@@ -160,7 +160,9 @@ export class BaseScene extends Phaser.Scene {
     this.drawBackdrop();
     this.createTerrain();
 
-    // Save/Inventário do abrigo (mesma política de abandono do boot da raid).
+    // Save/Inventário do abrigo (mesma política de abandono do boot da raid:
+    // penalidade de morte P5.10 — mochila/cinto e conteúdos perdidos,
+    // armadura/capacete com chance de perda e armas danificadas).
     // WP4.1: o slot escolhido no menu isola principal/backup/corrompido; sem
     // slot (rotas de QA) o save legado de chave única continua valendo.
     this.saveSystem = new SaveSystem({ bus: gameBus, slot: this.activeSlot });
@@ -178,7 +180,8 @@ export class BaseScene extends Phaser.Scene {
       initialSave = recovered;
       gameBus.emit('ui:toast', {
         tone: 'warning',
-        message: 'INCURSÃO INTERROMPIDA — MOCHILA E CINTO PADRÃO RESTAURADOS',
+        message:
+          'INCURSÃO INTERROMPIDA — MOCHILA E CINTO PERDIDOS; EQUIPAMENTO DANIFICADO',
       });
     }
 

@@ -8,8 +8,9 @@
  * O ciclo real de run vive aqui (WP7):
  * - população via `derivePopulation` (WP6), extração/relógio via WP5;
  * - `run:started` + `raidWasActive=true` no boot de cada run;
- * - extração preserva a mochila; morte/timeout capturam `lost[]`, restauram o
- *   kit e publicam `run:ended`;
+ * - extração preserva a mochila; morte/timeout aplicam a penalidade P5.10
+ *   (mochila/cinto e conteúdos perdidos, armadura/capacete 45% de perda,
+ *   armas danificadas) e publicam `run:ended` com `lost[]`;
  * - `result` → `base` (`cmd:goToBase`), `base` → nova run (`cmd:startRun`);
  * - boot com `raidWasActive=true` aplica a política de abandono (D14).
  *
@@ -317,8 +318,8 @@ function isCompleteSave(save: SaveData): save is SaveV3 {
 /**
  * Completa um `SaveData` legado para a política de abandono (`applyAbandonedRun`
  * exige `SaveV3`). Só é usado quando `raidWasActive === true`; nesse caminho a
- * mochila de entrada é descartada e recriada como kit, então o fallback não
- * importa além de satisfazer o tipo.
+ * penalidade de morte P5.10 esvazia a mochila/cinto (perdendo o equipamento
+ * equipado) e clona o loadout, então o fallback de grade só satisfaz o tipo.
  */
 function toCompleteSave(
   save: SaveData,
@@ -695,16 +696,19 @@ export class RaidScene extends Phaser.Scene {
     this.saveSystem = new SaveSystem({ bus: gameBus, slot: this.activeSlot });
     let initialSave = this.saveSystem.load();
 
-    // Política D14: reload no meio de uma raid = run abandonada. A mochila
-    // volta ao kit inicial (stash/loadout preservados), o save corrigido é
-    // gravado imediatamente e o jogador é avisado.
+    // Política D14 + P5.10: reload no meio de uma raid = run abandonada
+    // (penalidade de morte determinística: mochila/cinto e conteúdos
+    // perdidos, armadura/capacete com chance de perda, armas danificadas;
+    // stash/cofre/progressão preservados). O save corrigido é gravado
+    // imediatamente e o jogador é avisado.
     if (initialSave.raidWasActive === true) {
       const recovered = applyAbandonedRun(toCompleteSave(initialSave));
       this.saveSystem.saveNow(recovered);
       initialSave = recovered;
       gameBus.emit('ui:toast', {
         tone: 'warning',
-        message: 'INCURSÃO INTERROMPIDA — MOCHILA E CINTO PADRÃO RESTAURADOS',
+        message:
+          'INCURSÃO INTERROMPIDA — MOCHILA E CINTO PERDIDOS; EQUIPAMENTO DANIFICADO',
       });
     }
 
@@ -1433,8 +1437,11 @@ export class RaidScene extends Phaser.Scene {
   /**
    * Fim de run por morte (`killed`) ou expiração do relógio (`timeout`).
    *
-   * Morte em raid NÃO abre respawn: captura `lost[]` ANTES de `handleDeath`,
-   * publica `run:ended`, zera `raidWasActive` no save e pausa em 'result'.
+   * Morte em raid NÃO abre respawn: captura o conteúdo da mochila/cinto ANTES
+   * de `handleDeath(runSeed)` (que aplica a penalidade P5.10 determinística),
+   * combina essas perdas com `penalty.lostEquipped` (mochila/cinto equipados
+   * e armadura/capacete perdidos) em `lost[]`, publica `run:ended`, zera
+   * `raidWasActive` no save e pausa em 'result'.
    */
   protected handleRunEnd(cause: 'killed' | 'timeout'): void {
     if (this.runEndHandled) {
@@ -1450,16 +1457,26 @@ export class RaidScene extends Phaser.Scene {
       gameBus.emit('audio:sfx', { key: 'player_death', volume: 0.9 });
     }
 
-    // Regra do WP2 + E4 (v0.3.2): o que foi perdido é capturado antes de a
-    // mochila voltar ao kit e de o cinto esvaziar no `handleDeath`. O `lost[]`
-    // combina as DUAS grades em uma chamada só de `computeLost` (concat dos
-    // itens) — a agregação por `defId` já soma pilhas repetidas entre elas.
+    // Política P5.10: captura os conteúdos das grades antes de `handleDeath`
+    // (a mochila é esvaziada e equipamento equipado pode ser perdido). O
+    // `lost[]` final combina conteúdos + `penalty.lostEquipped` e usa
+    // `computeLost`, que agrega por `defId` e ordena de forma determinística.
     const belt = this.inventory.getBeltGrid();
-    const lost = computeLost([
+    const contentLosses = [
       ...this.inventory.getBackpack().items,
       ...(belt ? belt.items : []),
-    ]);
-    this.inventory.handleDeath();
+    ];
+    const penalty = this.inventory.handleDeath(this.runSeed);
+    const equippedLosses = penalty.lostEquipped.map((entry) => ({
+      instance: {
+        instanceId: '',
+        defId: entry.defId,
+        quantity: entry.quantity,
+      },
+      x: 0,
+      y: 0,
+    }));
+    const lost = computeLost([...contentLosses, ...equippedLosses]);
 
     const stats: RunStats = {
       outcome: 'dead',

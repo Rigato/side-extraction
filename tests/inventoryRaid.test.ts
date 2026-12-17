@@ -275,6 +275,12 @@ describe('InventorySystem v0.3 — EQUIPAMENTO BÁSICO (D17)', () => {
         loadout: {
           weapons: [item('smg-equipped', 'weapon_smg', 1), null],
           activeIndex: 0,
+          equipment: {
+            armor: null,
+            helmet: null,
+            belt: null,
+            backpack: item('owned-bag', 'equip_backpack_basic', 1),
+          },
         },
       }),
     );
@@ -301,6 +307,12 @@ describe('InventorySystem v0.3 — EQUIPAMENTO BÁSICO (D17)', () => {
         loadout: {
           weapons: [item('smg-equipped', 'weapon_smg', 1), null],
           activeIndex: 0,
+          equipment: {
+            armor: null,
+            helmet: null,
+            belt: null,
+            backpack: item('owned-bag', 'equip_backpack_basic', 1),
+          },
         },
       }),
       sink,
@@ -324,7 +336,16 @@ describe('InventorySystem v0.3 — EQUIPAMENTO BÁSICO (D17)', () => {
       saveWith({
         stash: emptyGrid(STASH_GRID.w, STASH_GRID.h),
         backpack: fullBackpackOfScrap(),
-        loadout: { weapons: [null, null], activeIndex: 0 },
+        loadout: {
+          weapons: [null, null],
+          activeIndex: 0,
+          equipment: {
+            armor: null,
+            helmet: null,
+            belt: null,
+            backpack: item('owned-bag', 'equip_backpack_basic', 1),
+          },
+        },
       }),
     );
 

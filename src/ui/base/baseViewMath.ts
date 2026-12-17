@@ -1,12 +1,13 @@
 /**
  * Matemática pura do abrigo (`UiMode 'base'`).
  *
- * O gate do EQUIPAMENTO BÁSICO espelha o backend (P5.1): contabiliza TODAS as
- * posses do jogador — armas em `loadout.weapons[0..1]`, mochila, cinto, stash e
- * cofre do Pet; munição e medkits em mochila, cinto, stash e cofre do Pet — e
- * chama `buildBasicKitGrant` (o mesmo grant do `InventorySystem`). O botão só
- * fica habilitado quando não há nenhuma arma E nenhuma munição em nenhuma grade
- * (anti-exploit); o medkit só é entregue quando o total de medkits é zero.
+ * O gate do EQUIPAMENTO BÁSICO espelha o backend (P5.1/P5.10): contabiliza
+ * TODAS as posses do jogador — armas em `loadout.weapons[0..1]`, mochila,
+ * cinto, stash e cofre do Pet; munição e medkits em mochila, cinto, stash e
+ * cofre do Pet — e chama `buildBasicKitGrant` (o mesmo grant do
+ * `InventorySystem`). O botão só fica habilitado quando o grant não é vazio
+ * (anti-exploit): sem arma/munição/medkit e/ou sem nenhuma mochila (equipada
+ * ou em qualquer grade), o grant concede a `Pochete de mochila` anti-softlock.
  */
 import {
   AMMO_TYPES,
@@ -18,9 +19,19 @@ import {
 import { buildBasicKitGrant, type BasicKitGrant } from '../../shared/raid';
 import { getWeaponDef } from '../../shared/weapons';
 
-/** Visão mínima do loadout: só a dupla de slots (0/1) importa. */
+/** Visão mínima dos slots de equipamento vestível (só a mochila importa aqui). */
+export interface LoadoutEquipmentView {
+  readonly backpack?: ItemInstance | null;
+  readonly armor?: ItemInstance | null;
+  readonly helmet?: ItemInstance | null;
+  readonly belt?: ItemInstance | null;
+}
+
+/** Visão mínima do loadout: a dupla de slots (0/1) + mochila equipada. */
 export interface LoadoutWeaponsView {
   readonly weapons: readonly [ItemInstance | null, ItemInstance | null];
+  /** `equipment.backpack` equipada: conta como posse de mochila (P5.10). */
+  readonly equipment?: LoadoutEquipmentView | null;
 }
 
 /** Visão mínima de uma grade: só os itens importam para as contas. */
@@ -166,9 +177,33 @@ function gridMedkitTotal(grid: GridItemsView | null | undefined): number {
   return total;
 }
 
-/** O grant não entrega nada? Mesma checagem de "empty" do backend. */
+/** Um `defId` é mochila quando o item é `equipment` do slot `backpack`. */
+function isBackpackDefId(defId: string): boolean {
+  const def = getItemDef(defId);
+  if (!def || def.category !== 'equipment' || !def.equipment) {
+    return false;
+  }
+  return (
+    def.equipment.slot === 'backpack' ||
+    def.equipment.backpackGrid !== undefined
+  );
+}
+
+/** A grade contém alguma mochila (por `defId`/`getItemDef`)? */
+function gridHasBackpack(grid: GridItemsView | null | undefined): boolean {
+  if (!grid) {
+    return false;
+  }
+  return grid.items.some((entry) => isBackpackDefId(entry.instance.defId));
+}
+
+/**
+ * O bit do grant não entrega nada? Espelha o "empty" do backend incluindo o
+ * anti-softlock P5.10: um grant só com `equipPouch: true` NÃO é vazio.
+ */
 export function isBasicKitGrantEmpty(grant: BasicKitGrant): boolean {
   return (
+    grant.equipPouch !== true &&
     !grant.equipPistol &&
     grant.ammo9mm <= 0 &&
     grant.ammo12g <= 0 &&
@@ -184,6 +219,11 @@ export function isBasicKitGrantEmpty(grant: BasicKitGrant): boolean {
  * `loadout.weapons[0..1]`/mochila/cinto/stash/cofre do Pet já bloqueia o kit;
  * munição e medkits são somados em mochila/cinto/stash/cofre do Pet. Grades
  * ausentes (fixtures antigas) contam como vazias.
+ *
+ * P5.10: `hasAnyBackpack` é real — verdadeiro com mochila equipada
+ * (`loadout.equipment.backpack`) ou item de mochila em qualquer grade. Sem
+ * nenhuma mochila o grant inclui `equipPouch: true` (mesmo com arma/munição),
+ * evitando softlock após a morte.
  */
 export function computeBasicKitGrant(view: BasicKitView): BasicKitGrant {
   const grids: readonly (GridItemsView | null | undefined)[] = [
@@ -196,6 +236,9 @@ export function computeBasicKitGrant(view: BasicKitView): BasicKitGrant {
   const hasAnyWeapon =
     (view.loadout?.weapons ?? []).some((weapon) => isWeaponInstance(weapon)) ||
     grids.some((grid) => gridHasWeapon(grid));
+  const hasAnyBackpack =
+    (view.loadout?.equipment?.backpack ?? null) !== null ||
+    grids.some((grid) => gridHasBackpack(grid));
 
   let totalAmmo = 0;
   let totalMedkits = 0;
@@ -204,17 +247,23 @@ export function computeBasicKitGrant(view: BasicKitView): BasicKitGrant {
     totalMedkits += gridMedkitTotal(grid);
   }
 
-  return buildBasicKitGrant({ hasAnyWeapon, totalAmmo, totalMedkits });
+  return buildBasicKitGrant({
+    hasAnyWeapon,
+    totalAmmo,
+    totalMedkits,
+    hasAnyBackpack,
+  });
 }
 
 /**
  * O botão EQUIPAMENTO BÁSICO deve ficar habilitado?
  *
- * `true` somente quando o grant real é não-vazio: sem arma e sem munição em
- * TODAS as grades (pistola + 45× 9mm + 1 medkit se não houver medkits).
- * Qualquer arma ou munição em loadout/mochila/cinto/stash/cofre do Pet ⇒
- * grant vazio e botão desabilitado. Inventário indisponível ⇒ `true`
- * (fallback antigo: o backend valida e responde com toast).
+ * `true` quando o grant real é não-vazio: sem arma/munição/medkit em TODAS as
+ * grades (pistola + 45× 9mm + 1 medkit se não houver medkits) e/ou sem nenhuma
+ * mochila (equipada ou em grade ⇒ inclui Pochete de mochila anti-softlock).
+ * Com todas as posses presentes ⇒ grant vazio e botão desabilitado.
+ * Inventário indisponível ⇒ `true` (fallback antigo: o backend valida e
+ * responde com toast).
  */
 export function isBasicKitNeeded(
   view: BasicKitView | null | undefined,

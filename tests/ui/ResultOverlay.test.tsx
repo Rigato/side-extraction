@@ -1,10 +1,14 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { GameEventMap } from '../../src/shared/events';
 import { gameBus } from '../../src/shared/gameBus';
 import { ResultOverlay } from '../../src/ui/raid/ResultOverlay';
+import { RESULT_DEATH_POLICY_NOTE } from '../../src/ui/raid/resultViewMath';
+
+const KIT_NOTICE_DEATH =
+  'MOCHILA E CINTO PERDIDOS — SEM REPOSIÇÃO AUTOMÁTICA; SEM MOCHILA, O EQUIPAMENTO BÁSICO CONCEDE 1× POCHETE DE MOCHILA (ANTI-SOFTLOCK)';
 
 const death: GameEventMap['run:ended'] = {
   outcome: 'dead',
@@ -37,6 +41,18 @@ const extraction: GameEventMap['run:ended'] = {
   },
 };
 
+const deathWithGear: GameEventMap['run:ended'] = {
+  ...death,
+  stats: {
+    ...death.stats,
+    lost: [
+      { defId: 'equip_backpack_basic', name: 'Mochila Tática', quantity: 1 },
+      { defId: 'equip_belt_basic', name: 'Cinto Tático', quantity: 1 },
+      { defId: 'equip_body_armor_basic', name: 'Colete Balístico', quantity: 1 },
+    ],
+  },
+};
+
 function ResultHarness() {
   const [open, setOpen] = useState(false);
 
@@ -54,21 +70,41 @@ function ResultHarness() {
 }
 
 describe('ResultOverlay — morte/extração (T1/T3)', () => {
-  it('renderiza o estado de morte e a carga perdida', () => {
+  it('renderiza o estado de morte, a política e a carga perdida', () => {
     render(<ResultOverlay result={death} />);
 
     expect(screen.getByRole('heading', { name: 'OPERADOR MORTO' })).toBeTruthy();
     expect(document.body.textContent).toContain(
-      'SINAL PERDIDO — MOCHILA E CINTO EXTRAVIADOS',
+      'SINAL PERDIDO — MOCHILA E CINTO PERDIDOS · EQUIPAMENTO DANIFICADO',
     );
-    expect(document.body.textContent).toContain(
-      'MOCHILA E CINTO PERDIDOS — SEM KIT DE REPOSIÇÃO',
-    );
+    expect(document.body.textContent).toContain(KIT_NOTICE_DEATH);
     expect(document.body.textContent).not.toContain('KIT PADRÃO RESTAURADO');
+    const policy = screen.getByRole('region', { name: 'Política de morte' });
+    expect(policy.textContent).toContain(
+      'POLÍTICA DE MORTE // PERDAS E DANOS',
+    );
+    expect(policy.textContent).toContain('MOCHILA / CINTO SEMPRE PERDIDOS');
+    expect(policy.textContent).toContain(RESULT_DEATH_POLICY_NOTE);
     expect(screen.getByRole('region', { name: 'Carga perdida' })).toBeTruthy();
     expect(document.body.textContent).toContain('Sucata');
     expect(document.body.textContent).toContain('Medkit');
     expect(document.body.textContent).toContain('03:05');
+  });
+
+  it('lista mochila, cinto e armadura perdidos junto da política de morte', () => {
+    render(<ResultOverlay result={deathWithGear} />);
+
+    const lost = screen.getByRole('region', { name: 'Carga perdida' });
+    expect(lost.textContent).toContain('3 TIPOS · ×3');
+    expect(within(lost).getByText('Mochila Tática')).toBeTruthy();
+    expect(within(lost).getByText('Cinto Tático')).toBeTruthy();
+    expect(within(lost).getByText('Colete Balístico')).toBeTruthy();
+    expect(lost.textContent).toContain(KIT_NOTICE_DEATH);
+
+    const policy = screen.getByRole('region', { name: 'Política de morte' });
+    expect(policy.textContent).toContain('45% DE CHANCE DE PERDA');
+    expect(policy.textContent).toContain('20%–60% DE DANO');
+    expect(policy.textContent).toContain('STASH E COFRE PET PRESERVADOS');
   });
 
   it('renderiza o estado de extração e a carga preservada', () => {
@@ -82,11 +118,13 @@ describe('ResultOverlay — morte/extração (T1/T3)', () => {
       screen.getByRole('region', { name: 'Carga preservada' }),
     ).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Carga perdida' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Política de morte' })).toBeNull();
     expect(document.body.textContent).toContain('0x0000002A');
-    expect(document.body.textContent).not.toContain('SEM KIT DE REPOSIÇÃO');
+    expect(document.body.textContent).not.toContain(KIT_NOTICE_DEATH);
+    expect(document.body.textContent).not.toContain('POLÍTICA DE MORTE');
   });
 
-  it('timeout exibe a mesma nota de perda de mochila/cinto sem kit de reposição', () => {
+  it('timeout exibe política, sub-cabeçalho e nota de perda de mochila/cinto', () => {
     const timeout: GameEventMap['run:ended'] = {
       ...death,
       cause: 'timeout',
@@ -96,12 +134,12 @@ describe('ResultOverlay — morte/extração (T1/T3)', () => {
     render(<ResultOverlay result={timeout} />);
 
     expect(document.body.textContent).toContain(
-      'TEMPO ESGOTADO — MOCHILA E CINTO EXTRAVIADOS',
+      'TEMPO ESGOTADO — MOCHILA E CINTO PERDIDOS · EQUIPAMENTO DANIFICADO',
     );
-    expect(document.body.textContent).toContain(
-      'MOCHILA E CINTO PERDIDOS — SEM KIT DE REPOSIÇÃO',
-    );
+    expect(document.body.textContent).toContain(KIT_NOTICE_DEATH);
     expect(document.body.textContent).not.toContain('KIT PADRÃO RESTAURADO');
+    const policy = screen.getByRole('region', { name: 'Política de morte' });
+    expect(policy.textContent).toContain(RESULT_DEATH_POLICY_NOTE);
   });
 
   it('sem resultado, mostra o placeholder acessível e recebe o foco', () => {

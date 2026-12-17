@@ -142,6 +142,24 @@ export function BaseOverlay({
 
   const kitGrant = state ? computeBasicKitGrant(state) : null;
   const kitNeeded = isBasicKitNeeded(state);
+  // P5.10: o grant pode incluir a Pochete de mochila anti-softlock mesmo com
+  // arma/munição (sem nenhuma mochila). Quando `equipPouch` não se aplica, os
+  // textos legados permanecem exatamente iguais.
+  const kitTitle = !kitGrant
+    ? 'Inventário indisponível: botão liberado; o backend valida o grant e responde com toast.'
+    : kitNeeded
+      ? kitGrant.equipPouch
+        ? kitGrant.equipPistol
+          ? kitGrant.medkits > 0
+            ? 'Sem arma nem munição em nenhuma grade (loadout, mochila, cinto, stash ou cofre do Pet) e sem mochila em nenhuma grade: solicita pistola, 45× 9mm, 1 medkit e 1× Pochete de mochila (anti-softlock, grade 3×3).'
+            : 'Sem arma nem munição em nenhuma grade (loadout, mochila, cinto, stash ou cofre do Pet) e sem mochila em nenhuma grade: solicita pistola, 45× 9mm e 1× Pochete de mochila (anti-softlock, grade 3×3); não entrega medkit porque já existe ao menos 1 medkit em alguma grade.'
+          : 'Sem mochila em nenhuma grade: concede apenas 1× Pochete de mochila (anti-softlock, grade 3×3); há arma ou munição em alguma grade, então não repõe pistola, munição ou medkit.'
+        : kitGrant.equipPistol
+          ? kitGrant.medkits > 0
+            ? 'Sem arma nem munição em nenhuma grade (loadout, mochila, cinto, stash ou cofre do Pet): solicita pistola, 45× 9mm e 1 medkit.'
+            : 'Sem arma nem munição em nenhuma grade (loadout, mochila, cinto, stash ou cofre do Pet): solicita pistola e 45× 9mm; não entrega medkit porque já existe ao menos 1 medkit em alguma grade.'
+          : 'Grant indisponível: o backend valida a regra estrita e responde com toast.'
+      : 'Grant vazio: há arma ou munição em alguma grade (loadout, mochila, cinto, stash ou cofre do Pet); nada a repor.';
   const title = PANEL_TITLES[panel];
 
   const destinationSelector = (
@@ -347,17 +365,7 @@ export function BaseOverlay({
                     gameBus.emit('cmd:requestBasicKit', undefined);
                   }}
                   disabled={!kitNeeded}
-                  title={
-                    !kitGrant
-                      ? 'Inventário indisponível: botão liberado; o backend valida o grant e responde com toast.'
-                      : kitNeeded
-                        ? kitGrant.equipPistol
-                          ? kitGrant.medkits > 0
-                            ? 'Sem arma nem munição em nenhuma grade (loadout, mochila, cinto, stash ou cofre do Pet): solicita pistola, 45× 9mm e 1 medkit.'
-                            : 'Sem arma nem munição em nenhuma grade (loadout, mochila, cinto, stash ou cofre do Pet): solicita pistola e 45× 9mm; não entrega medkit porque já existe ao menos 1 medkit em alguma grade.'
-                        : 'Grant indisponível: o backend valida a regra estrita e responde com toast.'
-                      : 'Grant vazio: há arma ou munição em alguma grade (loadout, mochila, cinto, stash ou cofre do Pet); nada a repor.'
-                  }
+                  title={kitTitle}
                   className={`${KIT_ACTION} ${
                     kitNeeded
                       ? 'border-cyan/50 text-cyan hover:border-cyan hover:bg-cyan/10'

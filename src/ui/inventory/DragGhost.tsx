@@ -19,6 +19,13 @@ export interface DragGhostProps {
   readonly quantity: number;
   readonly weightLabel: string;
   readonly footprintLabel: string;
+  /**
+   * P5.10: footprint lógico do item (células). Necessário para distinguir
+   * itens de altura 1 (layout compacto) e retangulares (ícone proporcional)
+   * independentemente do tamanho em px; ausente preserva o comportamento
+   * legado quadrado.
+   */
+  readonly footprint?: { readonly w: number; readonly h: number };
   readonly kind: DropKind | 'neutral';
   /**
    * P5.7: ponteiro fora da moldura durante a raid — o drop vira "largar no
@@ -58,6 +65,7 @@ export function DragGhost({
   quantity,
   weightLabel,
   footprintLabel,
+  footprint,
   kind,
   dropToGround = false,
 }: DragGhostProps) {
@@ -67,7 +75,21 @@ export function DragGhost({
   const tone = category
     ? ITEM_CATEGORY_TONE[category]
     : { border: 'border-line', text: 'text-muted', background: 'bg-panel-2', accent: 'bg-line-hi/50' };
-  const iconSize = Math.max(18, Math.min(44, Math.min(width, height) - 24));
+  const ghostWidth = Math.max(28, width);
+  const ghostHeight = Math.max(28, height);
+  // P5.10: retangular quando o footprint lógico difere entre eixos (ou, sem a
+  // prop estruturada, quando width/height em px diferem). Itens de altura 1
+  // usam layout compacto com nome em overlay e sem categoria no rodapé.
+  const rectangular = footprint
+    ? footprint.w !== footprint.h
+    : ghostWidth !== ghostHeight;
+  const compact = footprint?.h === 1;
+  const iconSize = Math.max(
+    18,
+    Math.min(44, Math.min(ghostWidth, ghostHeight) - 24),
+  );
+  const iconWidth = Math.max(1, Math.round(ghostWidth * 0.88));
+  const iconHeight = Math.max(1, Math.round(ghostHeight * 0.80));
 
   return (
     <div
@@ -76,39 +98,93 @@ export function DragGhost({
       style={{
         left: clientX - grabOffsetX,
         top: clientY - grabOffsetY,
-        width: Math.max(28, width),
-        height: Math.max(28, height),
+        width: ghostWidth,
+        height: ghostHeight,
       }}
     >
-      <div className={`relative flex h-full flex-col overflow-hidden border p-1 ${tone.border}`}>
+      <div className={`relative flex h-full flex-col overflow-hidden border ${compact ? 'p-0.5' : 'p-1'} ${tone.border}`}>
         <span aria-hidden className={`absolute inset-y-0 left-0 w-0.5 ${tone.accent}`} />
 
-        <div className="flex items-start justify-between gap-1 pl-0.5">
-          <span className="min-w-0 truncate text-[9px] leading-tight tracking-[0.04em] text-ink">
-            {name}
-          </span>
-          {quantity > 1 && (
-            <span className="shrink-0 border border-cyan/50 bg-void/90 px-1 text-[8px] leading-tight text-cyan">
-              ×{quantity}
+        {compact ? (
+          <>
+            <span className="pointer-events-none absolute left-1 top-0.5 z-[1] max-w-[calc(100%-2.75rem)] truncate text-[8px] leading-none tracking-[0.04em] text-ink">
+              {name}
             </span>
-          )}
-        </div>
+            {quantity > 1 && (
+              <span className="absolute right-0.5 top-0.5 z-[1] border border-cyan/50 bg-void/90 px-1 text-[8px] leading-tight text-cyan">
+                ×{quantity}
+              </span>
+            )}
 
-        <div className="relative flex min-h-0 flex-1 items-center justify-center">
-          <ItemIcon defId={defId} size={iconSize} />
-        </div>
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              {rectangular ? (
+                <ItemIcon
+                  defId={defId}
+                  width={iconWidth}
+                  height={iconHeight}
+                />
+              ) : (
+                <ItemIcon defId={defId} size={iconSize} />
+              )}
+            </div>
 
-        <div className="mt-auto flex items-end justify-between gap-1 text-[8px] leading-none tracking-[0.08em]">
-          <span className={`truncate ${tone.text}`}>
-            {category ? ITEM_CATEGORY_LABEL[category] : '?'} · {weightLabel}
-          </span>
-          <span className="shrink-0 text-muted">{footprintLabel}</span>
-        </div>
+            {!dropToGround && (
+              <div className="absolute inset-x-0.5 bottom-0.5 z-[1] flex items-end justify-between gap-1 bg-void/70 px-0.5 text-[7px] leading-none tracking-[0.06em]">
+                <span className={`min-w-0 truncate ${style.text}`}>
+                  {style.tag} · {weightLabel}
+                </span>
+                <span className="shrink-0 text-muted">{footprintLabel}</span>
+              </div>
+            )}
+            {dropToGround && (
+              <div className="absolute inset-x-0.5 bottom-0.5 z-[1] flex items-end justify-between gap-1 bg-void/70 px-0.5 text-[7px] leading-none tracking-[0.06em]">
+                <span className={`truncate ${tone.text}`}>{weightLabel}</span>
+                <span className="shrink-0 text-muted">{footprintLabel}</span>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="relative z-[1] flex items-start justify-between gap-1 pl-0.5">
+              <span className="min-w-0 truncate text-[9px] leading-tight tracking-[0.04em] text-ink">
+                {name}
+              </span>
+              {quantity > 1 && (
+                <span className="shrink-0 border border-cyan/50 bg-void/90 px-1 text-[8px] leading-tight text-cyan">
+                  ×{quantity}
+                </span>
+              )}
+            </div>
 
-        {!dropToGround && (
-          <p className={`mt-1 border-t border-line/70 pt-0.5 text-[8px] tracking-[0.18em] ${style.text}`}>
-            {style.tag}
-          </p>
+            <div
+              className={`relative flex min-h-0 flex-1 items-center justify-center ${
+                rectangular ? 'absolute inset-0' : ''
+              }`}
+            >
+              {rectangular ? (
+                <ItemIcon
+                  defId={defId}
+                  width={iconWidth}
+                  height={iconHeight}
+                />
+              ) : (
+                <ItemIcon defId={defId} size={iconSize} />
+              )}
+            </div>
+
+            <div className="relative z-[1] mt-auto flex items-end justify-between gap-1 text-[8px] leading-none tracking-[0.08em]">
+              <span className={`truncate ${tone.text}`}>
+                {category ? ITEM_CATEGORY_LABEL[category] : '?'} · {weightLabel}
+              </span>
+              <span className="shrink-0 text-muted">{footprintLabel}</span>
+            </div>
+
+            {!dropToGround && (
+              <p className={`mt-1 border-t border-line/70 pt-0.5 text-[8px] tracking-[0.18em] ${style.text}`}>
+                {style.tag}
+              </p>
+            )}
+          </>
         )}
       </div>
 

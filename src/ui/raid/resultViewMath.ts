@@ -156,9 +156,9 @@ export function resultSubheadline(cause: RunEndCause): string {
     case 'extraction':
       return 'SINAL CONFIRMADO — MOCHILA PRESERVADA';
     case 'killed':
-      return 'SINAL PERDIDO — MOCHILA E CINTO EXTRAVIADOS';
+      return 'SINAL PERDIDO — MOCHILA E CINTO PERDIDOS · EQUIPAMENTO DANIFICADO';
     case 'timeout':
-      return 'TEMPO ESGOTADO — MOCHILA E CINTO EXTRAVIADOS';
+      return 'TEMPO ESGOTADO — MOCHILA E CINTO PERDIDOS · EQUIPAMENTO DANIFICADO';
   }
 }
 
@@ -180,12 +180,29 @@ export function resultCauseLabel(cause: RunEndCause): string {
 }
 
 /**
- * Nota de copy da morte (P5.1): mochila e cinto são perdidos e NÃO há kit de
- * reposição — armas equipadas, stash e cofre do Pet são preservados. Na
- * extração nada é perdido, logo a nota não aparece.
+ * Política de morte/abandono (P5.10): mochila e cinto equipados (+ conteúdos)
+ * sempre perdidos; armadura/capacete têm 45% de chance de perda; armas
+ * equipadas nunca são perdidas; equipamentos preservados (armas, armadura e
+ * capacete sobreviventes) sofrem 20%–60% de dano na durabilidade; stash e
+ * cofre do Pet permanecem preservados.
+ */
+export const RESULT_DEATH_POLICY_NOTE =
+  'MORTE/ABANDONO: MOCHILA E CINTO EQUIPADOS (+ CONTEÚDOS) SÃO SEMPRE PERDIDOS; ARMADURA E CAPACETE TÊM 45% DE CHANCE DE PERDA; ARMAS EQUIPADAS NUNCA SÃO PERDIDAS; EQUIPAMENTO PRESERVADO (ARMAS, ARMADURA E CAPACETE SOBREVIVENTES) SOFRE 20%–60% DE DANO NA DURABILIDADE; STASH E COFRE PET PRESERVADOS.';
+
+/** Nota de política de morte por causa; `null` na extração (nada é perdido). */
+export function resultDeathPolicyNote(cause: RunEndCause): string | null {
+  return cause === 'extraction' ? null : RESULT_DEATH_POLICY_NOTE;
+}
+
+/**
+ * Nota de copy da morte/abandono (P5.1/P5.10): mochila e cinto são perdidos;
+ * sem nenhuma mochila, o EQUIPAMENTO BÁSICO concede 1× Pochete de mochila
+ * anti-softlock. Na extração nada é perdido, logo a nota não aparece.
  */
 export function resultKitNotice(cause: RunEndCause): string | null {
-  return cause === 'extraction' ? null : 'MOCHILA E CINTO PERDIDOS — SEM KIT DE REPOSIÇÃO';
+  return cause === 'extraction'
+    ? null
+    : 'MOCHILA E CINTO PERDIDOS — SEM REPOSIÇÃO AUTOMÁTICA; SEM MOCHILA, O EQUIPAMENTO BÁSICO CONCEDE 1× POCHETE DE MOCHILA (ANTI-SOFTLOCK)';
 }
 
 /**

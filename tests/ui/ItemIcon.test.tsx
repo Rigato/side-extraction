@@ -295,3 +295,140 @@ describe('ItemIcon — ícones P5.3 publicados no catálogo (fallback preservado
     expect(fallback.container.querySelector('svg')).not.toBeNull();
   });
 });
+
+describe('ItemIcon — dimensões retangulares P5.10 (width/height)', () => {
+  it('aplica width/height inline no wrapper e a imagem preenche com object-contain', () => {
+    const { container } = render(
+      <ItemIcon defId="weapon_sniper" width={141} height={32} />,
+    );
+    const wrapper = container.firstElementChild as HTMLElement;
+
+    expect(wrapper.tagName).toBe('SPAN');
+    expect(wrapper.style.width).toBe('141px');
+    expect(wrapper.style.height).toBe('32px');
+    const img = wrapper.querySelector('img');
+    expect(img).not.toBeNull();
+    expect(img?.className).toContain('object-contain');
+    expect(img?.className).toContain('w-full');
+    expect(img?.className).toContain('h-full');
+    expect(wrapper.className).not.toMatch(/(?:^| )h-6(?: |$)/);
+    expect(wrapper.className).not.toMatch(/(?:^| )w-6(?: |$)/);
+  });
+
+  it('fallback SVG proporcional preenche o wrapper retangular', () => {
+    const { container } = render(
+      <ItemIcon
+        defId="weapon_sniper"
+        width={141}
+        height={32}
+        forceFallback
+      />,
+    );
+    const wrapper = container.firstElementChild as HTMLElement;
+
+    expect(wrapper.style.width).toBe('141px');
+    expect(wrapper.style.height).toBe('32px');
+    expect(wrapper.querySelector('img')).toBeNull();
+    const svg = wrapper.querySelector('svg');
+    expect(svg).not.toBeNull();
+    expect(svg?.getAttribute('class')).toContain('h-full');
+    expect(svg?.getAttribute('class')).toContain('w-full');
+  });
+
+  it('respeita a precedência width/height > size > className > default h-6 w-6', () => {
+    const rectWins = render(
+      <ItemIcon
+        defId="weapon_sniper"
+        width={141}
+        height={32}
+        size={20}
+        className="h-8 w-8 custom-rect"
+      />,
+    );
+    const rectWrapper = rectWins.container.firstElementChild as HTMLElement;
+    expect(rectWrapper.style.width).toBe('141px');
+    expect(rectWrapper.style.height).toBe('32px');
+    expect(rectWrapper.className).toContain('custom-rect');
+    rectWins.unmount();
+
+    const sizeWins = render(
+      <ItemIcon defId="weapon_sniper" size={20} className="h-8 w-8" />,
+    );
+    const sizeWrapper = sizeWins.container.firstElementChild as HTMLElement;
+    expect(sizeWrapper.style.width).toBe('20px');
+    expect(sizeWrapper.style.height).toBe('20px');
+    expect(sizeWrapper.className).toMatch(/(?:^| )h-8(?: |$)/);
+    expect(sizeWrapper.className).not.toMatch(/(?:^| )h-6(?: |$)/);
+    sizeWins.unmount();
+
+    const classWins = render(
+      <ItemIcon defId="weapon_sniper" className="h-9 w-9" />,
+    );
+    const classWrapper = classWins.container.firstElementChild as HTMLElement;
+    expect(classWrapper.style.width).toBe('');
+    expect(classWrapper.style.height).toBe('');
+    expect(classWrapper.className).toMatch(/(?:^| )h-9(?: |$)/);
+    expect(classWrapper.className).toMatch(/(?:^| )w-9(?: |$)/);
+    expect(classWrapper.className).not.toMatch(/(?:^| )h-6(?: |$)/);
+    classWins.unmount();
+
+    const defaulted = render(<ItemIcon defId="weapon_sniper" />);
+    const defaultWrapper = defaulted.container.firstElementChild as HTMLElement;
+    expect(defaultWrapper.style.width).toBe('');
+    expect(defaultWrapper.className).toMatch(/(?:^| )h-6(?: |$)/);
+    expect(defaultWrapper.className).toMatch(/(?:^| )w-6(?: |$)/);
+  });
+
+  it('com apenas um eixo informado usa o mesmo valor nos dois (atalho quadrado)', () => {
+    const widthOnly = render(
+      <ItemIcon defId="weapon_sniper" width={141} />,
+    );
+    const widthWrapper = widthOnly.container.firstElementChild as HTMLElement;
+    expect(widthWrapper.style.width).toBe('141px');
+    expect(widthWrapper.style.height).toBe('141px');
+    widthOnly.unmount();
+
+    const heightOnly = render(
+      <ItemIcon defId="weapon_sniper" height={32} />,
+    );
+    const heightWrapper = heightOnly.container.firstElementChild as HTMLElement;
+    expect(heightWrapper.style.width).toBe('32px');
+    expect(heightWrapper.style.height).toBe('32px');
+  });
+
+  it('preserva size retangular legado e ignora width/height inválidos', () => {
+    const sized = render(<ItemIcon defId="weapon_sniper" size={48} />);
+    const sizedWrapper = sized.container.firstElementChild as HTMLElement;
+    expect(sizedWrapper.style.width).toBe('48px');
+    expect(sizedWrapper.style.height).toBe('48px');
+    expect(sizedWrapper.className).not.toMatch(/(?:^| )h-6(?: |$)/);
+    sized.unmount();
+
+    const invalid = render(
+      <ItemIcon
+        defId="weapon_sniper"
+        width={0}
+        height={Number.NaN}
+        size={24}
+      />,
+    );
+    const invalidWrapper = invalid.container.firstElementChild as HTMLElement;
+    expect(invalidWrapper.style.width).toBe('24px');
+    expect(invalidWrapper.style.height).toBe('24px');
+    invalid.unmount();
+
+    const nonFinite = render(
+      <ItemIcon
+        defId="weapon_sniper"
+        width={Number.POSITIVE_INFINITY}
+        height={-4}
+        className="h-7 w-7"
+      />,
+    );
+    const nonFiniteWrapper =
+      nonFinite.container.firstElementChild as HTMLElement;
+    expect(nonFiniteWrapper.style.width).toBe('');
+    expect(nonFiniteWrapper.className).toMatch(/(?:^| )h-7(?: |$)/);
+    expect(nonFiniteWrapper.className).toMatch(/(?:^| )w-7(?: |$)/);
+  });
+});

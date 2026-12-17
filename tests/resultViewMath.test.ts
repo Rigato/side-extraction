@@ -3,6 +3,7 @@ import {
   CLOCK_CRITICAL_MS,
   CLOCK_WARN_MS,
   PX_PER_METER,
+  RESULT_DEATH_POLICY_NOTE,
   RESULT_KILLS_LABEL,
   clockTone,
   formatElapsedMs,
@@ -11,6 +12,7 @@ import {
   groupLostRows,
   lostTotalQuantity,
   resultCauseLabel,
+  resultDeathPolicyNote,
   resultEyebrow,
   resultHeadline,
   resultKitNotice,
@@ -183,11 +185,41 @@ describe('resultViewMath — textos do resultado', () => {
       'SINAL CONFIRMADO — MOCHILA PRESERVADA',
     );
     expect(resultSubheadline('killed')).toBe(
-      'SINAL PERDIDO — MOCHILA E CINTO EXTRAVIADOS',
+      'SINAL PERDIDO — MOCHILA E CINTO PERDIDOS · EQUIPAMENTO DANIFICADO',
     );
     expect(resultSubheadline('timeout')).toBe(
-      'TEMPO ESGOTADO — MOCHILA E CINTO EXTRAVIADOS',
+      'TEMPO ESGOTADO — MOCHILA E CINTO PERDIDOS · EQUIPAMENTO DANIFICADO',
     );
+  });
+
+  it('avisa que mochila e cinto foram perdidos e concede Pochete anti-softlock só em morte/timeout', () => {
+    const notice =
+      'MOCHILA E CINTO PERDIDOS — SEM REPOSIÇÃO AUTOMÁTICA; SEM MOCHILA, O EQUIPAMENTO BÁSICO CONCEDE 1× POCHETE DE MOCHILA (ANTI-SOFTLOCK)';
+
+    expect(resultKitNotice('killed')).toBe(notice);
+    expect(resultKitNotice('timeout')).toBe(notice);
+    expect(resultKitNotice('extraction')).toBeNull();
+    expect(resultKitNotice(RUN_STATS_DEAD.cause)).toBe(notice);
+    expect(resultKitNotice(RUN_STATS_EXTRACTED.cause)).toBeNull();
+    expect(notice).not.toContain('KIT PADRÃO RESTAURADO');
+    expect(notice).toContain('1× POCHETE DE MOCHILA');
+  });
+
+  it('expõe a política de morte P5.10 só em morte/timeout', () => {
+    expect(RESULT_DEATH_POLICY_NOTE).toBe(
+      'MORTE/ABANDONO: MOCHILA E CINTO EQUIPADOS (+ CONTEÚDOS) SÃO SEMPRE PERDIDOS; ARMADURA E CAPACETE TÊM 45% DE CHANCE DE PERDA; ARMAS EQUIPADAS NUNCA SÃO PERDIDAS; EQUIPAMENTO PRESERVADO (ARMAS, ARMADURA E CAPACETE SOBREVIVENTES) SOFRE 20%–60% DE DANO NA DURABILIDADE; STASH E COFRE PET PRESERVADOS.',
+    );
+    expect(resultDeathPolicyNote('killed')).toBe(RESULT_DEATH_POLICY_NOTE);
+    expect(resultDeathPolicyNote('timeout')).toBe(RESULT_DEATH_POLICY_NOTE);
+    expect(resultDeathPolicyNote('extraction')).toBeNull();
+    expect(resultDeathPolicyNote(RUN_STATS_DEAD.cause)).toBe(
+      RESULT_DEATH_POLICY_NOTE,
+    );
+    expect(resultDeathPolicyNote(RUN_STATS_EXTRACTED.cause)).toBeNull();
+    expect(RESULT_DEATH_POLICY_NOTE).toContain('45% DE CHANCE DE PERDA');
+    expect(RESULT_DEATH_POLICY_NOTE).toContain('20%–60% DE DANO');
+    expect(RESULT_DEATH_POLICY_NOTE).toContain('ARMAS EQUIPADAS NUNCA SÃO PERDIDAS');
+    expect(RESULT_DEATH_POLICY_NOTE).toContain('STASH E COFRE PET PRESERVADOS');
   });
 
   it('tem linha de sinal por outcome', () => {
@@ -203,16 +235,5 @@ describe('resultViewMath — textos do resultado', () => {
 
   it('rotula baixas como mortes do setor, não do jogador', () => {
     expect(RESULT_KILLS_LABEL).toBe('BAIXAS NO SETOR');
-  });
-
-  it('avisa que mochila e cinto foram perdidos sem kit de reposição só em morte/timeout', () => {
-    const notice = 'MOCHILA E CINTO PERDIDOS — SEM KIT DE REPOSIÇÃO';
-
-    expect(resultKitNotice('killed')).toBe(notice);
-    expect(resultKitNotice('timeout')).toBe(notice);
-    expect(resultKitNotice('extraction')).toBeNull();
-    expect(resultKitNotice(RUN_STATS_DEAD.cause)).toBe(notice);
-    expect(resultKitNotice(RUN_STATS_EXTRACTED.cause)).toBeNull();
-    expect(notice).not.toContain('KIT PADRÃO RESTAURADO');
   });
 });

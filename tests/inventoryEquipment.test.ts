@@ -818,7 +818,7 @@ describe('InventorySystem — cinto vestível (3ª grade)', () => {
 /* -------------------------------------------------------------------------- */
 
 describe('InventorySystem — morte E4', () => {
-  it('mantém equipamentos, esvazia mochila e cinto sem refill (publica + salva)', () => {
+  it('P5.10: perde mochila/cinto, danifica armadura sobrevivente e esvazia grades (publica + salva)', () => {
     const sink: SaveSink = { schedule: vi.fn(), reset: vi.fn() };
     const { system } = makeSystem(
       saveWithBelt({
@@ -830,24 +830,36 @@ describe('InventorySystem — morte E4', () => {
     expect(system.equipEquipment(armorId, 'armor')).toBe(true);
     const scheduleCalls = vi.mocked(sink.schedule).mock.calls.length;
 
-    system.handleDeath();
+    // Seed 1: armadura sobrevive e sofre dano (105 → 84); SMG 160 → 94.
+    const penalty = system.handleDeath(1);
 
     expect(system.getEquipment().armor?.instanceId).toBe(armorId);
-    expect(system.getEquipment().belt?.defId).toBe('equip_belt_basic');
-    expect(system.getEquipment().backpack?.defId).toBe('equip_backpack_basic');
-    expect(system.getBeltGrid()).not.toBeNull();
-    expect(system.getBeltGrid()?.items).toHaveLength(0);
-    expect(system.getBackpack().items).toEqual([]);
-    // A morte esvazia usando a grade da mochila básica equipada (6×5 na P5.3).
-    expect(system.getBackpack().width).toBe(6);
-    expect(system.getBackpack().height).toBe(5);
+    expect(system.getEquipment().armor?.durability).toBe(84);
+    expect(system.getEquipment().belt).toBeNull();
+    expect(system.getEquipment().backpack).toBeNull();
+    expect(penalty.lostEquipped.map((entry) => entry.defId)).toEqual([
+      'equip_backpack_basic',
+      'equip_belt_basic',
+    ]);
+    expect(penalty.damaged.map((entry) => entry.slot)).toEqual([
+      'armor',
+      'weapon0',
+    ]);
+    expect(system.getWeaponSlots()[0]?.durability).toBe(94);
+    expect(system.getBeltGrid()).toEqual({ width: 3, height: 1, items: [] });
+    expect(system.getBackpack()).toEqual({ width: 8, height: 6, items: [] });
     expect(countInGrid(system.getBackpack(), 'ammo_9mm')).toBe(0);
     expect(countInGrid(system.getBackpack(), 'item_medkit')).toBe(0);
     expect(findEntry(system.getStash(), 'equip_body_armor_basic')).toBeUndefined();
 
     expect(vi.mocked(sink.schedule).mock.calls.length).toBe(scheduleCalls + 1);
-    expect(vi.mocked(sink.schedule).mock.calls.at(-1)?.[0].belt?.items).toHaveLength(0);
-    expect(vi.mocked(sink.schedule).mock.calls.at(-1)?.[0].backpack?.items).toEqual([]);
+    const saved = vi.mocked(sink.schedule).mock.calls.at(-1)?.[0];
+    expect(saved?.belt?.items).toHaveLength(0);
+    expect(saved?.backpack?.items).toEqual([]);
+    expect(saved?.loadout.equipment?.backpack).toBeNull();
+    expect(saved?.loadout.equipment?.belt).toBeNull();
+    expect(saved?.loadout.equipment?.armor?.durability).toBe(84);
+    expect(saved?.loadout.weapons[0]?.durability).toBe(94);
   });
 });
 
@@ -1129,24 +1141,38 @@ describe('InventorySystem — capacete/máscara (P2.1)', () => {
     ).toBe('helm-a');
   });
 
-  it('morte preserva o capacete equipado e o save recarrega o slot', () => {
-    const save = saveWith({
-      stash: grid(STASH_GRID.w, STASH_GRID.h, [
-        { instance: item('helm-death', 'equip_helmet_tactical'), x: 0, y: 0 },
-      ]),
-      backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, []),
-    });
-    const { system } = makeSystem(save);
-    expect(system.equipEquipment('helm-death', 'helmet')).toBe(true);
+  it('P5.10: capacete sobrevivente sofre dano e recarrega o slot (seed=1); seed=0 perde', () => {
+    const makeHelmetSystem = () => {
+      const save = saveWith({
+        stash: grid(STASH_GRID.w, STASH_GRID.h, [
+          { instance: item('helm-death', 'equip_helmet_tactical'), x: 0, y: 0 },
+        ]),
+        backpack: grid(BACKPACK_GRID.w, BACKPACK_GRID.h, []),
+      });
+      const { system } = makeSystem(save);
+      expect(system.equipEquipment('helm-death', 'helmet')).toBe(true);
+      return system;
+    };
 
-    system.handleDeath();
-    expect(system.getEquipment().helmet?.instanceId).toBe('helm-death');
-
+    // Seed 1: capacete preservado (70 → 56), save recarrega o slot.
+    const surviving = makeHelmetSystem();
+    surviving.handleDeath(1);
+    expect(surviving.getEquipment().helmet?.instanceId).toBe('helm-death');
+    expect(surviving.getEquipment().helmet?.durability).toBe(56);
     const restored = new InventorySystem({
-      initialSave: system.createSaveData(),
+      initialSave: surviving.createSaveData(),
       now: FIXED_NOW,
     });
     expect(restored.getEquipment().helmet?.instanceId).toBe('helm-death');
+    expect(restored.getEquipment().helmet?.durability).toBe(56);
+
+    // Seed 0: rolagem de perda < 0,45 ⇒ capacete perdido e listado.
+    const lost = makeHelmetSystem();
+    const penalty = lost.handleDeath(0);
+    expect(lost.getEquipment().helmet).toBeNull();
+    expect(penalty.lostEquipped.map((entry) => entry.defId)).toContain(
+      'equip_helmet_tactical',
+    );
   });
 });
 

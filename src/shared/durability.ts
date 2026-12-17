@@ -17,9 +17,13 @@
  *   proporção da redução efetiva que ela forneceu, aplicando
  *   `ARMOR_WEAR_PER_ABSORBED_DAMAGE` (1,6 ponto por dano absorvido), com
  *   mínimo de 1 ponto por peça que contribuiu e `ceil` determinístico.
- * - Reparo (Abrigo):
- *   * créditos: `max(1, ceil(fraçãoFaltante × def.value × 0,6))` CR;
- *   * sucata: `ceil(1 + fraçãoFaltante × 3)` unidades de `loot_scrap`.
+ * - Reparo (Abrigo): custos progressivos/convexos pela fração faltante `f`:
+ *   * créditos: `severity = 0,45·f + 0,85·f^1,5`;
+ *     `base = max(5, ceil(value × severity × 1,1))` CR;
+ *   * sucata: `tierFactor = 1 + floor(max(0, value) / 180)`;
+ *     `base = max(1, ceil((0,6 + 4,4·f^1,35) × (0,75 + 0,25·tierFactor)))`;
+ *   descontos (Ala 2 ×0,9 e talento `logistics_discount` ×0,85) chegam via
+ *   `costMultiplier` e incidem sobre o inteiro final (floor, mínimo 1).
  *   Fração faltante = `(max - atual) / max`.
  */
 import { getItemDef, type ItemDef, type ItemInstance } from './items';
@@ -38,10 +42,20 @@ export const WEAPON_DURABILITY_WEAR_PER_SHOT = 1;
 /** Durabilidade consumida por unidade de dano absorvido pela peça. */
 export const ARMOR_WEAR_PER_ABSORBED_DAMAGE = 1.6;
 
-/** Fatores determinísticos do custo de reparo. */
-export const REPAIR_CREDITS_FACTOR = 0.6;
-export const REPAIR_SCRAP_BASE = 1;
-export const REPAIR_SCRAP_FACTOR = 3;
+/** Coeficientes da curva convexa de reparo em créditos (P5.10). */
+export const REPAIR_CREDITS_SEVERITY_LINEAR = 0.45;
+export const REPAIR_CREDITS_SEVERITY_CONVEX = 0.85;
+export const REPAIR_CREDITS_SEVERITY_EXPONENT = 1.5;
+export const REPAIR_CREDITS_VALUE_FACTOR = 1.1;
+export const REPAIR_CREDITS_MIN = 5;
+
+/** Coeficientes da curva convexa de reparo em sucata por tier/`value` (P5.10). */
+export const REPAIR_SCRAP_BASE = 0.6;
+export const REPAIR_SCRAP_FACTOR = 4.4;
+export const REPAIR_SCRAP_EXPONENT = 1.35;
+export const REPAIR_SCRAP_TIER_BASE_WEIGHT = 0.75;
+export const REPAIR_SCRAP_TIER_WEIGHT = 0.25;
+export const REPAIR_SCRAP_TIER_STEP_VALUE = 180;
 export const REPAIR_SCRAP_ITEM_ID = 'loot_scrap' as const;
 
 /** Entrada de desgaste de uma peça de armadura/capacete após um golpe. */
@@ -295,7 +309,11 @@ function discountedCost(baseCost: number, multiplier: number | undefined): numbe
   return Math.max(1, Math.floor(baseCost * factor + 1e-9));
 }
 
-/** Custo em créditos: `max(1, ceil(fraçãoFaltante × value × 0,6))` (× desconto). */
+/**
+ * Custo em créditos (P5.10): curva convexa
+ * `severity = 0,45·f + 0,85·f^1,5`;
+ * `base = max(5, ceil(value × severity × 1,1))` (× desconto final).
+ */
 export function repairCostCredits(
   current: number,
   max: number,
@@ -308,21 +326,48 @@ export function repairCostCredits(
   }
   const baseValue =
     typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0;
-  const base = Math.max(1, Math.ceil(fraction * baseValue * REPAIR_CREDITS_FACTOR));
+  const severity =
+    REPAIR_CREDITS_SEVERITY_LINEAR * fraction +
+    REPAIR_CREDITS_SEVERITY_CONVEX *
+      Math.pow(fraction, REPAIR_CREDITS_SEVERITY_EXPONENT);
+  const base = Math.max(
+    REPAIR_CREDITS_MIN,
+    Math.ceil(baseValue * severity * REPAIR_CREDITS_VALUE_FACTOR),
+  );
   return discountedCost(base, costMultiplier);
 }
 
-/** Custo em sucata: `ceil(1 + fraçãoFaltante × 3)` (× desconto). */
+/**
+ * Custo em sucata (P5.10): escala convexamente com `f` e com o tier/`value`.
+ *
+ * Assinatura retrocompatível: `(current, max, costMultiplier?, value?)` — o
+ * 4º parâmetro `value` é opcional (ausente/inválido equivale a 0, tier 1).
+ * `getRepairCosts` e os chamadores novos devem passar `value` do item.
+ */
 export function repairCostScrap(
   current: number,
   max: number,
   costMultiplier = 1,
+  value = 0,
 ): number {
   const fraction = durabilityMissingFraction(current, max);
   if (fraction <= 0) {
     return 0;
   }
-  const base = Math.ceil(REPAIR_SCRAP_BASE + fraction * REPAIR_SCRAP_FACTOR);
+  const safeValue =
+    typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0;
+  const tierFactor =
+    1 + Math.floor(safeValue / REPAIR_SCRAP_TIER_STEP_VALUE);
+  const tierWeight =
+    REPAIR_SCRAP_TIER_BASE_WEIGHT + REPAIR_SCRAP_TIER_WEIGHT * tierFactor;
+  const base = Math.max(
+    1,
+    Math.ceil(
+      (REPAIR_SCRAP_BASE +
+        REPAIR_SCRAP_FACTOR * Math.pow(fraction, REPAIR_SCRAP_EXPONENT)) *
+        tierWeight,
+    ),
+  );
   return discountedCost(base, costMultiplier);
 }
 
@@ -355,6 +400,6 @@ export function getRepairCosts(
     percent: Math.round(durabilityRatio(current, max) * 100),
     full: missing <= 0,
     creditsCost: repairCostCredits(current, max, value, costMultiplier),
-    scrapCost: repairCostScrap(current, max, costMultiplier),
+    scrapCost: repairCostScrap(current, max, costMultiplier, value),
   };
 }

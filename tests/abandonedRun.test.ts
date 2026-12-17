@@ -113,24 +113,36 @@ describe('applyAbandonedRun — run abandonada por reload', () => {
     expect(backpackIds(result)).not.toContain('fixture-bag-scrap');
   });
 
-  it('preserva stash e loadout por referência (sem clonar nem mutar)', () => {
+  it('preserva a stash por referência e clona o loadout (P5.10, sem mutar)', () => {
     const save = activeSave();
-    const result = applyAbandonedRun(save, NOW);
+    const loadoutSnapshot = JSON.stringify(save.loadout);
+    const result = applyAbandonedRun(save, NOW, 1);
 
     expect(result.stash).toBe(save.stash);
-    expect(result.loadout).toBe(save.loadout);
+    expect(result.loadout).not.toBe(save.loadout);
+    expect(result.loadout.weapons).not.toBe(save.loadout.weapons);
+    expect(JSON.stringify(save.loadout)).toBe(loadoutSnapshot);
   });
 
-  it('preserva o conteúdo do stash e do loadout', () => {
+  it('preserva o conteúdo do stash e mantém a arma (id) com dano de 20%–60%', () => {
     const save = activeSave();
     const stashSnapshot = JSON.stringify(save.stash);
-    const loadoutSnapshot = JSON.stringify(save.loadout);
+    const weaponBefore = firstLoadoutWeapon(save);
 
-    const result = applyAbandonedRun(save, NOW);
+    const result = applyAbandonedRun(save, NOW, 1);
 
     expect(JSON.stringify(result.stash)).toBe(stashSnapshot);
-    expect(JSON.stringify(result.loadout)).toBe(loadoutSnapshot);
     expect(result.loadout.weapons[0]?.instanceId).toBe('fixture-weapon-smg');
+    expect(result.loadout.weapons[0]?.defId).toBe('weapon_smg');
+    // SMG (max 160) começa cheia: perde 32–96, ficando com 64–128.
+    const durability = result.loadout.weapons[0]?.durability;
+    expect(durability).toBeDefined();
+    expect(durability).toBeGreaterThanOrEqual(64);
+    expect(durability).toBeLessThanOrEqual(128);
+    expect(durability).toBeLessThan(160);
+    // A entrada original permanece intacta e a instância retornada é clonada.
+    expect(weaponBefore.durability).toBeUndefined();
+    expect(result.loadout.weapons[0]).not.toBe(weaponBefore);
   });
 });
 
@@ -242,11 +254,13 @@ describe('applyAbandonedRun — casos de borda', () => {
     expect(result.belt).toEqual({ width: 3, height: 1, items: [] });
   });
 
-  it('preserva dimensões da mochila compacta 6×5 equipada ao esvaziar', () => {
+  it('mochila compacta 5×4: equipamento é perdido e a grade vira 8×6 segura', () => {
+    const base = activeSave();
     const save: SaveV3 = {
-      ...activeSave(),
+      ...base,
+      backpack: { ...base.backpack, width: 5, height: 4 },
       loadout: {
-        ...activeSave().loadout,
+        ...base.loadout,
         equipment: {
           armor: null,
           helmet: null,
@@ -260,10 +274,16 @@ describe('applyAbandonedRun — casos de borda', () => {
       },
     } as unknown as SaveV3;
 
-    const result = applyAbandonedRun(save, NOW);
+    const result = applyAbandonedRun(save, NOW, 4);
 
-    // P5.3: mochila compacta tem grade interna 5×4.
-    expect(result.backpack).toEqual({ width: 5, height: 4, items: [] });
+    // P5.10: mochila equipada sempre perdida; 5×4 não é dimensão segura de save.
+    expect(result.backpack).toEqual({ width: 8, height: 6, items: [] });
+    const stored = parseSave(serializeSave(result));
+    expect(stored.ok).toBe(true);
+    if (stored.ok) {
+      expect(stored.save.loadout.equipment.backpack).toBeNull();
+      expect(stored.save.loadout.equipment.belt).toBeNull();
+    }
   });
 });
 
@@ -318,28 +338,32 @@ describe('applyAbandonedRun — save v4 (WP5/5B)', () => {
     expect(stored.save.belt.height).toBe(1);
   });
 
-  it('EQUIPAMENTO preservado: armadura/cinto/mochila continuam equipados', () => {
+  it('nova política P5.10: mochila/cinto sempre perdidos e armadura danificada (seed=1)', () => {
     const save = abandonedV4();
 
-    const stored = parseSave(serializeSave(applyAbandonedRun(save, NOW)));
+    const stored = parseSave(serializeSave(applyAbandonedRun(save, NOW, 1)));
 
     expect(stored.ok).toBe(true);
     if (!stored.ok) {
       return;
     }
 
+    // Seed 1: armadura preservada e danificada em 20–60% (105 → 84);
+    // mochila e cinto equipados sempre perdidos.
     expect(stored.save.loadout.equipment.armor?.defId).toBe(
       'equip_body_armor_basic',
     );
-    expect(stored.save.loadout.equipment.belt?.defId).toBe('equip_belt_basic');
-    expect(stored.save.loadout.equipment.backpack?.defId).toBe(
-      'equip_backpack_basic',
-    );
+    expect(stored.save.loadout.equipment.armor?.durability).toBe(84);
+    expect(stored.save.loadout.equipment.belt).toBeNull();
+    expect(stored.save.loadout.equipment.backpack).toBeNull();
+    // A arma nunca é perdida; sofre dano (SMG 160 → 94).
+    expect(stored.save.loadout.weapons[0]?.defId).toBe('weapon_smg');
+    expect(stored.save.loadout.weapons[0]?.durability).toBe(94);
   });
 
-  it('a mochila abandonada fica vazia (sem refill de kit) dentro do save v4', () => {
+  it('a mochila abandonada fica vazia (sem refill de kit) e sem equipamento no save v4', () => {
     const stored = parseSave(
-      serializeSave(applyAbandonedRun(abandonedV4(), NOW)),
+      serializeSave(applyAbandonedRun(abandonedV4(), NOW, 1)),
     );
 
     expect(stored.ok).toBe(true);
@@ -348,9 +372,12 @@ describe('applyAbandonedRun — save v4 (WP5/5B)', () => {
     }
 
     expect(stored.save.backpack.items).toEqual([]);
-    // P5.3: a mochila básica equipada define a grade 6×5 ao esvaziar.
-    expect(stored.save.backpack.width).toBe(6);
-    expect(stored.save.backpack.height).toBe(5);
+    // A mochila equipada é perdida; a grade 8×6 do fixture permanece segura.
+    expect(stored.save.backpack.width).toBe(8);
+    expect(stored.save.backpack.height).toBe(6);
+    expect(stored.save.loadout.equipment.backpack).toBeNull();
+    expect(stored.save.loadout.equipment.belt).toBeNull();
+    expect(stored.save.belt).toEqual({ width: 3, height: 1, items: [] });
   });
 });
 
@@ -494,7 +521,7 @@ describe('applyAbandonedRun — mochila de tier P5.3', () => {
         },
       },
     };
-    const recovered = applyAbandonedRun(withLarge as unknown as SaveV3, NOW);
+    const recovered = applyAbandonedRun(withLarge as unknown as SaveV3, NOW, 5);
     const stored = parseSave(serializeSave(recovered));
 
     expect(stored.ok).toBe(true);
@@ -504,13 +531,14 @@ describe('applyAbandonedRun — mochila de tier P5.3', () => {
     expect(stored.save.backpack.width).toBe(8);
     expect(stored.save.backpack.height).toBe(6);
     expect(stored.save.backpack.items).toEqual([]);
-    expect(stored.save.loadout.equipment.backpack?.defId).toBe('equip_backpack_large');
+    // P5.10: mochila equipada é sempre perdida; a grade 8×6 permanece segura.
+    expect(stored.save.loadout.equipment.backpack).toBeNull();
     expect(stored.save.loadout.equipment.helmet).toBeNull();
   });
 });
 
 describe('applyAbandonedRun — P2.1 grids dinâmicos e colisão de ids no cofre', () => {
-  it('preserva loadout com mods/durabilidade e grava cinto vazio na largura do cinto T3 equipado', () => {
+  it('P5.10: danifica armas preservando ids/mods/activeIndex e zera cinto e mochila equipados', () => {
     const source = JSON.parse(JSON.stringify(SAVE_V4_FIXTURE)) as SaveV4;
     const withTier: SaveV4 = {
       ...source,
@@ -556,12 +584,12 @@ describe('applyAbandonedRun — P2.1 grids dinâmicos e colisão de ids no cofre
         },
       },
     };
+    const inputSnapshot = JSON.stringify(withTier);
 
-    const recovered = applyAbandonedRun(withTier as unknown as SaveV3, NOW);
-    // O cinto da run é descartado (vazio) e o writer precisa usar 5×1 — não o
-    // default legado 3×1, que corrompia o save no próximo reload.
+    const recovered = applyAbandonedRun(withTier as unknown as SaveV3, NOW, 5);
+    // Mochila/cinto sempre perdidos; sem cinto equipado o save grava 3×1 vazio.
     expect(recovered).toMatchObject({
-      belt: { width: 5, height: 1, items: [] },
+      belt: { width: 3, height: 1, items: [] },
     });
     const serialized = serializeSave(recovered);
     const stored = parseSave(serialized);
@@ -571,12 +599,18 @@ describe('applyAbandonedRun — P2.1 grids dinâmicos e colisão de ids no cofre
       return;
     }
     expect(stored.save.raidWasActive).toBe(false);
-    expect(stored.save.belt).toEqual({ width: 5, height: 1, items: [] });
+    expect(stored.save.belt).toEqual({ width: 3, height: 1, items: [] });
+    expect(stored.save.loadout.equipment.belt).toBeNull();
+    expect(stored.save.loadout.equipment.backpack).toBeNull();
     expect(stored.save.loadout.weapons[0]?.instanceId).toBe('abandon-weapon-0');
-    expect(stored.save.loadout.weapons[0]?.durability).toBe(44);
+    // Seed 5: sniper 44 → 23; rifle 91 → 45 (dano de 20%–60%).
+    expect(stored.save.loadout.weapons[0]?.durability).toBe(23);
     expect(stored.save.loadout.weapons[0]?.mods?.stock?.defId).toBe('mod_stock_heavy');
     expect(stored.save.loadout.weapons[1]?.instanceId).toBe('abandon-weapon-1');
+    expect(stored.save.loadout.weapons[1]?.durability).toBe(45);
     expect(stored.save.loadout.activeIndex).toBe(1);
+    // A entrada original não é mutada.
+    expect(JSON.stringify(withTier)).toBe(inputSnapshot);
   });
 
   it('não cria itens com id kit-0001 quando o cofre preserva esse id', () => {

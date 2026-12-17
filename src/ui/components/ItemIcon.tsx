@@ -9,8 +9,17 @@ export interface ItemIconProps {
   defId?: string | null;
   /** Tamanho/classe do wrapper. Padrão: `h-6 w-6`. */
   className?: string;
-  /** Tamanho em px (vence a classe quando informado). */
+  /** Tamanho quadrado em px (atalho legado; vence a classe quando informado). */
   size?: number;
+  /**
+   * Largura em px do wrapper (P5.10, ícones retangulares de armas/itens).
+   * Quando `width` e/ou `height` são finitos e > 0, eles vencem `size` e as
+   * classes default de tamanho; já aplicados no `style` inline. Se apenas um
+   * dos dois for informado, o outro herda o mesmo valor (quadrado).
+   */
+  width?: number;
+  /** Altura em px do wrapper (P5.10; ver `width`). */
+  height?: number;
   /** Texto alternativo; por padrão o ícone é decorativo. */
   alt?: string;
   title?: string;
@@ -49,6 +58,8 @@ export function ItemIcon({
   defId,
   className,
   size,
+  width,
+  height,
   alt,
   title,
   forceFallback = false,
@@ -57,6 +68,40 @@ export function ItemIcon({
   const category = categoryOf(defId);
   const catalog = useCatalog().catalog;
   const [broken, setBroken] = useState(false);
+
+  // Precedência P5.10: `width`/`height` explícitos válidos > `size` > `className`
+  // > default `h-6 w-6`. Dimensões explícitas entram no `style` inline para não
+  // serem sobrescritas pelas classes default; se só um eixo vier, o outro usa
+  // o mesmo valor (atalho quadrado, documentado em `ItemIconProps.width`).
+  const hasWidth = typeof width === 'number' && Number.isFinite(width) && width > 0;
+  const hasHeight =
+    typeof height === 'number' && Number.isFinite(height) && height > 0;
+  const hasExplicitRect = hasWidth || hasHeight;
+  const validSize =
+    typeof size === 'number' && Number.isFinite(size) && size > 0
+      ? size
+      : undefined;
+  const styleWidth = hasExplicitRect
+    ? hasWidth
+      ? width
+      : hasHeight
+        ? height
+        : validSize
+    : size;
+  const styleHeight = hasExplicitRect
+    ? hasHeight
+      ? height
+      : hasWidth
+        ? width
+        : validSize
+    : size;
+  const wrapperStyle =
+    styleWidth === undefined && styleHeight === undefined
+      ? undefined
+      : { width: styleWidth, height: styleHeight };
+  const wrapperClassName = hasExplicitRect
+    ? (className ?? '')
+    : (className ?? (size === undefined ? 'h-6 w-6' : ''));
 
   // Com catálogo publicado, `path`/`available` vêm APENAS da entrada do
   // catálogo: `available:false` ou chave ausente cai no SVG de categoria.
@@ -76,8 +121,8 @@ export function ItemIcon({
     <span
       className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden ${
         category ? CATEGORY_TONE[category] : 'text-muted'
-      } ${className ?? (size === undefined ? 'h-6 w-6' : '')}`}
-      style={size === undefined ? undefined : { width: size, height: size }}
+      } ${wrapperClassName}`}
+      style={wrapperStyle}
       title={title}
       aria-hidden={decorative || undefined}
       role={decorative ? undefined : 'img'}

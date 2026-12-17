@@ -2366,6 +2366,7 @@ export function InventoryWorkspace({
           quantity={dragSession.meta.quantity}
           weightLabel={dragSession.meta.weightLabel}
           footprintLabel={`${dragSession.meta.footprint.w}×${dragSession.meta.footprint.h}`}
+          footprint={dragSession.meta.footprint}
           kind={ghostKind}
           dropToGround={outsideInRaid}
         />

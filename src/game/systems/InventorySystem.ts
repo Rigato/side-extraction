@@ -13,8 +13,12 @@
  * - Loot/pickup entra por `addLoot`/`tryAddLootPartial` (funde pilhas,
  *   fallback no cinto sem mochila, auto-equip de arma em slot livre e coleta
  *   parcial); dividir usa `splitStack` na matemática pura.
- * - Morte (E4) perde a mochila e o conteúdo do cinto (kit inicial volta) e
- *   mantém equipamentos, stash, armas e mods.
+ * - Morte (E4/P5.10): perde SEMPRE a mochila e o cinto equipados com seus
+ *   conteúdos; armadura/capacete têm 45% de chance de perda e, se
+ *   sobreviverem, sofrem 20%–60% de dano de durabilidade; armas equipadas
+ *   nunca são perdidas, mas sofrem 20%–60% de dano. Stash, cofre do Pet,
+ *   créditos e progressão são preservados. Determinístico por seed via
+ *   `resolveDeathPenalty`.
  * - v0.3.2: equipamento vestível (armadura/cinto/mochila), cinto como terceira
  *   grade (3×1, só itens 1×1) e save v4 real (equipment/backpack/belt).
  * - v0.3.1: `setStashAvailable(false)` trava a stash durante a incursão;
@@ -163,7 +167,9 @@ import type {
 import {
   BASIC_KIT,
   buildBasicKitGrant,
+  resolveDeathPenalty,
   type BasicKitGrant,
+  type DeathPenaltyResult,
 } from '../../shared/raid';
 import {
   isSafeEligibleDef,
@@ -5201,7 +5207,8 @@ export class InventorySystem implements InventoryPort {
       costs?.creditsCost ??
       repairCostCredits(current, max, def.value, costMultiplier);
     const scrapCost =
-      costs?.scrapCost ?? repairCostScrap(current, max, costMultiplier);
+      costs?.scrapCost ??
+      repairCostScrap(current, max, costMultiplier, def.value);
     const name = def.name;
 
     if (payment === 'credits') {
@@ -5482,13 +5489,15 @@ export class InventorySystem implements InventoryPort {
       hasAnyWeapon: this.hasAnyWeaponOwned(),
       totalAmmo: this.countAmmoInAllGrids(),
       totalMedkits: this.countMedkitsInAllGrids(),
+      hasAnyBackpack: this.hasAnyBackpackOwned(),
     });
 
     const empty =
       !grant.equipPistol &&
       grant.ammo9mm <= 0 &&
       grant.ammo12g <= 0 &&
-      grant.medkits <= 0;
+      grant.medkits <= 0 &&
+      grant.equipPouch !== true;
 
     if (empty) {
       this.toast(
@@ -5531,6 +5540,35 @@ export class InventorySystem implements InventoryPort {
       this.hasAnyWeaponInGrid(this.stash) ||
       (this.petUnlocked && this.hasAnyWeaponInGrid(this.safeGrid))
     );
+  }
+
+  /**
+   * P5.10 (anti-softlock): o jogador possui alguma mochila? Considera o slot
+   * equipado E qualquer item de mochila nas grades possuídas (mochila, cinto,
+   * stash e cofre do Pet quando desbloqueado). Sem nenhuma, o Equipamento
+   * Básico concede uma Pochete Improvisada (`equipPouch: true`).
+   */
+  private hasAnyBackpackOwned(): boolean {
+    if (this.equipment.backpack !== null) {
+      return true;
+    }
+
+    for (const grid of this.allOwnedGrids()) {
+      if (!grid) {
+        continue;
+      }
+      for (const entry of grid.items) {
+        const def = getItemDef(entry.instance.defId);
+        if (
+          def?.category === 'equipment' &&
+          def.equipment?.slot === 'backpack'
+        ) {
+          return true;
+        }
+      }
+    }
+
+    return false;
   }
 
   private allOwnedGrids(): readonly (InventoryGrid | null | undefined)[] {
@@ -5578,14 +5616,37 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * Aplica um grant já decidido: pistola no primeiro slot vazio (equipamento
+   * Aplica um grant já decidido: pochete anti-softlock (P5.10) quando
+   * `grant.equipPouch === true`, pistola no primeiro slot vazio (equipamento
    * lógico direto, sem comando de UI) e munição/medkits via `addQuantityToGrid`
    * na mochila, com fallback para a stash quando a mochila não comporta.
+   *
+   * A pochete é equipada/redimensionada ANTES dos demais itens para que
+   * munição/medkits concedidos caibam na grade 3×3. Se já houver mochila
+   * equipada, o passo é ignorado (nunca duplica/sobrescreve).
    */
   applyBasicKit(grant: BasicKitGrant): void {
     const granted: string[] = [];
     let partial = false;
     const weightBefore = this.getCarriedWeightKg();
+
+    if (grant.equipPouch === true && this.equipment.backpack === null) {
+      const pouchDef = getItemDef('equip_backpack_pouch');
+      const pouchGrid = pouchDef?.equipment?.backpackGrid;
+      if (pouchGrid) {
+        this.equipment.backpack = {
+          instanceId: this.createInstanceId(),
+          defId: 'equip_backpack_pouch',
+          quantity: 1,
+        };
+        this.backpack = {
+          width: pouchGrid.w,
+          height: pouchGrid.h,
+          items: [],
+        };
+        granted.push('pochete');
+      }
+    }
 
     if (grant.equipPistol) {
       const emptySlot: WeaponSlotIndex | null =
@@ -5688,31 +5749,65 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * Regra de morte (v0.3.2, E4 / P5.1): a mochila é esvaziada preservando as
-   * dimensões da mochila EQUIPADA (fallback: dimensões atuais / 8×6) e o
-   * conteúdo do cinto é perdido (grade vestível esvaziada). Itens EQUIPADOS
-   * (armas, armadura, cinto, mochila), stash, safeGrid, credits e progressão
-   * são preservados. O `lost[]` do resultado é capturado pela cena ANTES desta
-   * chamada.
+   * Regra de morte P5.10 (E4): determinística pela `seed` (default 0 quando
+   * omitida, preservando chamadores legados/testes; a raid passa a seed da
+   * run) via `resolveDeathPenalty`.
    *
-   * WP1.4: o `safeGrid` é a EXCEÇÃO explícita — o cofre do Pet volta intacto
-   * para o Abrigo, então nada é limpo aqui.
+   * - Mochila e cinto EQUIPADOS são SEMPRE perdidos (`equipment.backpack` e
+   *   `equipment.belt` viram `null`); seus conteúdos são esvaziados. A grade
+   *   da mochila mantém dimensão segura aceita pelo save sem equipamento
+   *   (8×6/6×5/10×7; caso contrário `BACKPACK_GRID` 8×6) e o cinto zerado
+   *   fica 3×1. Garantias de save: grades sem itens e dimensões válidas.
+   * - Armadura/capacete equipados: 45% de chance de perda cada; se
+   *   sobreviverem, sofrem 20%–60% de dano na durabilidade atual.
+   * - Armas equipadas: NUNCA são perdidas; sofrem 20%–60% de dano na
+   *   durabilidade atual (clonadas pelo resolvedor, `activeIndex` preservado).
+   * - Stash, `safeGrid` (cofre do Pet), créditos, progressão e biomas ficam
+   *   intactos.
+   *
+   * Publica/persiste (`commit(true, true)`) e devolve o resultado da
+   * penalidade (`lostEquipped`/`damaged`/estado final) para a cena montar o
+   * resumo `lost[]` do `run:ended`.
    */
-  handleDeath(): void {
-    const equippedDef = this.equipment.backpack
-      ? getItemDef(this.equipment.backpack.defId)
-      : undefined;
-    const equippedSize = equippedDef?.equipment?.backpackGrid;
+  handleDeath(seed: number | string = 0): DeathPenaltyResult {
+    const penalty = resolveDeathPenalty({
+      seed,
+      equipment: {
+        armor: this.equipment.armor,
+        helmet: this.equipment.helmet,
+        belt: this.equipment.belt,
+        backpack: this.equipment.backpack,
+      },
+      weapons: this.weapons,
+    });
+
+    this.equipment = {
+      armor: penalty.equipment.armor,
+      helmet: penalty.equipment.helmet,
+      belt: penalty.equipment.belt,
+      backpack: penalty.equipment.backpack,
+    };
+    this.weapons = [penalty.weapons[0], penalty.weapons[1]];
+    this.activeIndex = resolveActiveIndex(this.weapons, this.activeIndex);
+
     const currentBackpack = this.backpack;
+    const width = currentBackpack?.width;
+    const height = currentBackpack?.height;
+    const keepDimensions =
+      (width === BACKPACK_GRID.w && height === BACKPACK_GRID.h) ||
+      (width === 6 && height === 5) ||
+      (width === 10 && height === 7);
     this.backpack = {
-      width: equippedSize?.w ?? currentBackpack?.width ?? BACKPACK_GRID.w,
-      height: equippedSize?.h ?? currentBackpack?.height ?? BACKPACK_GRID.h,
+      width: keepDimensions ? width : BACKPACK_GRID.w,
+      height: keepDimensions ? height : BACKPACK_GRID.h,
       items: [],
     };
     if (this.beltGrid) {
-      this.beltGrid = { width: this.beltGrid.width, height: this.beltGrid.height, items: [] };
+      this.beltGrid = { width: BELT_GRID.w, height: BELT_GRID.h, items: [] };
     }
+
     this.commit(true, true);
+    return penalty;
   }
 
   /**

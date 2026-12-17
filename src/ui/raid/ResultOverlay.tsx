@@ -11,6 +11,7 @@ import {
   groupLostRows,
   lostTotalQuantity,
   resultCauseLabel,
+  resultDeathPolicyNote,
   resultEyebrow,
   resultHeadline,
   resultKitNotice,
@@ -171,6 +172,7 @@ export function ResultOverlay({
   const lostRows = groupLostRows(stats.lost);
   const lostTotal = lostTotalQuantity(stats.lost);
   const kitNotice = resultKitNotice(cause);
+  const deathPolicyNote = resultDeathPolicyNote(cause);
 
   return (
     <div
@@ -249,6 +251,25 @@ export function ResultOverlay({
             <StatGlyph kind="seed" /> SEED
           </span>
         </div>
+
+        {deathPolicyNote && (
+          <section
+            className="mt-3 border border-amber/40 bg-amber/[0.04]"
+            aria-label="Política de morte"
+          >
+            <header className="flex flex-wrap items-center justify-between gap-2 border-b border-amber/25 px-3 py-1.5">
+              <p className="text-[9px] tracking-[0.2em] text-amber">
+                POLÍTICA DE MORTE // PERDAS E DANOS
+              </p>
+              <span className="text-[8px] tracking-[0.12em] text-amber/85">
+                MOCHILA / CINTO SEMPRE PERDIDOS
+              </span>
+            </header>
+            <p className="px-3 py-2 text-[8px] leading-relaxed tracking-[0.08em] text-muted">
+              {deathPolicyNote}
+            </p>
+          </section>
+        )}
 
         {xpSummary && (
           <section

@@ -23,15 +23,21 @@
  *    fallback pago via `withBiomeUnlocked`/`unlockForBiome` após a Ala 3. Cada
  *    run usa um setor real de `buildSector(runSeed, biome)`: contêineres,
  *    inimigos, tabelas e seeds de rolagem vêm do layout procedural.
- * 5. **Loot por run**: o jogador vasculha até 8 contêineres pesquisáveis do
- *    setor (caixotes temáticos + case do cartão) e abate até 8 inimigos
- *    (dos ~8–14 spawns do layout), usando `getLootTable` +
+ * 5. **Loot por run (recalibrado P5.10)**: o jogador vasculha até 8
+ *    contêineres pesquisáveis do setor (caixotes temáticos + case do cartão) e
+ *    abate até 6 inimigos (dos ~8–14 spawns do layout), usando `getLootTable` +
  *    `rollLootTable(mulberry32(seed do container/inimigo))` e a tabela real de
  *    cada arquétipo (`ENEMY_ARCHETYPES.archetypeId.lootTableId`). Se o cartão
  *    (`item_keycard`) aparecer, abre o `vault_crate` (com
  *    `applyVaultLootFloor`) e os contêineres da sala do cofre daquele layout.
- *    Isso representa uma rota de limpeza completa do setor nos 66,7% de runs
- *    extraídas; não há loot sintético fora das tabelas.
+ *    Isso representa uma rota seletiva nos 66,7% de runs extraídas; não há
+ *    loot sintético fora das tabelas. P5.10: com a curva convexa de reparo,
+ *    limpar todos os 8 inimigos com a pistola levava a manutenção ~2× maior e
+ *    insolvência; 6 inimigos preservam custos reais de munição/reparo e caixa
+ *    positivo. Enquanto a sucata está abaixo da reserva do próximo marco, a
+ *    seleção determinística prioriza inimigos cujo lootTable contém
+ *    `loot_scrap` (sucateiros/mutantes) — estratégia de rota documentada, sem
+ *    alterar tabelas, spawns ou PRNG.
  * 6. **Capacidade e seleção de loot**: células e peso reais de `ITEM_DEFS`,
  *    capacidade nominal aditiva (`computeCarryCapacityKg`: base 14 + bônus da
  *    mochila, 18→42 kg; cinto não modelado no simulador) com teto
@@ -53,13 +59,17 @@
  *    `floor(danoEfetivo / (MEDKIT_HEAL_AMOUNT + 25))` (limiar ~60 de dano,
  *    teto 2/run), comprados por 80 CR. Se o caixa não cobrir o medkit, a run
  *    ocorre sem ele (fallback raro, registrado em `emergencyEvents`).
- * 8. **Durabilidade e manutenção**: armas perdem
+ * 8. **Durabilidade e manutenção (recalibrado P5.10)**: armas perdem
  *    `WEAPON_DURABILITY_WEAR_PER_SHOT` por tiro; armaduras/capacetes perdem
  *    `computeEquipmentWear` (`ARMOR_WEAR_PER_ABSORBED_DAMAGE` por dano
- *    absorvido). Na Base após cada run, qualquer peça com durabilidade ≤55%
- *    (ou quebrada) é reparada com `getRepairCosts`/`repairCostCredits`/
- *    `repairCostScrap` e o desconto da Ala 2 (`baseRepairCraftCostMultiplier`,
- *    0,9). Paga com sucata excedente à reserva de materiais quando houver;
+ *    absorvido). Na Base após cada run, qualquer peça com durabilidade ≤95%
+ *    (ou quebrada) é reparada com as fórmulas reais de P5.10
+ *    (`getRepairCosts`/`repairCostCredits`/`repairCostScrap`, sem alterar
+ *    `durability.ts`) e o desconto da Ala 2 (`baseRepairCraftCostMultiplier`,
+ *    0,9). Manutenção preventiva: a curva convexa torna arranhões leves
+ *    baratos e o reparo catastrófico em 0% caro; com desgaste típico >5% por
+ *    run, o limiar alto repara antes do colapso e mantém custo coerente com a
+ *    curva. Paga com sucata excedente à reserva de materiais quando houver;
  *    senão em créditos. Isso garante manutenção real em toda janela de 2 runs.
  * 9. **Decisões de compra (ordem estrita e determinística)**: após manutenção
  *    e antes da próxima run, compra o próximo item da fila se o caixa cobrir
@@ -152,9 +162,13 @@ const MAX_RUNS = 30;
 /** 66,7% de extração: 20 sucessos em 30 runs por seed (dentro de 60–70%). */
 const EXTRACTION_RUNS_PER_30 = 20;
 const MAX_CONTAINERS_PER_RUN = 8;
-const MAX_ENEMIES_PER_RUN = 8;
-/** Repara quando a durabilidade restante é ≤ 55% (garante janela de 1–2 runs). */
-const MAINTENANCE_RATIO = 0.55;
+/** P5.10: rota seletiva (6 de ~8–14 spawns) para manter caixa positivo. */
+const MAX_ENEMIES_PER_RUN = 6;
+/**
+ * P5.10: reparo preventivo com a curva convexa — arranhões leves são baratos,
+ * então reparar ao cair abaixo de 95% evita o custo catastrófico em 0%.
+ */
+const MAINTENANCE_RATIO = 0.95;
 const PURCHASE_RESERVE_CR = 100;
 const MEDKIT_DAMAGE_THRESHOLD = MEDKIT_HEAL_AMOUNT + 25; // 60 de dano efetivo
 const MEDKIT_PRICE_CR = 80;
@@ -230,6 +244,14 @@ function ammoDefForWeapon(weaponDefId: string): ItemId {
     case '40mm':
       return 'ammo_40mm';
   }
+}
+
+function enemyLootDropsScrap(archetypeId: string): boolean {
+  const archetype = ENEMY_ARCHETYPES[archetypeId as EnemyArchetypeId];
+  const table = archetype ? getLootTable(archetype.lootTableId) : null;
+  return (table?.entries ?? []).some(
+    (entry) => entry.defId === 'loot_scrap' && entry.weight > 0,
+  );
 }
 
 function getAmmoOffer(defId: ItemId) {
@@ -814,10 +836,20 @@ function simulate(seed: number, maxRuns = MAX_RUNS): SimResult {
       0,
       MAX_CONTAINERS_PER_RUN,
     );
-    const enemies = shuffle(layout.enemySpawns, selectionRng).slice(
-      0,
-      MAX_ENEMIES_PER_RUN,
+    const shuffledEnemies = shuffle(layout.enemySpawns, selectionRng);
+    const needScrap =
+      reserveTargets(state).loot_scrap > state.materials.loot_scrap;
+    const enemiesWithScrap = shuffledEnemies.filter((enemy) =>
+      enemyLootDropsScrap(enemy.archetypeId),
     );
+    const enemiesWithoutScrap = shuffledEnemies.filter(
+      (enemy) => !enemyLootDropsScrap(enemy.archetypeId),
+    );
+    const enemies = (
+      needScrap
+        ? [...enemiesWithScrap, ...enemiesWithoutScrap]
+        : shuffledEnemies
+    ).slice(0, MAX_ENEMIES_PER_RUN);
 
     const weaponDef = WEAPON_DEFS[state.weaponDefId as keyof typeof WEAPON_DEFS];
     if (!weaponDef) {

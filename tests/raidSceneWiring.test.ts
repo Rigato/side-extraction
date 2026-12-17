@@ -236,6 +236,64 @@ describe('P5.3 — Pet/Mini-Drone condicionado a petUnlocked na RaidScene', () =
   });
 });
 
+describe('P5.10 — política de morte e abandono na RaidScene', () => {
+  it('handleRunEnd captura conteúdos antes de handleDeath(runSeed) e combina lostEquipped no lost', () => {
+    const block = blockBetween(
+      'protected handleRunEnd(',
+      'protected handleExtractionComplete(',
+    );
+    const deathAt = block.indexOf('this.inventory.handleDeath(this.runSeed)');
+    expect(deathAt).toBeGreaterThan(-1);
+    expect(block).toContain('const belt = this.inventory.getBeltGrid();');
+    expect(block).toContain('...this.inventory.getBackpack().items,');
+    expect(block).toContain('penalty.lostEquipped');
+    expect(block).toContain(
+      'computeLost([...contentLosses, ...equippedLosses])',
+    );
+    // Captura dos conteúdos ocorre antes de handleDeath; lostEquipped depois.
+    expect(block.indexOf('this.inventory.getBackpack().items')).toBeLessThan(
+      deathAt,
+    );
+    expect(block.indexOf('penalty.lostEquipped', deathAt)).toBeGreaterThan(
+      deathAt,
+    );
+    expect(
+      block.indexOf('computeLost([...contentLosses, ...equippedLosses])', deathAt),
+    ).toBeGreaterThan(deathAt);
+  });
+
+  it('toast de boot de run abandonada informa mochila/cinto perdidos e equipamento danificado', () => {
+    expect(source).toContain(
+      "'INCURSÃO INTERROMPIDA — MOCHILA E CINTO PERDIDOS; EQUIPAMENTO DANIFICADO'",
+    );
+    // A wiring preservada da política de abandono no boot continua presente.
+    expect(source).toContain('applyAbandonedRun(toCompleteSave(initialSave))');
+  });
+
+  it('toasts de abandono na BaseScene/ArenaScene refletem a penalidade P5.10 (sem copy antiga)', () => {
+    const base = readFileSync(resolve(ROOT, 'src/game/scenes/BaseScene.ts'), 'utf8');
+    const arena = readFileSync(resolve(ROOT, 'src/game/scenes/ArenaScene.ts'), 'utf8');
+    expect(base).toContain(
+      "'INCURSÃO INTERROMPIDA — MOCHILA E CINTO PERDIDOS; EQUIPAMENTO DANIFICADO'",
+    );
+    expect(base).not.toContain('MOCHILA E CINTO PADRÃO RESTAURADOS');
+    expect(arena).toContain(
+      'ARENA INTERROMPIDA — MOCHILA E CINTO PERDIDOS; EQUIPAMENTO DANIFICADO; PRÊMIOS NÃO EXTRAÍDOS PERDIDOS.',
+    );
+    expect(arena).not.toContain('ARENA INTERROMPIDA — EQUIPAMENTO PRESERVADO');
+  });
+
+  it('extração não chama handleDeath (mochila intacta)', () => {
+    const extraction = blockBetween(
+      'protected handleExtractionComplete(',
+      'private handleAlarmStarted(',
+    );
+    expect(extraction).not.toContain('handleDeath');
+    expect(extraction).toContain("outcome: 'extracted'");
+    expect(extraction).toContain('carried: computeCarried(this.inventory.getBackpack().items)');
+  });
+});
+
 describe('P5.5 — VFX de dano na RaidScene (shake, número flutuante, faíscas e cleanup)', () => {
   it('assina combat:hit no Event Bus dentro do bloco de unsubscribers e limpa VFX em create/cleanup', () => {
     expect(source).toContain("gameBus.on('combat:hit', (payload) => {");

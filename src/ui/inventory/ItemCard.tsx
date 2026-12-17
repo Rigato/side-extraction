@@ -136,12 +136,21 @@ export function ItemCard({
   // o nome completo. 2×2+ tem espaço para o nome inteiro em duas linhas.
   const visibleName =
     footprint.w === 2 && footprint.h === 1 ? name.split(' ')[0] ?? name : name;
+  // P5.10: itens de altura 1 usam layout compacto — nome em overlay discreto
+  // no topo-esquerdo, sem categoria no rodapé, liberando a célula inteira
+  // para a silhueta da arma.
+  const shortHeight = footprint.h === 1;
+  // Itens retangulares (armas 2×1/4×1/5×1/3×2/4×2, Medkit Tático 2×1) recebem
+  // caixa retangular proporcional em vez de um quadrado esmagado.
+  const rectangular = footprint.w !== footprint.h;
   const iconSize = Math.max(
     12,
     showName
       ? Math.round(Math.min(bounds.width * 0.76, (bounds.height - 18) * 0.76))
       : Math.round(Math.min(bounds.width - 4, bounds.height - 4) * 0.84),
   );
+  const iconWidth = Math.max(1, Math.round(bounds.width * 0.88));
+  const iconHeight = Math.max(1, Math.round(bounds.height * 0.80));
 
   const details = [
     name,
@@ -173,7 +182,9 @@ export function ItemCard({
         event.stopPropagation();
         onDoubleClick?.(item);
       }}
-      className={`group/item absolute touch-none select-none overflow-hidden border p-1 text-left transition-colors ${
+      className={`group/item absolute touch-none select-none overflow-hidden border text-left transition-colors ${
+        shortHeight ? 'p-0' : 'p-1'
+      } ${
         selected
           ? 'z-[15] border-cyan bg-cyan/10 ring-1 ring-cyan'
           : `z-10 ${tone.border} ${tone.background} hover:border-ink/60 hover:bg-panel-2`
@@ -194,8 +205,18 @@ export function ItemCard({
         className={`absolute inset-y-0 left-0 w-0.5 ${tone.accent}`}
       />
 
-      <span className="relative flex h-full min-h-0 flex-col pl-0.5">
-        {showName && (
+      {shortHeight && showName && (
+        <span className="pointer-events-none absolute left-1 top-0.5 z-[1] max-w-[calc(100%-0.75rem)] truncate text-[8px] leading-tight tracking-[0.04em] text-ink/90">
+          {visibleName}
+        </span>
+      )}
+
+      <span
+        className={`relative flex h-full min-h-0 flex-col ${
+          shortHeight ? '' : 'pl-0.5'
+        }`}
+      >
+        {!shortHeight && showName && (
           <span
             className={`block leading-tight tracking-[0.04em] text-ink ${
               footprint.w >= 3
@@ -211,17 +232,30 @@ export function ItemCard({
 
         <span
           className={`relative flex min-h-0 flex-1 items-center justify-center ${
-            showName ? '' : 'absolute inset-0'
+            shortHeight
+              ? 'h-full w-full'
+              : showName
+                ? ''
+                : 'absolute inset-0'
           }`}
         >
-          <ItemIcon
-            defId={item.instance.defId}
-            size={iconSize}
-            className={selected ? 'opacity-100' : 'opacity-95'}
-          />
+          {rectangular ? (
+            <ItemIcon
+              defId={item.instance.defId}
+              width={iconWidth}
+              height={iconHeight}
+              className={selected ? 'opacity-100' : 'opacity-95'}
+            />
+          ) : (
+            <ItemIcon
+              defId={item.instance.defId}
+              size={iconSize}
+              className={selected ? 'opacity-100' : 'opacity-95'}
+            />
+          )}
         </span>
 
-        {!smallCell && footprint.w >= 3 && (
+        {!shortHeight && !smallCell && footprint.w >= 3 && (
           <span
             className={`mt-auto truncate text-[8px] leading-none tracking-[0.12em] ${tone.text}`}
           >

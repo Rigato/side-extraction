@@ -39,6 +39,12 @@ const CARBINE: ItemInstance = {
   quantity: 1,
 };
 
+const BACKPACK: ItemInstance = {
+  instanceId: 'test-backpack',
+  defId: 'equip_backpack_basic',
+  quantity: 1,
+};
+
 const EMPTY_LOADOUT: LoadoutWeaponsView = { weapons: [null, null] };
 const PISTOL_FIRST: LoadoutWeaponsView = { weapons: [PISTOL, null] };
 const PISTOL_SECOND: LoadoutWeaponsView = { weapons: [null, PISTOL] };
@@ -70,19 +76,41 @@ type GridSlot = (typeof GRID_SLOTS)[number];
 interface MakeViewExtras {
   belt?: BaseShelterView['belt'];
   safeGrid?: BaseShelterView['safeGrid'];
+  /**
+   * P5.10: fixtures legadas assumem uma mochila equipada (não testam o
+   * anti-softlock) para preservar os grants históricos sem `equipPouch`.
+   * Cenários sem nenhuma mochila passam `equippedBackpack: false`.
+   */
+  equippedBackpack?: boolean;
 }
 
+/**
+ * Monta a visão do abrigo. Por padrão injeta uma mochila equipada quando o
+ * loadout não traz `equipment.backpack`, espelhando um inventário legado já
+ * estabilizado; use `{ equippedBackpack: false }` para cenários pós-morte sem
+ * nenhuma mochila (equipPouch anti-softlock).
+ */
 function makeView(
   loadout: LoadoutWeaponsView,
   backpackItems: readonly GridItem[] = [],
   stashItems: readonly GridItem[] = [],
   extras: MakeViewExtras = {},
 ): BaseShelterView {
+  const { equippedBackpack = true, belt, safeGrid } = extras;
+  const effectiveLoadout: LoadoutWeaponsView =
+    equippedBackpack && loadout.equipment?.backpack == null
+      ? {
+          ...loadout,
+          equipment: { ...loadout.equipment, backpack: BACKPACK },
+        }
+      : loadout;
+
   return {
     stash: { items: stashItems },
     backpack: { items: backpackItems },
-    loadout,
-    ...extras,
+    loadout: effectiveLoadout,
+    ...(belt === undefined ? {} : { belt }),
+    ...(safeGrid === undefined ? {} : { safeGrid }),
   };
 }
 
@@ -91,17 +119,24 @@ function viewWithInstance(
   slot: GridSlot,
   instance: ItemInstance,
   loadout: LoadoutWeaponsView = EMPTY_LOADOUT,
+  extras: MakeViewExtras = {},
 ): BaseShelterView {
   const entry = gridItem(instance);
   switch (slot) {
     case 'backpack':
-      return makeView(loadout, [entry]);
+      return makeView(loadout, [entry], [], extras);
     case 'stash':
-      return makeView(loadout, [], [entry]);
+      return makeView(loadout, [], [entry], extras);
     case 'belt':
-      return makeView(loadout, [], [], { belt: { grid: { items: [entry] } } });
+      return makeView(loadout, [], [], {
+        ...extras,
+        belt: { grid: { items: [entry] } },
+      });
     case 'safeGrid':
-      return makeView(loadout, [], [], { safeGrid: { items: [entry] } });
+      return makeView(loadout, [], [], {
+        ...extras,
+        safeGrid: { items: [entry] },
+      });
   }
 }
 
@@ -288,6 +323,127 @@ describe('baseViewMath — kit básico (regra estrita P5.1)', () => {
     );
     expect(isBasicKitGrantEmpty({ ...emptyGrant, ammo9mm: 45 })).toBe(false);
     expect(isBasicKitGrantEmpty({ ...emptyGrant, ammo12g: 16 })).toBe(false);
+    // P5.10: grant só com a Pochete de mochila anti-softlock não é vazio.
+    expect(isBasicKitGrantEmpty({ ...emptyGrant, equipPouch: true })).toBe(
+      false,
+    );
+    expect(isBasicKitGrantEmpty({ ...emptyGrant, equipPouch: false })).toBe(
+      true,
+    );
+  });
+});
+
+describe('baseViewMath — kit básico P5.10 (Pochete de mochila anti-softlock)', () => {
+  it('sem nenhuma mochila, loadout armado recebe só equipPouch e mantém o botão habilitado', () => {
+    const view = makeView(SHOTGUN_FIRST, [], [], {
+      equippedBackpack: false,
+    });
+
+    expect(computeBasicKitGrant(view)).toEqual({
+      ...emptyGrant,
+      equipPouch: true,
+    });
+    expect(isBasicKitNeeded(view)).toBe(true);
+  });
+
+  it('sem nenhuma mochila nem recursos, grant concede kit completo + equipPouch', () => {
+    const view = makeView(EMPTY_LOADOUT, [], [], {
+      equippedBackpack: false,
+    });
+
+    expect(computeBasicKitGrant(view)).toEqual({
+      ...fullGrant,
+      equipPouch: true,
+    });
+    expect(isBasicKitNeeded(view)).toBe(true);
+  });
+
+  it('sem nenhuma mochila mas com medkit existente, concede kit sem medkit + equipPouch', () => {
+    const view = makeView(
+      EMPTY_LOADOUT,
+      [gridItem(ammoItem('item_medkit', 1).instance)],
+      [],
+      { equippedBackpack: false },
+    );
+
+    expect(computeBasicKitGrant(view)).toEqual({
+      ...medkitGrant,
+      equipPouch: true,
+    });
+    expect(isBasicKitNeeded(view)).toBe(true);
+  });
+
+  it('mochila presente apenas na stash dispensa equipPouch', () => {
+    const view = makeView(EMPTY_LOADOUT, [], [gridItem(BACKPACK)], {
+      equippedBackpack: false,
+    });
+    const grant = computeBasicKitGrant(view);
+
+    expect(grant).toEqual(fullGrant);
+    expect(grant).not.toHaveProperty('equipPouch');
+  });
+
+  it('item de mochila em qualquer grade (mochila, cinto, stash ou cofre) dispensa equipPouch', () => {
+    for (const slot of GRID_SLOTS) {
+      const view = viewWithInstance(slot, BACKPACK, EMPTY_LOADOUT, {
+        equippedBackpack: false,
+      });
+      const grant = computeBasicKitGrant(view);
+
+      expect(grant, slot).toEqual(fullGrant);
+      expect(grant, slot).not.toHaveProperty('equipPouch');
+    }
+  });
+
+  it('mochila equipada no loadout também dispensa equipPouch mesmo armado', () => {
+    const carbineLoadout: LoadoutWeaponsView = { weapons: [CARBINE, null] };
+    for (const loadout of [PISTOL_FIRST, SHOTGUN_SECOND, carbineLoadout]) {
+      const view = makeView(loadout, [], [], {
+        equippedBackpack: true,
+      });
+      const grant = computeBasicKitGrant(view);
+
+      expect(grant).toEqual(emptyGrant);
+      expect(grant).not.toHaveProperty('equipPouch');
+      expect(isBasicKitNeeded(view)).toBe(false);
+    }
+  });
+
+  it('mochila declarada em equipment.backpack do loadout conta como posse', () => {
+    const view = makeView(
+      {
+        weapons: [PISTOL, null],
+        equipment: { backpack: BACKPACK },
+      },
+      [],
+      [],
+      { equippedBackpack: false },
+    );
+
+    expect(computeBasicKitGrant(view)).toEqual(emptyGrant);
+    expect(isBasicKitNeeded(view)).toBe(false);
+  });
+
+  it('summarizeBase reflete o anti-softlock (armado sem mochila ⇒ kit necessário)', () => {
+    const withoutBackpack = makeView(PISTOL_FIRST, [], [], {
+      equippedBackpack: false,
+    });
+    expect(summarizeBase(withoutBackpack)).toEqual({
+      stashItems: 0,
+      backpackItems: 0,
+      armedSlots: 1,
+      basicKitNeeded: true,
+    });
+
+    const withBackpack = makeView(PISTOL_FIRST, [], [], {
+      equippedBackpack: true,
+    });
+    expect(summarizeBase(withBackpack)).toEqual({
+      stashItems: 0,
+      backpackItems: 0,
+      armedSlots: 1,
+      basicKitNeeded: false,
+    });
   });
 });
 
@@ -332,8 +488,32 @@ describe('baseViewMath — resumo do abrigo', () => {
     expect(summarizeBase(undefined).basicKitNeeded).toBe(true);
   });
 
-  it('conta itens e armas da fixture SaveV3 (SMG com 9mm ⇒ sem kit)', () => {
+  it('conta itens e armas da fixture SaveV3 (sem mochila ⇒ anti-softlock)', () => {
+    // P5.10: a fixture legada não possui mochila equipada nem na stash; o kit
+    // permanece "necessário" para conceder a Pochete de mochila anti-softlock.
     expect(summarizeBase(SAVE_V3_FIXTURE)).toEqual({
+      stashItems: 2,
+      backpackItems: 3,
+      armedSlots: 1,
+      basicKitNeeded: true,
+    });
+  });
+
+  it('a mesma fixture com mochila equipada dispensa o kit (SMG com 9mm)', () => {
+    const withBackpack = {
+      ...SAVE_V3_FIXTURE,
+      loadout: {
+        ...SAVE_V3_FIXTURE.loadout,
+        equipment: {
+          armor: null,
+          helmet: null,
+          belt: null,
+          backpack: BACKPACK,
+        },
+      },
+    };
+
+    expect(summarizeBase(withBackpack)).toEqual({
       stashItems: 2,
       backpackItems: 3,
       armedSlots: 1,

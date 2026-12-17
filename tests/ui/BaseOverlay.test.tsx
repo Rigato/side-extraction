@@ -9,7 +9,9 @@ import { createDefaultBiomeProgress } from '../../src/shared/biomes';
 import type { GameEventMap } from '../../src/shared/events';
 import { gameBus } from '../../src/shared/gameBus';
 import type { ItemInstance } from '../../src/shared/items';
+import { ITEM_DEFS } from '../../src/shared/items';
 import type { InventoryUiState } from '../../src/shared/state';
+import { getRepairCosts } from '../../src/shared/durability';
 import { BaseOverlay } from '../../src/ui/base/BaseOverlay';
 import { fixedNow, makeGrid, makeInventoryState, makeItem, makeSave } from './helpers';
 
@@ -53,6 +55,26 @@ function makeKitEligibleState(withMedkit = false): InventoryUiState {
       activeIndex: 0,
     },
   });
+}
+
+/**
+ * P5.10: jogador sem NENHUMA mochila (nem equipada, nem na stash/outras
+ * grades) — cenário pós-morte que aciona a Pochete de mochila anti-softlock.
+ */
+function makeNoBackpackState(withMedkit = false): InventoryUiState {
+  const state = makeKitEligibleState(withMedkit);
+  return {
+    ...state,
+    loadout: {
+      ...state.loadout,
+      equipment: {
+        armor: null,
+        helmet: null,
+        belt: null,
+        backpack: null,
+      },
+    },
+  };
 }
 
 const NO_AMMO_TOOLTIP =
@@ -328,10 +350,85 @@ describe('BaseOverlay — EQUIPAMENTO BÁSICO (regra estrita P5.1)', () => {
       'Inventário indisponível: botão liberado; o backend valida o grant e responde com toast.',
     );
   });
+
+  it('sem mochila mas armado: habilita a Pochete de mochila (anti-softlock) e emite cmd:requestBasicKit', async () => {
+    const user = userEvent.setup();
+    const commands: GameEventMap['cmd:requestBasicKit'][] = [];
+    const unsubscribe = gameBus.on('cmd:requestBasicKit', (payload) => {
+      commands.push(payload);
+    });
+    const noBackpack = makeNoBackpackState();
+    const smg = makeItem('p510-smg', 'weapon_smg');
+    const state: InventoryUiState = {
+      ...noBackpack,
+      loadout: {
+        ...noBackpack.loadout,
+        weapon: smg,
+        weapons: [smg, null],
+      },
+    };
+
+    render(<BaseOverlay state={state} seed={null} />);
+    expect(kitButton().disabled).toBe(false);
+    expect(kitButton().title).toBe(
+      'Sem mochila em nenhuma grade: concede apenas 1× Pochete de mochila (anti-softlock, grade 3×3); há arma ou munição em alguma grade, então não repõe pistola, munição ou medkit.',
+    );
+    await user.click(kitButton());
+    expect(commands).toEqual([undefined]);
+    unsubscribe();
+  });
+
+  it('sem mochila e sem recursos: habilita kit completo + Pochete de mochila', () => {
+    render(<BaseOverlay state={makeNoBackpackState()} seed={null} />);
+    expect(kitButton().disabled).toBe(false);
+    expect(kitButton().title).toBe(
+      'Sem arma nem munição em nenhuma grade (loadout, mochila, cinto, stash ou cofre do Pet) e sem mochila em nenhuma grade: solicita pistola, 45× 9mm, 1 medkit e 1× Pochete de mochila (anti-softlock, grade 3×3).',
+    );
+  });
+
+  it('sem mochila com medkit existente: não promete medkit mas inclui a Pochete', () => {
+    render(<BaseOverlay state={makeNoBackpackState(true)} seed={null} />);
+    expect(kitButton().disabled).toBe(false);
+    expect(kitButton().title).toBe(
+      'Sem arma nem munição em nenhuma grade (loadout, mochila, cinto, stash ou cofre do Pet) e sem mochila em nenhuma grade: solicita pistola, 45× 9mm e 1× Pochete de mochila (anti-softlock, grade 3×3); não entrega medkit porque já existe ao menos 1 medkit em alguma grade.',
+    );
+  });
+
+  it('mochila apenas na stash mantém os tooltips legados e bloqueia o kit quando armado', () => {
+    const noBackpack = makeNoBackpackState();
+    const withStashBackpack: InventoryUiState = {
+      ...noBackpack,
+      stash: makeGrid(12, 8, [
+        { instance: makeItem('stash-bag', 'equip_backpack_basic'), x: 0, y: 0 },
+      ]),
+    };
+
+    const empty = render(<BaseOverlay state={withStashBackpack} seed={null} />);
+    expect(kitButton().disabled).toBe(false);
+    expect(kitButton().title).toBe(
+      `${NO_AMMO_TOOLTIP}: solicita pistola, 45× 9mm e 1 medkit.`,
+    );
+    expect(kitButton().title).not.toContain('Pochete');
+    empty.unmount();
+
+    const smg = makeItem('p510-stash-smg', 'weapon_smg');
+    const armed: InventoryUiState = {
+      ...withStashBackpack,
+      loadout: {
+        ...withStashBackpack.loadout,
+        weapon: smg,
+        weapons: [smg, null],
+      },
+    };
+    render(<BaseOverlay state={armed} seed={null} />);
+    expect(kitButton().disabled).toBe(true);
+    expect(kitButton().title).toBe(EMPTY_GRANT_TOOLTIP);
+    expect(kitButton().title).not.toContain('Pochete');
+  });
 });
 
 describe('BaseOverlay — REPARAR no Abrigo (WP2.1)', () => {
-  it('mostra durabilidade/reparo e emite cmd:repairItem', async () => {
+  it('mostra o novo custo convexo (359 CR / 6× Sucata) e repara com créditos/sucata', async () => {
     const user = userEvent.setup();
     const commands: GameEventMap['cmd:repairItem'][] = [];
     const unsubscribe = gameBus.on('cmd:repairItem', (payload) => {
@@ -339,6 +436,11 @@ describe('BaseOverlay — REPARAR no Abrigo (WP2.1)', () => {
     });
     const base = makeInventoryState();
     const damagedWeapon = { ...makeItem('ui-weapon', 'weapon_smg'), durability: 27 };
+    // SMG (value 320, max 160) a 27/160: fração faltante 0.83125 ⇒
+    // créditos 359 CR e sucata 6× pela curva convexa P5.10.
+    const costs = getRepairCosts(damagedWeapon, ITEM_DEFS.weapon_smg);
+    expect(costs?.creditsCost).toBe(359);
+    expect(costs?.scrapCost).toBe(6);
     const state = makeInventoryState({
       loadout: {
         ...base.loadout,
@@ -346,11 +448,14 @@ describe('BaseOverlay — REPARAR no Abrigo (WP2.1)', () => {
         weapons: [damagedWeapon, null],
         activeIndex: 0,
       },
-      credits: 200,
+      credits: 500,
       stash: makeGrid(12, 8, [
         { instance: makeItem('rep-scrap-1', 'loot_scrap'), x: 0, y: 0 },
         { instance: makeItem('rep-scrap-2', 'loot_scrap'), x: 1, y: 0 },
         { instance: makeItem('rep-scrap-3', 'loot_scrap'), x: 2, y: 0 },
+        { instance: makeItem('rep-scrap-4', 'loot_scrap'), x: 3, y: 0 },
+        { instance: makeItem('rep-scrap-5', 'loot_scrap'), x: 4, y: 0 },
+        { instance: makeItem('rep-scrap-6', 'loot_scrap'), x: 5, y: 0 },
       ]),
       backpack: makeGrid(8, 6, []),
     });
@@ -361,15 +466,19 @@ describe('BaseOverlay — REPARAR no Abrigo (WP2.1)', () => {
     expect(screen.getByText('REPARO // ABRIGO')).toBeTruthy();
 
     const creditsButton = screen.getByRole('button', {
-      name: 'Reparar SMG 9mm com créditos (160 CR)',
+      name: 'Reparar SMG 9mm com créditos (359 CR)',
     }) as HTMLButtonElement;
     const scrapButton = screen.getByRole('button', {
-      name: 'Reparar SMG 9mm com sucata (4× Sucata)',
+      name: 'Reparar SMG 9mm com sucata (6× Sucata)',
     }) as HTMLButtonElement;
     expect(creditsButton.disabled).toBe(false);
-    expect(scrapButton.disabled).toBe(true);
+    expect(scrapButton.disabled).toBe(false);
     await user.click(creditsButton);
-    expect(commands).toEqual([{ instanceId: 'ui-weapon', payment: 'credits' }]);
+    await user.click(scrapButton);
+    expect(commands).toEqual([
+      { instanceId: 'ui-weapon', payment: 'credits' },
+      { instanceId: 'ui-weapon', payment: 'scrap' },
+    ]);
     unsubscribe();
   });
 

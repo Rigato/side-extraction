@@ -19,8 +19,10 @@
  *   apenas o passe (já consumido na entrada) e os prêmios não extraídos se
  *   perdem;
  * - reload/abandono: `raidWasActive=true` durante a sessão; no próximo boot
- *   `applyAbandonedRun` preserva equipamento/stash/credits/progressão e
- *   restaura a mochila ao kit padrão (regra D14).
+ *   `applyAbandonedRun` aplica a penalidade de morte P5.10 (mochila/cinto e
+ *   conteúdos perdidos; armadura/capacete com 45% de perda e dano de 20%–60%
+ *   nos sobreviventes; armas nunca perdidas, mas com 20%–60% de dano),
+ *   preservando stash/cofre/credits/progressão (regra D14).
  */
 import Phaser from 'phaser';
 import type { AssetCatalog } from '../../shared/assets';
@@ -257,7 +259,7 @@ export class ArenaScene extends Phaser.Scene {
       gameBus.emit('ui:toast', {
         tone: 'warning',
         message:
-          'ARENA INTERROMPIDA — EQUIPAMENTO PRESERVADO; PRÊMIOS NÃO EXTRAÍDOS PERDIDOS.',
+          'ARENA INTERROMPIDA — MOCHILA E CINTO PERDIDOS; EQUIPAMENTO DANIFICADO; PRÊMIOS NÃO EXTRAÍDOS PERDIDOS.',
       });
     }
 

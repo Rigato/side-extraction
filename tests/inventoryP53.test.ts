@@ -895,13 +895,13 @@ describe('P5.3 — durabilidade agressiva, desgaste de armadura e reparo', () =>
     const { system } = makeSystem(save);
 
     expect(system.repairItem('worn-smg', 'credits')).toBe(true);
-    // Faltante 110/160 × value 320 × 0,6 = 132 CR exatos.
-    expect(system.getCredits()).toBe(500 - 132);
+    // P5.10: faltante 110/160 (f = 0,6875), value 320 ⇒ base convexa 280 CR.
+    expect(system.getCredits()).toBe(500 - 280);
     expect(findDef(system.getStash(), 'weapon_smg')?.instance.durability).toBe(160);
 
     // Já no máximo: recusa sem novo débito.
     expect(system.repairItem('worn-smg', 'credits')).toBe(false);
-    expect(system.getCredits()).toBe(368);
+    expect(system.getCredits()).toBe(220);
   });
 
   it('ARMOR_WEAR_PER_ABSORBED_DAMAGE=1,6 desgasta âncoras proporcionais com ceil', () => {

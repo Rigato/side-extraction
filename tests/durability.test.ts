@@ -246,22 +246,24 @@ describe('Durabilidade — funções puras de desgaste, penalidade e custo', () 
     expect(computeEquipmentWear({ absorbedDamage: 0, pieces: [] })).toEqual([]);
   });
 
-  it('custos de reparo seguem as fórmulas exatas de CR e sucata', () => {
-    // Pistola: value 180, max 200, faltando 100 (metade): ceil(0.5*180*0.6)=54.
-    expect(repairCostCredits(100, 200, 180)).toBe(54);
-    // Launcher: value 750, max 80, faltando 1: ceil((1/80)*750*0.6)=ceil(5.625)=6.
+  it('custos de reparo seguem as fórmulas convexas exatas de CR e sucata', () => {
+    // Pistola: value 180, max 200, faltando 100 (f=0.5):
+    // severity = 0,45·0,5 + 0,85·0,5^1,5 ≈ 0,52552; ceil(180×0,52552×1,1)=105.
+    expect(repairCostCredits(100, 200, 180)).toBe(105);
+    // Launcher: value 750, max 80, faltando 1: ceil(750×severity(1/80)×1,1)=6.
     expect(repairCostCredits(79, 80, 750)).toBe(6);
-    // Mínimo 1 CR quando falta qualquer coisa em item barato.
-    expect(repairCostCredits(199, 200, 1)).toBe(1);
+    // Piso de 5 CR quando falta qualquer coisa em item barato.
+    expect(repairCostCredits(199, 200, 1)).toBe(5);
     expect(repairCostCredits(200, 200, 180)).toBe(0);
 
-    // Sucata: ceil(1 + fração*3).
-    expect(repairCostScrap(100, 200)).toBe(3); // 1 + 1.5 = 2.5 → 3
-    expect(repairCostScrap(199, 200)).toBe(2); // 1.015 → 2
-    expect(repairCostScrap(0, 200)).toBe(4);
+    // Sucata (value default 0 ⇒ tier 1): ceil((0,6+4,4·f^1,35)×1).
+    expect(repairCostScrap(100, 200)).toBe(3); // f=0.5 → ceil(2,326)=3
+    expect(repairCostScrap(199, 200)).toBe(1); // f=0.005 → ceil(0,603)=1
+    expect(repairCostScrap(0, 200)).toBe(5); // f=1 → ceil(5)=5
     expect(repairCostScrap(200, 200)).toBe(0);
 
     const view = getRepairCosts(item('w', 'weapon_smg', { durability: 150 }));
+    // SMG (value 320, max 160), faltando 10/160 = 0,0625.
     expect(view).toMatchObject({
       current: 150,
       max: 160,
@@ -269,11 +271,15 @@ describe('Durabilidade — funções puras de desgaste, penalidade e custo', () 
       fraction: 10 / 160,
       percent: 94,
       full: false,
-      creditsCost: Math.ceil((10 / 160) * (ITEM_DEFS.weapon_smg?.value ?? 0) * 0.6),
-      scrapCost: 2,
+      creditsCost: 15,
+      scrapCost: 1,
     });
-    expect(view?.creditsCost).toBe(12);
-    expect(repairCostScrap(150, 160)).toBe(2);
+    expect(view?.creditsCost).toBe(
+      repairCostCredits(150, 160, ITEM_DEFS.weapon_smg?.value ?? 0),
+    );
+    expect(view?.scrapCost).toBe(
+      repairCostScrap(150, 160, 1, ITEM_DEFS.weapon_smg?.value ?? 0),
+    );
     expect(getRepairCosts(item('scrap', 'loot_scrap'))).toBeNull();
     expect(getRepairCosts(item('w', 'weapon_pistol'))).toMatchObject({
       full: true,
@@ -487,16 +493,16 @@ describe('Durabilidade — reparo no Abrigo', () => {
     expect(system.repairItem('pistol-damaged', 'credits')).toBe(true);
 
     expect(bus.getInventory()?.revision).toBe(revision + 1);
-    expect(system.getCredits()).toBe(490); // 500 - 10 (faltando 10/110 de value 180 × 0,6)
-    expect(bus.getInventory()?.credits).toBe(490);
+    expect(system.getCredits()).toBe(487); // 500 - 13 (curva convexa, f=10/110, value 180)
+    expect(bus.getInventory()?.credits).toBe(487);
     expect(system.getStash().items[0]?.instance.durability).toBe(110);
     expect(vi.mocked(sink.schedule)).toHaveBeenCalledTimes(1);
     const saved = vi.mocked(sink.schedule).mock.calls.at(-1)?.[0];
     expect(saved?.stash.items[0]?.instance.durability).toBe(110);
-    expect(saved?.credits).toBe(490);
+    expect(saved?.credits).toBe(487);
     expect(toasts.at(-1)).toEqual({
       tone: 'success',
-      message: 'Reparado: Pistola 9mm · -10 CR.',
+      message: 'Reparado: Pistola 9mm · -13 CR.',
     });
   });
 
@@ -574,15 +580,15 @@ describe('Durabilidade — reparo no Abrigo', () => {
       }),
     });
 
-    // Armadura equipada: basic max 105, valor 120, faltando 15/105 → ceil((15/105)*120*0.6)=ceil(10,286)=11.
+    // Armadura equipada: basic max 105, valor 120, faltando 15/105 (f=1/7) → 15 CR.
     expect(system.repairItem('armor-eq', 'credits')).toBe(true);
     expect(system.getEquipment().armor?.durability).toBe(105);
-    expect(system.getCredits()).toBe(89);
+    expect(system.getCredits()).toBe(85);
 
-    // Armadura na mochila: light max 85, valor 75, faltando 10/85 → ceil((10/85)*75*0.6)=ceil(5,294)=6.
+    // Armadura na mochila: light max 85, valor 75, faltando 10/85 → 8 CR.
     expect(system.repairItem('armor-bag', 'credits')).toBe(true);
     expect(system.getBackpack().items[0]?.instance.durability).toBe(85);
-    expect(system.getCredits()).toBe(83);
+    expect(system.getCredits()).toBe(77);
   });
 
   it('item cheio, inválido, desconhecido ou não durável é recusado sem mutação', () => {
@@ -646,11 +652,11 @@ describe('Durabilidade — reparo no Abrigo', () => {
     });
     const revision = bus.getInventory()?.revision ?? 0;
 
-    // Pistola: 10 CR; tem 9.
+    // Pistola: 13 CR; tem 9.
     expect(system.repairItem('pistol', 'credits')).toBe(false);
     expect(toasts.at(-1)).toEqual({
       tone: 'warning',
-      message: 'Créditos insuficientes: reparo de Pistola 9mm custa 10 CR.',
+      message: 'Créditos insuficientes: reparo de Pistola 9mm custa 13 CR.',
     });
 
     // SMG: 3 sucatas; só há 1 na stash (o cinto não conta).
@@ -724,7 +730,7 @@ describe('Durabilidade — reparo no Abrigo', () => {
     });
 
     bus.emit('cmd:repairItem', { instanceId: 'pistol', payment: 'credits' });
-    expect(system.getCredits()).toBe(90);
+    expect(system.getCredits()).toBe(87);
     expect(system.getStash().items[0]?.instance.durability).toBe(110);
   });
 });
@@ -733,20 +739,23 @@ describe('Durabilidade — desconto de custo de reparo (WP3.2)', () => {
   it('aplica multiplicador 0,85 em créditos e sucata sem alterar o neutro ×1', () => {
     const def = getItemDef('weapon_smg');
     const damaged = item('w-smg', 'weapon_smg', { durability: 0 });
+    // SMG value 320, f=1: créditos 458; sucata tier 2 = 7.
     expect(getRepairCosts(damaged, def)).toMatchObject({
-      creditsCost: 192,
-      scrapCost: 4,
+      creditsCost: 458,
+      scrapCost: 7,
     });
+    // Desconto incide sobre o inteiro final: floor(458×0,85)=389; floor(7×0,85)=5.
     expect(getRepairCosts(damaged, def, 0.85)).toMatchObject({
-      creditsCost: 163,
-      scrapCost: 3,
+      creditsCost: 389,
+      scrapCost: 5,
     });
-    expect(repairCostCredits(0, 300, 320)).toBe(192);
-    expect(repairCostCredits(0, 300, 320, 0.85)).toBe(163);
-    expect(repairCostScrap(0, 300)).toBe(4);
-    expect(repairCostScrap(0, 300, 0.85)).toBe(3);
+    expect(repairCostCredits(0, 300, 320)).toBe(458);
+    expect(repairCostCredits(0, 300, 320, 0.85)).toBe(389);
+    expect(repairCostScrap(0, 300)).toBe(5);
+    expect(repairCostScrap(0, 300, 0.85)).toBe(4);
     // Nunca desce abaixo de 1 unidade/CR quando há fração faltante.
     expect(repairCostScrap(199, 200, 0.85)).toBe(1);
+    expect(repairCostCredits(199, 200, 1, 0.85)).toBe(4);
   });
 });
 
