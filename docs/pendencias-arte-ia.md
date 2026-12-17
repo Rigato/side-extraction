@@ -14,8 +14,8 @@ Este documento registra todos os assets que foram produzidos em **modo vetorial/
 | :--- | :--- | :---: | :---: | :---: | :---: |
 | `pet_companion_idle` | `assets/world/props/pet_companion_idle.png` | `24×24` → `72×72` | `{12, 12}` | **CONCLUÍDO em IA** *(Pacote B)* | ~~Alta~~ |
 | `pet_companion_move` | `assets/world/props/pet_companion_move.png` | `24×24` → `72×72` | `{12, 12}` | **CONCLUÍDO em IA** *(Pacote B)* | ~~Alta~~ |
-| `prop_extraction_terminal_idle` | `assets/world/props/extraction_terminal_idle.png` | `36×56` → `108×168` | `{18, 56}` | Vetorial HD 3× ativo | **Média** (prop hero da extração sob pressão) |
-| `prop_extraction_terminal_active` | `assets/world/props/extraction_terminal_active.png` | `36×56` → `108×168` | `{18, 56}` | Vetorial HD 3× ativo | **Média** (mesma silhueta de `_idle`, com alarme ativo) |
+| `prop_extraction_terminal_idle` | `assets/world/props/extraction_terminal_idle.png` | `36×56` → `108×168` | `{18, 56}` | **CONCLUÍDO em IA** *(Pacote D)* | ~~Média~~ |
+| `prop_extraction_terminal_active` | `assets/world/props/extraction_terminal_active.png` | `36×56` → `108×168` | `{18, 56}` | **CONCLUÍDO em IA** *(Pacote D)* | ~~Média~~ |
 | `icon_pet_safe` | `assets/ui/icons/icon_pet_safe.png` | `32×32` → `96×96` | `{16, 16}` | Vetorial HD 3× ativo | **Baixa** (ícone técnico 32×32, já lê bem) |
 | `icon_workbench` | `assets/ui/icons/icon_workbench.png` | `32×32` → `96×96` | `{16, 16}` | Vetorial HD 3× ativo | **Baixa** (ícone técnico 32×32, já lê bem) |
 | `icon_disassemble` | `assets/ui/icons/icon_disassemble.png` | `32×32` → `96×96` | `{16, 16}` | Vetorial HD 3× ativo | **Baixa** (ícone técnico 32×32, já lê bem) |
@@ -50,9 +50,9 @@ Este documento registra todos os assets que foram produzidos em **modo vetorial/
 
 | Bioma | Chaves (`asset_catalog.json`) | Lógico → HD 3× | Prioridade de Upgrade IA |
 | :--- | :--- | :---: | :---: |
-| **Shopping Soterrado (`mall`, 8)** | `tile_mall_floor/wall/platform`, `bg_mall_storefront`, `prop_mall_kiosk`, `prop_mall_neon_sign`, `prop_mall_mannequin`, `fx_mall_glass_shatter` | `48×48`..`216×96` (×3) | **Média** (1 prancha tiles/props + 1 painel bg quando resetar) |
-| **Metrô Alagado (`metro`, 8)** | `tile_metro_floor/wall/platform`, `bg_metro_tunnel`, `prop_metro_turnstile`, `prop_metro_car_wreck`, `prop_water_electrified_1/2` | `48×48`..`216×96` (×3) | **Média** (vagão e azulejos ganham muito detalhe pintado via IA) |
-| **Laboratórios (`labs`, 8)** | `tile_labs_floor/wall/platform`, `bg_labs_containment`, `prop_labs_cryo_pod`, `prop_labs_console`, `fx_gas_cloud_1/2` | `48×48`..`216×96` (×3) | **Média** (cápsula cryo e painéis estéreis) |
+| **Shopping Soterrado (`mall`, 5 restantes)** | `tile_mall_floor/wall/platform`, `bg_mall_storefront`, `fx_mall_glass_shatter` *(props `kiosk/neon_sign/mannequin` **CONCLUÍDOS em IA — Pacote D**)* | `48×48`..`216×96` (×3) | **Baixa** |
+| **Metrô Alagado (`metro`, 6 restantes)** | `tile_metro_floor/wall/platform`, `bg_metro_tunnel`, `prop_water_electrified_1/2` *(props `turnstile/car_wreck` **CONCLUÍDOS em IA — Pacote D**)* | `48×48`..`216×96` (×3) | **Baixa** |
+| **Laboratórios (`labs`, 6 restantes)** | `tile_labs_floor/wall/platform`, `bg_labs_containment`, `fx_gas_cloud_1/2` *(props `cryo_pod/console` **CONCLUÍDOS em IA — Pacote D**)* | `48×48`..`216×96` (×3) | **Baixa** |
 
 ---
 
@@ -61,9 +61,9 @@ Este documento registra todos os assets que foram produzidos em **modo vetorial/
 | Grupo | Chaves (`asset_catalog.json`) | Lógico → HD 3× | Prioridade de Upgrade IA |
 | :--- | :--- | :---: | :---: |
 | **Base 2D Arquitetura (4)** | `tile_base_floor/wall/platform`, `bg_base_bunker` | `48×48`..`216×96` (×3) | **Média** (painel bunker aconchegante) |
-| **6 Estações da Base (6)** | `prop_base_elevator`, `prop_base_weapon_rack`, `prop_base_med_cabinet`, `prop_base_ammo_crate`, `prop_base_workbench`, `prop_base_pet_station` | `36×48`..`56×68` (×3) | **Média** (1 prancha 3×2 quando resetar) |
-| **4 NPCs (4)** | `npc_trader_idle`, `npc_mechanic_idle`, `npc_medic_idle`, `npc_pet_handler_idle` *(retratos `ui_portrait_mechanic/medic/pet_handler` **CONCLUÍDOS em IA** via `process_p5_ai_pack_a.py`!)* | `36×44` (×3) | **Média** |
-| **Talentos, Quick-Stack & Arena (7)** | `icon_skill_combat/logistics/survival`, `icon_quick_stack`, `icon_arena_pass`, `prop_arena_gate`, `bg_arena_pit` | `32×32`..`216×96` (×3) | **Baixa** (ícones vetoriais já estão nítidos) |
+| **6 Estações da Base (6)** | `prop_base_elevator`, `prop_base_weapon_rack`, `prop_base_med_cabinet`, `prop_base_ammo_crate`, `prop_base_workbench`, `prop_base_pet_station` | `36×48`..`56×68` (×3) | **CONCLUÍDO em IA** *(Pacote D)* |
+| **4 NPCs (4)** | `npc_trader_idle`, `npc_mechanic_idle`, `npc_medic_idle`, `npc_pet_handler_idle` | `36×44` (×3) | **CONCLUÍDO em IA** *(Pacote D)* |
+| **Talentos, Quick-Stack & Arena (6 restantes)** | `icon_skill_combat/logistics/survival`, `icon_quick_stack`, `icon_arena_pass`, `bg_arena_pit` *(`prop_arena_gate` **CONCLUÍDO em IA — Pacote D**)* | `32×32`..`216×96` (×3) | **Baixa** |
 
 ---
 
@@ -72,8 +72,8 @@ Este documento registra todos os assets que foram produzidos em **modo vetorial/
 | Grupo | Chaves (`asset_catalog.json`) | Lógico → HD 3× | Prioridade de Upgrade IA |
 | :--- | :--- | :---: | :---: |
 | **UI & Multitool (3)** | `icon_multitool`, `icon_save_slot`, `icon_brightness` | `32×32` → `96×96` | **Baixa** |
-| **3 Caixas Temáticas (3)** | `prop_crate_military`, `prop_crate_medical`, `prop_crate_tech` | `36×28` → `108×84` | **Média** (combinar com gatilhos em 1 prancha) |
-| **Gatilhos & Terminal Silencioso (8)** | `prop_silent_lever_off/on`, `prop_hacker_terminal_idle/done`, `prop_override_panel_locked/open`, `prop_extraction_silent_locked/ready` | `28×36`..`36×56` (×3) | **Média** (manter silhuetas idênticas off↔on) |
+| **3 Caixas Temáticas (3)** | `prop_crate_military`, `prop_crate_medical`, `prop_crate_tech` | `36×28` → `108×84` | **CONCLUÍDO em IA** *(Pacote D)* |
+| **Gatilhos & Terminal Silencioso (6 restantes)** | `prop_silent_lever_off/on`, `prop_hacker_terminal_idle/done`, `prop_override_panel_locked/open` *(`prop_extraction_silent_locked/ready` **CONCLUÍDOS em IA — Pacote D**)* | `28×36`..`36×42` (×3) | **Baixa** |
 
 ---
 

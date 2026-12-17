@@ -3910,8 +3910,7 @@
       "tags": [
         "world",
         "prop",
-        "biome:mall",
-        "ai-upgrade-pending"
+        "biome:mall"
       ],
       "available": true
     },
@@ -3936,8 +3935,7 @@
         "world",
         "prop",
         "emissive",
-        "biome:mall",
-        "ai-upgrade-pending"
+        "biome:mall"
       ],
       "available": true
     },
@@ -3961,8 +3959,7 @@
       "tags": [
         "world",
         "prop",
-        "biome:mall",
-        "ai-upgrade-pending"
+        "biome:mall"
       ],
       "available": true
     },
@@ -4113,8 +4110,7 @@
       "tags": [
         "world",
         "prop",
-        "biome:metro",
-        "ai-upgrade-pending"
+        "biome:metro"
       ],
       "available": true
     },
@@ -4138,8 +4134,7 @@
       "tags": [
         "world",
         "prop",
-        "biome:metro",
-        "ai-upgrade-pending"
+        "biome:metro"
       ],
       "available": true
     },
@@ -4322,8 +4317,7 @@
         "world",
         "prop",
         "emissive",
-        "biome:labs",
-        "ai-upgrade-pending"
+        "biome:labs"
       ],
       "available": true
     },
@@ -4348,8 +4342,7 @@
         "world",
         "prop",
         "emissive",
-        "biome:labs",
-        "ai-upgrade-pending"
+        "biome:labs"
       ],
       "available": true
     },
@@ -4531,8 +4524,7 @@
         "prop",
         "base",
         "interactive",
-        "emissive",
-        "ai-upgrade-pending"
+        "emissive"
       ],
       "available": true
     },
@@ -4557,8 +4549,7 @@
         "world",
         "prop",
         "base",
-        "interactive",
-        "ai-upgrade-pending"
+        "interactive"
       ],
       "available": true
     },
@@ -4583,8 +4574,7 @@
         "world",
         "prop",
         "base",
-        "interactive",
-        "ai-upgrade-pending"
+        "interactive"
       ],
       "available": true
     },
@@ -4609,8 +4599,7 @@
         "world",
         "prop",
         "base",
-        "interactive",
-        "ai-upgrade-pending"
+        "interactive"
       ],
       "available": true
     },
@@ -4636,8 +4625,7 @@
         "prop",
         "base",
         "interactive",
-        "emissive",
-        "ai-upgrade-pending"
+        "emissive"
       ],
       "available": true
     },
@@ -4663,8 +4651,7 @@
         "prop",
         "base",
         "interactive",
-        "emissive",
-        "ai-upgrade-pending"
+        "emissive"
       ],
       "available": true
     },
@@ -4693,8 +4680,7 @@
       "tags": [
         "npc",
         "base",
-        "trader",
-        "ai-upgrade-pending"
+        "trader"
       ],
       "available": true
     },
@@ -4723,8 +4709,7 @@
       "tags": [
         "npc",
         "base",
-        "mechanic",
-        "ai-upgrade-pending"
+        "mechanic"
       ],
       "available": true
     },
@@ -4753,8 +4738,7 @@
       "tags": [
         "npc",
         "base",
-        "medic",
-        "ai-upgrade-pending"
+        "medic"
       ],
       "available": true
     },
@@ -4783,8 +4767,7 @@
       "tags": [
         "npc",
         "base",
-        "pet-handler",
-        "ai-upgrade-pending"
+        "pet-handler"
       ],
       "available": true
     },
@@ -5008,8 +4991,7 @@
         "prop",
         "arena",
         "interactive",
-        "emissive",
-        "ai-upgrade-pending"
+        "emissive"
       ],
       "available": true
     },
@@ -5137,8 +5119,7 @@
         "world",
         "prop",
         "container",
-        "loot:military",
-        "ai-upgrade-pending"
+        "loot:military"
       ],
       "available": true
     },
@@ -5163,8 +5144,7 @@
         "world",
         "prop",
         "container",
-        "loot:medical",
-        "ai-upgrade-pending"
+        "loot:medical"
       ],
       "available": true
     },
@@ -5190,8 +5170,7 @@
         "prop",
         "container",
         "loot:tech",
-        "emissive",
-        "ai-upgrade-pending"
+        "emissive"
       ],
       "available": true
     },
@@ -5377,8 +5356,7 @@
         "world",
         "prop",
         "extraction",
-        "silent",
-        "ai-upgrade-pending"
+        "silent"
       ],
       "available": true
     },
@@ -5404,8 +5382,7 @@
         "prop",
         "extraction",
         "silent",
-        "emissive",
-        "ai-upgrade-pending"
+        "emissive"
       ],
       "available": true
     },

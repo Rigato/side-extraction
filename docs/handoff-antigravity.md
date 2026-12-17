@@ -1,7 +1,7 @@
-# Handoff Antigravity — Side Extraction (Pós-P5.11 + Pacotes IA A/B/C)
+# Handoff Antigravity — Side Extraction (Pós-P5.11 + Pacotes IA A/B/C/D)
 
 **Data:** 2026-12-17  
-**HEAD em `origin/main`:** `209903c` + lote arte IA Pacotes B e C  
+**HEAD em `origin/main`:** `976859c` + Pacote D de arte IA  
 **URLs publicadas (GitHub Pages):**  
 * Jogo: `https://rigato.github.io/side-extraction/` (boot padrão abre o Menu Principal com 3 slots de save)  
 * Asset Lab: `https://rigato.github.io/side-extraction/?lab=1`
@@ -52,8 +52,8 @@ Todos os ciclos planejados a partir do brainstorm original foram implementados, 
 ## 3. Estado da Arte, Catálogo e Cota do Nano Banana
 
 * **Catálogo (`./public/assets/asset_catalog.json`):** **211 entradas validadas** (`0` faltantes):
-  * **119 PNGs HD 3× de produção IA (Nano Banana):** Chibi 1.6H base + Lote P0 + Pacote A (3 retratos NPC + 10 itens valiosos) + Pacote B (4 armas novas + 2 coronhas + C4 + Mini-Drone) + Pacote C (Mutantes + Boss Warden + Heavy + Researcher).
-  * **83 PNGs HD 3× vetoriais provisórios** restantes (props/tiles/ícones técnicos marcados com `"ai-upgrade-pending"` em `./docs/pendencias-arte-ia.md`).
+  * **144 PNGs HD 3× de produção IA (Nano Banana):** Chibi 1.6H base + Lote P0 + Pacote A (3 retratos NPC + 10 itens valiosos) + Pacote B (4 armas novas + 2 coronhas + C4 + Mini-Drone) + Pacote C (Mutantes + Boss Warden + Heavy + Researcher) + Pacote D (4 NPCs físicos da Base + 6 estações da Base + 3 caixas temáticas + 4 terminais de extração + Portão da Arena + 7 props hero dos biomas Shopping/Metrô/Labs).
+  * **58 PNGs HD 3× vetoriais provisórios** restantes (apenas tiles `48×48`, 5 fundos escuros `bg_*`, FX de gás/água/anomalias, 6 gatilhos pequenos e 26 ícones técnicos `32×32`).
   * **9 texturas procedurais 1×** de iluminação/atmosfera (`./scripts/assets/generate_lighting_assets.py`).
 * **Cota de Geração de Imagem (Nano Banana / Google AI Pro):**
   * Atingiu o **teto semanal** em `2026-12-14 10:59 BRT` (`HTTP 429 RESOURCE_EXHAUSTED`, reset reportado `75h33m` → **previsão de renovação: `2026-12-17 ~14:30 BRT`**).
