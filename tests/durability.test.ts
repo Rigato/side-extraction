@@ -574,15 +574,15 @@ describe('Durabilidade — reparo no Abrigo', () => {
       }),
     });
 
-    // Armadura equipada: basic max 105, faltando 15/105 → ceil((15/105)*60*0.6)=ceil(5,143)=6.
+    // Armadura equipada: basic max 105, valor 120, faltando 15/105 → ceil((15/105)*120*0.6)=ceil(10,286)=11.
     expect(system.repairItem('armor-eq', 'credits')).toBe(true);
     expect(system.getEquipment().armor?.durability).toBe(105);
-    expect(system.getCredits()).toBe(94);
+    expect(system.getCredits()).toBe(89);
 
-    // Armadura na mochila: light max 85, faltando 10/85 → ceil((10/85)*90*0.6)=ceil(6,353)=7.
+    // Armadura na mochila: light max 85, valor 75, faltando 10/85 → ceil((10/85)*75*0.6)=ceil(5,294)=6.
     expect(system.repairItem('armor-bag', 'credits')).toBe(true);
     expect(system.getBackpack().items[0]?.instance.durability).toBe(85);
-    expect(system.getCredits()).toBe(87);
+    expect(system.getCredits()).toBe(83);
   });
 
   it('item cheio, inválido, desconhecido ou não durável é recusado sem mutação', () => {

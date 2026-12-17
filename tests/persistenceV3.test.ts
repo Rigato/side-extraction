@@ -122,19 +122,16 @@ describe('SaveV4 — defaults e round-trip', () => {
     expect(save.loadout.equipment.belt).toBeNull();
     expect(save.loadout.equipment.backpack?.defId).toBe('equip_backpack_pouch');
 
-    // Pochete 3×3 com exatamente 3 entradas: 2 medkits (4 células) + 120× 9mm (1 célula) = 5/9.
+    // Pochete 3×3 com exatamente 2 entradas (P5.9): 1 pilha de 2 medkits (1×1) + 120× 9mm (1×1) = 2/9.
     expect(save.backpack.width).toBe(3);
     expect(save.backpack.height).toBe(3);
-    expect(save.backpack.items).toHaveLength(3);
+    expect(save.backpack.items).toHaveLength(2);
 
     const medkitEntries = save.backpack.items.filter(
       (entry) => entry.instance.defId === 'item_medkit',
     );
-    expect(medkitEntries).toHaveLength(2);
-    expect(medkitEntries.map((entry) => entry.instance.quantity)).toEqual([1, 1]);
-    expect(medkitEntries[0]?.instance.instanceId).not.toBe(
-      medkitEntries[1]?.instance.instanceId,
-    );
+    expect(medkitEntries).toHaveLength(1);
+    expect(medkitEntries.map((entry) => entry.instance.quantity)).toEqual([2]);
 
     const ammoEntries = save.backpack.items.filter(
       (entry) => entry.instance.defId === 'ammo_9mm',
@@ -144,7 +141,7 @@ describe('SaveV4 — defaults e round-trip', () => {
 
     expect(
       save.backpack.items.map((entry) => entry.instance.defId).sort(),
-    ).toEqual(['ammo_9mm', 'item_medkit', 'item_medkit']);
+    ).toEqual(['ammo_9mm', 'item_medkit']);
     expect(save.belt).toEqual({ width: 3, height: 1, items: [] });
     expect(save.safeGrid).toEqual({ width: 2, height: 2, items: [] });
     expect(save.credits).toBe(STARTING_CREDITS);
@@ -173,7 +170,7 @@ describe('SaveV4 — defaults e round-trip', () => {
       parsed.save.backpack.items
         .filter((entry) => entry.instance.defId === 'item_medkit')
         .map((entry) => entry.instance.quantity),
-    ).toEqual([1, 1]);
+    ).toEqual([2]);
     expect(
       parsed.save.backpack.items.find((entry) => entry.instance.defId === 'ammo_9mm')
         ?.instance.quantity,
@@ -198,17 +195,16 @@ describe('SaveV4 — defaults e round-trip', () => {
 
     expect(backpack.width).toBe(8);
     expect(backpack.height).toBe(6);
-    expect(backpack.items).toHaveLength(3);
+    expect(backpack.items).toHaveLength(2);
     expect(backpack.items.map((entry) => entry.instance.defId).sort()).toEqual([
       'ammo_9mm',
-      'item_medkit',
       'item_medkit',
     ]);
     expect(
       backpack.items
         .filter((entry) => entry.instance.defId === 'item_medkit')
         .map((entry) => entry.instance.quantity),
-    ).toEqual([1, 1]);
+    ).toEqual([2]);
     expect(
       backpack.items.find((entry) => entry.instance.defId === 'ammo_9mm')?.instance
         .quantity,
@@ -317,13 +313,12 @@ describe('migração v1/v2/v3 → v4', () => {
     expect(parsed.backpack.items.map((entry) => entry.instance.defId).sort()).toEqual([
       'ammo_9mm',
       'item_medkit',
-      'item_medkit',
     ]);
     expect(
       parsed.backpack.items
         .filter((entry) => entry.instance.defId === 'item_medkit')
         .map((entry) => entry.instance.quantity),
-    ).toEqual([1, 1]);
+    ).toEqual([2]);
     expect(
       parsed.backpack.items.find((entry) => entry.instance.defId === 'ammo_9mm')
         ?.instance.quantity,
@@ -362,17 +357,16 @@ describe('migração v1/v2/v3 → v4', () => {
     expect(parsed.raidWasActive).toBe(false);
     expect(parsed.backpack.width).toBe(8);
     expect(parsed.backpack.height).toBe(6);
-    expect(parsed.backpack.items).toHaveLength(3);
+    expect(parsed.backpack.items).toHaveLength(2);
     expect(parsed.backpack.items.map((entry) => entry.instance.defId).sort()).toEqual([
       'ammo_9mm',
-      'item_medkit',
       'item_medkit',
     ]);
     expect(
       parsed.backpack.items
         .filter((entry) => entry.instance.defId === 'item_medkit')
         .map((entry) => entry.instance.quantity),
-    ).toEqual([1, 1]);
+    ).toEqual([2]);
     expect(
       parsed.backpack.items.find((entry) => entry.instance.defId === 'ammo_9mm')
         ?.instance.quantity,
@@ -849,7 +843,6 @@ describe('compatibilidade de escrita (InventorySystem/SaveSystem pré-WP1)', () 
     expect(parsed.backpack.items.map((entry) => entry.instance.defId).sort()).toEqual([
       'ammo_9mm',
       'item_medkit',
-      'item_medkit',
     ]);
     // A mochila básica (novo grid 6×5) é a grade usada quando o writer omite backpack.
     expect(parsed.backpack.width).toBe(6);
@@ -869,19 +862,18 @@ describe('compatibilidade de escrita (InventorySystem/SaveSystem pré-WP1)', () 
 
     const parsed = requireOk(raw);
 
-    expect(parsed.backpack.items).toHaveLength(3);
+    expect(parsed.backpack.items).toHaveLength(2);
     expect(parsed.backpack.width).toBe(8);
     expect(parsed.backpack.height).toBe(6);
     expect(parsed.backpack.items.map((entry) => entry.instance.defId).sort()).toEqual([
       'ammo_9mm',
-      'item_medkit',
       'item_medkit',
     ]);
     expect(
       parsed.backpack.items
         .filter((entry) => entry.instance.defId === 'item_medkit')
         .map((entry) => entry.instance.quantity),
-    ).toEqual([1, 1]);
+    ).toEqual([2]);
     expect(
       parsed.backpack.items.find((entry) => entry.instance.defId === 'ammo_9mm')
         ?.instance.quantity,
@@ -895,7 +887,7 @@ describe('compatibilidade de escrita (InventorySystem/SaveSystem pré-WP1)', () 
     const backpack = createDefaultBackpack({ takenIds: taken });
 
     const ids = backpack.items.map((entry) => entry.instance.instanceId);
-    expect(ids).toHaveLength(3);
+    expect(ids).toHaveLength(2);
     for (const id of ids) {
       expect(taken.has(id)).toBe(false);
     }
@@ -1463,7 +1455,7 @@ describe('compatibilidade de saves reais legados (v1–v4 P1/P2-A)', () => {
     expect(p2.loadout.weapons[1]?.instanceId).toBe('v2-shotgun');
     expect(p2.loadout.activeIndex).toBe(1);
     expect(p2.stash.items.map((entry) => entry.instance.instanceId)).toContain('v1-scrap');
-    expect(p2.backpack.items).toHaveLength(3);
+    expect(p2.backpack.items).toHaveLength(2);
     expect(p2.safeGrid).toEqual({ width: 2, height: 2, items: [] });
 
     const p3 = requireOk(v3);
@@ -1620,7 +1612,7 @@ describe('compatibilidade de saves reais legados (v1–v4 P1/P2-A)', () => {
     const parsed = requireOk(serializeSave(partial));
     expect(parsed.belt).toEqual({ width: 5, height: 1, items: [] });
     expect(parsed.backpack).toMatchObject({ width: 8, height: 6 });
-    expect(parsed.backpack.items).toHaveLength(3);
+    expect(parsed.backpack.items).toHaveLength(2);
     // Round-trip do que foi gravado continua válido.
     expect(requireOk(serializeSave(parsed)).backpack).toMatchObject({
       width: 8,
@@ -2260,13 +2252,13 @@ describe('P5.3 — petUnlocked: migração retrocompatível e inferência pelo c
     expect(v1.backpack).toMatchObject({ width: 8, height: 6 });
     const v1RoundTrip = requireOk(serializeSave(v1));
     expect(v1RoundTrip.backpack).toMatchObject({ width: 8, height: 6 });
-    expect(v1RoundTrip.backpack.items).toHaveLength(3);
+    expect(v1RoundTrip.backpack.items).toHaveLength(2);
 
     const v2 = requireOk(parseV2());
     expect(v2.backpack).toMatchObject({ width: 8, height: 6 });
     const v2RoundTrip = requireOk(serializeSave(v2));
     expect(v2RoundTrip.backpack).toMatchObject({ width: 8, height: 6 });
-    expect(v2RoundTrip.backpack.items).toHaveLength(3);
+    expect(v2RoundTrip.backpack.items).toHaveLength(2);
   });
 });
 

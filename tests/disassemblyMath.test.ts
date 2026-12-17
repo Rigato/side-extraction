@@ -382,7 +382,7 @@ describe('preservação das regras antigas de desmontagem', () => {
     expect(disassemblyYield('weapon_smg')).toEqual({ scrap: 4, electronics: 0 });
     expect(disassemblyYield('weapon_shotgun')).toEqual({ scrap: 6, electronics: 1 });
     expect(disassemblyYield('mod_optic')).toEqual({ scrap: 1, electronics: 1 });
-    expect(disassemblyYield('equip_body_armor_basic')).toEqual({ scrap: 1, electronics: 1 });
+    expect(disassemblyYield('equip_body_armor_basic')).toEqual({ scrap: 3, electronics: 1 });
     expect(formatDisassemblyYield(disassemblyYield('weapon_shotgun'))).toBe(
       '6× Sucata · 1× Eletrônicos',
     );

@@ -60,7 +60,7 @@ import {
 } from '../../shared/raid';
 import { SceneKeys } from '../../shared/routes';
 import type { RunStatus, UiMode } from '../../shared/state';
-import { MEDKIT_HEAL_AMOUNT, getWeaponDef } from '../../shared/weapons';
+import { getConsumableDef, getWeaponDef } from '../../shared/weapons';
 import { getGameBootContext } from '../assets/bootstrap';
 import { Player } from '../entities/Player';
 import type { EnemySpawnConfig } from '../entities/enemies/enemyArchetypes';
@@ -271,17 +271,18 @@ export class ArenaScene extends Phaser.Scene {
         this.grapple?.setWeightRatio(ratio);
       },
       onUseItem: (_item, def) => {
-        if (def.id === 'item_medkit') {
+        const healAmount = getConsumableDef(def.id)?.healAmount;
+        if (healAmount !== undefined && healAmount > 0) {
           if (!this.player.isAlive()) {
             return false;
           }
           const healMultiplier =
             this.inventory.getSkillModifiers().medkitHealMultiplier;
-          const healed = this.player.heal(MEDKIT_HEAL_AMOUNT * healMultiplier);
+          const healed = this.player.heal(healAmount * healMultiplier);
           if (healed <= 0) {
             gameBus.emit('ui:toast', {
               tone: 'warning',
-              message: 'HP já está cheio.',
+              message: `${def.name.toUpperCase()} — HP já está cheio.`,
             });
             return false;
           }
@@ -728,21 +729,32 @@ export class ArenaScene extends Phaser.Scene {
     };
   }
 
-  private findMedkit(): { container: 'backpack' | 'belt'; instanceId: string } | null {
-    const inBackpack = this.inventory
-      .getBackpack()
-      .items.find((cell) => cell.instance.defId === 'item_medkit');
-    if (inBackpack) {
-      return {
-        container: 'backpack',
-        instanceId: inBackpack.instance.instanceId,
-      };
-    }
-    const inBelt = this.inventory
-      .getBeltGrid()
-      ?.items.find((cell) => cell.instance.defId === 'item_medkit');
-    if (inBelt) {
-      return { container: 'belt', instanceId: inBelt.instance.instanceId };
+  private isMedkitDefId(defId: string): boolean {
+    return defId === 'item_medkit' || defId === 'item_medkit_large';
+  }
+
+  private findMedkit(): {
+    container: 'backpack' | 'belt';
+    instanceId: string;
+    defId: string;
+  } | null {
+    const grids: Array<{
+      container: 'backpack' | 'belt';
+      items: readonly { instance: { defId: string; instanceId: string } }[];
+    }> = [
+      { container: 'backpack', items: this.inventory.getBackpack().items },
+      { container: 'belt', items: this.inventory.getBeltGrid()?.items ?? [] },
+    ];
+    for (const grid of grids) {
+      for (const cell of grid.items) {
+        if (this.isMedkitDefId(cell.instance.defId)) {
+          return {
+            container: grid.container,
+            instanceId: cell.instance.instanceId,
+            defId: cell.instance.defId,
+          };
+        }
+      }
     }
     return null;
   }
@@ -765,7 +777,10 @@ export class ArenaScene extends Phaser.Scene {
       if (!this.inventory.moveItem('belt', 'backpack', instanceId)) {
         gameBus.emit('ui:toast', {
           tone: 'warning',
-          message: 'MOCHILA CHEIA — SEM ESPAÇO PARA O MEDKIT DO CINTO.',
+          message:
+            medkit.defId === 'item_medkit_large'
+              ? 'MOCHILA CHEIA — SEM ESPAÇO PARA O MEDKIT TÁTICO DO CINTO.'
+              : 'MOCHILA CHEIA — SEM ESPAÇO PARA O MEDKIT DO CINTO.',
         });
         return;
       }

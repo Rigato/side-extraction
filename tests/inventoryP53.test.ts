@@ -157,16 +157,16 @@ function progressionWithXp(
 /* -------------------------------------------------------------------------- */
 
 describe('P5.3 — peso estilo Tarkov', () => {
-  it('save inicial P5.5: 5,05 kg / 18 kg (teto 21,6) com pochete 0,25 + pistola 1,2 + kit 3,6', () => {
+  it('save inicial P5.9: 4,15 kg / 18 kg (teto 21,6) com pochete 0,25 + pistola 1,2 + kit 2,7', () => {
     const { system } = makeSystem(createDefaultSave({ now: FIXED_NOW }));
 
-    expect(system.getBackpackWeightKg()).toBeCloseTo(3.6, 6);
-    expect(system.getCarriedWeightKg()).toBeCloseTo(5.05, 6);
+    expect(system.getBackpackWeightKg()).toBeCloseTo(2.7, 6);
+    expect(system.getCarriedWeightKg()).toBeCloseTo(4.15, 6);
     expect(system.getMaxCarryWeightKg()).toBe(18);
     expect(system.getMaxCarryLimitKg()).toBeCloseTo(21.6, 6);
-    expect(system.getWeightRatio()).toBeCloseTo(5.05 / 18, 6);
+    expect(system.getWeightRatio()).toBeCloseTo(4.15 / 18, 6);
     const uiWeight = system.getInventoryUiState().weight;
-    expect(uiWeight.kg).toBeCloseTo(5.05, 6);
+    expect(uiWeight.kg).toBeCloseTo(4.15, 6);
     expect(uiWeight.maxKg).toBe(18);
     expect(uiWeight.band).toBe('light');
   });
@@ -184,10 +184,11 @@ describe('P5.3 — peso estilo Tarkov', () => {
       system.moveSafeItem('toSafe', medkit?.instance.instanceId ?? ''),
     ).toBe(true);
 
-    // Removeu 0,9 kg da mochila; o item no cofre não soma.
+    // A pilha inteira de 2 medkits (2 × 0,45 = 0,9 kg) foi ao cofre e não soma.
     expect(system.getCarriedWeightKg()).toBeCloseTo(before - 0.9, 6);
     expect(system.getSafeGrid().items).toHaveLength(1);
-    expect(countDef(system.getBackpack(), 'item_medkit')).toBe(1);
+    expect(system.getSafeGrid().items[0]?.instance.quantity).toBe(2);
+    expect(countDef(system.getBackpack(), 'item_medkit')).toBe(0);
   });
 
   it('soma armas equipadas (com mods recursivos), armadura, capacete, cinto e mochila', () => {
@@ -368,7 +369,7 @@ describe('P5.3 — peso estilo Tarkov', () => {
       }),
     );
     expect(system.getMaxCarryWeightKg()).toBe(18);
-    expect(system.getCarriedWeightKg()).toBeCloseTo(5.05, 6);
+    expect(system.getCarriedWeightKg()).toBeCloseTo(4.15, 6);
 
     expect(system.equipEquipment('bag-small', 'backpack')).toBe(true);
 
@@ -377,8 +378,8 @@ describe('P5.3 — peso estilo Tarkov', () => {
     expect(system.getMaxCarryWeightKg()).toBe(22);
     expect(system.getMaxCarryLimitKg()).toBeCloseTo(26.4, 6);
     expect(system.getInventoryUiState().weight.maxKg).toBe(22);
-    // Kit 3,6 + pochete devolvida 0,25 na mochila + pistola 1,2 + compacta 0,45.
-    expect(system.getCarriedWeightKg()).toBeCloseTo(5.5, 6);
+    // Kit 2,7 + pochete devolvida 0,25 na mochila + pistola 1,2 + compacta 0,45 = 4,6.
+    expect(system.getCarriedWeightKg()).toBeCloseTo(4.6, 6);
     expect(countDef(system.getBackpack(), 'equip_backpack_pouch')).toBe(1);
   });
 
@@ -742,10 +743,10 @@ describe('P5.3 — Pet bloqueado até fabricar o Mini-Drone', () => {
     expect(countDef(system.getStash(), 'loot_electronics')).toBe(0);
     expect(countDef(system.getStash(), 'loot_medsupplies')).toBe(0);
     expect(countDef(system.getBackpack(), 'loot_medsupplies')).toBe(0);
-    // Kit inicial intacto na Pochete 3×3.
+    // Kit inicial intacto na Pochete 3×3 (medkit em pilha de 2 + ammo = 2 entradas).
     expect(countDef(system.getBackpack(), 'item_medkit')).toBe(2);
     expect(countDef(system.getBackpack(), 'ammo_9mm')).toBe(120);
-    expect(system.getBackpack().items).toHaveLength(3);
+    expect(system.getBackpack().items).toHaveLength(2);
     expect(system.isPetUnlocked()).toBe(true);
   });
 

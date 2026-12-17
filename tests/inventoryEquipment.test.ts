@@ -181,15 +181,15 @@ describe('InventorySystem — equipar armadura/cinto/mochila (E3)', () => {
     const { system } = makeSystem();
     const armorId = idOf(system.getStash(), 'equip_body_armor_basic');
     expect(system.moveItem('stash', 'backpack', armorId)).toBe(true);
-    // P5.5: base 5,5 kg (SMG 2,6 + básica 0,65 + kit/ammo/sucata 2,25)
-    // + armadura básica 4,0 kg = 9,5 kg.
-    expect(system.getCarriedWeightKg()).toBeCloseTo(9.5, 6);
+    // P5.9: base 5,05 kg (SMG 2,6 + básica 0,65 + medkit 0,45 + ammo 0,9 + sucata 0,45)
+    // + armadura básica 4,0 kg = 9,05 kg.
+    expect(system.getCarriedWeightKg()).toBeCloseTo(9.05, 6);
 
     expect(system.equipEquipment(armorId, 'armor')).toBe(true);
 
     expect(system.getEquipment().armor?.instanceId).toBe(armorId);
     expect(findEntry(system.getBackpack(), 'equip_body_armor_basic')).toBeUndefined();
-    expect(system.getCarriedWeightKg()).toBeCloseTo(9.5, 6);
+    expect(system.getCarriedWeightKg()).toBeCloseTo(9.05, 6);
   });
 
   it('recusa slot incompatível e item que não é equipamento sem mutação', () => {
@@ -590,15 +590,15 @@ describe('InventorySystem — cinto vestível (3ª grade)', () => {
     const { system, bus } = makeSystem(
       saveWithBelt({
         backpackItems: [
-          { instance: item('medkit', 'item_medkit'), x: 0, y: 0 },
-          { instance: item('scrap-a', 'loot_scrap'), x: 1, y: 0 },
+          { instance: item('medkit-large', 'item_medkit_large'), x: 0, y: 0 },
+          { instance: item('scrap-a', 'loot_scrap'), x: 2, y: 0 },
         ],
         beltItems: [{ instance: item('belt-ammo', 'ammo_9mm', 12), x: 0, y: 0 }],
       }),
     );
     const toasts = captureToasts(bus);
 
-    expect(system.moveItem('backpack', 'belt', 'medkit')).toBe(false);
+    expect(system.moveItem('backpack', 'belt', 'medkit-large')).toBe(false);
     expect(toasts.at(-1)).toEqual({
       tone: 'warning',
       message: 'O cinto só aceita itens 1×1.',
@@ -617,9 +617,9 @@ describe('InventorySystem — cinto vestível (3ª grade)', () => {
       }),
     );
     const weight = system.getCarriedWeightKg();
-    // Mochila 2,25 (kit 0,9 + ammo 0,9 + sucata 0,45) + sucata do cinto 0,45
-    // + cinto equipado 0,35 + SMG 2,6 + básica 0,65 = 6,3 kg.
-    expect(weight).toBeCloseTo(6.3, 6);
+    // Mochila 1,8 (kit medkit 0,45 + ammo 0,9 + sucata 0,45) + sucata do cinto 0,45
+    // + cinto equipado 0,35 + SMG 2,6 + básica 0,65 = 5,85 kg.
+    expect(weight).toBeCloseTo(5.85, 6);
     expect(weight).toBeCloseTo(system.getBackpackWeightKg() + 0.45 + 0.35 + 2.6 + 0.65, 6);
 
     const summary = system.getInventorySummary();
@@ -1455,7 +1455,7 @@ describe('InventorySystem — P5.2/BUG #6 (tryAddLoot + fallback no cinto)', () 
       }),
     );
 
-    expect(system.tryAddLoot('item_medkit', 1)).toEqual({
+    expect(system.tryAddLoot('item_medkit_large', 1)).toEqual({
       ok: false,
       reason: 'no_space',
     });
@@ -1553,7 +1553,7 @@ describe('InventorySystem — P5.2/BUG #6 (tryAddLoot + fallback no cinto)', () 
       }),
     );
 
-    expect(system.tryAddLoot('item_medkit', 1)).toEqual({
+    expect(system.tryAddLoot('item_medkit_large', 1)).toEqual({
       ok: false,
       reason: 'no_backpack',
     });

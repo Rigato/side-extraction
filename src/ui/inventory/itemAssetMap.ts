@@ -91,6 +91,11 @@ export const ITEM_ASSET_MAP: Readonly<Record<string, ItemAssetEntry>> = {
     key: 'icon_medkit',
     path: 'assets/ui/icons/icon_medkit.png',
   },
+  item_medkit_large: {
+    defId: 'item_medkit_large',
+    key: 'icon_medkit_large',
+    path: 'assets/ui/icons/icon_medkit_large.png',
+  },
   item_grenade: {
     defId: 'item_grenade',
     key: 'icon_grenade',

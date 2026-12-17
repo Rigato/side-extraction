@@ -18,7 +18,14 @@ describe('ItemIcon — arte HD 3× com fallback seguro', () => {
     expect(img?.getAttribute('draggable')).toBe('false');
   });
 
-  it('cobre todos os 42 itens mapeados com uma imagem (sem catálogo publicado)', () => {
+  it('renderiza o PNG HD 3× do Medkit Tático (item_medkit_large)', () => {
+    const { container } = render(<ItemIcon defId="item_medkit_large" />);
+    const img = container.querySelector('img');
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute('src')).toContain('assets/ui/icons/icon_medkit_large.png');
+  });
+
+  it('cobre todos os 43 itens mapeados com uma imagem (sem catálogo publicado)', () => {
     for (const entry of Object.values(ITEM_ASSET_MAP)) {
       const { container, unmount } = render(<ItemIcon defId={entry.defId} />);
       expect(

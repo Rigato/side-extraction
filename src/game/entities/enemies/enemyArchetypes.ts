@@ -29,6 +29,8 @@ export interface EnemyAiTuning {
   readonly alertSpeedFactor: number;
   /** Distância horizontal para considerar que chegou ao ponto de alerta. */
   readonly stopDistancePx: number;
+  /** Cooldown mínimo (ms) antes de poder iniciar outro recuo tático. */
+  readonly retreatCooldownMs?: number;
 }
 
 /** FNV-1a 32 bits; determinístico e independente de crypto. */
@@ -121,20 +123,22 @@ export const ENEMY_SPAWNS: readonly EnemySpawnConfig[] = Object.freeze(
 export const ENEMY_AI_TUNING: Readonly<Record<EnemyArchetypeId, EnemyAiTuning>> = {
   scavenger: {
     alertDurationMs: 3500,
-    burstRecoveryMs: 950,
+    burstRecoveryMs: 700,
     approachSpeedFactor: 0.85,
     alertSpeedFactor: 0.8,
     stopDistancePx: 36,
+    retreatCooldownMs: 4500,
   },
   corporate: {
-    alertDurationMs: 4500,
-    burstRecoveryMs: 750,
+    alertDurationMs: 3150,
+    burstRecoveryMs: 600,
     approachSpeedFactor: 1,
     alertSpeedFactor: 0.9,
     stopDistancePx: 40,
+    retreatCooldownMs: 3500,
   },
   heavy: {
-    alertDurationMs: 5000,
+    alertDurationMs: 3750,
     burstRecoveryMs: 1200,
     approachSpeedFactor: 0.8,
     alertSpeedFactor: 0.75,
@@ -148,14 +152,14 @@ export const ENEMY_AI_TUNING: Readonly<Record<EnemyArchetypeId, EnemyAiTuning>> 
     stopDistancePx: 44,
   },
   mutant_stalker: {
-    alertDurationMs: 4200,
+    alertDurationMs: 3150,
     burstRecoveryMs: 800,
     approachSpeedFactor: 1,
     alertSpeedFactor: 1,
     stopDistancePx: 36,
   },
   mutant_brute: {
-    alertDurationMs: 4800,
+    alertDurationMs: 3600,
     burstRecoveryMs: 900,
     approachSpeedFactor: 1,
     alertSpeedFactor: 0.9,

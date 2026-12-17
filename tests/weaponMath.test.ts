@@ -210,8 +210,8 @@ describe('effectiveWeaponStats', () => {
       muzzle: MOD_DEFS.mod_suppressor,
     });
 
-    expect(stats.damage).toBeCloseTo(16 * 0.95, 10);
-    expect(stats.noiseRadius).toBeCloseTo(550 * 0.55, 10);
+    expect(stats.damage).toBeCloseTo(pistol.damage * 0.95, 10);
+    expect(stats.noiseRadius).toBeCloseTo(pistol.noiseRadius * 0.55, 10);
     expect(stats.spreadBaseDeg).toBe(pistol.spreadBaseDeg);
     expect(stats.recoilKickDeg).toBe(pistol.recoilKickDeg);
   });
@@ -439,7 +439,7 @@ describe('canFire e registerShot', () => {
 
     registerShot(state, 0, smgStats, HALF_ROLL);
 
-    expect(state.nextShotAt).toBeCloseTo(60_000 / 720, 10);
+    expect(state.nextShotAt).toBeCloseTo(60_000 / 680, 10);
   });
 
   it('não dispara recarregando nem com o carregador vazio', () => {
@@ -898,7 +898,7 @@ describe('recuo reforçado por calibre', () => {
       recoil = updateRecoil(recoil, intervalSec, smg);
     }
 
-    expect(recoil.verticalDeg).toBeCloseTo(8, 4);
+    expect(recoil.verticalDeg).toBeCloseTo(7.694, 2);
     expect(recoil.verticalDeg).toBeGreaterThan(6);
 
     const recovered = updateRecoil(recoil, 3, smg);

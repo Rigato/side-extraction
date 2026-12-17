@@ -42,6 +42,7 @@ const EXPECTED_IDS = [
   'item_grenade',
   'item_keycard',
   'item_medkit',
+  'item_medkit_large',
   'item_multitool',
   'loot_electronics',
   'loot_medsupplies',
@@ -63,7 +64,7 @@ const EXPECTED_IDS = [
 ] as const;
 
 describe('ITEM_DEFS', () => {
-  it('contém exatamente os 42 itens (40 anteriores + Pochete e Expedição P5.3)', () => {
+  it('contém exatamente os 43 itens (42 anteriores + Medkit Tático P5.9)', () => {
     expect(Object.keys(ITEM_DEFS).sort()).toEqual([...EXPECTED_IDS]);
   });
 
@@ -125,13 +126,13 @@ describe('ITEM_DEFS', () => {
     });
     expect(requireItemDef('weapon_smg')).toMatchObject({
       category: 'weapon',
-      grid: { w: 3, h: 2 },
+      grid: { w: 2, h: 2 },
       weightKg: 2.6,
       stackMax: 1,
     });
     expect(requireItemDef('weapon_shotgun')).toMatchObject({
       category: 'weapon',
-      grid: { w: 4, h: 2 },
+      grid: { w: 4, h: 1 },
       weightKg: 4.4,
       stackMax: 1,
     });
@@ -140,7 +141,7 @@ describe('ITEM_DEFS', () => {
   it('define as quatro novas armas do WP2.1 com calibre e porte coerentes', () => {
     expect(requireItemDef('weapon_carbine')).toMatchObject({
       category: 'weapon',
-      grid: { w: 4, h: 2 },
+      grid: { w: 3, h: 2 },
       weightKg: 3.1,
       stackMax: 1,
     });
@@ -152,13 +153,13 @@ describe('ITEM_DEFS', () => {
     });
     expect(requireItemDef('weapon_sniper')).toMatchObject({
       category: 'weapon',
-      grid: { w: 5, h: 2 },
+      grid: { w: 5, h: 1 },
       weightKg: 5.4,
       stackMax: 1,
     });
     expect(requireItemDef('weapon_grenade_launcher')).toMatchObject({
       category: 'weapon',
-      grid: { w: 5, h: 2 },
+      grid: { w: 4, h: 2 },
       weightKg: 6.8,
       stackMax: 1,
     });
@@ -205,12 +206,20 @@ describe('ITEM_DEFS', () => {
     );
   });
 
-  it('define medkit e granada com as categorias corretas', () => {
+  it('define medkit leve/tático e granada com as categorias corretas', () => {
     expect(requireItemDef('item_medkit')).toMatchObject({
       category: 'consumable',
-      grid: { w: 1, h: 2 },
-      weightKg: 0.9,
+      grid: { w: 1, h: 1 },
+      weightKg: 0.45,
+      stackMax: 2,
+      value: 60,
+    });
+    expect(requireItemDef('item_medkit_large')).toMatchObject({
+      category: 'consumable',
+      grid: { w: 2, h: 1 },
+      weightKg: 1.1,
       stackMax: 1,
+      value: 160,
     });
     expect(requireItemDef('item_grenade')).toMatchObject({
       category: 'explosive',
@@ -287,7 +296,7 @@ describe('ITEM_DEFS', () => {
       grid: { w: 2, h: 2 },
       weightKg: 4.0,
       stackMax: 1,
-      value: 60,
+      value: 120,
       equipment: { slot: 'armor', damageReduction: 0.25 },
     });
     expect(requireItemDef('equip_belt_basic')).toMatchObject({
@@ -305,7 +314,7 @@ describe('ITEM_DEFS', () => {
       grid: { w: 1, h: 1 },
       weightKg: 0.65,
       stackMax: 1,
-      value: 40,
+      value: 110,
       equipment: { slot: 'backpack', backpackGrid: { w: 6, h: 5 }, carryCapacityKg: 13 },
     });
   });
@@ -315,18 +324,21 @@ describe('ITEM_DEFS', () => {
       category: 'equipment',
       weightKg: 2.5,
       stackMax: 1,
+      value: 75,
       equipment: { slot: 'armor', damageReduction: 0.2 },
     });
     expect(requireItemDef('equip_body_armor_tactical')).toMatchObject({
       category: 'equipment',
       weightKg: 5.0,
       stackMax: 1,
+      value: 220,
       equipment: { slot: 'armor', damageReduction: 0.35 },
     });
     expect(requireItemDef('equip_body_armor_heavy')).toMatchObject({
       category: 'equipment',
       weightKg: 9.0,
       stackMax: 1,
+      value: 420,
       equipment: { slot: 'armor', damageReduction: 0.5 },
     });
     // O básico legado continua 25%, sem migração de saves.
@@ -355,7 +367,7 @@ describe('ITEM_DEFS', () => {
         bonus: 4,
         total: 18,
         weightKg: 0.25,
-        value: 35,
+        value: 25,
       },
       {
         defId: 'equip_backpack_small',
@@ -364,7 +376,7 @@ describe('ITEM_DEFS', () => {
         bonus: 8,
         total: 22,
         weightKg: 0.45,
-        value: 30,
+        value: 55,
       },
       {
         defId: 'equip_backpack_basic',
@@ -373,7 +385,7 @@ describe('ITEM_DEFS', () => {
         bonus: 13,
         total: 27,
         weightKg: 0.65,
-        value: 40,
+        value: 110,
       },
       {
         defId: 'equip_backpack_large',
@@ -559,11 +571,14 @@ describe('ITEM_DEFS', () => {
     expect(isStackable(requireItemDef('loot_electronics'))).toBe(true);
     expect(isStackable(requireItemDef('loot_scrap'))).toBe(true);
     expect(isStackable(requireItemDef('loot_medsupplies'))).toBe(true);
+    expect(isStackable(requireItemDef('item_medkit'))).toBe(true);
+    expect(isStackable(requireItemDef('item_medkit_large'))).toBe(false);
 
     const stackableLootIds = new Set([
       'loot_electronics',
       'loot_scrap',
       'loot_medsupplies',
+      'item_medkit',
     ]);
     for (const id of EXPECTED_IDS) {
       const def = requireItemDef(id);

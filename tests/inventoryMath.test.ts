@@ -71,7 +71,7 @@ describe('canPlace', () => {
     expect(canPlace(grid, shotgun, 4, 4)).toBe(true);
     expect(canPlace(grid, shotgun, 0, 0)).toBe(true);
     expect(canPlace(grid, shotgun, 5, 4)).toBe(false);
-    expect(canPlace(grid, shotgun, 4, 5)).toBe(false);
+    expect(canPlace(grid, shotgun, 4, 6)).toBe(false);
     expect(canPlace(grid, shotgun, -1, 0)).toBe(false);
     expect(canPlace(grid, shotgun, 0, -1)).toBe(false);
     expect(canPlace(grid, shotgun, 0.5, 0)).toBe(false);
@@ -135,7 +135,8 @@ describe('placeItem', () => {
 describe('autoPlace', () => {
   it('varre linha a linha da primeira posição livre', () => {
     const grid = makeGrid(5, 2);
-    const shotgun = makeItem('weapon_shotgun');
+    // 4×2 para preservar a geometria original do teste (a shotgun virou 4×1).
+    const shotgun = makeItem('weapon_rifle');
     const ammo = makeItem('ammo_9mm');
 
     expect(placeItem(grid, shotgun, 0, 0)).toBe(true);
@@ -213,7 +214,7 @@ describe('moveItem', () => {
     const medkit = makeItem('item_medkit');
 
     expect(placeItem(from, medkit, 0, 0)).toBe(true);
-    expect(moveItem(from, to, medkit.instanceId, 3, 3)).toBe(false);
+    expect(moveItem(from, to, medkit.instanceId, 4, 3)).toBe(false);
 
     expect(from.items).toHaveLength(1);
     expect(isPlacedAt(from, medkit, 0, 0)).toBe(true);
@@ -317,13 +318,15 @@ describe('canPlaceInBelt (v0.3.2)', () => {
     expect(canPlaceInBelt(grid, scrap, 0, 1)).toBe(false);
   });
 
-  it('recusa itens maiores que 1×1 mesmo com espaço livre', () => {
+  it('recusa itens maiores que 1×1 mesmo com espaço livre e aceita medkit 1×1', () => {
     const grid = beltGrid();
     const belt = makeItem('equip_belt_basic'); // 2×1
-    const medkit = makeItem('item_medkit'); // 1×2
+    const medkit = makeItem('item_medkit'); // 1×1 (P5.9)
+    const medkitLarge = makeItem('item_medkit_large'); // 2×1
 
     expect(canPlaceInBelt(grid, belt, 0, 0)).toBe(false);
-    expect(canPlaceInBelt(grid, medkit, 0, 0)).toBe(false);
+    expect(canPlaceInBelt(grid, medkit, 0, 0)).toBe(true);
+    expect(canPlaceInBelt(grid, medkitLarge, 0, 0)).toBe(false);
   });
 
   it('respeita sobreposição e defId desconhecido', () => {
@@ -349,9 +352,9 @@ describe('carriedWeight (v0.3.2)', () => {
     expect(placeItem(backpack, makeItem('item_medkit'), 1, 0)).toBe(true);
     expect(placeItem(belt, makeItem('ammo_9mm', 50), 0, 0)).toBe(true);
 
-    // 0,45 (sucata) + 0,9 (medkit) = 1,35 sem cinto; + 0,75 (50×9mm) = 2,10 kg.
-    expect(carriedWeight(backpack, belt)).toBeCloseTo(2.1, 6);
-    expect(carriedWeight(backpack, null)).toBeCloseTo(1.35, 6);
+    // 0,45 (sucata) + 0,45 (medkit) = 0,90 sem cinto; + 0,75 (50×9mm) = 1,65 kg.
+    expect(carriedWeight(backpack, belt)).toBeCloseTo(1.65, 6);
+    expect(carriedWeight(backpack, null)).toBeCloseTo(0.9, 6);
   });
 
   it('conta o mods acoplados como no peso da grade', () => {
@@ -369,7 +372,7 @@ describe('carriedWeight (v0.3.2)', () => {
     const backpack = makeGrid(4, 4);
     const beltGrid = makeGrid(3, 1);
     expect(placeItem(backpack, makeItem('ammo_9mm', 120), 0, 0)).toBe(true); // 1,8
-    expect(placeItem(backpack, makeItem('item_medkit'), 1, 0)).toBe(true); // 0,9
+    expect(placeItem(backpack, makeItem('item_medkit'), 1, 0)).toBe(true); // 0,45
     expect(placeItem(beltGrid, makeItem('loot_scrap'), 0, 0)).toBe(true); // 0,45
 
     const suppressor = makeItem('mod_suppressor'); // 0,4
@@ -387,25 +390,25 @@ describe('carriedWeight (v0.3.2)', () => {
     expect(equippedWeightKg(null)).toBe(0);
     expect(equippedWeightKg({})).toBe(0);
 
-    // Grades 2,7 + 0,45 = 3,15; equipado 7,9; total 11,05 kg.
-    expect(carriedWeight(backpack, beltGrid, equipped)).toBeCloseTo(11.05, 6);
+    // Grades 2,25 + 0,45 = 2,70; equipado 7,9; total 10,60 kg.
+    expect(carriedWeight(backpack, beltGrid, equipped)).toBeCloseTo(10.6, 6);
     // Chamada de 2 args continua somando só as grades.
-    expect(carriedWeight(backpack, beltGrid)).toBeCloseTo(3.15, 6);
+    expect(carriedWeight(backpack, beltGrid)).toBeCloseTo(2.7, 6);
     // Equipado nulo/ausente não altera.
-    expect(carriedWeight(backpack, beltGrid, null)).toBeCloseTo(3.15, 6);
+    expect(carriedWeight(backpack, beltGrid, null)).toBeCloseTo(2.7, 6);
   });
 
   it('P5.3: safeGrid do Pet não participa do carriedWeight', () => {
     const backpack = makeGrid(4, 4);
     const belt = makeGrid(3, 1);
-    expect(placeItem(backpack, makeItem('item_medkit'), 0, 0)).toBe(true); // 0,9
+    expect(placeItem(backpack, makeItem('item_medkit'), 0, 0)).toBe(true); // 0,45
     const safeGrid = makeGrid(2, 2);
     expect(placeItem(safeGrid, makeItem('loot_electronics'), 0, 0)).toBe(true); // 0,2 no cofre
 
     const equipped = { weapons: [makeItem('weapon_pistol')] }; // 1,2
-    // 0,9 (mochila) + 1,2 (pistola equipada); o eletrônico do safeGrid fica isento.
-    expect(carriedWeight(backpack, belt, equipped)).toBeCloseTo(2.1, 6);
-    expect(carriedWeight(backpack, null)).toBeCloseTo(0.9, 6);
+    // 0,45 (mochila) + 1,2 (pistola equipada); o eletrônico do safeGrid fica isento.
+    expect(carriedWeight(backpack, belt, equipped)).toBeCloseTo(1.65, 6);
+    expect(carriedWeight(backpack, null)).toBeCloseTo(0.45, 6);
   });
 });
 
@@ -458,15 +461,16 @@ describe('splitStack', () => {
 
 describe('empilhamento — itemAtCell / stackMergeRoom (WP0.2)', () => {
   it('encontra o item que cobre a célula e ignora a instância pedida', () => {
-    const medkit = makeItem('item_medkit');
+    // 2×2 (armadura básica) cobre (1,0), (2,0), (1,1) e (2,1).
+    const armor = makeItem('equip_body_armor_basic');
     const scrap = makeItem('loot_scrap');
     const grid = makeGrid(4, 4);
-    placeItem(grid, medkit, 1, 0);
+    placeItem(grid, armor, 1, 0);
     placeItem(grid, scrap, 3, 3);
 
-    expect(itemAtCell(grid, 1, 1)?.instance).toBe(medkit);
+    expect(itemAtCell(grid, 1, 1)?.instance).toBe(armor);
     expect(itemAtCell(grid, 2, 2)).toBeNull();
-    expect(itemAtCell(grid, 1, 0, medkit.instanceId)).toBeNull();
+    expect(itemAtCell(grid, 1, 0, armor.instanceId)).toBeNull();
     expect(itemAtCell(grid, 3, 3)?.instance).toBe(scrap);
   });
 
@@ -711,16 +715,16 @@ describe('sortGrid (WP0.2)', () => {
       return;
     }
 
-    // Área: shotgun (8) → smg (6) → pistol (2).
+    // P5.9: shotgun 4×1 e smg 2×2 empatam em área (4); altura desempata smg (2) antes de shotgun (1); pistol (2) por último.
     expect(sorted.items.map((entry) => entry.instance.defId)).toEqual([
-      'weapon_shotgun',
       'weapon_smg',
+      'weapon_shotgun',
       'weapon_pistol',
     ]);
     expect(sorted.items.map((entry) => ({ x: entry.x, y: entry.y }))).toEqual([
       { x: 0, y: 0 },
-      { x: 4, y: 0 },
-      { x: 7, y: 0 },
+      { x: 2, y: 0 },
+      { x: 6, y: 0 },
     ]);
   });
 

@@ -31,10 +31,10 @@ function snapshot(value: unknown): string {
 }
 
 describe('crafting — tabela de receitas', () => {
-  it('tem 16 receitas válidas, únicas, todas na Bancada', () => {
-    expect(CRAFT_RECIPES).toHaveLength(16);
+  it('tem 17 receitas válidas, únicas, todas na Bancada', () => {
+    expect(CRAFT_RECIPES).toHaveLength(17);
     expect(validateCraftRecipes(CRAFT_RECIPES)).toEqual([]);
-    expect(new Set(CRAFT_RECIPES.map((recipe) => recipe.recipeId)).size).toBe(16);
+    expect(new Set(CRAFT_RECIPES.map((recipe) => recipe.recipeId)).size).toBe(17);
     const recipes: readonly CraftRecipe[] = CRAFT_RECIPES;
     for (const recipe of recipes) {
       expect(recipe.station).toBe('workbench');
@@ -63,6 +63,15 @@ describe('crafting — tabela de receitas', () => {
     expect(getCraftRecipe('craft_medkit')?.ingredients).toEqual([
       { defId: 'loot_medsupplies', quantity: 2 },
       { defId: 'loot_scrap', quantity: 1 },
+    ]);
+    expect(getCraftRecipe('craft_medkit_large')).toMatchObject({
+      outputDefId: 'item_medkit_large',
+      outputQuantity: 1,
+      iconKey: 'icon_medkit_large',
+    });
+    expect(getCraftRecipe('craft_medkit_large')?.ingredients).toEqual([
+      { defId: 'loot_medsupplies', quantity: 3 },
+      { defId: 'loot_scrap', quantity: 2 },
     ]);
     const mods = CRAFT_RECIPES.filter((recipe) =>
       (recipe.outputDefId ?? '').startsWith('mod_'),
@@ -314,7 +323,7 @@ describe('crafting — plano atômico', () => {
   it('recusa sem espaço mesmo depois de liberar células (plano sintético)', () => {
     const synthetic: CraftRecipe = {
       recipeId: 'probe',
-      outputDefId: 'item_medkit', // 1×2
+      outputDefId: 'item_medkit_large', // 2×1 (não cabe na grade 1×1)
       outputQuantity: 1,
       ingredients: [{ defId: 'loot_scrap', quantity: 1 }],
       station: 'workbench',
@@ -452,7 +461,7 @@ describe('crafting — desmontagem em campo', () => {
     expect(disassemblyYield('mod_optic')).toEqual({ scrap: 1, electronics: 1 });
     expect(disassemblyYield('mod_extended_mag')).toEqual({ scrap: 1, electronics: 2 });
     expect(disassemblyYield('mod_compensator')).toEqual({ scrap: 1, electronics: 0 });
-    expect(disassemblyYield('equip_body_armor_basic')).toEqual({ scrap: 1, electronics: 1 });
+    expect(disassemblyYield('equip_body_armor_basic')).toEqual({ scrap: 3, electronics: 1 });
     expect(disassemblyYield('equip_belt_basic')).toEqual({ scrap: 1, electronics: 0 });
 
     // Consumíveis, munição, explosivos, loot e keycard NÃO são desmontáveis.

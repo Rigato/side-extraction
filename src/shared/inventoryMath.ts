@@ -302,12 +302,29 @@ export function addItem(grid: InventoryGrid, item: ItemInstance): AddItemResult 
   let remaining = originalQuantity;
 
   if (def.stackMax > 1) {
-    for (const existing of grid.items) {
+    // P5.9: completa primeiro os maior stacks parciais (quantity desc, depois
+    // y/x asc) antes de alocar nova célula. A cópia ordenada não muta a grade.
+    const eligible = grid.items
+      .filter(
+        (existing) =>
+          existing.instance !== item &&
+          existing.instance.defId === item.defId &&
+          existing.instance.quantity < def.stackMax,
+      )
+      .sort((a, b) => {
+        const quantityDelta = b.instance.quantity - a.instance.quantity;
+        if (quantityDelta !== 0) {
+          return quantityDelta;
+        }
+        if (a.y !== b.y) {
+          return a.y - b.y;
+        }
+        return a.x - b.x;
+      });
+
+    for (const existing of eligible) {
       if (remaining <= 0) {
         break;
-      }
-      if (existing.instance === item || existing.instance.defId !== item.defId) {
-        continue;
       }
 
       const room = def.stackMax - existing.instance.quantity;
@@ -478,15 +495,29 @@ export function mergeInstanceIntoGrid(
     : Number.POSITIVE_INFINITY;
   let merged = 0;
 
-  for (const entry of grid.items) {
+  // P5.9: mesma prioridade maior-stack→menor (quantity desc, y/x asc), em
+  // cópia ordenada para preservar a ordem original de `grid.items`.
+  const eligible = grid.items
+    .filter(
+      (entry) =>
+        entry.instance.instanceId !== instance.instanceId &&
+        entry.instance.defId === instance.defId &&
+        entry.instance.quantity < def.stackMax,
+    )
+    .sort((a, b) => {
+      const quantityDelta = b.instance.quantity - a.instance.quantity;
+      if (quantityDelta !== 0) {
+        return quantityDelta;
+      }
+      if (a.y !== b.y) {
+        return a.y - b.y;
+      }
+      return a.x - b.x;
+    });
+
+  for (const entry of eligible) {
     if (merged >= cap) {
       break;
-    }
-    if (entry.instance.instanceId === instance.instanceId) {
-      continue;
-    }
-    if (entry.instance.defId !== instance.defId) {
-      continue;
     }
 
     const room = Math.max(

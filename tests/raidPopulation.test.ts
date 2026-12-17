@@ -21,6 +21,7 @@ import {
 } from '../src/shared/biomes';
 import { EXTRACTION_ALARM_CONFIG } from '../src/shared/extractionAlarm';
 import { extraPatrolsForPhase } from '../src/shared/dangerPhase';
+import { REINFORCEMENT_MIN_DISTANCE_PX } from '../src/shared/reinforcementPlacementMath';
 import { getLootTable, LOOT_TABLES } from '../src/shared/loot';
 import { buildSector } from '../src/shared/procgen/sectorBuilder';
 import type {
@@ -1179,5 +1180,116 @@ describe('WP1.1 — ondas de reforço da extração', () => {
     expect(
       deriveExtractionReinforcements(layout, 'extraction-inexistente', 1),
     ).toEqual([]);
+  });
+});
+
+describe('P5.9 — reforços: candidato válido mais próximo (>= 480 px) e determinismo', () => {
+  const makeReinforcementLayout = (): SectorLayout => {
+    const floor = (x: number, width: number): SectorRoom['solids'][number] => ({
+      x,
+      y: 240,
+      width,
+      height: 60,
+      tile: 'floor',
+    });
+    const hall = (id: string, x: number, width: number): SectorRoom => ({
+      id,
+      kind: 'hall',
+      bounds: { x, y: 0, width, height: 300 },
+      solids: [floor(x, width)],
+      doorways: [],
+      adjacentRoomIds: [],
+    });
+    return {
+      seed: 7,
+      world: { width: 2400, height: 400 },
+      spawn: { x: 60, y: 240 },
+      rooms: [
+        hall('far', 800, 240),
+        hall('near', 1180, 240),
+        hall('ext', 1600, 480),
+      ],
+      solids: [],
+      extractionPoints: [
+        {
+          id: 'ex',
+          roomId: 'ext',
+          x: 1800,
+          y: 240,
+          entryDirections: ['left'],
+          adjacentRoomIds: [],
+        },
+      ],
+      vaultRoomId: 'missing',
+      enemySpawns: [],
+      containers: [],
+      connections: [],
+    };
+  };
+
+  it('constante de distância mínima é 480 px', () => {
+    expect(REINFORCEMENT_MIN_DISTANCE_PX).toBe(480);
+  });
+
+  it('escolhe os candidatos válidos mais próximos fora da câmera em vez dos mais distantes', () => {
+    const layout = makeReinforcementLayout();
+    const context = {
+      player: { x: 1800, y: 224 },
+      viewport: { x: 1320, y: -76, width: 960, height: 600 },
+      visionBlockers: [],
+      minDistancePx: REINFORCEMENT_MIN_DISTANCE_PX,
+    };
+
+    const first = deriveExtractionReinforcements(
+      layout,
+      'ex',
+      1,
+      EXTRACTION_ALARM_CONFIG,
+      context,
+    );
+    const again = deriveExtractionReinforcements(
+      layout,
+      'ex',
+      1,
+      EXTRACTION_ALARM_CONFIG,
+      context,
+    );
+    expect(first).toEqual(again);
+    expect(first).toHaveLength(EXTRACTION_ALARM_CONFIG.waveSizes[0] ?? 0);
+    // Sala 'near' (x 1180..1420): x=1312 é o mais próximo válido (dist ≈ 488 px,
+    // fora da câmera x≥1320); x=1264 é o segundo. A sala 'far' e x=1360/1384
+    // (dentro da câmera ou <480 px) ficam de fora.
+    expect(first.map((spawn) => ({ x: spawn.x, y: spawn.y }))).toEqual([
+      { x: 1312, y: 240 },
+      { x: 1264, y: 240 },
+    ]);
+    expect(new Set(first.map((spawn) => spawn.id)).size).toBe(first.length);
+  });
+
+  it('aceita `blockers` como alias de `visionBlockers`', () => {
+    const layout = makeReinforcementLayout();
+    const wall = [{ x: 1450, y: 0, width: 48, height: 300, tile: 'wall' as const }];
+    const base = {
+      player: { x: 1800, y: 224 },
+      viewport: { x: 1320, y: -76, width: 960, height: 600 },
+      minDistancePx: REINFORCEMENT_MIN_DISTANCE_PX,
+    };
+    const withVision = deriveExtractionReinforcements(
+      layout,
+      'ex',
+      1,
+      EXTRACTION_ALARM_CONFIG,
+      { ...base, visionBlockers: wall },
+    );
+    const withAlias = deriveExtractionReinforcements(
+      layout,
+      'ex',
+      1,
+      EXTRACTION_ALARM_CONFIG,
+      { ...base, blockers: wall },
+    );
+    expect(withVision).toHaveLength(2);
+    expect(withAlias).toEqual(withVision);
+    expect(withAlias.map((spawn) => spawn.x)).toEqual([1312, 1264]);
   });
 });

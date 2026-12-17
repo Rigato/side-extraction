@@ -197,17 +197,17 @@ describe('containerViewMath — queda caixa → mochila', () => {
   it('prende o canto superior esquerdo dentro da grade (clamp)', () => {
     const plan = resolveContainerDrop(
       dropInput({
-        instanceId: 'box-medkit',
+        instanceId: 'box-medkit-large',
         container: grid(8, 4, [
-          item('box-medkit', 'item_medkit', 0, 0),
+          item('box-medkit-large', 'item_medkit_large', 0, 0),
         ]),
         pointerCell: { x: 7, y: 5 },
       }),
     );
 
-    // Medkit 1×2 no fundo da mochila 8×6: y máximo é 4.
+    // Medkit Tático 2×1 no canto inferior direito da mochila 8×6: x máximo é 6, y máximo 5.
     expect(plan.kind).toBe('move');
-    expect(plan.cell).toEqual({ x: 7, y: 4 });
+    expect(plan.cell).toEqual({ x: 6, y: 5 });
   });
 
   it('prende eletrônicos 1×1 no canto inferior direito (7,5)', () => {
@@ -285,8 +285,8 @@ describe('containerViewMath — queda caixa → mochila', () => {
   it('rejeita por falta de espaço quando o footprint não cabe', () => {
     const plan = resolveContainerDrop(
       dropInput({
-        instanceId: 'box-medkit',
-        container: grid(8, 4, [item('box-medkit', 'item_medkit', 0, 0)]),
+        instanceId: 'box-armor',
+        container: grid(8, 4, [item('box-armor', 'equip_body_armor_basic', 0, 0)]),
         backpack: grid(8, 1),
         pointerCell: { x: 2, y: 0 },
       }),

@@ -1988,6 +1988,7 @@ export function InventoryWorkspace({
   const backpackBlock = (
     <StoragePanel
       title="MOCHILA"
+      accent="cyan"
       grid={backpackEquipped ? state.backpack : null}
       defs={defs}
       onSort={
@@ -2058,6 +2059,9 @@ export function InventoryWorkspace({
   const caixaBlock = containerState ? (
     <StoragePanel
       title="CAIXA"
+      suffix={containerState.title}
+      accent="amber"
+      badge="SAQUE"
       grid={containerState.grid}
       defs={defs}
       className="min-w-0"
@@ -2132,10 +2136,23 @@ export function InventoryWorkspace({
         </aside>
 
         <div className="flex min-w-0 flex-col justify-start gap-3 lg:justify-center">
+          {caixaBlock}
+          {containerState && (
+            <div
+              role="separator"
+              aria-label="Seu equipamento"
+              className="flex items-center gap-2"
+            >
+              <span aria-hidden className="h-px flex-1 bg-line/80" />
+              <span className="shrink-0 text-[9px] tracking-[0.22em] text-muted">
+                SEU EQUIPAMENTO
+              </span>
+              <span aria-hidden className="h-px flex-1 bg-line/80" />
+            </div>
+          )}
           {safeBlock}
           {beltBlock}
           {backpackBlock}
-          {caixaBlock}
 
           {stashAvailable && (
             <StoragePanel

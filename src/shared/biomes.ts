@@ -149,9 +149,7 @@ const INDUSTRIAL_WALL_PROPS: readonly string[] = ['prop_sign_industrial'];
 const MALL_FLOOR_PROPS: readonly string[] = [
   'prop_mall_kiosk',
   'prop_mall_mannequin',
-  'prop_crate',
   'prop_rubble',
-  'prop_light_fixture',
 ];
 const MALL_CEILING_PROPS: readonly string[] = ['prop_mall_neon_sign', 'prop_cables', 'prop_light_fixture'];
 const MALL_WALL_PROPS: readonly string[] = ['prop_mall_neon_sign'];
@@ -160,7 +158,6 @@ const METRO_FLOOR_PROPS: readonly string[] = [
   'prop_metro_turnstile',
   'prop_metro_car_wreck',
   'prop_rubble',
-  'prop_light_fixture',
 ];
 const METRO_CEILING_PROPS: readonly string[] = ['prop_cables', 'prop_light_fixture'];
 const METRO_WALL_PROPS: readonly string[] = [];

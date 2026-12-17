@@ -5,6 +5,7 @@ import {
   GRENADE_DEF,
   GRENADE_THROW,
   MEDKIT_HEAL_AMOUNT,
+  MEDKIT_LARGE_HEAL_AMOUNT,
   MOD_DEFS,
   WEAPON_DEFS,
   getConsumableDef,
@@ -36,9 +37,9 @@ describe('WEAPON_DEFS', () => {
       id: 'weapon_pistol',
       ammoType: '9mm',
       fireMode: 'semi',
-      damage: 16,
+      damage: 12,
       pellets: 1,
-      rpm: 240,
+      rpm: 190,
       magazineSize: 12,
       reloadMs: 1100,
     });
@@ -49,10 +50,10 @@ describe('WEAPON_DEFS', () => {
       id: 'weapon_smg',
       ammoType: '9mm',
       fireMode: 'auto',
-      damage: 10,
+      damage: 13,
       pellets: 1,
-      rpm: 720,
-      magazineSize: 30,
+      rpm: 680,
+      magazineSize: 28,
       reloadMs: 1600,
     });
   });
@@ -63,13 +64,14 @@ describe('WEAPON_DEFS', () => {
       ammoType: '12g',
       fireMode: 'semi',
       pellets: 6,
-      rpm: 75,
+      rpm: 70,
       magazineSize: 6,
       reloadMs: 2300,
     });
 
     const shotgun = WEAPON_DEFS.weapon_shotgun;
-    expect(shotgun.damage * shotgun.pellets).toBe(54);
+    expect(shotgun.damage).toBe(11);
+    expect(shotgun.damage * shotgun.pellets).toBe(66);
   });
 
   it('mantém atributos de balística coerentes em todas as armas', () => {
@@ -163,11 +165,14 @@ describe('WEAPON_DEFS', () => {
 
 
 describe('WP2.1 — novas armas, calibres e lança-granadas', () => {
-  it('define carabina 5.56 semiautomática precisa', () => {
+  it('define carabina 5.56 automática precisa', () => {
     expect(WEAPON_DEFS.weapon_carbine).toMatchObject({
       id: 'weapon_carbine',
       ammoType: '5.56',
-      fireMode: 'semi',
+      fireMode: 'auto',
+      damage: 21,
+      rpm: 540,
+      magazineSize: 30,
     });
     expect(WEAPON_DEFS.weapon_carbine.damage).toBeGreaterThan(
       WEAPON_DEFS.weapon_smg.damage,
@@ -177,11 +182,14 @@ describe('WP2.1 — novas armas, calibres e lança-granadas', () => {
     );
   });
 
-  it('define rifle de assalto 7.62 automático com alto recuo sem mods', () => {
+  it('define rifle 7.62 semiautomático pesado com alto recuo sem mods', () => {
     expect(WEAPON_DEFS.weapon_rifle).toMatchObject({
       id: 'weapon_rifle',
       ammoType: '7.62',
-      fireMode: 'auto',
+      fireMode: 'semi',
+      damage: 34,
+      rpm: 280,
+      magazineSize: 20,
     });
     expect(WEAPON_DEFS.weapon_rifle.recoilKickDeg).toBeGreaterThan(
       WEAPON_DEFS.weapon_smg.recoilKickDeg,
@@ -194,6 +202,10 @@ describe('WP2.1 — novas armas, calibres e lança-granadas', () => {
       id: 'weapon_sniper',
       ammoType: '7.62',
       fireMode: 'semi',
+      damage: 130,
+      rpm: 50,
+      magazineSize: 5,
+      penetration: 0.8,
     });
     expect(sniper.damage).toBeGreaterThan(WEAPON_DEFS.weapon_rifle.damage);
     expect(sniper.rpm).toBeLessThan(WEAPON_DEFS.weapon_rifle.rpm);
@@ -210,12 +222,13 @@ describe('WP2.1 — novas armas, calibres e lança-granadas', () => {
       ammoType: '40mm',
       fireMode: 'semi',
       magazineSize: 1,
+      damage: 60,
+      rpm: 36,
     });
     expect(launcher.rpm).toBeLessThan(WEAPON_DEFS.weapon_sniper.rpm);
-    expect(launcher.explosion).toBeDefined();
+    expect(launcher.explosion).toEqual({ damage: 80, radiusPx: 130 });
     expect(launcher.explosion?.damage).toBeGreaterThan(0);
     expect(launcher.explosion?.radiusPx).toBeGreaterThan(0);
-    expect(launcher.explosion?.damage).toBe(launcher.damage);
   });
 
   it('cobre todos os calibres com pelo menos uma arma', () => {
@@ -321,13 +334,22 @@ describe('MOD_DEFS', () => {
 });
 
 describe('CONSUMABLE_DEFS e granada', () => {
-  it('define o medkit com cura de 35 HP', () => {
+  it('define o medkit leve (35 HP) e o Medkit Tático (75 HP)', () => {
     expect(MEDKIT_HEAL_AMOUNT).toBe(35);
+    expect(MEDKIT_LARGE_HEAL_AMOUNT).toBe(75);
     expect(CONSUMABLE_DEFS.item_medkit).toMatchObject({
       id: 'item_medkit',
       healAmount: 35,
     });
+    expect(CONSUMABLE_DEFS.item_medkit_large).toMatchObject({
+      id: 'item_medkit_large',
+      healAmount: 75,
+    });
+    expect(CONSUMABLE_DEFS.item_medkit_large.healAmount).toBe(
+      CONSUMABLE_DEFS.item_medkit.healAmount * 2 + 5,
+    );
     expect(CONSUMABLE_DEFS.item_medkit.cooldownMs).toBeGreaterThan(0);
+    expect(CONSUMABLE_DEFS.item_medkit_large.cooldownMs).toBeGreaterThan(0);
   });
 
   it('define a granada com os stats da seção 7.1', () => {

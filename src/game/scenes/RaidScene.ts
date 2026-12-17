@@ -74,7 +74,7 @@ import type {
   UiMode,
   Vec2,
 } from '../../shared/state';
-import { GRENADE_DEF, MEDKIT_HEAL_AMOUNT } from '../../shared/weapons';
+import { GRENADE_DEF, getConsumableDef } from '../../shared/weapons';
 import { resolveQuickUse } from '../../shared/gamepadMath';
 import { degToRad } from '../../shared/math';
 import type { AssetCatalog } from '../../shared/assets';
@@ -718,18 +718,19 @@ export class RaidScene extends Phaser.Scene {
         this.grapple.setWeightRatio(ratio);
       },
       onUseItem: (_item, def) => {
-        if (def.id === 'item_medkit') {
+        const healAmount = getConsumableDef(def.id)?.healAmount;
+        if (healAmount !== undefined && healAmount > 0) {
           if (!this.player.isAlive()) {
             return false;
           }
 
           const healMultiplier =
             this.inventory.getSkillModifiers().medkitHealMultiplier;
-          const healed = this.player.heal(MEDKIT_HEAL_AMOUNT * healMultiplier);
+          const healed = this.player.heal(healAmount * healMultiplier);
           if (healed <= 0) {
             gameBus.emit('ui:toast', {
               tone: 'warning',
-              message: 'HP já está cheio.',
+              message: `${def.name.toUpperCase()} — HP já está cheio.`,
             });
             return false;
           }
@@ -3149,6 +3150,32 @@ export class RaidScene extends Phaser.Scene {
     return null;
   }
 
+  private isMedkitDefId(defId: string): boolean {
+    return defId === 'item_medkit' || defId === 'item_medkit_large';
+  }
+
+  /** Medkit leve ou tático: mochila primeiro (sem mover), depois cinto. */
+  private findCarriedMedkit(): {
+    container: ContainerId;
+    instance: ItemInstance;
+  } | null {
+    const grids: Array<{
+      container: ContainerId;
+      items: ReturnType<InventorySystem['getBackpack']>['items'];
+    }> = [
+      { container: 'backpack', items: this.inventory.getBackpack().items },
+      { container: 'belt', items: this.inventory.getBeltGrid()?.items ?? [] },
+    ];
+    for (const grid of grids) {
+      for (const cell of grid.items) {
+        if (this.isMedkitDefId(cell.instance.defId)) {
+          return { container: grid.container, instance: cell.instance };
+        }
+      }
+    }
+    return null;
+  }
+
   private hasKeycard(): boolean {
     return this.inventory !== undefined && this.findCarried(KEYCARD_ITEM_ID) !== null;
   }
@@ -3201,7 +3228,7 @@ export class RaidScene extends Phaser.Scene {
     }
     const hpRatio =
       this.player.maxHp > 0 ? this.player.hp / this.player.maxHp : 1;
-    const medkit = this.findCarried('item_medkit');
+    const medkit = this.findCarriedMedkit();
     const grenade = this.findCarried(GRENADE_DEF.id);
     const kind = resolveQuickUse({
       hpRatio,
@@ -3215,7 +3242,10 @@ export class RaidScene extends Phaser.Scene {
         if (!this.inventory.moveItem('belt', 'backpack', instanceId)) {
           gameBus.emit('ui:toast', {
             tone: 'warning',
-            message: 'MOCHILA CHEIA — SEM ESPAÇO PARA O MEDKIT DO CINTO.',
+            message:
+              medkit.instance.defId === 'item_medkit_large'
+                ? 'MOCHILA CHEIA — SEM ESPAÇO PARA O MEDKIT TÁTICO DO CINTO.'
+                : 'MOCHILA CHEIA — SEM ESPAÇO PARA O MEDKIT DO CINTO.',
           });
           return;
         }

@@ -7,7 +7,7 @@
  * apenas descreve o contrato e constrói entradas sintéticas para simular o
  * catálogo sem o lote (ramo de fallback, sem `it.skip`).
  *
- * Todas as chaves são HD 3× (`pixelDensity: 3`); o catálogo atual tem 200
+ * Todas as chaves são HD 3× (`pixelDensity: 3`); o catálogo atual tem 201
  * entradas — ver `EXPECTED_CATALOG_*` em `p3Contract.ts`.
  */
 import type { Scale2D } from '../src/game/assets/catalogDisplay';

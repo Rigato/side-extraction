@@ -49,12 +49,13 @@ describe('LOOT_TABLES', () => {
   it('common_crate: 2 rolagens e pesos P2.1 somando 100', () => {
     expect(LOOT_TABLES.common_crate.rolls).toBe(2);
     expectWeights(LOOT_TABLES.common_crate, [
-      ['ammo_9mm', 26],
-      ['ammo_556', 8],
-      ['loot_scrap', 21],
+      ['ammo_9mm', 23],
+      ['ammo_556', 10],
+      ['loot_scrap', 20],
       ['item_multitool', 3],
       ['loot_medsupplies', 14],
       ['item_medkit', 8],
+      ['weapon_smg', 2],
       ['mod_compensator', 4],
       ['mod_stock_light', 3],
       ['equip_belt_basic', 7],
@@ -65,18 +66,20 @@ describe('LOOT_TABLES', () => {
   it('rare_crate: 3 rolagens e pesos P2.1 somando 100', () => {
     expect(LOOT_TABLES.rare_crate.rolls).toBe(3);
     expectWeights(LOOT_TABLES.rare_crate, [
-      ['loot_electronics', 17],
-      ['item_multitool', 5],
-      ['ammo_12g', 10],
-      ['ammo_556', 8],
-      ['ammo_762', 6],
-      ['item_medkit', 12],
-      ['mod_optic', 10],
+      ['loot_electronics', 12],
+      ['item_multitool', 4],
+      ['ammo_12g', 8],
+      ['ammo_556', 10],
+      ['ammo_762', 8],
+      ['item_medkit', 10],
+      ['item_medkit_large', 4],
+      ['mod_optic', 8],
       ['mod_extended_mag', 6],
       ['mod_stock_heavy', 4],
       ['weapon_pistol', 4],
       ['weapon_carbine', 4],
-      ['equip_body_armor_basic', 5],
+      ['weapon_smg', 5],
+      ['equip_body_armor_basic', 4],
       ['equip_body_armor_light', 5],
       ['equip_belt_t2', 4],
     ]);
@@ -91,7 +94,7 @@ describe('LOOT_TABLES', () => {
     );
 
     expect(common).toMatchObject({ min: 1, max: 1, weight: 3 });
-    expect(rare).toMatchObject({ min: 1, max: 1, weight: 5 });
+    expect(rare).toMatchObject({ min: 1, max: 1, weight: 4 });
     // Raridade progressiva: a tabela técnica/eletrônicos rende mais que a comum.
     expect(rare!.weight).toBeGreaterThan(common!.weight);
   });
@@ -99,12 +102,13 @@ describe('LOOT_TABLES', () => {
   it('scavenger_loot: 1 rolagem e pesos P2.1 somando 100', () => {
     expect(LOOT_TABLES.scavenger_loot.rolls).toBe(1);
     expectWeights(LOOT_TABLES.scavenger_loot, [
-      ['loot_scrap', 40],
-      ['ammo_9mm', 22],
-      ['ammo_556', 8],
+      ['loot_scrap', 37],
+      ['ammo_9mm', 21],
+      ['ammo_556', 10],
       ['loot_medsupplies', 12],
       ['mod_foregrip', 4],
       ['mod_stock_light', 2],
+      ['weapon_smg', 2],
       ['equip_belt_basic', 5],
       ['equip_backpack_small', 4],
       ['equip_body_armor_light', 3],
@@ -115,17 +119,18 @@ describe('LOOT_TABLES', () => {
     expect(LOOT_TABLES.corporate_loot.rolls).toBe(2);
     expectWeights(LOOT_TABLES.corporate_loot, [
       ['item_arena_pass', 2],
-      ['loot_electronics', 26],
-      ['ammo_9mm', 14],
-      ['ammo_556', 8],
-      ['ammo_762', 8],
-      ['item_medkit', 10],
-      ['mod_optic', 7],
+      ['loot_electronics', 20],
+      ['ammo_9mm', 12],
+      ['ammo_556', 12],
+      ['ammo_762', 10],
+      ['item_medkit', 9],
+      ['mod_optic', 5],
       ['mod_extended_mag', 5],
       ['mod_stock_heavy', 3],
       ['weapon_shotgun', 3],
       ['weapon_carbine', 2],
       ['weapon_rifle', 1],
+      ['weapon_smg', 5],
       ['equip_body_armor_basic', 4],
       ['equip_body_armor_tactical', 2],
       ['equip_belt_t2', 2],
@@ -138,21 +143,23 @@ describe('LOOT_TABLES', () => {
     expect(LOOT_TABLES.vault_crate.rolls).toBe(3);
     expectWeights(LOOT_TABLES.vault_crate, [
       ['item_arena_pass', 2],
-      ['loot_electronics', 18],
-      ['weapon_shotgun', 8],
-      ['weapon_carbine', 5],
-      ['weapon_rifle', 4],
+      ['loot_electronics', 14],
+      ['weapon_shotgun', 7],
+      ['weapon_carbine', 4],
+      ['weapon_rifle', 3],
+      ['weapon_smg', 6],
       ['weapon_sniper', 2],
       ['weapon_grenade_launcher', 1],
-      ['mod_optic', 9],
-      ['mod_stock_light', 3],
-      ['mod_stock_heavy', 4],
-      ['ammo_12g', 8],
-      ['ammo_556', 6],
-      ['ammo_762', 6],
-      ['ammo_40mm', 3],
-      ['item_medkit', 7],
-      ['mod_extended_mag', 6],
+      ['mod_optic', 7],
+      ['mod_stock_light', 2],
+      ['mod_stock_heavy', 3],
+      ['ammo_12g', 6],
+      ['ammo_556', 10],
+      ['ammo_762', 8],
+      ['ammo_40mm', 2],
+      ['item_medkit', 6],
+      ['item_medkit_large', 4],
+      ['mod_extended_mag', 5],
       ['equip_body_armor_tactical', 2],
       ['equip_body_armor_heavy', 1],
       ['equip_belt_t3', 1],
@@ -478,8 +485,8 @@ describe('WP4.9 — tabelas de caixas temáticas', () => {
     const table = LOOT_TABLES.common_crate;
     expect(table.rolls).toBe(2);
     const items = byDef(table);
-    expect(items.get('loot_scrap')!.weight).toBe(21);
-    expect(items.get('ammo_9mm')!.weight).toBe(26);
+    expect(items.get('loot_scrap')!.weight).toBe(20);
+    expect(items.get('ammo_9mm')!.weight).toBe(23);
     expect(items.get('item_multitool')!.weight).toBe(3);
     expect(items.has('weapon_rifle')).toBe(false);
     expect(items.has('item_arena_pass')).toBe(false);

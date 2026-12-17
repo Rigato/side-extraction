@@ -3,7 +3,7 @@ import type { AssetCatalog } from '../../shared/assets';
 import { gameBus } from '../../shared/gameBus';
 import { SceneKeys } from '../../shared/routes';
 import type { UiMode } from '../../shared/state';
-import { MEDKIT_HEAL_AMOUNT } from '../../shared/weapons';
+import { getConsumableDef } from '../../shared/weapons';
 import type { SectorLayout } from '../../shared/sector';
 import { getGameBootContext } from '../assets/bootstrap';
 import { getCatalogDisplayScale } from '../assets/catalogDisplay';
@@ -244,16 +244,19 @@ export class TestRoomScene extends Phaser.Scene {
         this.grapple.setWeightRatio(ratio);
       },
       onUseItem: (_item, def) => {
-        if (def.id === 'item_medkit') {
+        const healAmount = getConsumableDef(def.id)?.healAmount;
+        if (healAmount !== undefined && healAmount > 0) {
           if (!this.player.isAlive()) {
             return false;
           }
 
-          const healed = this.player.heal(MEDKIT_HEAL_AMOUNT);
+          const healMultiplier =
+            this.inventory.getSkillModifiers().medkitHealMultiplier;
+          const healed = this.player.heal(healAmount * healMultiplier);
           if (healed <= 0) {
             gameBus.emit('ui:toast', {
               tone: 'warning',
-              message: 'HP já está cheio.',
+              message: `${def.name.toUpperCase()} — HP já está cheio.`,
             });
             return false;
           }

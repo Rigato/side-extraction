@@ -250,7 +250,7 @@ describe('P5.4/BUG #1 — coleta de 1× ammo_12g na Pochete 3×3', () => {
     expect(nextInstanceId).not.toHaveBeenCalled();
   });
 
-  it('sem mochila e com cinto: item 2×2 ainda é no_backpack', () => {
+  it('sem mochila e com cinto: item maior que 1×1 ainda é no_backpack', () => {
     const { system } = makeSystem(
       pouchSave({
         equipment: {
@@ -261,11 +261,11 @@ describe('P5.4/BUG #1 — coleta de 1× ammo_12g na Pochete 3×3', () => {
       }),
     );
 
-    expect(system.tryAddLoot('item_medkit', 1)).toEqual({
+    expect(system.tryAddLoot('item_medkit_large', 1)).toEqual({
       ok: false,
       reason: 'no_backpack',
     });
-    expect(system.tryAddLootPartial('item_medkit', 1)).toEqual({
+    expect(system.tryAddLootPartial('item_medkit_large', 1)).toEqual({
       absorbed: 0,
       remaining: 1,
       reason: 'no_backpack',
@@ -581,8 +581,8 @@ describe('P5.4/BUG #1 — usedIds/nextId transacionais', () => {
       { nextInstanceId },
     );
 
-    // addItem falha para Medkit 1×2 (só há 1 célula livre): sem ID.
-    expect(system.tryAddLoot('item_medkit', 1)).toEqual({
+    // addItem falha para Medkit Tático 2×1 (só há 1 célula livre): sem ID.
+    expect(system.tryAddLoot('item_medkit_large', 1)).toEqual({
       ok: false,
       reason: 'no_space',
     });

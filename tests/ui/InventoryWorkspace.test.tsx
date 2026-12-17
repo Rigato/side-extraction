@@ -232,7 +232,7 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
       },
       belt: makeGrid(3, 1, []),
       backpack: makeGrid(8, 6, [
-        { instance: makeItem('workspace-medkit', 'item_medkit'), x: 0, y: 0 },
+        { instance: makeItem('workspace-medkit-large', 'item_medkit_large'), x: 0, y: 0 },
         { instance: makeItem('workspace-scrap', 'loot_scrap'), x: 2, y: 0 },
       ]),
     });
@@ -243,7 +243,7 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
     render(<InventoryOverlay />);
 
     // 2×1: sem destino CINTO no painel.
-    await user.click(cardIn(/^MOCHILA,/, /^Medkit, CONS/));
+    await user.click(cardIn(/^MOCHILA,/, /^Medkit Tático, CONS/));
     expect(
       screen.queryByRole('button', { name: 'MOVER PARA CINTO' }),
     ).toBeNull();

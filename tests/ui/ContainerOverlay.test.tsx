@@ -312,7 +312,11 @@ describe('ContainerOverlay — títulos temáticos WP4.9', () => {
     render(<ContainerOverlay state={state} inventory={makeInventoryState()} />);
 
     expect(screen.getByRole('dialog', { name: `Caixa ${title}` })).toBeTruthy();
-    expect(screen.getByText(display)).toBeTruthy();
+    // Cabeçalho h2 do dialog (título em maiúsculas).
+    expect(screen.getByRole('heading', { name: display })).toBeTruthy();
+    // P5.9: o título real também aparece no sufixo do painel CAIXA.
+    expect(screen.getAllByText(title).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(display).length).toBeGreaterThanOrEqual(1);
   });
 });
 
@@ -503,7 +507,7 @@ describe('ContainerOverlay — P5.7 Workspace completo e Caixa integrada', () =>
     expect(screen.getByRole('region', { name: 'CINTO' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'MOCHILA' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Cofre pet (seguro)' })).toBeTruthy();
-    expect(screen.getByRole('region', { name: 'CAIXA' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: /^CAIXA, caixa de suprimentos$/ })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Item e detalhes' })).toBeTruthy();
     expect(document.querySelector('[data-drop-grid="container"]')).toBeTruthy();
     expect(document.querySelector('[data-drop-grid="backpack"]')).toBeTruthy();
@@ -529,6 +533,49 @@ describe('ContainerOverlay — P5.7 Workspace completo e Caixa integrada', () =>
     );
     expect(screen.queryByRole('region', { name: 'Cofre pet (seguro)' })).toBeNull();
     expect(document.body.textContent).not.toContain('COFRE PET');
+  });
+
+  it('P5.9: CAIXA (âmbar/SAQUE) fica acima do divisor SEU EQUIPAMENTO e da MOCHILA (ciano)', () => {
+    render(
+      <ContainerOverlay state={box} inventory={makeInventoryState()} cellSize={40} />,
+    );
+
+    const caixa = screen.getByRole('region', { name: /^CAIXA, caixa de suprimentos$/ });
+    const mochila = screen.getByRole('region', { name: 'MOCHILA' });
+    const divisor = screen.getByRole('separator', { name: 'Seu equipamento' });
+
+    // Ordem visual: CAIXA → divisor → MOCHILA.
+    expect(caixa.compareDocumentPosition(divisor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(divisor.compareDocumentPosition(mochila) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(divisor).getByText('SEU EQUIPAMENTO')).toBeTruthy();
+
+    // Realce âmbar + badge SAQUE na caixa; ciano na mochila.
+    expect(caixa.className).toContain('border-amber/60');
+    expect(caixa.className).toContain('bg-amber/[0.04]');
+    expect(within(caixa).getByText('SAQUE')).toBeTruthy();
+    expect(within(caixa).getByText('CAIXA').className).toContain('text-amber');
+    expect(within(caixa).getByText('Caixa de Suprimentos')).toBeTruthy();
+
+    expect(mochila.className).toContain('border-cyan/35');
+    expect(within(mochila).getByText('MOCHILA').className).toContain('text-cyan');
+  });
+
+  it('P5.9: item_medkit_large renderiza card e ícone HD 3× no painel da CAIXA', () => {
+    const largeBox: ContainerUiState = {
+      id: 'crate_large_medkit',
+      title: 'Caixa Médica',
+      grid: makeGrid(8, 4, [
+        { instance: makeItem('box-medkit-large', 'item_medkit_large'), x: 0, y: 0 },
+      ]),
+    };
+    render(
+      <ContainerOverlay state={largeBox} inventory={makeInventoryState()} cellSize={40} />,
+    );
+
+    const boxGrid = screen.getByRole('group', { name: /^CAIXA, grade 8 por 4$/ });
+    expect(within(boxGrid).getByRole('button', { name: /^Medkit Tático, CONS/ })).toBeTruthy();
+    const img = boxGrid.querySelector('img');
+    expect(img?.getAttribute('src')).toContain('assets/ui/icons/icon_medkit_large.png');
   });
 
   it('arrasta arma e armadura da caixa para o EquipmentStrip e equipamento de volta para a caixa', () => {

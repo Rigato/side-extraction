@@ -52,6 +52,8 @@ export interface EnemyArchetype {
   readonly sightConeDeg: number;
   readonly fireRange: number;
   readonly damage: number;
+  /** Projéteis por disparo (ex.: scavenger com espingarda = 4). Omitido = 1. */
+  readonly pellets?: number;
   readonly rpm: number;
   readonly burst: number;
   readonly spreadDeg: number;
@@ -152,15 +154,16 @@ export const ENEMY_ARCHETYPES: Readonly<Record<EnemyArchetypeId, EnemyArchetype>
     id: 'scavenger',
     name: 'Sucateiro',
     faction: 'scavenger',
-    hp: 45,
+    hp: 60,
     speed: 70,
     sightRange: 420,
     sightConeDeg: 140,
-    fireRange: 340,
-    damage: 7,
+    fireRange: 360,
+    damage: 5,
+    pellets: 4,
     rpm: 120,
     burst: 1,
-    spreadDeg: 5,
+    spreadDeg: 10,
     projectileSpeed: 900,
     lootTableId: 'scavenger_loot',
   },
@@ -168,7 +171,7 @@ export const ENEMY_ARCHETYPES: Readonly<Record<EnemyArchetypeId, EnemyArchetype>
     id: 'corporate',
     name: 'Soldado Corporativo',
     faction: 'corporate',
-    hp: 85,
+    hp: 98,
     speed: 95,
     sightRange: 560,
     sightConeDeg: 120,

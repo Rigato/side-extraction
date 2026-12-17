@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RectLike } from '../src/shared/combat';
 import {
+  ENEMY_AI_TUNING,
   ENEMY_SPAWNS,
   getEnemySpawn,
   seedFromId,
@@ -102,6 +103,22 @@ describe('spawns da sala de teste', () => {
       facing: 1,
     });
     expect(getEnemySpawn('missing')).toBeNull();
+  });
+
+  it('P5.9: tuning de IA mais agressivo e cooldowns de recuo por perfil', () => {
+    expect(ENEMY_AI_TUNING.scavenger).toMatchObject({
+      alertDurationMs: 3500,
+      burstRecoveryMs: 700,
+      retreatCooldownMs: 4500,
+    });
+    expect(ENEMY_AI_TUNING.corporate).toMatchObject({
+      alertDurationMs: 3150,
+      burstRecoveryMs: 600,
+      retreatCooldownMs: 3500,
+    });
+    expect(ENEMY_AI_TUNING.heavy.alertDurationMs).toBe(3750);
+    expect(ENEMY_AI_TUNING.mutant_stalker.alertDurationMs).toBe(3150);
+    expect(ENEMY_AI_TUNING.mutant_brute.alertDurationMs).toBe(3600);
   });
 });
 

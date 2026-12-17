@@ -931,7 +931,9 @@ export interface ExtractionReinforcementContext {
   readonly viewport?: ReinforcementViewport;
   /** Mesmos blockers opacos usados por luz/FoW/IA. */
   readonly visionBlockers?: readonly VisionRect[];
-  /** Distância mínima recomendada do jogador (default 650 px). */
+  /** Alias retrocompatível para `visionBlockers`. */
+  readonly blockers?: readonly VisionRect[];
+  /** Distância mínima recomendada do jogador (default 480 px). */
   readonly minDistancePx?: number;
 }
 
@@ -1088,7 +1090,7 @@ function compareCandidateByDistance(
   b: ReinforcementSpotCandidate,
 ): number {
   return (
-    b.distance - a.distance ||
+    a.distance - b.distance ||
     Number(b.isNeighbor) - Number(a.isNeighbor) ||
     compareBinary(a.roomId, b.roomId) ||
     a.x - b.x ||
@@ -1102,7 +1104,7 @@ function compareCandidateStrict(
 ): number {
   return (
     Number(b.isNeighbor) - Number(a.isNeighbor) ||
-    b.distance - a.distance ||
+    a.distance - b.distance ||
     compareBinary(a.roomId, b.roomId) ||
     a.x - b.x ||
     a.y - b.y
@@ -1140,7 +1142,7 @@ function deriveContextualExtractionReinforcements(
     Number.isFinite(context.viewport.height)
       ? context.viewport
       : null;
-  const blockers = (context.visionBlockers ?? []).filter(
+  const blockers = (context.visionBlockers ?? context.blockers ?? []).filter(
     (blocker) =>
       Number.isFinite(blocker.x) &&
       Number.isFinite(blocker.y) &&
@@ -1257,7 +1259,7 @@ function deriveContextualExtractionReinforcements(
       compareCandidateByDistance,
       false,
     );
-    // 4. Setor compacto: fora da câmera, priorizando a sala mais distante.
+    // 4. Setor compacto: fora da câmera, priorizando o candidato válido mais próximo.
     chosen ??= pick(
       (candidate) => byDirection(candidate) && candidate.outsideViewport,
       compareCandidateByDistance,
@@ -1268,7 +1270,7 @@ function deriveContextualExtractionReinforcements(
       compareCandidateByDistance,
       false,
     );
-    // 5. Último recurso: mais distante possível (nunca fica sem spawn).
+    // 5. Último recurso: candidato mais próximo (nunca fica sem spawn).
     chosen ??= pick(
       byDirection,
       compareCandidateByDistance,
@@ -1318,7 +1320,7 @@ function deriveContextualExtractionReinforcements(
  * estável para o mesmo `(player, viewport, blockers, minDistancePx)`. Sem o
  * 5º parâmetro mantém o comportamento legado (compatível com chamadas/testes
  * antigos); com contexto seleciona salas conectadas/vizinhas fora do viewport
- * e da linha de visão, com distância mínima recomendada de 650 px e
+ * e da linha de visão, com distância mínima recomendada de 480 px e
  * distribuição pelas `entryDirections` da topologia.
  */
 export function deriveExtractionReinforcements(

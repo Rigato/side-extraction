@@ -162,54 +162,54 @@ export interface ProjectileSweepResult {
  */
 export const WEAPON_TUNING = {
   weapon_pistol: {
-    damage: 16,
+    damage: 12,
     pellets: 1,
-    rpm: 240,
+    rpm: 190,
     magazineSize: 12,
     reloadMs: 1100,
-    projectileSpeed: 1350,
+    projectileSpeed: 1150,
     spreadBaseDeg: 1.2,
     spreadPerShotDeg: 1.0,
     spreadMaxDeg: 6.0,
     spreadRecoveryDegPerSec: 6.0,
-    // Pistola: coice único e seco, recuperação rápida entre os 250 ms do ciclo.
-    // O coice subiu para 4,2°; 18°/s devolvem 4,5° no intervalo, então a mira
+    // Pistola: coice único e seco, recuperação rápida entre os ~316 ms do ciclo.
+    // O coice subiu para 4,2°; 18°/s devolvem 5,7° no intervalo, então a mira
     // ainda volta ao cursor antes do próximo tiro — só que o tranco é visível.
     recoilKickDeg: 4.2,
     recoilLateralDeg: 1.15,
     recoilRecoveryDegPerSec: 18,
     recoilLateralRecoveryDegPerSec: 14,
     noiseRadius: 550,
-    ttlMs: 1500,
+    ttlMs: 565,
     aimMs: 160,
   },
   weapon_smg: {
-    damage: 10,
+    damage: 13,
     pellets: 1,
-    rpm: 720,
-    magazineSize: 30,
+    rpm: 680,
+    magazineSize: 28,
     reloadMs: 1600,
     projectileSpeed: 1200,
     spreadBaseDeg: 1.6,
     spreadPerShotDeg: 0.55,
     spreadMaxDeg: 8.0,
     spreadRecoveryDegPerSec: 7.0,
-    // SMG: subida rápida acumulada; recuperação baixa no intervalo de 83 ms.
-    // Cada tiro sobe 1,1° e devolve só ~0,43° até o próximo, então uma rajada
-    // de 10 tiros desloca a mira ~6,7° (teto de 24° em carga cheia).
+    // SMG: subida rápida acumulada; recuperação baixa no intervalo de ~88 ms.
+    // Cada tiro sobe 1,1° e devolve só ~0,46° até o próximo, então uma rajada
+    // de 10 tiros desloca a mira ~6,4° (teto de 24° em carga cheia).
     recoilKickDeg: 1.1,
     recoilLateralDeg: 0.85,
     recoilRecoveryDegPerSec: 5.2,
     recoilLateralRecoveryDegPerSec: 8.0,
     noiseRadius: 700,
-    ttlMs: 1250,
+    ttlMs: 717,
     aimMs: 140,
   },
   weapon_shotgun: {
-    // O plano não tabela o dano da shotgun; 9 por pellet = 54 no total.
-    damage: 9,
+    // 11 por pellet × 6 pellets = 66 no total.
+    damage: 11,
     pellets: 6,
-    rpm: 75,
+    rpm: 70,
     magazineSize: 6,
     reloadMs: 2300,
     projectileSpeed: 1050,
@@ -217,63 +217,63 @@ export const WEAPON_TUNING = {
     spreadPerShotDeg: 2.0,
     spreadMaxDeg: 12.0,
     spreadRecoveryDegPerSec: 9.0,
-    // Shotgun: coice pesado, quase recuperado no intervalo de 800 ms.
-    // 10,5° de coice com 14°/s (11,2° no ciclo) mantém o tranco de escopeta
+    // Shotgun: coice pesado, quase recuperado no intervalo de ~857 ms.
+    // 10,5° de coice com 14°/s (12° no ciclo) mantém o tranco de escopeta
     // sem deixar a mira presa acima do cursor.
     recoilKickDeg: 10.5,
     recoilLateralDeg: 4.0,
     recoilRecoveryDegPerSec: 14,
     recoilLateralRecoveryDegPerSec: 12,
     noiseRadius: 950,
-    ttlMs: 900,
+    ttlMs: 686,
     aimMs: 220,
   },
   weapon_carbine: {
-    // Carabina 5.56: semiautomática precisa, coice moderado e alcance médio.
-    damage: 24,
+    // Carabina 5.56 automática: precisa, cadência alta com recuo controlável.
+    damage: 21,
     pellets: 1,
-    rpm: 300,
-    magazineSize: 15,
+    rpm: 540,
+    magazineSize: 30,
     reloadMs: 1500,
-    projectileSpeed: 1700,
+    projectileSpeed: 1650,
     spreadBaseDeg: 0.8,
-    spreadPerShotDeg: 0.9,
-    spreadMaxDeg: 5.0,
-    spreadRecoveryDegPerSec: 8.0,
-    recoilKickDeg: 4.8,
-    recoilLateralDeg: 1.2,
-    recoilRecoveryDegPerSec: 16,
-    recoilLateralRecoveryDegPerSec: 13,
+    spreadPerShotDeg: 0.55,
+    spreadMaxDeg: 6.5,
+    spreadRecoveryDegPerSec: 8.5,
+    recoilKickDeg: 1.6,
+    recoilLateralDeg: 0.9,
+    recoilRecoveryDegPerSec: 7.5,
+    recoilLateralRecoveryDegPerSec: 8.5,
     noiseRadius: 720,
-    ttlMs: 1900,
+    ttlMs: 879,
     aimMs: 230,
   },
   weapon_rifle: {
-    // Rifle de assalto 7.62: automático versátil, alto recuo sem mods.
-    damage: 20,
+    // Rifle 7.62 semiautomático: tiro seco e pesado, alto recuo sem mods.
+    damage: 34,
     pellets: 1,
-    rpm: 480,
+    rpm: 280,
     magazineSize: 20,
     reloadMs: 1900,
-    projectileSpeed: 1500,
+    projectileSpeed: 1750,
     spreadBaseDeg: 1.4,
-    spreadPerShotDeg: 1.0,
-    spreadMaxDeg: 9.0,
+    spreadPerShotDeg: 1.2,
+    spreadMaxDeg: 7.0,
     spreadRecoveryDegPerSec: 6.5,
-    recoilKickDeg: 3.2,
-    recoilLateralDeg: 1.5,
-    recoilRecoveryDegPerSec: 4.2,
-    recoilLateralRecoveryDegPerSec: 7,
+    recoilKickDeg: 5.6,
+    recoilLateralDeg: 1.8,
+    recoilRecoveryDegPerSec: 14,
+    recoilLateralRecoveryDegPerSec: 12,
     noiseRadius: 900,
-    ttlMs: 1800,
+    ttlMs: 943,
     aimMs: 280,
   },
   weapon_sniper: {
     // Sniper 7.62 (documentado: mesmo calibre do rifle): dano/pentração
     // altos, cadência lenta e coice forte.
-    damage: 85,
+    damage: 130,
     pellets: 1,
-    rpm: 55,
+    rpm: 50,
     magazineSize: 5,
     reloadMs: 2600,
     projectileSpeed: 2200,
@@ -286,17 +286,17 @@ export const WEAPON_TUNING = {
     recoilRecoveryDegPerSec: 6,
     recoilLateralRecoveryDegPerSec: 5,
     noiseRadius: 1200,
-    ttlMs: 2200,
+    ttlMs: 1091,
     aimMs: 420,
     penetration: 0.8,
   },
   weapon_grenade_launcher: {
-    // Lança-granadas 40mm: arma pesada, cadência lentíssima (1 tiro/1,5 s),
+    // Lança-granadas 40mm: arma pesada, cadência lentíssima (~1 tiro/1,67 s),
     // carregador de 1 carga (recarrega 1× 40mm por recarga) e projétil
     // explosivo com dano/raio próprios (pipeline de explosão existente).
-    damage: 70,
+    damage: 60,
     pellets: 1,
-    rpm: 40,
+    rpm: 36,
     magazineSize: 1,
     reloadMs: 2600,
     projectileSpeed: 850,
@@ -309,9 +309,9 @@ export const WEAPON_TUNING = {
     recoilRecoveryDegPerSec: 8,
     recoilLateralRecoveryDegPerSec: 6,
     noiseRadius: 1100,
-    ttlMs: 1800,
+    ttlMs: 1082,
     aimMs: 460,
-    explosion: { damage: 70, radiusPx: 130 },
+    explosion: { damage: 80, radiusPx: 130 },
   },
 } as const;
 
@@ -341,14 +341,14 @@ export const WEAPON_DEFS = {
   weapon_carbine: {
     id: 'weapon_carbine',
     ammoType: '5.56',
-    fireMode: 'semi',
+    fireMode: 'auto',
     allowedModSlots: ['muzzle', 'optic', 'underbarrel', 'magazine', 'stock'],
     ...WEAPON_TUNING.weapon_carbine,
   },
   weapon_rifle: {
     id: 'weapon_rifle',
     ammoType: '7.62',
-    fireMode: 'auto',
+    fireMode: 'semi',
     allowedModSlots: ['muzzle', 'optic', 'underbarrel', 'magazine', 'stock'],
     ...WEAPON_TUNING.weapon_rifle,
   },
@@ -420,8 +420,11 @@ export const MOD_DEFS = {
   },
 } as const satisfies Readonly<Record<string, ModDef>>;
 
-/** Cura do medkit, conforme seção 7.1. */
+/** Cura do medkit leve, conforme seção 7.1. */
 export const MEDKIT_HEAL_AMOUNT = 35;
+
+/** Cura do medkit tático (P5.9). */
+export const MEDKIT_LARGE_HEAL_AMOUNT = 75;
 
 /** Intervalo mínimo entre usos do medkit (evita spam no mesmo frame). */
 export const MEDKIT_COOLDOWN_MS = 800;
@@ -471,6 +474,11 @@ export const CONSUMABLE_DEFS = {
   item_medkit: {
     id: 'item_medkit',
     healAmount: MEDKIT_HEAL_AMOUNT,
+    cooldownMs: MEDKIT_COOLDOWN_MS,
+  },
+  item_medkit_large: {
+    id: 'item_medkit_large',
+    healAmount: MEDKIT_LARGE_HEAL_AMOUNT,
     cooldownMs: MEDKIT_COOLDOWN_MS,
   },
   item_grenade: {

@@ -40,7 +40,7 @@ describe('weaponBench — stats reais de WEAPON_DEFS + MOD_DEFS', () => {
 
     const damageBar = view!.bars.find((bar) => bar.id === 'damage');
     expect(damageBar?.deltaPercent).toBeCloseTo(-5, 0);
-    expect(damageBar?.display).toBe('10');
+    expect(damageBar?.display).toBe('12');
   });
 
   it('carregador estendido multiplica a capacidade e afeta a barra', () => {

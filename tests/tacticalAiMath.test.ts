@@ -206,11 +206,13 @@ describe('estados táticos e perfis por arquétipo', () => {
     expect(scav.flanks).toBe(true);
     expect(scav.canHeal).toBe(true);
     expect(scav.criticalHpRatio).toBeGreaterThan(heavy.criticalHpRatio);
+    expect(scav.retreatCooldownMs).toBe(4500);
 
     expect(corp.radioEnabled).toBe(true);
     expect(corp.prefersCover).toBe(true);
     expect(corp.retreatOnReload).toBe(true);
     expect(corp.flanks).toBe(true);
+    expect(corp.retreatCooldownMs).toBe(3500);
 
     expect(heavy.retreatOnDamage).toBe(false);
     expect(heavy.prefersCover).toBe(false);
@@ -363,6 +365,106 @@ describe('FSM tática — transições e personalidades', () => {
       }),
     );
     expect(flankReached.state).toBe('engage');
+  });
+
+  it('scavenger: dano leve não recua; dano pesado recua respeitando retreatCooldownUntilMs e destrava após a duração', () => {
+    const lightHit = stepTacticalAi(
+      stateInput({
+        state: 'engage',
+        hasVisibleTarget: true,
+        tookDamage: true,
+        tookHeavyDamage: false,
+        profile: TACTICAL_PROFILES.scavenger,
+      }),
+    );
+    expect(lightHit.state).toBe('engage');
+
+    const blockedByCooldown = stepTacticalAi(
+      stateInput({
+        state: 'engage',
+        hasVisibleTarget: true,
+        tookDamage: true,
+        tookHeavyDamage: true,
+        retreatCooldownUntilMs: 5000,
+        nowMs: 2000,
+        profile: TACTICAL_PROFILES.scavenger,
+      }),
+    );
+    expect(blockedByCooldown.state).toBe('engage');
+
+    const heavyHit = stepTacticalAi(
+      stateInput({
+        state: 'engage',
+        hasVisibleTarget: true,
+        tookDamage: true,
+        tookHeavyDamage: true,
+        retreatCooldownUntilMs: 0,
+        nowMs: 2000,
+        profile: TACTICAL_PROFILES.scavenger,
+      }),
+    );
+    expect(heavyHit.state).toBe('retreat_cover');
+
+    // Fora da duração de recuo (900 ms) com HP crítico e cooldown ativo:
+    // engaja de novo em vez de ficar preso em retreat_cover.
+    const stillRetreating = stepTacticalAi(
+      stateInput({
+        state: 'retreat_cover',
+        hasVisibleTarget: true,
+        tookDamage: true,
+        tookHeavyDamage: true,
+        hp: 10,
+        maxHp: 60,
+        stateElapsedMs: 899,
+        retreatCooldownUntilMs: 9999,
+        nowMs: 2999,
+        profile: TACTICAL_PROFILES.scavenger,
+      }),
+    );
+    expect(stillRetreating.state).toBe('retreat_cover');
+
+    const freed = stepTacticalAi(
+      stateInput({
+        state: 'retreat_cover',
+        hasVisibleTarget: true,
+        hp: 10,
+        maxHp: 60,
+        stateElapsedMs: 900,
+        retreatCooldownUntilMs: 9999,
+        nowMs: 3000,
+        profile: TACTICAL_PROFILES.scavenger,
+      }),
+    );
+    expect(freed.state).toBe('engage');
+
+    // Crítico durante o cooldown não inicia novo recuo; após expirar, sim.
+    const criticalDuringCooldown = stepTacticalAi(
+      stateInput({
+        state: 'engage',
+        hasVisibleTarget: true,
+        hp: 10,
+        maxHp: 60,
+        tookDamage: false,
+        retreatCooldownUntilMs: 9999,
+        nowMs: 5000,
+        profile: TACTICAL_PROFILES.scavenger,
+      }),
+    );
+    expect(criticalDuringCooldown.state).toBe('engage');
+
+    const criticalAfterCooldown = stepTacticalAi(
+      stateInput({
+        state: 'engage',
+        hasVisibleTarget: true,
+        hp: 10,
+        maxHp: 60,
+        tookDamage: false,
+        retreatCooldownUntilMs: 9999,
+        nowMs: 9999,
+        profile: TACTICAL_PROFILES.scavenger,
+      }),
+    );
+    expect(criticalAfterCooldown.state).toBe('retreat_cover');
   });
 
   it('corporate recua para recarregar e busca cobertura; heavy não recua fácil', () => {
@@ -801,6 +903,94 @@ describe('grafo de salas, roaming e fuga', () => {
     expect(sectorRoomById(nav, 'vault')?.kind).toBe('vault');
     expect(sectorRoomById(nav, 'missing')).toBeNull();
   });
+
+  it('roomTransitionPoint reconhece corredores stitch-* (entra/sai no piso da sala, não no centro no ar)', () => {
+    const stitchLayout: SectorLayout = {
+      seed: 11,
+      world: { width: 1200, height: 320 },
+      spawn: { x: 60, y: 240 },
+      rooms: [
+        makeRoom('low', 'corridor', 0, 0, 480, 288, ['high'], {
+          doorways: [
+            { x: 432, y: 192, width: 48, height: 48, side: 'right', levelTiles: 0 },
+          ],
+          solids: [{ x: 0, y: 240, width: 480, height: 48, tile: 'floor' }],
+        }),
+        makeRoom('stitch-ab', 'corridor', 480, 0, 192, 288, ['low', 'high'], {
+          doorways: [
+            { x: 480, y: 192, width: 48, height: 48, side: 'left', levelTiles: 0 },
+            { x: 624, y: 48, width: 48, height: 48, side: 'right', levelTiles: 3 },
+          ],
+          solids: [
+            { x: 480, y: 240, width: 192, height: 48, tile: 'floor' },
+            { x: 528, y: 96, width: 144, height: 48, tile: 'metal' },
+          ],
+        }),
+        makeRoom('high', 'extraction', 672, 0, 480, 144, ['low'], {
+          doorways: [
+            { x: 672, y: 48, width: 48, height: 48, side: 'left', levelTiles: 0 },
+          ],
+          solids: [{ x: 672, y: 96, width: 480, height: 48, tile: 'floor' }],
+        }),
+      ],
+      solids: [],
+      extractionPoints: [],
+      vaultRoomId: 'missing',
+      enemySpawns: [],
+      containers: [],
+      connections: [
+        {
+          id: 'conn-ab',
+          edgeId: 'edge-ab',
+          fromRoomId: 'low',
+          toRoomId: 'high',
+          stitchRoomId: 'stitch-ab',
+          kind: 'floor',
+          fromSide: 'right',
+          toSide: 'left',
+          fromLevelTiles: 0,
+          toLevelTiles: 0,
+          cycle: false,
+        },
+      ],
+    };
+    const stitchNav = buildSectorNavigation(stitchLayout);
+
+    // low (piso 240) → stitch-ab: entra 48 px para dentro no piso da costura.
+    expect(
+      roomTransitionPoint(stitchNav, 'low', 'stitch-ab', { x: 400, y: 240 }),
+    ).toEqual({ x: 528, y: 240 });
+    // stitch-ab → high (piso 144 px acima, y=96): sai na altura do piso destino.
+    expect(
+      roomTransitionPoint(stitchNav, 'stitch-ab', 'high', { x: 500, y: 240 }),
+    ).toEqual({ x: 720, y: 96 });
+    // stitch-ab → low (descida): projeta para dentro da sala baixa no piso 240.
+    expect(
+      roomTransitionPoint(stitchNav, 'stitch-ab', 'low', { x: 500, y: 240 }),
+    ).toEqual({ x: 432, y: 240 });
+
+    // Costura sem conexão reconhecida ainda usa o piso destino (nunca o centro no ar).
+    const unknownStitchNav = buildSectorNavigation({
+      ...stitchLayout,
+      rooms: [
+        ...stitchLayout.rooms,
+        makeRoom('stitch-orphan', 'corridor', 100, 0, 192, 288, ['high'], {
+          doorways: [
+            { x: 244, y: 48, width: 48, height: 48, side: 'right', levelTiles: 3 },
+          ],
+          solids: [{ x: 100, y: 240, width: 192, height: 48, tile: 'floor' }],
+        }),
+      ],
+    });
+    const highRoom = unknownStitchNav.roomById.get('high');
+    expect(highRoom).toBeDefined();
+    expect(
+      roomTransitionPoint(unknownStitchNav, 'stitch-orphan', 'high', {
+        x: 200,
+        y: 240,
+      }),
+    ).toEqual({ x: 912, y: 96 });
+  });
 });
 
 describe('navegação vertical — pulo, drop-through e flanco', () => {
@@ -825,6 +1015,31 @@ describe('navegação vertical — pulo, drop-through e flanco', () => {
     expect(plan.landingY).toBe(120);
     expect(plan.velocityY).toBeLessThan(-400);
     expect(Math.abs(plan.landingX - 120)).toBeLessThanOrEqual(1);
+  });
+
+  it('TACTICAL_JUMP cobre plataformas/degraus de 144 px (3 tiles) com margem', () => {
+    expect(TACTICAL_JUMP.velocityY).toBe(-860);
+    expect(TACTICAL_JUMP.gravityPxPerSecSq).toBe(2200);
+    expect(TACTICAL_JUMP.maxHeightPx).toBeGreaterThanOrEqual(168);
+    const apexPx =
+      (TACTICAL_JUMP.velocityY * TACTICAL_JUMP.velocityY) /
+      (2 * TACTICAL_JUMP.gravityPxPerSecSq);
+    expect(apexPx).toBeGreaterThan(144);
+
+    const plan144 = planJumpToPlatform({
+      feet: { x: 120, y: 240 },
+      grounded: true,
+      bodyHalfWidth: 12,
+      target: { x: 120, y: 96 },
+      direction: 1,
+      wallAhead: false,
+      platforms: [
+        { left: 80, right: 180, top: 96, bottom: 144, oneWay: true },
+      ],
+    });
+    expect(plan144.shouldJump).toBe(true);
+    expect(plan144.landingY).toBe(96);
+    expect(plan144.velocityY).toBeLessThanOrEqual(-800);
   });
 
   it('não pula sem chão, sem motivo vertical/parede ou acima do alcance', () => {

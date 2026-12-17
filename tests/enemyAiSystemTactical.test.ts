@@ -177,7 +177,7 @@ vi.mock('../src/game/entities/Enemy', () => {
 });
 
 import type { AssetCatalog } from '../src/shared/assets';
-import type { EnemyArchetypeId } from '../src/shared/combat';
+import { angleDeltaDeg, type EnemyArchetypeId } from '../src/shared/combat';
 import { gameBus } from '../src/shared/gameBus';
 import type { Damageable } from '../src/shared/ports';
 import type { SectorLayout, SectorRoom } from '../src/shared/sector';
@@ -431,6 +431,35 @@ function enemyOf(harness: SystemHarness, id: string): Enemy {
   return enemy;
 }
 
+interface CapturedShot {
+  readonly x: number;
+  readonly y: number;
+  readonly angleDeg: number;
+  readonly speed: number;
+  readonly damage: number;
+  readonly faction: string;
+  readonly ownerId: string;
+  readonly ttlMs: number;
+}
+
+interface AiRuntimeView {
+  readonly enemy: Enemy;
+  readonly retreatCooldownUntilMs: number;
+  readonly shotsFiredInEngage: boolean;
+  readonly flankReadyAtMs: number;
+}
+
+function runtimeOf(harness: SystemHarness, id: string): AiRuntimeView {
+  const runtimes = (
+    harness.system as unknown as { runtimes: AiRuntimeView[] }
+  ).runtimes;
+  const runtime = runtimes.find((candidate) => candidate.enemy.id === id);
+  if (!runtime) {
+    throw new Error(`runtime ${id} ausente`);
+  }
+  return runtime;
+}
+
 describe('EnemyAiSystem WP4.10 — tática, rádio, cura e reforços (headless)', () => {
   it('sem layout cai na patrulha legada e mantém o estado patrol', () => {
     const harness = createSystem({
@@ -549,7 +578,7 @@ describe('EnemyAiSystem WP4.10 — tática, rádio, cura e reforços (headless)'
     expect(harness.system.getEnemyState('scav_heal')).toBe('heal');
 
     advance(harness, 1200, 100);
-    expect(enemy.hp).toBe(26); // 10 + round(45 * 0.35)
+    expect(enemy.hp).toBe(31); // 10 + round(60 * 0.35)
     expect(harness.system.getEnemyState('scav_heal')).not.toBe('heal');
 
     enemy.hp = 5;
@@ -689,7 +718,7 @@ describe('EnemyAiSystem WP4.10 — tática, rádio, cura e reforços (headless)'
     expect(enemyOf(harness, 'stalker_1').arcadeBody.velocity.x).toBeGreaterThan(0);
   });
 
-  it('scavenger atingido recua para cobertura e morte é terminal', () => {
+  it('scavenger: dano leve não aciona recuo; dano pesado recua para cobertura e morte é terminal', () => {
     const harness = createSystem({
       player: makePlayer(220, 215),
       spawns: [spawn('scav_1', 'scavenger', 100, 240, 1)],
@@ -699,15 +728,127 @@ describe('EnemyAiSystem WP4.10 — tática, rádio, cura e reforços (headless)'
     expect(harness.system.getEnemyState('scav_1')).toBe('engage');
 
     const enemy = enemyOf(harness, 'scav_1');
+    // 4/60 = 0,067 < heavyDamageRatio (0,15): dano leve não recua.
     enemy.takeDamage(4, 'player');
     harness.scene.time.now += 100;
     harness.system.update(100);
+    expect(harness.system.getEnemyState('scav_1')).toBe('engage');
+    expect(enemy.hp).toBe(56);
+
+    // 10/60 = 0,167 >= 0,15: dano pesado inicia o recuo tático.
+    enemy.takeDamage(10, 'player');
+    harness.scene.time.now += 100;
+    harness.system.update(100);
     expect(harness.system.getEnemyState('scav_1')).toBe('retreat_cover');
+    expect(runtimeOf(harness, 'scav_1').retreatCooldownUntilMs).toBe(
+      harness.scene.time.now + 4500,
+    );
 
     enemy.takeDamage(999, 'player');
     harness.scene.time.now += 100;
     harness.system.update(100);
     expect(harness.system.getEnemyState('scav_1')).toBe('dead');
+  });
+
+  it('scavenger dispara rajada real de 4 pellets de shotgun (5 de dano, leque 10°, alcance 360 px)', () => {
+    const harness = createSystem({
+      layout: null,
+      player: makePlayer(220, 215),
+      spawns: [spawn('scav_shot', 'scavenger', 100, 240, 1)],
+    });
+    advance(harness, 100, 100); // agora = 1100, entra em engage e dispara a 1ª rajada
+    expect(harness.system.getEnemyState('scav_shot')).toBe('engage');
+    expect(harness.shots).toHaveLength(4);
+
+    const enemy = enemyOf(harness, 'scav_shot');
+    const burst = harness.shots as readonly CapturedShot[];
+    const deltas: number[] = [];
+    for (const shot of burst) {
+      expect(shot).toMatchObject({
+        speed: 900,
+        damage: 5,
+        faction: 'scavenger',
+        ownerId: 'scav_shot',
+        // 360 px × 1,35 / 900 px/s = 540 ms (> 360 px de alcance real).
+        ttlMs: 540,
+      });
+      const delta = angleDeltaDeg(shot.angleDeg, enemy.aimAngle);
+      expect(Math.abs(delta)).toBeLessThanOrEqual(5 + 1e-9);
+      deltas.push(delta);
+    }
+    // Leque total de 10° (±5°) e pellets distintos, sem perder pellets.
+    expect(Math.max(...deltas) - Math.min(...deltas)).toBeLessThanOrEqual(10);
+    expect(new Set(burst.map((shot) => shot.angleDeg.toFixed(6))).size).toBe(4);
+
+    // Após burstRecoveryMs (700 ms) vem outra rajada completa de 4 pellets.
+    advance(harness, 700, 100);
+    expect(harness.shots).toHaveLength(8);
+  });
+
+  it('scavenger não flanqueia no 1º frame de visão nem antes do atraso inicial de 2200 ms', () => {
+    const harness = createSystem({
+      layout: makeLayout(),
+      player: makePlayer(400, 215),
+      spawns: [spawn('scav_flank', 'scavenger', 100, 240, 1)],
+    });
+    advance(harness, 100, 100); // 1º frame de visão (agora = 1100)
+    expect(harness.system.getEnemyState('scav_flank')).toBe('engage');
+    expect(harness.shots).toHaveLength(4);
+    expect(runtimeOf(harness, 'scav_flank').shotsFiredInEngage).toBe(true);
+    expect(runtimeOf(harness, 'scav_flank').flankReadyAtMs).toBe(3300);
+
+    advance(harness, 2000, 100); // agora = 3100, ainda antes de 3300
+    expect(harness.system.getEnemyState('scav_flank')).toBe('engage');
+
+    advance(harness, 300, 100); // agora = 3400 ≥ 3300 e já há 1 rajada disparada
+    expect(harness.system.getEnemyState('scav_flank')).toBe('reposition_flank');
+  });
+
+  it('scavenger em HP crítico recua uma vez, respeita cooldown de 4500 ms e volta a engajar/atirar sem travar', () => {
+    const harness = createSystem({
+      layout: null,
+      player: makePlayer(300, 215),
+      spawns: [spawn('scav_fsm', 'scavenger', 100, 240, 1)],
+    });
+    advance(harness, 100, 100); // agora = 1100; engage + 1ª rajada
+    const enemy = enemyOf(harness, 'scav_fsm');
+    expect(harness.system.getEnemyState('scav_fsm')).toBe('engage');
+    expect(harness.shots).toHaveLength(4);
+
+    // Dano leve (4/60 < 15%) não recua.
+    enemy.takeDamage(4, 'player');
+    advance(harness, 100, 100); // agora = 1200
+    expect(harness.system.getEnemyState('scav_fsm')).toBe('engage');
+
+    // Dano pesado + HP crítico (18/60 = 30% ≤ 35%): recua e arma cooldown.
+    enemy.hp = 18;
+    advance(harness, 100, 100); // agora = 1300
+    expect(harness.system.getEnemyState('scav_fsm')).toBe('retreat_cover');
+    expect(runtimeOf(harness, 'scav_fsm').retreatCooldownUntilMs).toBe(5800);
+    const shotsInRetreat = harness.shots.length;
+
+    // Sai do recuo após retreatDurationMs (900 ms), mesmo crítico, e volta a atirar.
+    advance(harness, 900, 50); // agora = 2200
+    expect(harness.system.getEnemyState('scav_fsm')).toBe('engage');
+    expect(harness.shots.length).toBeGreaterThan(shotsInRetreat);
+
+    // Permanece engajado (sem novo recuo) durante todo o cooldown, mesmo crítico.
+    const step = 50;
+    for (let elapsed = 0; elapsed < 3500; elapsed += step) {
+      advance(harness, step, step);
+      expect(harness.system.getEnemyState('scav_fsm')).toBe('engage');
+    }
+    expect(harness.scene.time.now).toBe(5700);
+    expect(enemy.hp).toBe(18);
+
+    // 5800 = 1300 + 4500: só então um novo recuo é permitido.
+    advance(harness, 100, 50);
+    expect(harness.system.getEnemyState('scav_fsm')).toBe('retreat_cover');
+    expect(runtimeOf(harness, 'scav_fsm').retreatCooldownUntilMs).toBe(10300);
+
+    // E novamente destrava após a duração do recuo (nunca fica preso).
+    advance(harness, 1000, 50);
+    expect(harness.system.getEnemyState('scav_fsm')).toBe('engage');
   });
 
   it('pulo: usa impulso vertical para alcançar plataforma one-way acima', () => {

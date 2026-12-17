@@ -5488,6 +5488,33 @@
         "ai-upgrade-pending"
       ],
       "available": true
+    },
+    "icon_medkit_large": {
+      "key": "icon_medkit_large",
+      "category": "ui/icons",
+      "path": "assets/ui/icons/icon_medkit_large.png",
+      "width": 32,
+      "height": 32,
+      "pixelDensity": 3,
+      "pivot": {
+        "x": 16,
+        "y": 16
+      },
+      "sockets": {},
+      "fallback": {
+        "shape": "rect",
+        "color": "#c43834",
+        "label": "MED+"
+      },
+      "tags": [
+        "ui",
+        "icon",
+        "consumable",
+        "medical",
+        "p5",
+        "ai-upgrade-pending"
+      ],
+      "available": true
     }
   }
 }

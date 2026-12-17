@@ -301,16 +301,15 @@ export type SaveParseResult =
 /* -------------------------------------------------------------------------- */
 
 /**
- * Kit inicial da mochila (P5.1): 2× `item_medkit` em instâncias separadas
- * (`stackMax === 1`, portanto duas entradas de `quantity: 1`) + 120×
- * `ammo_9mm` (uma pilha cheia). Nada mais.
+ * Kit inicial da mochila (P5.1 + P5.9): 2× `item_medkit` em UMA pilha
+ * (`stackMax === 2`, ocupando só 1×1) + 120× `ammo_9mm` (uma pilha cheia).
+ * Nada mais.
  */
 export const INITIAL_BACKPACK_KIT: readonly {
   readonly defId: ItemId;
   readonly quantity: number;
 }[] = [
-  { defId: 'item_medkit', quantity: 1 },
-  { defId: 'item_medkit', quantity: 1 },
+  { defId: 'item_medkit', quantity: 2 },
   { defId: 'ammo_9mm', quantity: 120 },
 ];
 

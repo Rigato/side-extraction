@@ -12,7 +12,7 @@ import type { DoorSide, SectorConnection } from './sector';
 import type { Vec2 } from './state';
 import { isSegmentOccluded, type VisionRect } from './visibilityMath';
 
-export const REINFORCEMENT_MIN_DISTANCE_PX = 650;
+export const REINFORCEMENT_MIN_DISTANCE_PX = 480;
 export const REINFORCEMENT_VIEW_TARGET_OFFSET_Y = 18;
 
 export interface ReinforcementViewport {

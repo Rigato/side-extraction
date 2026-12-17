@@ -26,6 +26,8 @@ import {
 import type { LootRoll } from '../../shared/loot';
 import { normalizeAngle } from '../../shared/math';
 import type { Damageable, ProjectileSpawner } from '../../shared/ports';
+import type { ItemId } from '../../shared/items';
+import { getWeaponDef } from '../../shared/weapons';
 import { mulberry32, type Rng } from '../../shared/rng';
 import type {
   DoorSide,
@@ -264,9 +266,12 @@ interface EnemyRuntime {
   repositionRoomId: string | null;
   flankReached: boolean;
   flankReadyAtMs: number;
+  /** `true` após a primeira rajada disparada desde a entrada em engage. */
+  shotsFiredInEngage: boolean;
   coverPoint: Vec2 | null;
   fleeRoomId: string | null;
   retreatUntilMs: number;
+  retreatCooldownUntilMs: number;
   lastRoamRoomId: string | null;
   previousRoamRoomId: string | null;
   roamTargetRoomId: string | null;
@@ -274,6 +279,8 @@ interface EnemyRuntime {
   radioCooldownUntilMs: number;
   assaultOrder: boolean;
   assaultUntilMs: number;
+  /** Ponto objetivo persistente da ordem de assalto (nível do piso). */
+  assaultTarget: Vec2 | null;
   dropPlatform: OneWayPlatform | null;
   dropUntilMs: number;
   dropCooldownUntilMs: number;
@@ -309,6 +316,12 @@ const ROAM_RNG_SALT = 0x85ebca6b;
 const HEAL_SAFE_AFTER_DAMAGE_MS = 600;
 const ASSAULT_ORDER_DURATION_MS = 45_000;
 const ASSAULT_ARRIVAL_DISTANCE_PX = 48;
+/** Multiplicador de velocidade de movimento durante a ordem de assalto. */
+export const ASSAULT_SPEED_MULTIPLIER = 1.65;
+/** Atraso mínimo antes de um inimigo que acabou de engajar poder flanquear. */
+const INITIAL_FLANK_DELAY_MS = 2200;
+/** Cooldown de recuo padrão para perfis sem tuning explícito. */
+const DEFAULT_RETREAT_COOLDOWN_MS = 3000;
 const FLANK_REACHED_DISTANCE_PX = 30;
 const COMBAT_TRACKING_STATES: ReadonlySet<string> = new Set([
   'engage',
@@ -356,6 +369,7 @@ export class EnemyAiSystem {
   private cachedOneWayPlatforms: readonly OneWayPlatform[] | null = null;
   private navigablePlatforms: readonly NavigablePlatform[] = [];
   private layoutPlatforms: readonly NavigablePlatform[] = [];
+  private sceneOneWayPlatforms: readonly NavigablePlatform[] = [];
   private dangerPhase: DangerPhase = 1;
   private destroyed = false;
 
@@ -533,6 +547,10 @@ export class EnemyAiSystem {
         runtime.alertRemainingMs = this.getTuning(runtime).alertDurationMs;
         runtime.assaultOrder = true;
         runtime.assaultUntilMs = now + ASSAULT_ORDER_DURATION_MS;
+        runtime.assaultTarget = {
+          x: plan.targetPoint.x,
+          y: plan.targetPoint.y,
+        };
         runtime.patrolDirection = plan.facing;
         enemy.setFacing(plan.facing);
         if (plan.state === 'reposition_flank') {
@@ -544,6 +562,8 @@ export class EnemyAiSystem {
           runtime.repositionRoomId = null;
           runtime.flankReached = false;
           runtime.flankReadyAtMs = now + runtime.profile.flankCooldownMs;
+        } else {
+          runtime.flankReadyAtMs = now + INITIAL_FLANK_DELAY_MS;
         }
         enemy.setAiState(plan.state);
       }
@@ -605,9 +625,11 @@ export class EnemyAiSystem {
       runtime.repositionRoomId = null;
       runtime.flankReached = false;
       runtime.flankReadyAtMs = 0;
+      runtime.shotsFiredInEngage = false;
       runtime.coverPoint = null;
       runtime.fleeRoomId = null;
       runtime.retreatUntilMs = 0;
+      runtime.retreatCooldownUntilMs = 0;
       runtime.lastRoamRoomId = null;
       runtime.previousRoamRoomId = null;
       runtime.roamTargetRoomId = null;
@@ -615,6 +637,7 @@ export class EnemyAiSystem {
       runtime.radioCooldownUntilMs = 0;
       runtime.assaultOrder = false;
       runtime.assaultUntilMs = 0;
+      runtime.assaultTarget = null;
       runtime.dropUntilMs = 0;
       runtime.dropCooldownUntilMs = 0;
       runtime.jumpCooldownUntilMs = 0;
@@ -744,9 +767,11 @@ export class EnemyAiSystem {
       repositionRoomId: null,
       flankReached: false,
       flankReadyAtMs: 0,
+      shotsFiredInEngage: false,
       coverPoint: null,
       fleeRoomId: null,
       retreatUntilMs: 0,
+      retreatCooldownUntilMs: 0,
       lastRoamRoomId: null,
       previousRoamRoomId: null,
       roamTargetRoomId: null,
@@ -754,6 +779,7 @@ export class EnemyAiSystem {
       radioCooldownUntilMs: 0,
       assaultOrder: false,
       assaultUntilMs: 0,
+      assaultTarget: null,
       dropPlatform: null,
       dropUntilMs: 0,
       dropCooldownUntilMs: 0,
@@ -764,36 +790,55 @@ export class EnemyAiSystem {
   }
 
   /**
-   * Cache do índice de navegação e das plataformas one-way. Reconstrói só
+   * Cache do índice de navegação e das plataformas navegáveis. Reconstrói só
    * quando a referência do layout ou o registro da cena muda.
+   *
+   * Inclui TODOS os sólidos do layout (degraus/lajes sólidas além das
+   * one-way `metal`), combinados com as plataformas one-way registradas na
+   * cena; o drop-through continua restrito às one-way (`planDropThrough`).
    */
   private refreshNavigation(): SectorNavigation | null {
+    let platformsDirty = false;
     const layout = this.getLayout?.() ?? null;
     if (layout !== this.cachedLayout) {
       this.cachedLayout = layout;
       this.cachedNav = layout ? buildSectorNavigation(layout) : null;
       this.layoutPlatforms = layout
-        ? navigablePlatformsFromLayout(layout).filter((platform) => platform.oneWay)
+        ? navigablePlatformsFromLayout(layout)
         : [];
+      platformsDirty = true;
     }
     const oneWay = getOneWayPlatforms(this.scene);
     if (oneWay !== this.cachedOneWayPlatforms) {
       this.cachedOneWayPlatforms = oneWay;
-      if (oneWay.length > 0) {
-        const mapped: NavigablePlatform[] = [];
-        for (const platform of oneWay) {
-          mapped.push({
-            left: platform.bounds.left,
-            right: platform.bounds.right,
-            top: platform.bounds.top,
-            bottom: platform.bounds.bottom,
-            oneWay: true,
-          });
-        }
-        this.navigablePlatforms = mapped;
-      } else {
-        this.navigablePlatforms = this.layoutPlatforms;
+      const mapped: NavigablePlatform[] = [];
+      for (const platform of oneWay) {
+        mapped.push({
+          left: platform.bounds.left,
+          right: platform.bounds.right,
+          top: platform.bounds.top,
+          bottom: platform.bounds.bottom,
+          oneWay: true,
+        });
       }
+      this.sceneOneWayPlatforms = mapped;
+      platformsDirty = true;
+    }
+    if (platformsDirty) {
+      const combined: NavigablePlatform[] = [...this.layoutPlatforms];
+      for (const platform of this.sceneOneWayPlatforms) {
+        const duplicate = combined.some(
+          (existing) =>
+            Math.abs(existing.left - platform.left) <= 0.5 &&
+            Math.abs(existing.right - platform.right) <= 0.5 &&
+            Math.abs(existing.top - platform.top) <= 0.5 &&
+            Math.abs(existing.bottom - platform.bottom) <= 0.5,
+        );
+        if (!duplicate) {
+          combined.push(platform);
+        }
+      }
+      this.navigablePlatforms = combined;
     }
     return this.cachedNav;
   }
@@ -918,8 +963,9 @@ export class EnemyAiSystem {
       (visible === null || visibleDistance >= profile.healSafeDistancePx) &&
       now - runtime.lastDamageAtMs >= HEAL_SAFE_AFTER_DAMAGE_MS;
     const reloading = burstIsReloading(runtime.burst, now);
-    const assaultOrder =
-      runtime.assaultOrder && visible === null && now < runtime.assaultUntilMs;
+    const assaultActive =
+      runtime.assaultOrder && now < runtime.assaultUntilMs;
+    const assaultOrder = assaultActive && visible === null;
     const stateElapsedMs = Math.max(0, now - runtime.stateEnteredAtMs);
     const aimDeg = this.getLanternAimDeg?.();
     const behindTarget =
@@ -927,8 +973,24 @@ export class EnemyAiSystem {
       typeof aimDeg === 'number' &&
       Number.isFinite(aimDeg) &&
       isBehindTarget(enemy.eye, visible.center, aimDeg, 110);
+    const shotsBeforeFlank =
+      profile.personality === 'scavenger' || profile.personality === 'corporate'
+        ? runtime.shotsFiredInEngage
+        : true;
     const canFlank =
-      profile.flanks && this.canFlank(runtime, visible?.center ?? runtime.alertPoint);
+      profile.flanks &&
+      !assaultActive &&
+      shotsBeforeFlank &&
+      this.canFlank(runtime, visible?.center ?? runtime.alertPoint, now);
+    // Arma o cooldown inicial de flanco antes da FSM rodar quando o inimigo
+    // avista o alvo fora de combate (evita flank no 1º frame de visão).
+    if (
+      visible !== null &&
+      !COMBAT_TRACKING_STATES.has(runtime.state) &&
+      runtime.flankReadyAtMs <= now
+    ) {
+      runtime.flankReadyAtMs = now + INITIAL_FLANK_DELAY_MS;
+    }
     const flankTarget = runtime.repositionTarget;
     const flankTargetRoom = flankTarget && nav
       ? runtime.repositionRoomId ?? roomIdAtPoint(nav, flankTarget)
@@ -990,6 +1052,7 @@ export class EnemyAiSystem {
         runtime.assaultUntilMs - now + delta,
       ),
       flankReached: runtime.flankReached || flankReached,
+      retreatCooldownUntilMs: runtime.retreatCooldownUntilMs,
     });
 
     const heardNoiseThisTick = runtime.heardNoise;
@@ -1054,14 +1117,20 @@ export class EnemyAiSystem {
           enemyWeaponStats(runtime.upgradedWeaponDefId)?.burst ??
             enemy.archetype.burst,
         );
+        runtime.shotsFiredInEngage = false;
       }
       if (previousState === 'reposition_flank') {
         runtime.flankReadyAtMs = now + profile.flankCooldownMs;
+      } else if (nextState === 'engage') {
+        runtime.flankReadyAtMs = Math.max(
+          runtime.flankReadyAtMs,
+          now + INITIAL_FLANK_DELAY_MS,
+        );
       }
       if (nextState === 'retreat_cover') {
         const threatPoint =
           visible?.center ?? runtime.alertPoint ?? runtime.lastKnownTarget;
-        this.beginRetreat(runtime, threatPoint, nav, now);
+        this.beginRetreat(runtime, threatPoint, nav, now, tuning);
       }
       if (nextState === 'roam') {
         runtime.roamTargetRoomId = null;
@@ -1091,9 +1160,9 @@ export class EnemyAiSystem {
         center.y,
       );
       this.setAlertPoint(runtime, center.x, center.y);
-      if (nextState === 'engage' || nextState === 'reposition_flank') {
-        runtime.assaultOrder = false;
-      }
+      // A ordem de assalto NÃO é cancelada só por ver o alvo (L1093–1096
+      // antigo): o inimigo mantém o impulso/multiplicador até chegar ao ponto
+      // objetivo ou até a FSM sair de engage/reposition_flank.
     } else if (!tracksTarget) {
       runtime.target = null;
     }
@@ -1406,6 +1475,19 @@ export class EnemyAiSystem {
     }
   }
 
+  private isAssaulting(runtime: EnemyRuntime, now: number): boolean {
+    return runtime.assaultOrder && now < runtime.assaultUntilMs;
+  }
+
+  private assaultSpeedFactor(runtime: EnemyRuntime, now: number): number {
+    return this.isAssaulting(runtime, now) ? ASSAULT_SPEED_MULTIPLIER : 1;
+  }
+
+  /** Perfis sem traversal vertical (heavy/boss) ganham pulo na ordem de assalto. */
+  private canTraverseVertically(runtime: EnemyRuntime, now: number): boolean {
+    return runtime.profile.verticalTraversal || this.isAssaulting(runtime, now);
+  }
+
   private isGrounded(runtime: EnemyRuntime): boolean {
     const body = runtime.enemy.arcadeBody;
     return body.blocked.down || body.touching.down;
@@ -1432,7 +1514,11 @@ export class EnemyAiSystem {
     }
   }
 
-  private canFlank(runtime: EnemyRuntime, targetPoint: Vec2 | null): boolean {
+  private canFlank(
+    runtime: EnemyRuntime,
+    targetPoint: Vec2 | null,
+    now: number,
+  ): boolean {
     const nav = this.cachedNav;
     if (nav && runtime.roomId) {
       const room = nav.roomById.get(runtime.roomId);
@@ -1440,14 +1526,11 @@ export class EnemyAiSystem {
         return true;
       }
     }
-    if (!runtime.profile.verticalTraversal || this.navigablePlatforms.length === 0) {
+    if (!this.canTraverseVertically(runtime, now) || this.navigablePlatforms.length === 0) {
       return false;
     }
     const enemy = runtime.enemy;
     for (const platform of this.navigablePlatforms) {
-      if (!platform.oneWay) {
-        continue;
-      }
       const vertical = Math.abs(platform.top - enemy.y);
       if (vertical < 24) {
         continue;
@@ -1480,7 +1563,7 @@ export class EnemyAiSystem {
     wallAhead: boolean,
     now: number,
   ): JumpPlan | null {
-    if (!runtime.profile.verticalTraversal) {
+    if (!this.canTraverseVertically(runtime, now)) {
       return null;
     }
     if (now < runtime.jumpCooldownUntilMs) {
@@ -1512,7 +1595,7 @@ export class EnemyAiSystem {
     target: Vec2,
     now: number,
   ): boolean {
-    if (!runtime.profile.verticalTraversal) {
+    if (!this.canTraverseVertically(runtime, now)) {
       return false;
     }
     if (runtime.dropPlatform || now < runtime.dropCooldownUntilMs) {
@@ -1585,33 +1668,62 @@ export class EnemyAiSystem {
     const enemy = runtime.enemy;
     const body = enemy.arcadeBody;
     if (!Number.isFinite(target.x) || !Number.isFinite(target.y)) {
-      body.setVelocityX(0);
+      if (this.isGrounded(runtime)) {
+        body.setVelocityX(0);
+      }
       return;
     }
+    const effectiveSpeed = Math.max(0, speed) * this.assaultSpeedFactor(runtime, now);
     const halfHeight = ENEMY_PHYSICS.height / 2;
     const targetFeetY =
       target.y + (options.targetYMode === 'floor' ? 0 : halfHeight);
     const dx = target.x - enemy.x;
     const dy = targetFeetY - enemy.y;
     const stop = Math.max(0, options.stopDistancePx ?? 0);
+    const direction: Facing =
+      Math.abs(dx) > 2 ? (dx > 0 ? 1 : -1) : enemy.facing;
+    const grounded = this.isGrounded(runtime);
+
+    if (!grounded) {
+      // No ar: preserva o impulso horizontal do pulo, com leve controle
+      // aéreo em direção ao alvo, até aterrissar. Nunca zera a velocidade por
+      // causa da sonda de terreno (`!probe.groundAhead`), que antes congelava
+      // o inimigo no meio do voo.
+      const currentVx = Number.isFinite(body.velocity.x) ? body.velocity.x : 0;
+      let nextVx = currentVx;
+      if (Math.abs(dx) > 4 && effectiveSpeed > 0) {
+        const control = effectiveSpeed * 0.15;
+        const limit = Math.max(effectiveSpeed, Math.abs(currentVx));
+        nextVx = Math.max(
+          -limit,
+          Math.min(limit, currentVx + direction * control),
+        );
+      }
+      if (nextVx > 0.01 || nextVx < -0.01) {
+        enemy.setFacing(nextVx > 0 ? 1 : -1);
+      } else if (Math.abs(dx) > 2) {
+        enemy.setFacing(direction);
+      }
+      body.setVelocityX(nextVx);
+      return;
+    }
+
     if (Math.abs(dx) <= stop && Math.abs(dy) <= 50) {
       body.setVelocityX(0);
       return;
     }
-    const direction: Facing =
-      Math.abs(dx) > 2 ? (dx > 0 ? 1 : -1) : enemy.facing;
-    const grounded = this.isGrounded(runtime);
+    const verticalAllowed = this.canTraverseVertically(runtime, now);
     const allowJump =
-      options.allowJump !== false && runtime.profile.verticalTraversal;
+      options.allowJump !== false && verticalAllowed;
     const allowDrop =
-      options.allowDrop !== false && runtime.profile.verticalTraversal;
+      options.allowDrop !== false && verticalAllowed;
 
-    if (allowDrop && grounded && dy > TACTICAL_JUMP.dropBelowDeltaPx) {
+    if (allowDrop && dy > TACTICAL_JUMP.dropBelowDeltaPx) {
       const planTarget: Vec2 = { x: target.x, y: targetFeetY };
       if (this.tryDropThrough(runtime, planTarget, now)) {
         enemy.setFacing(direction);
         if (Math.abs(dx) > 4) {
-          body.setVelocityX(direction * speed * 0.5);
+          body.setVelocityX(direction * effectiveSpeed * 0.5);
         }
         return;
       }
@@ -1626,7 +1738,7 @@ export class EnemyAiSystem {
       { halfWidth: ENEMY_PHYSICS.width / 2 },
     );
 
-    if (allowJump && grounded && (probe.wallAhead || dy < -24)) {
+    if (allowJump && (probe.wallAhead || dy < -24)) {
       const planTarget: Vec2 = { x: target.x, y: targetFeetY };
       const plan = this.tryJump(
         runtime,
@@ -1644,7 +1756,11 @@ export class EnemyAiSystem {
               : enemy.facing;
         enemy.setFacing(jumpDir);
         enemy.setAimAngle(jumpDir === 1 ? 0 : 180);
-        body.setVelocityX(Math.abs(dx) > 4 ? jumpDir * speed * 0.9 : 0);
+        body.setVelocityX(
+          Math.abs(dx) > 4 || plan.horizontalDirection !== 0
+            ? jumpDir * effectiveSpeed * 0.9
+            : 0,
+        );
         return;
       }
     }
@@ -1653,7 +1769,7 @@ export class EnemyAiSystem {
       // Perseguição vertical: deixar cair da borda quando o alvo está abaixo.
       if (!probe.groundAhead && !probe.wallAhead && dy > 16) {
         enemy.setFacing(direction);
-        body.setVelocityX(direction * speed);
+        body.setVelocityX(direction * effectiveSpeed);
         return;
       }
       body.setVelocityX(0);
@@ -1661,7 +1777,7 @@ export class EnemyAiSystem {
     }
 
     enemy.setFacing(direction);
-    body.setVelocityX(direction * speed);
+    body.setVelocityX(direction * effectiveSpeed);
   }
 
   private patrolWithinRoom(
@@ -1852,12 +1968,14 @@ export class EnemyAiSystem {
     } else if (runtime.alertPoint) {
       enemy.setAimTarget(runtime.alertPoint);
     }
+    const assaulting = this.isAssaulting(runtime, now);
     const speed =
       enemy.archetype.speed *
-      tuning.approachSpeedFactor *
+      (assaulting ? 1 : tuning.approachSpeedFactor) *
       1.05 *
       speedFactor *
       this.aggression();
+    const verticalTraversal = this.canTraverseVertically(runtime, now);
 
     // Navegação entre salas: se o alvo do flanco está em outra sala, cruza as
     // portas pelo grafo (`nextRoomToward` + `roomTransitionPoint`) até entrar
@@ -1882,8 +2000,8 @@ export class EnemyAiSystem {
         if (transition) {
           runtime.flankReached = false;
           this.moveToward(runtime, transition, speed, now, {
-            allowJump: runtime.profile.verticalTraversal,
-            allowDrop: runtime.profile.verticalTraversal,
+            allowJump: verticalTraversal,
+            allowDrop: verticalTraversal,
             targetYMode: 'floor',
           });
           return;
@@ -1901,8 +2019,8 @@ export class EnemyAiSystem {
       return;
     }
     this.moveToward(runtime, target, speed, now, {
-      allowJump: runtime.profile.verticalTraversal,
-      allowDrop: runtime.profile.verticalTraversal,
+      allowJump: verticalTraversal,
+      allowDrop: verticalTraversal,
       targetYMode: runtime.repositionTargetFloorY ? 'floor' : 'center',
     });
   }
@@ -1935,6 +2053,7 @@ export class EnemyAiSystem {
     threat: Vec2 | null,
     nav: SectorNavigation | null,
     now: number,
+    tuning?: EnemyAiTuning,
   ): void {
     const enemy = runtime.enemy;
     const profile = runtime.profile;
@@ -1951,6 +2070,10 @@ export class EnemyAiSystem {
       bodyHeight: ENEMY_PHYSICS.height,
     });
     runtime.retreatUntilMs = now + profile.retreatDurationMs;
+    const retreatCooldownMs =
+      profile.retreatCooldownMs ?? tuning?.retreatCooldownMs ?? DEFAULT_RETREAT_COOLDOWN_MS;
+    runtime.retreatCooldownUntilMs =
+      now + Math.max(0, retreatCooldownMs);
 
     if (profile.fleeToAllies && nav && runtime.roomId) {
       const prefer = this.preferredEscortRooms(runtime);
@@ -2230,61 +2353,67 @@ export class EnemyAiSystem {
     const target = runtime.target;
     const profile = runtime.profile;
 
-    if (!target || !target.alive) {
-      const objective = runtime.alertPoint ?? runtime.lastKnownTarget;
-      if (
-        runtime.assaultOrder &&
-        objective &&
-        now < runtime.assaultUntilMs &&
-        (runtime.state as TacticalAiState) === 'engage'
-      ) {
-        const objRoom = nav ? roomIdAtPoint(nav, objective) : null;
-        const inObjectiveRoom =
-          !nav || !runtime.roomId || !objRoom || objRoom === runtime.roomId;
-        let destination: Vec2 = objective;
-        let overTransition = false;
-        if (!inObjectiveRoom && nav && runtime.roomId && objRoom) {
-          const next = nextRoomToward(nav, runtime.roomId, objRoom);
-          if (next) {
-            const transition = roomTransitionPoint(
-              nav,
-              runtime.roomId,
-              next,
-              { x: enemy.x, y: enemy.y },
-            );
-            if (transition) {
-              destination = transition;
-              overTransition = true;
-            }
+    const assaultActive =
+      this.isAssaulting(runtime, now) &&
+      (runtime.state as TacticalAiState) === 'engage';
+    const objective =
+      runtime.assaultTarget ?? runtime.alertPoint ?? runtime.lastKnownTarget;
+
+    // Prioridade de assalto: corre até o ponto da extração mesmo com alvo
+    // visível, usando o piso como referência vertical (nunca o centro do
+    // corpo, que somava +halfHeight e causava pulo/drop indevidos).
+    if (assaultActive && objective) {
+      const objRoom = nav ? roomIdAtPoint(nav, objective) : null;
+      const inObjectiveRoom =
+        !nav || !runtime.roomId || !objRoom || objRoom === runtime.roomId;
+      let destination: Vec2 = objective;
+      if (!inObjectiveRoom && nav && runtime.roomId && objRoom) {
+        const next = nextRoomToward(nav, runtime.roomId, objRoom);
+        if (next) {
+          const transition = roomTransitionPoint(
+            nav,
+            runtime.roomId,
+            next,
+            { x: enemy.x, y: enemy.y },
+          );
+          if (transition) {
+            destination = transition;
           }
         }
-        // Ordem de assalto só conclui/cancela NA SALA do objetivo e perto
-        // dele. Alcançar uma porta intermediária (destination === transition)
-        // apenas continua a navegação entre salas até a extração.
-        if (
-          inObjectiveRoom &&
-          Math.hypot(
-            objective.x - enemy.x,
-            objective.y - enemy.y,
-          ) <= ASSAULT_ARRIVAL_DISTANCE_PX
-        ) {
-          enemy.arcadeBody.setVelocityX(0);
-          runtime.assaultOrder = false;
+      }
+      const arrived =
+        inObjectiveRoom &&
+        Math.hypot(objective.x - enemy.x, objective.y - enemy.y) <=
+          ASSAULT_ARRIVAL_DISTANCE_PX;
+      if (arrived) {
+        enemy.arcadeBody.setVelocityX(0);
+        runtime.assaultOrder = false;
+        runtime.assaultTarget = null;
+        if (!target || !target.alive) {
           return;
         }
-        enemy.setAimTarget(objective);
+        // Alvo presente: segue para o combate normal neste mesmo tick.
+      } else {
+        if (target && target.alive) {
+          enemy.setAimTarget(target.center);
+        } else {
+          enemy.setAimTarget(objective);
+        }
+        // Approach factor não freia a corrida de assalto; moveToward ainda
+        // aplica ASSAULT_SPEED_MULTIPLIER (1.65×) sobre esta base.
         const speed =
-          enemy.archetype.speed *
-          tuning.approachSpeedFactor *
-          speedFactor *
-          this.aggression();
+          enemy.archetype.speed * speedFactor * this.aggression();
+        const verticalTraversal = this.canTraverseVertically(runtime, now);
         this.moveToward(runtime, destination, speed, now, {
-          allowJump: profile.verticalTraversal,
-          allowDrop: profile.verticalTraversal,
-          targetYMode: overTransition ? 'floor' : 'center',
+          allowJump: verticalTraversal,
+          allowDrop: verticalTraversal,
+          targetYMode: 'floor',
         });
         return;
       }
+    }
+
+    if (!target || !target.alive) {
       enemy.arcadeBody.setVelocityX(0);
       this.cancelBossTelegraph(runtime);
       return;
@@ -2316,6 +2445,7 @@ export class EnemyAiSystem {
       enemy.archetype.speed *
       tuning.approachSpeedFactor *
       this.aggression();
+    const verticalTraversal = this.canTraverseVertically(runtime, now);
 
     if (profile.personality === 'corporate') {
       const tactic = corporateTacticFor({
@@ -2329,8 +2459,8 @@ export class EnemyAiSystem {
         (tactic === 'advance' && distance > enemy.archetype.fireRange * 0.45);
       if (shouldAdvance) {
         this.moveToward(runtime, center, speed, now, {
-          allowJump: profile.verticalTraversal,
-          allowDrop: profile.verticalTraversal,
+          allowJump: verticalTraversal,
+          allowDrop: verticalTraversal,
         });
       } else {
         enemy.arcadeBody.setVelocityX(0);
@@ -2350,8 +2480,8 @@ export class EnemyAiSystem {
       enemy.arcadeBody.setVelocityX(0);
     } else {
       this.moveToward(runtime, center, speed, now, {
-        allowJump: profile.verticalTraversal,
-        allowDrop: profile.verticalTraversal,
+        allowJump: verticalTraversal,
+        allowDrop: verticalTraversal,
       });
     }
 
@@ -2629,6 +2759,18 @@ export class EnemyAiSystem {
     const spreadDeg = override?.spreadDeg ?? enemy.archetype.spreadDeg;
     const projectileSpeed =
       override?.projectileSpeed ?? enemy.archetype.projectileSpeed;
+    const overrideDef =
+      override && runtime.upgradedWeaponDefId
+        ? getWeaponDef(runtime.upgradedWeaponDefId as ItemId)
+        : undefined;
+    const pellets = Math.max(
+      1,
+      Math.floor(
+        overrideDef
+          ? overrideDef.pellets
+          : (enemy.archetype.pellets ?? 1),
+      ),
+    );
     const tick = advanceBurst(runtime.burst, now, {
       intervalMs: burstIntervalMs(rpm),
       burstSize: burst,
@@ -2639,21 +2781,24 @@ export class EnemyAiSystem {
     if (!tick.fired) {
       return;
     }
+    runtime.shotsFiredInEngage = true;
 
-    const spread = (runtime.rng() * 2 - 1) * (spreadDeg / 2);
-    const angle = normalizeAngle(enemy.aimAngle + spread);
     const muzzle = enemy.getMuzzlePoint();
-
-    this.projectileSpawner.spawn({
-      x: muzzle.x,
-      y: muzzle.y,
-      angleDeg: angle,
-      speed: projectileSpeed,
-      damage,
-      faction: enemy.faction,
-      ownerId: enemy.id,
-      ttlMs: this.projectileTtlMs(enemy.archetype),
-    });
+    const ttlMs = this.projectileTtlMs(enemy.archetype);
+    for (let pellet = 0; pellet < pellets; pellet += 1) {
+      const spread = (runtime.rng() * 2 - 1) * (spreadDeg / 2);
+      const angle = normalizeAngle(enemy.aimAngle + spread);
+      this.projectileSpawner.spawn({
+        x: muzzle.x,
+        y: muzzle.y,
+        angleDeg: angle,
+        speed: projectileSpeed,
+        damage,
+        faction: enemy.faction,
+        ownerId: enemy.id,
+        ttlMs,
+      });
+    }
     enemy.triggerRecoil();
   }
 

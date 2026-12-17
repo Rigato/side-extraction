@@ -222,12 +222,17 @@ describe('TraderPanel — catálogo P2.1 (tiers e capacetes)', () => {
     ]) {
       expect(screen.getByText(name), name).toBeTruthy();
     }
-    expect(screen.getByText('36 OFERTAS')).toBeTruthy();
+    expect(screen.getByText('37 OFERTAS')).toBeTruthy();
     expect(screen.getByText('420 CR')).toBeTruthy();
     expect(screen.getByText('190 CR')).toBeTruthy();
     // P5.3: Pochete Improvisada entra no catálogo; Expedição não é vendida.
     expect(screen.getByText('Pochete Improvisada')).toBeTruthy();
     expect(screen.getByText('60 CR')).toBeTruthy();
+    // P5.9: Medkit Tático vendido por 240 CR.
+    expect(screen.getByText('Medkit Tático')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Comprar Medkit Tático ×1 por 240 CR' }),
+    ).toBeTruthy();
     expect(screen.queryByText('Mochila de Expedição')).toBeNull();
     expect(
       screen.getByRole('button', { name: 'Comprar Pochete Improvisada ×1 por 60 CR' }),

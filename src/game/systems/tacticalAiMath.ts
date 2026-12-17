@@ -12,6 +12,7 @@ import type {
   DoorSide,
   RoomKind,
   SectorConnection,
+  SectorDoorway,
   SectorLayout,
   SectorRoom,
   SectorRoomFeature,
@@ -98,6 +99,8 @@ export interface TacticalProfile {
   readonly retreatOnReload: boolean;
   readonly retreatOnDamage: boolean;
   readonly retreatDurationMs: number;
+  /** Cooldown (ms) após iniciar um recuo antes de poder recuar de novo. */
+  readonly retreatCooldownMs?: number;
   readonly prefersCover: boolean;
   readonly flanks: boolean;
   readonly flankCooldownMs: number;
@@ -133,6 +136,7 @@ export const TACTICAL_PROFILES: Readonly<Record<TacticalPersonality, TacticalPro
     retreatOnReload: false,
     retreatOnDamage: true,
     retreatDurationMs: 900,
+    retreatCooldownMs: 4500,
     prefersCover: false,
     flanks: true,
     flankCooldownMs: 3200,
@@ -161,6 +165,7 @@ export const TACTICAL_PROFILES: Readonly<Record<TacticalPersonality, TacticalPro
     retreatOnReload: true,
     retreatOnDamage: false,
     retreatDurationMs: 1100,
+    retreatCooldownMs: 3500,
     prefersCover: true,
     flanks: true,
     flankCooldownMs: 4500,
@@ -741,6 +746,115 @@ export function nextRoomToward(
  * `toRoom.bounds`; layouts sem porta/conexão tipada caem em `toRoom.center`.
  */
 const ROOM_TRANSITION_INSET_PX = 48;
+const ROOM_TRANSITION_TILE_PX = 48;
+
+function oppositeDoorSide(side: DoorSide): DoorSide {
+  switch (side) {
+    case 'left':
+      return 'right';
+    case 'right':
+      return 'left';
+    case 'top':
+      return 'bottom';
+    case 'bottom':
+      return 'top';
+  }
+}
+
+function isStitchRoomId(roomId: string | null): boolean {
+  return typeof roomId === 'string' && roomId.startsWith('stitch-');
+}
+
+function roomFloorTopY(room: SectorRoom): number {
+  return room.bounds.y + room.bounds.height - ROOM_TRANSITION_TILE_PX;
+}
+
+function roomCenterPoint(room: SectorRoom): Vec2 {
+  return {
+    x: room.bounds.x + room.bounds.width / 2,
+    y: room.bounds.y + room.bounds.height / 2,
+  };
+}
+
+function doorwayFloorY(doorway: SectorDoorway): number {
+  return doorway.y + doorway.height;
+}
+
+function expectedDoorFloorY(
+  room: SectorRoom,
+  side: DoorSide,
+  levelTiles: number,
+): number {
+  const sideDoors = room.doorways.filter((doorway) => doorway.side === side);
+  const exact = sideDoors.find(
+    (doorway) => (doorway.levelTiles ?? 0) === levelTiles,
+  );
+  if (exact) {
+    return doorwayFloorY(exact);
+  }
+  return (
+    roomFloorTopY(room) -
+    Math.max(0, finite(levelTiles)) * ROOM_TRANSITION_TILE_PX
+  );
+}
+
+function chooseSideDoorway(
+  room: SectorRoom,
+  side: DoorSide,
+  targetFloorY: number | null,
+  fromPoint: Vec2,
+): SectorDoorway | null {
+  const doors = room.doorways.filter((doorway) => doorway.side === side);
+  if (doors.length === 0) {
+    return null;
+  }
+  let best: SectorDoorway | null = null;
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < doors.length; index += 1) {
+    const doorway = doors[index];
+    if (!doorway) {
+      continue;
+    }
+    const cx = doorway.x + doorway.width / 2;
+    const cy = doorway.y + doorway.height / 2;
+    const score =
+      targetFloorY !== null
+        ? Math.abs(doorwayFloorY(doorway) - targetFloorY) +
+          Math.hypot(cx - fromPoint.x, cy - fromPoint.y) * 0.001 +
+          index * 1e-6
+        : distanceSq(cx, cy, fromPoint.x, fromPoint.y);
+    if (best === null || score < bestScore) {
+      best = doorway;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+function projectTransitionIntoRoom(
+  toRoom: SectorRoom,
+  exitSide: DoorSide,
+  doorwayCenterX: number,
+  floorY: number,
+): Vec2 {
+  const inset = ROOM_TRANSITION_INSET_PX;
+  const bounds = toRoom.bounds;
+  let x = doorwayCenterX;
+  let y = floorY;
+  if (exitSide === 'right') {
+    x = bounds.x + inset;
+  } else if (exitSide === 'left') {
+    x = bounds.x + bounds.width - inset;
+  } else if (exitSide === 'bottom') {
+    y = bounds.y + inset;
+  } else if (exitSide === 'top') {
+    y = bounds.y + bounds.height - inset;
+  }
+  return {
+    x: clamp(x, bounds.x, bounds.x + bounds.width),
+    y: clamp(y, bounds.y, bounds.y + bounds.height),
+  };
+}
 
 export function roomTransitionPoint(
   nav: SectorNavigation | null,
@@ -751,13 +865,13 @@ export function roomTransitionPoint(
   if (!nav || !toRoomId) {
     return null;
   }
-  const toRoom = nav.roomById.get(toRoomId);
+  const toRoom = sectorRoomById(nav, toRoomId);
   if (!toRoom) {
     return null;
   }
   const fromRoom = sectorRoomById(nav, fromRoomId);
   if (!fromRoom) {
-    return toRoom.center;
+    return roomCenterPoint(toRoom);
   }
 
   const connection = nav.connections.find(
@@ -768,47 +882,106 @@ export function roomTransitionPoint(
   if (connection) {
     const side =
       connection.fromRoomId === fromRoomId ? connection.fromSide : connection.toSide;
-    const doors = fromRoom.doorways.filter(
-      (doorway) => doorway.side === side,
-    );
-    if (doors.length > 0) {
-      let best = doors[0];
-      let bestDist = Number.POSITIVE_INFINITY;
-      for (const doorway of doors) {
-        const cx = doorway.x + doorway.width / 2;
-        const cy = doorway.y + doorway.height / 2;
-        const d = distanceSq(cx, cy, fromPoint.x, fromPoint.y);
-        if (!best || d < bestDist) {
-          best = doorway;
-          bestDist = d;
-        }
-      }
-      if (best) {
-        const inset = ROOM_TRANSITION_INSET_PX;
-        const centerX = best.x + best.width / 2;
-        const floorY = best.y + best.height;
-        const exitSide = best.side ?? side;
-        const bounds = toRoom.bounds;
-        let x = centerX;
-        let y = floorY;
-        if (exitSide === 'right') {
-          x = bounds.x + inset;
-        } else if (exitSide === 'left') {
-          x = bounds.x + bounds.width - inset;
-        } else if (exitSide === 'bottom') {
-          y = bounds.y + inset;
-        } else if (exitSide === 'top') {
-          y = bounds.y + bounds.height - inset;
-        }
-        return {
-          x: clamp(x, bounds.x, bounds.x + bounds.width),
-          y: clamp(y, bounds.y, bounds.y + bounds.height),
-        };
-      }
+    const best = chooseSideDoorway(fromRoom, side, null, fromPoint);
+    if (best) {
+      const floorY = doorwayFloorY(best);
+      return projectTransitionIntoRoom(
+        toRoom,
+        best.side ?? side,
+        best.x + best.width / 2,
+        floorY,
+      );
     }
   }
 
-  return toRoom.center;
+  // Transições que passam por corredor de costura (`stitch-*`): a conexão
+  // lógica liga as salas principais, mas o grafo de navegação passa pela sala
+  // de costura. Entrar/sair dela exige a porta/altura correta (nunca cair no
+  // centro da sala de costura no meio do ar).
+  if (fromRoomId !== null && isStitchRoomId(fromRoomId)) {
+    const entry = nav.connections.find(
+      (candidate) =>
+        candidate.stitchRoomId === fromRoomId &&
+        (candidate.fromRoomId === toRoomId || candidate.toRoomId === toRoomId),
+    );
+    if (entry) {
+      const toRoomSide =
+        entry.fromRoomId === toRoomId ? entry.fromSide : entry.toSide;
+      const toRoomLevel =
+        entry.fromRoomId === toRoomId
+          ? entry.fromLevelTiles
+          : entry.toLevelTiles;
+      const destFloorY = expectedDoorFloorY(toRoom, toRoomSide, toRoomLevel);
+      const exitSide = oppositeDoorSide(toRoomSide);
+      const stitchDoor = chooseSideDoorway(
+        fromRoom,
+        exitSide,
+        destFloorY,
+        fromPoint,
+      );
+      const floorY = stitchDoor ? doorwayFloorY(stitchDoor) : destFloorY;
+      const centerX = stitchDoor
+        ? stitchDoor.x + stitchDoor.width / 2
+        : roomCenterPoint(toRoom).x;
+      return projectTransitionIntoRoom(toRoom, exitSide, centerX, floorY);
+    }
+  }
+
+  if (isStitchRoomId(toRoomId)) {
+    const entry = nav.connections.find(
+      (candidate) =>
+        candidate.stitchRoomId === toRoomId &&
+        (candidate.fromRoomId === fromRoomId ||
+          candidate.toRoomId === fromRoomId),
+    );
+    if (entry) {
+      const fromRoomSide =
+        entry.fromRoomId === fromRoomId ? entry.fromSide : entry.toSide;
+      const fromRoomLevel =
+        entry.fromRoomId === fromRoomId
+          ? entry.fromLevelTiles
+          : entry.toLevelTiles;
+      const sourceFloorY = expectedDoorFloorY(
+        fromRoom,
+        fromRoomSide,
+        fromRoomLevel,
+      );
+      const stitchEntrySide = oppositeDoorSide(fromRoomSide);
+      const stitchDoor = chooseSideDoorway(
+        toRoom,
+        stitchEntrySide,
+        sourceFloorY,
+        fromPoint,
+      );
+      const floorY = stitchDoor ? doorwayFloorY(stitchDoor) : sourceFloorY;
+      const centerX = stitchDoor
+        ? stitchDoor.x + stitchDoor.width / 2
+        : roomCenterPoint(toRoom).x;
+      return projectTransitionIntoRoom(
+        toRoom,
+        fromRoomSide,
+        centerX,
+        floorY,
+      );
+    }
+  }
+
+  // Fallback legado: salas sem conexão direta caem no centro. Para qualquer
+  // ponta de costura sem aresta reconhecida, ainda assim evita o centro no ar,
+  // usando o nível do piso da sala destino.
+  if (isStitchRoomId(fromRoomId) || isStitchRoomId(toRoomId)) {
+    const center = roomCenterPoint(toRoom);
+    return {
+      x: clamp(center.x, toRoom.bounds.x, toRoom.bounds.x + toRoom.bounds.width),
+      y: clamp(
+        roomFloorTopY(toRoom),
+        toRoom.bounds.y,
+        toRoom.bounds.y + toRoom.bounds.height,
+      ),
+    };
+  }
+
+  return roomCenterPoint(toRoom);
 }
 
 export function baseIdleStateFor(
@@ -864,6 +1037,8 @@ export interface TacticalAiInput {
   readonly assaultOrder?: boolean;
   readonly assaultRemainingMs?: number;
   readonly flankReached?: boolean;
+  /** Instante (ms) a partir do qual um novo recuo é permitido (default 0). */
+  readonly retreatCooldownUntilMs?: number;
 }
 
 export interface TacticalAiOutput {
@@ -972,6 +1147,8 @@ export function stepTacticalAi(input: TacticalAiInput): TacticalAiOutput {
 
   // 3. Alvo visível: personalidade decide entre fugir/recuar/flanquear/engajar.
   if (input.hasVisibleTarget) {
+    const nowMs = finite(input.nowMs);
+    const canRetreat = nowMs >= Math.max(0, finite(input.retreatCooldownUntilMs, 0));
     const mustFlee =
       profile.fleeToAllies &&
       (critical || input.threatened || hpRatio <= profile.retreatHpRatio);
@@ -981,26 +1158,22 @@ export function stepTacticalAi(input: TacticalAiInput): TacticalAiOutput {
     const mustRetreatForHit =
       input.tookDamage &&
       profile.retreatOnDamage &&
-      (profile.personality === 'scavenger' || input.tookHeavyDamage);
+      input.tookHeavyDamage;
     const mustRetreatForCover =
       profile.prefersCover && input.tookHeavyDamage;
     const mustRetreatForReload =
       profile.retreatOnReload && input.reloading;
-
-    if (
+    const wantsRetreat =
       mustFlee ||
       mustRetreatForHealth ||
       mustRetreatForHit ||
       mustRetreatForCover ||
-      mustRetreatForReload
-    ) {
-      if (input.state !== 'retreat_cover' || input.stateElapsedMs === 0) {
-        return output('retreat_cover', alertDuration, false, idle);
-      }
-      return output('retreat_cover', alertDuration, false, idle);
-    }
+      mustRetreatForReload;
 
     if (input.state === 'retreat_cover') {
+      // Continuação do recuo em andamento: limitada à duração/recarga/fuga.
+      // Não reavalia gatilhos de dano/HP aqui (antes o HP crítico prendia o
+      // inimigo em retreat_cover para sempre).
       const stillRetreat =
         (profile.retreatOnReload && input.reloading) ||
         (profile.fleeToAllies && (critical || input.threatened)) ||
@@ -1008,6 +1181,8 @@ export function stepTacticalAi(input: TacticalAiInput): TacticalAiOutput {
       if (stillRetreat) {
         return output('retreat_cover', alertDuration, false, idle);
       }
+    } else if (wantsRetreat && canRetreat) {
+      return output('retreat_cover', alertDuration, false, idle);
     }
 
     if (input.state === 'reposition_flank') {
@@ -1024,7 +1199,7 @@ export function stepTacticalAi(input: TacticalAiInput): TacticalAiOutput {
     const flankReady =
       profile.flanks &&
       input.canFlank &&
-      finite(input.nowMs) >= finite(input.flankReadyAtMs) &&
+      nowMs >= finite(input.flankReadyAtMs) &&
       (!input.threatened || input.behindTarget === true || profile.stealthAmbush);
     if (flankReady) {
       return output('reposition_flank', alertDuration, false, idle);
@@ -1430,9 +1605,10 @@ export interface NavigablePlatform {
 }
 
 export const TACTICAL_JUMP = {
-  velocityY: -760,
+  // -860 px/s sob gravidade 2200 ⇒ ápice ≈ 168 px (supera degraus de 144 px).
+  velocityY: -860,
   gravityPxPerSecSq: 2200,
-  maxHeightPx: 132,
+  maxHeightPx: 168,
   horizontalReachPx: 152,
   minRisePx: 24,
   jumpCooldownMs: 450,

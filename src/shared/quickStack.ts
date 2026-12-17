@@ -94,12 +94,28 @@ export function planQuickStack(
       let remaining = instance.quantity;
       const originalQuantity = instance.quantity;
 
-      for (const stashEntry of simStash.items) {
+      // P5.9: preenche primeiro os maior stacks parciais da Stash (quantity
+      // desc, y/x asc) sem mutar a ordem de `simStash.items`.
+      const eligibleStashStacks = simStash.items
+        .filter(
+          (stashEntry) =>
+            stashEntry.instance.defId === instance.defId &&
+            stashEntry.instance.quantity < def.stackMax,
+        )
+        .sort((a, b) => {
+          const quantityDelta = b.instance.quantity - a.instance.quantity;
+          if (quantityDelta !== 0) {
+            return quantityDelta;
+          }
+          if (a.y !== b.y) {
+            return a.y - b.y;
+          }
+          return a.x - b.x;
+        });
+
+      for (const stashEntry of eligibleStashStacks) {
         if (remaining <= 0) {
           break;
-        }
-        if (stashEntry.instance.defId !== instance.defId) {
-          continue;
         }
         const room = def.stackMax - stashEntry.instance.quantity;
         if (room <= 0) {

@@ -36,9 +36,9 @@ function catalogAsset(key: string): CatalogAsset {
 }
 
 describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
-  it('mapeia os 42 defIds canônicos, sem sobra nem falta', () => {
-    expect(defIds).toHaveLength(42);
-    expect(mapped).toHaveLength(42);
+  it('mapeia os 43 defIds canônicos, sem sobra nem falta', () => {
+    expect(defIds).toHaveLength(43);
+    expect(mapped).toHaveLength(43);
     expect(new Set(mapped.map((entry) => entry.defId))).toEqual(new Set(defIds));
   });
 
@@ -68,9 +68,9 @@ describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
     expect(catalogAsset('icon_multitool').available).toBe(true);
   });
 
-  it('as 28 entradas de ui/icons são HD 3× de 96×96 e os itens de arma/mods existem', () => {
+  it('as 29 entradas de ui/icons são HD 3× de 96×96 e os itens de arma/mods existem', () => {
     const icons = mapped.filter((entry) => entry.path.startsWith('assets/ui/icons/'));
-    expect(icons).toHaveLength(28);
+    expect(icons).toHaveLength(29);
 
     for (const entry of icons) {
       const asset = catalogAsset(entry.key);
@@ -124,6 +124,19 @@ describe('itemAssetMap — 100% dos itens de ITEM_DEFS', () => {
       expect(asset.pixelDensity, key).toBe(3);
       expect(asset.path, key).toBe(path);
     }
+  });
+
+  it('P5.9: Medkit Tático aponta para icon_medkit_large publicado HD 3×', () => {
+    const entry = itemAssetEntry('item_medkit_large');
+    expect(entry).toMatchObject({
+      defId: 'item_medkit_large',
+      key: 'icon_medkit_large',
+      path: 'assets/ui/icons/icon_medkit_large.png',
+    });
+    const asset = catalogAsset('icon_medkit_large');
+    expect(asset.available).toBe(true);
+    expect(asset.pixelDensity).toBe(3);
+    expect(asset.path).toBe('assets/ui/icons/icon_medkit_large.png');
   });
 
   it('defId desconhecido devolve null e a URL respeita a raiz pública', () => {

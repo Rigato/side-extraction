@@ -350,3 +350,44 @@ describe('P5.5 — VFX de dano na RaidScene (shake, número flutuante, faíscas 
     expect(enemySource.slice(start, end)).toContain('this.visual.flashHit();');
   });
 });
+
+describe('P5.9 — medkits leve/tático dinâmicos na raid e arena', () => {
+  it('RaidScene e ArenaScene curam por CONSUMABLE_DEFS × medkitHealMultiplier e aceitam item_medkit_large', () => {
+    const arenaSource = readFileSync(
+      resolve(ROOT, 'src/game/scenes/ArenaScene.ts'),
+      'utf8',
+    );
+    for (const [label, text] of [
+      ['RaidScene', source],
+      ['ArenaScene', arenaSource],
+    ] as const) {
+      expect(text, label).toContain(
+        'const healAmount = getConsumableDef(def.id)?.healAmount;',
+      );
+      expect(text, label).toContain(
+        'this.inventory.getSkillModifiers().medkitHealMultiplier',
+      );
+      expect(text, label).toContain(
+        'this.player.heal(healAmount * healMultiplier)',
+      );
+      expect(text, label).toContain("defId === 'item_medkit_large'");
+    }
+  });
+
+  it('TestRoomScene também cura por CONSUMABLE_DEFS × medkitHealMultiplier (leve e tático)', () => {
+    const testRoomSource = readFileSync(
+      resolve(ROOT, 'src/game/scenes/TestRoomScene.ts'),
+      'utf8',
+    );
+    expect(testRoomSource).toContain(
+      'const healAmount = getConsumableDef(def.id)?.healAmount;',
+    );
+    expect(testRoomSource).toContain(
+      'this.inventory.getSkillModifiers().medkitHealMultiplier',
+    );
+    expect(testRoomSource).toContain(
+      'this.player.heal(healAmount * healMultiplier)',
+    );
+    expect(testRoomSource).not.toContain('MEDKIT_HEAL_AMOUNT');
+  });
+});

@@ -75,8 +75,9 @@ describe('economia — constantes e taxas', () => {
     expect(sellValue('weapon_smg', 1)).toBe(192);
     expect(sellValue('weapon_shotgun', 1)).toBe(270);
     expect(sellValue('mod_suppressor', 1)).toBe(42);
-    expect(sellValue('equip_body_armor_basic', 1)).toBe(36);
+    expect(sellValue('equip_body_armor_basic', 1)).toBe(72);
     expect(sellValue('item_medkit', 1)).toBe(36);
+    expect(sellValue('item_medkit_large', 1)).toBe(96);
     expect(sellValue('item_grenade', 1)).toBe(48);
   });
 
@@ -107,11 +108,11 @@ describe('economia — constantes e taxas', () => {
 });
 
 describe('economia — catálogo do comerciante', () => {
-  it('tem as 36 ofertas (15 v0.1 + 18 P2.1 + Passe P3.3 + Multitool P4.7 + Pochete P5.3) com IDs únicos e defs conhecidos', () => {
+  it('tem as 37 ofertas (15 v0.1 + 18 P2.1 + Passe P3.3 + Multitool P4.7 + Pochete P5.3 + Medkit Tático P5.9) com IDs únicos e defs conhecidos', () => {
     const ids = TRADER_OFFERS.map((offer) => offer.offerId);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(TRADER_OFFERS).toHaveLength(36);
-    expect(new Set(TRADER_OFFERS.map((offer) => offer.defId)).size).toBe(36);
+    expect(TRADER_OFFERS).toHaveLength(37);
+    expect(new Set(TRADER_OFFERS.map((offer) => offer.defId)).size).toBe(37);
 
     for (const offer of TRADER_OFFERS) {
       expect(getItemDef(offer.defId)).toBeDefined();
@@ -130,6 +131,7 @@ describe('economia — catálogo do comerciante', () => {
       'ammo_762',
       'ammo_40mm',
       'item_medkit',
+      'item_medkit_large',
       'item_grenade',
       'weapon_pistol',
       'weapon_smg',
@@ -164,6 +166,12 @@ describe('economia — catálogo do comerciante', () => {
       expect(defs).toContain(defId);
     }
     expect(getTraderOffer('offer_item_arena_pass')?.price).toBe(350);
+    expect(getTraderOffer('offer_item_medkit_large')).toMatchObject({
+      offerId: 'offer_item_medkit_large',
+      defId: 'item_medkit_large',
+      quantity: 1,
+      price: 240,
+    });
     expect(getTraderOffer('offer_item_multitool')).toMatchObject({
       offerId: 'offer_item_multitool',
       defId: 'item_multitool',
@@ -205,6 +213,7 @@ describe('economia — catálogo do comerciante', () => {
     expect(price('ammo_762')).toBe(120);
     expect(price('ammo_40mm')).toBe(170);
     expect(price('item_medkit')).toBe(80);
+    expect(price('item_medkit_large')).toBe(240);
     expect(price('item_grenade')).toBe(110);
     expect(price('item_multitool')).toBe(220);
     expect(price('item_arena_pass')).toBe(350);
@@ -262,9 +271,10 @@ describe('economia — catálogo do comerciante', () => {
   it('venda de duráveis não é inflada pela tabela de compra', () => {
     expect(sellValue('weapon_pistol', 1)).toBe(108);
     expect(sellValue('weapon_smg', 1)).toBe(192);
-    expect(sellValue('equip_body_armor_light', 1)).toBe(54);
-    expect(sellValue('equip_backpack_pouch', 1)).toBe(21);
+    expect(sellValue('equip_body_armor_light', 1)).toBe(45);
+    expect(sellValue('equip_backpack_pouch', 1)).toBe(15);
     expect(sellValue('equip_backpack_expedition', 1)).toBe(240);
+    expect(sellValue('item_medkit_large', 1)).toBe(96);
     expect(sellValue('item_multitool', 1)).toBe(90);
   });
 });
@@ -336,7 +346,8 @@ describe('economia — canAfford / planBuy', () => {
       weightKg: 47.5,
       maxWeightKg: 48,
     };
-    const plan = planBuy('offer_item_medkit', 500, [heavyBackpack]);
+    // Medkit Tático 2×1 pesa 1,1 kg: 47,5 + 1,1 = 48,6 kg > 48 kg.
+    const plan = planBuy('offer_item_medkit_large', 500, [heavyBackpack]);
 
     expect(plan.ok).toBe(false);
     expect(plan.reason).toBe('no-space');

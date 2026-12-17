@@ -149,14 +149,17 @@ function gridAmmoTotal(grid: GridItemsView | null | undefined): number {
   return total;
 }
 
-/** Total de `item_medkit` em uma grade. */
+/** Total de medkits (leve ou tático) em uma grade. */
 function gridMedkitTotal(grid: GridItemsView | null | undefined): number {
   if (!grid) {
     return 0;
   }
   let total = 0;
   for (const entry of grid.items) {
-    if (entry.instance.defId === 'item_medkit') {
+    if (
+      entry.instance.defId === 'item_medkit' ||
+      entry.instance.defId === 'item_medkit_large'
+    ) {
       total += entry.instance.quantity;
     }
   }

@@ -115,6 +115,18 @@ export const CRAFT_RECIPES = [
     iconKey: 'icon_medkit',
   },
   {
+    recipeId: 'craft_medkit_large',
+    outputDefId: 'item_medkit_large',
+    outputQuantity: 1,
+    ingredients: [
+      { defId: 'loot_medsupplies', quantity: 3 },
+      { defId: 'loot_scrap', quantity: 2 },
+    ],
+    station: 'workbench',
+    description: 'Monta um Medkit Tático de campo com suprimentos e sucata.',
+    iconKey: 'icon_medkit_large',
+  },
+  {
     recipeId: 'craft_mod_suppressor',
     outputDefId: 'mod_suppressor',
     outputQuantity: 1,
@@ -798,13 +810,20 @@ export function disassemblyYield(
       };
       break;
     case 'mod':
+      // P5.9: mods mecânicos também seguem `ceil(value/50)` para que a soma
+      // scrap + electronics nunca caia ao subir de valor (ex.: Coronha Leve 65
+      // rende 2 sucatas, enquanto Compensador 50 rende 1). Mods eletrônicos
+      // mantêm o rendimento base histórico (1 sucata + 1/2 eletrônicos).
       base = ELECTRONIC_MOD_IDS.has(def.id)
         ? { scrap: 1, electronics: def.value >= 90 ? 2 : 1 }
-        : { scrap: Math.max(1, Math.round(def.value / 70)), electronics: 0 };
+        : { scrap: Math.max(1, Math.ceil(def.value / 50)), electronics: 0 };
       break;
     case 'equipment':
+      // P5.9: `ceil` garante monotonicidade estrita entre tiers distintos de
+      // armadura/mochila (ex.: Armadura Leve 75 → 2 sucatas vs. Colete
+      // Balístico 120 → 3 sucatas), enquanto `round` empatava ambos em 2.
       base = {
-        scrap: Math.max(1, Math.round(def.value / 50)),
+        scrap: Math.max(1, Math.ceil(def.value / 50)),
         electronics: def.value >= 40 ? 1 : 0,
       };
       break;

@@ -5565,7 +5565,10 @@ export class InventorySystem implements InventoryPort {
         continue;
       }
       for (const entry of grid.items) {
-        if (entry.instance.defId === 'item_medkit') {
+        if (
+          entry.instance.defId === 'item_medkit' ||
+          entry.instance.defId === 'item_medkit_large'
+        ) {
           total += InventorySystem.safeQuantity(entry.instance.quantity);
         }
       }

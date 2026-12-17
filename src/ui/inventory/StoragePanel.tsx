@@ -41,6 +41,10 @@ export interface StoragePanelProps {
   onQuickStack?: () => void;
   quickStackDisabled?: boolean;
   quickStackTitle?: string;
+  /** Realce visual do bloco: `amber` (Caixa em saque) ou `cyan` (Mochila). */
+  accent?: 'default' | 'amber' | 'cyan';
+  /** Badge curto no cabeçalho (ex.: `SAQUE`), omitido quando ausente. */
+  badge?: string;
   className?: string;
 }
 
@@ -68,6 +72,8 @@ export function StoragePanel({
   onQuickStack,
   quickStackDisabled = false,
   quickStackTitle,
+  accent = 'default',
+  badge,
   className,
 }: StoragePanelProps) {
   const defs = defsOverride ?? ITEM_DEFS;
@@ -75,10 +81,34 @@ export function StoragePanel({
   const totalCells = grid ? grid.width * grid.height : 0;
   const weight = grid ? gridWeightKg(grid, defs) : 0;
   const canSort = grid !== null && grid.items.length > 1 && !sortDisabled;
+  const accentFrame =
+    accent === 'amber'
+      ? 'border border-amber/60 bg-amber/[0.04] p-2.5'
+      : accent === 'cyan'
+        ? 'border border-cyan/35 bg-cyan/[0.03] p-2.5'
+        : '';
+  const titleTone =
+    accent === 'amber'
+      ? 'text-amber'
+      : accent === 'cyan'
+        ? 'text-cyan'
+        : 'text-muted';
+  const suffixTone =
+    accent === 'amber'
+      ? 'text-amber/75'
+      : accent === 'cyan'
+        ? 'text-ink/80'
+        : 'text-muted/70';
+  const badgeTone =
+    accent === 'amber'
+      ? 'border-amber/60 bg-amber/15 text-amber'
+      : accent === 'cyan'
+        ? 'border-cyan/50 bg-cyan/10 text-cyan'
+        : 'border-line/80 bg-void/40 text-muted';
 
   return (
     <section
-      className={`min-w-0 ${className ?? ''}`}
+      className={`min-w-0 ${accentFrame} ${className ?? ''}`}
       aria-label={`${title}${suffix ? `, ${suffix.toLowerCase()}` : ''}`}
     >
       <div
@@ -87,8 +117,15 @@ export function StoragePanel({
         }`}
       >
         <div className="flex min-w-0 items-baseline gap-1.5">
+          {badge && (
+            <span
+              className={`shrink-0 self-center border px-1.5 py-0.5 text-[8px] tracking-[0.18em] ${badgeTone}`}
+            >
+              {badge}
+            </span>
+          )}
           <span
-            className={`truncate tracking-[0.22em] text-muted ${
+            className={`truncate tracking-[0.22em] ${titleTone} ${
               compact ? 'text-[9px]' : 'text-[10px]'
             }`}
           >
@@ -103,7 +140,7 @@ export function StoragePanel({
                 //
               </span>
               <span
-                className={`truncate tracking-[0.18em] text-muted/70 ${
+                className={`truncate tracking-[0.18em] ${suffixTone} ${
                   compact ? 'text-[8px]' : 'text-[9px]'
                 }`}
               >

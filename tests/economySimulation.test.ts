@@ -1407,7 +1407,7 @@ function biomeSummaries(): BiomeSummary[] {
 describe('P5.3 — contratos reais de economia e bloqueio inicial', () => {
   it('STARTING_CREDITS = 100 só cobre consumível básico e nunca equipamento avançado', () => {
     expect(STARTING_CREDITS).toBe(100);
-    expect(TRADER_OFFERS).toHaveLength(36);
+    expect(TRADER_OFFERS).toHaveLength(37);
 
     const prices = TRADER_OFFERS.map((offer) => ({
       defId: offer.defId,

@@ -142,6 +142,7 @@ export const TRADER_BUY_PRICES: Readonly<Record<string, number>> = {
   ammo_762: 120 / 30,
   ammo_40mm: 170 / 5,
   item_medkit: 80,
+  item_medkit_large: 240,
   item_grenade: 110,
   item_multitool: 220,
   item_arena_pass: 350,
@@ -219,8 +220,8 @@ function offer(defId: ItemId, quantity: number): TraderOffer {
  * Catálogo do comerciante: 15 ofertas da v0.1 + 18 do P2.1 (4 armas, 3
  * calibres, 2 coronhas, 3 armaduras de tier, 2 cintos, 2 mochilas e 2
  * capacetes/máscara) + 1 do WP3.3 (Passe da Arena) + 1 do WP4.7 (Multitool
- * Tática) + 1 da P5.3 (Pochete Improvisada). 36 ofertas; a Mochila de
- * Expedição não é vendida no Comerciante.
+ * Tática) + 1 da P5.3 (Pochete Improvisada) + 1 da P5.9 (Medkit Tático).
+ * 37 ofertas; a Mochila de Expedição não é vendida no Comerciante.
  *
  * Preços vêm de `TRADER_BUY_PRICES` (tabela própria da P5.3).
  */
@@ -231,6 +232,7 @@ export const TRADER_OFFERS: readonly TraderOffer[] = [
   offer('ammo_762', 30),
   offer('ammo_40mm', 5),
   offer('item_medkit', 1),
+  offer('item_medkit_large', 1),
   offer('item_grenade', 1),
   offer('weapon_pistol', 1),
   offer('weapon_smg', 1),

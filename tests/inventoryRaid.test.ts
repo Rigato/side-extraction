@@ -116,14 +116,15 @@ describe('InventorySystem v0.3 — mochila persistente', () => {
 
     const { system } = makeSystem(legacy);
 
-    expect(system.getBackpack().items).toHaveLength(3);
+    // P5.9: kit padrão = 1 pilha de 2 medkits + 1 pilha de 120× 9mm.
+    expect(system.getBackpack().items).toHaveLength(2);
     expect(countInGrid(system.getBackpack(), 'ammo_9mm')).toBe(120);
     expect(countInGrid(system.getBackpack(), 'item_medkit')).toBe(2);
     expect(
       system
         .getBackpack()
         .items.filter((entry) => entry.instance.defId === 'item_medkit'),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
   });
 
   it('createSaveData inclui backpack real e raidWasActive', () => {
@@ -132,7 +133,7 @@ describe('InventorySystem v0.3 — mochila persistente', () => {
 
     expect(system.getRaidWasActive()).toBe(false);
     expect(system.createSaveData().raidWasActive).toBe(false);
-    expect(system.createSaveData().backpack?.items).toHaveLength(3);
+    expect(system.createSaveData().backpack?.items).toHaveLength(2);
 
     system.setRaidWasActive(true);
     expect(system.getRaidWasActive()).toBe(true);
@@ -140,7 +141,7 @@ describe('InventorySystem v0.3 — mochila persistente', () => {
 
     const scheduled = vi.mocked(sink.schedule).mock.calls.at(-1)?.[0];
     expect(scheduled?.raidWasActive).toBe(true);
-    expect(scheduled?.backpack?.items).toHaveLength(3);
+    expect(scheduled?.backpack?.items).toHaveLength(2);
 
     system.setRaidWasActive(true);
     expect(vi.mocked(sink.schedule)).toHaveBeenCalledTimes(1);

@@ -223,7 +223,7 @@ describe('WP4.1 — SaveSystem com slot isolado', () => {
     const defaultSave = saveB.load();
     expect(defaultSave.stash.items).toEqual([]); // default P5.1, sem herdar o slot-1
     expect(defaultSave.loadout.weapons[0]?.defId).toBe('weapon_pistol');
-    expect(defaultSave.backpack?.items).toHaveLength(3);
+    expect(defaultSave.backpack?.items).toHaveLength(2);
     expect(saveA.load().credits).toBe(55);
   });
 

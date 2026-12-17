@@ -1,8 +1,8 @@
 /**
  * Auditoria forward-compatible das 24 chaves P3 (WP3.1–WP3.4).
  *
- * O lote P3 já foi publicado: com P4 e os 2 ícones P5.3 o catálogo real tem 200
- * entradas (191 HD 3× + 9 texturas 1×). As 24 chaves P3 são auditadas no ramo `PRESENTE`
+ * O lote P3 já foi publicado: com P4, os 2 ícones P5.3 e o ícone P5.9 o catálogo
+ * real tem 201 entradas (192 HD 3× + 9 texturas 1×). As 24 chaves P3 são auditadas no ramo `PRESENTE`
  * (available/density/dims/pivot/path/PNG físico); o ramo `AUSENTE` permanece
  * disponível para o caso de um checkout parcial, sem `it.skip`. A disponibilidade
  * das 14 chaves P4 também é conferida aqui (contrato em `p4Contract.ts`).
@@ -198,7 +198,7 @@ function fakeSceneWithAdd(frames: Map<string, FakeFrame>) {
 }
 
 describe('P3 — invariante do catálogo real e contrato das 24 chaves', () => {
-  it('validateCatalog OK: 200 entradas = 191 HD 3× + 9 legadas 1×, todas available', () => {
+  it('validateCatalog OK: 201 entradas = 192 HD 3× + 9 legadas 1×, todas available', () => {
     const entries = Object.values(catalog.assets);
     const total = entries.length;
     const hd3 = entries.filter((entry) => entry.pixelDensity === 3).length;
@@ -482,4 +482,25 @@ describe('P5.3 — ícones HD 3× das mochilas publicados no catálogo real', ()
       expect(physical.height, `${key} altura física`).toBe(96);
     },
   );
+});
+
+describe('P5.9 — ícone HD 3× do Medkit Tático publicado no catálogo real', () => {
+  it('icon_medkit_large: available:true, pixelDensity 3, 32×32 lógicos, pivot central e PNG físico 96×96', () => {
+    const key = 'icon_medkit_large';
+    const path = 'assets/ui/icons/icon_medkit_large.png';
+    const entry = catalog.assets[key];
+    expect(entry, key).toBeDefined();
+    expect(entry!.key, key).toBe(key);
+    expect(entry!.available, key).toBe(true);
+    expect(entry!.pixelDensity, key).toBe(3);
+    expect(entry!.width, key).toBe(32);
+    expect(entry!.height, key).toBe(32);
+    expect(entry!.pivot, key).toEqual({ x: 16, y: 16 });
+    expect(entry!.category, key).toBe('ui/icons');
+    expect(entry!.path, key).toBe(path);
+
+    const physical = pngSize(entry!.path);
+    expect(physical.width, `${key} largura física`).toBe(96);
+    expect(physical.height, `${key} altura física`).toBe(96);
+  });
 });

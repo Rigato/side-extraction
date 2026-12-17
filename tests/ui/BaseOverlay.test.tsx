@@ -388,12 +388,12 @@ describe('BaseOverlay — REPARAR no Abrigo (WP2.1)', () => {
 });
 
 describe('BaseOverlay — Bancada (WP1.3)', () => {
-  it('exibe 16 receitas da tabela canônica com nota curta de recursos', () => {
+  it('exibe 17 receitas da tabela canônica com nota curta de recursos', () => {
     render(<BaseOverlay state={makeInventoryState()} initialPanel="craft" />);
     expect(screen.getByRole('region', { name: 'Bancada' })).toBeTruthy();
     expect(screen.getByText(/RECURSOS: STASH \+ MOCHILA/)).toBeTruthy();
     expect(screen.getByText('Granada', { exact: false })).toBeTruthy();
-    expect(screen.queryAllByRole('button', { name: /^Fabricar / })).toHaveLength(16);
+    expect(screen.queryAllByRole('button', { name: /^Fabricar / })).toHaveLength(17);
     // Cabeçalho duplicado removido.
     expect(document.body.textContent).not.toContain('BANCADA // FABRICAÇÃO BÁSICA');
   });
@@ -429,7 +429,7 @@ describe('BaseOverlay — Bancada (WP1.3)', () => {
     unsubscribe();
   });
 
-  it('P5.3: 16 receitas incluem Mini-Drone e Mochila de Expedição', async () => {
+  it('P5.3/P5.9: 17 receitas incluem Mini-Drone, Mochila de Expedição e Medkit Tático', async () => {
     const user = userEvent.setup();
     const commands: GameEventMap['cmd:craftItem'][] = [];
     const unsubscribe = gameBus.on('cmd:craftItem', (payload) => commands.push(payload));
@@ -458,10 +458,11 @@ describe('BaseOverlay — Bancada (WP1.3)', () => {
         initialPanel="craft"
       />,
     );
-    expect(screen.queryAllByRole('button', { name: /^Fabricar / })).toHaveLength(16);
+    expect(screen.queryAllByRole('button', { name: /^Fabricar / })).toHaveLength(17);
     expect(screen.getByText("Mini-Drone 'Mula-01'")).toBeTruthy();
     expect(screen.getByText("Mini-Drone 'Mula-01' — Cofre Seguro 2×2")).toBeTruthy();
     expect(screen.getByText('Mochila de Expedição')).toBeTruthy();
+    expect(screen.getByText('Medkit Tático')).toBeTruthy();
     expect(screen.getByRole('img', { name: 'Cofre seguro do companion' }).tagName).toBe('svg');
 
     const drone = screen.getByRole('button', {
@@ -500,7 +501,7 @@ describe('BaseOverlay — Comerciante (WP0.4/P2.1)', () => {
   it('exibe catálogo e venda; compra desabilitada sem saldo', () => {
     render(<BaseOverlay state={makeInventoryState({ credits: 0 })} initialPanel="trader" />);
     expect(screen.getByText('CATÁLOGO DO COMERCIANTE')).toBeTruthy();
-    expect(screen.getByText('36 OFERTAS')).toBeTruthy();
+    expect(screen.getByText('37 OFERTAS')).toBeTruthy();
     expect(screen.getByText('Máscara de Gás')).toBeTruthy();
     expect(screen.getByText('VENDER ITENS')).toBeTruthy();
     expect((screen.getByRole('button', { name: /Comprar Granada/ }) as HTMLButtonElement).disabled).toBe(true);

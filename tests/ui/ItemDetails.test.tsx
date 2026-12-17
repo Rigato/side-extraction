@@ -103,7 +103,7 @@ describe('ItemDetails — WP2.1 calibre, 5 slots de mod e fallback de ícone', (
     expect(screen.getByText('CALIBRE')).toBeTruthy();
     expect(screen.getByText('5.56')).toBeTruthy();
     expect(screen.getByText('0/5 MODS')).toBeTruthy();
-    expect(container.textContent).toContain('CARREGADOR 15');
+    expect(container.textContent).toContain('CARREGADOR 30');
 
     const socketButtons = screen.getAllByRole('button', { name: /^Acoplar em / });
     expect(socketButtons).toHaveLength(5);
@@ -129,7 +129,7 @@ describe('ItemDetails — WP2.1 calibre, 5 slots de mod e fallback de ícone', (
       />,
     );
     expect(screen.getByText('40mm')).toBeTruthy();
-    expect(screen.getByText('EXPLOSIVO 70 / 130PX')).toBeTruthy();
+    expect(screen.getByText('EXPLOSIVO 80 / 130PX')).toBeTruthy();
   });
 
   it('munição 40mm mostra calibre e cai no SVG quando o ícone falha', () => {

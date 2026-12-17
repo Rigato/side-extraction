@@ -255,6 +255,12 @@ describe('WP1.1 — tuning do alarme', () => {
     );
   });
 
+  it('P5.9: ondas adiantadas em 3,0 s e 8,5 s (2+2 inimigos) dentro do alarme de 18 s', () => {
+    expect(EXTRACTION_ALARM_CONFIG.alarmDurationMs).toBe(18_000);
+    expect(EXTRACTION_ALARM_CONFIG.waveMarksMs).toEqual([3_000, 8_500]);
+    expect(EXTRACTION_ALARM_CONFIG.waveSizes).toEqual([2, 2]);
+  });
+
   it('marcos de onda são crescentes e anteriores ao fim da contagem', () => {
     const marks = EXTRACTION_ALARM_CONFIG.waveMarksMs;
     for (let index = 1; index < marks.length; index += 1) {

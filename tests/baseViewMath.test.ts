@@ -230,6 +230,18 @@ describe('baseViewMath — kit básico (regra estrita P5.1)', () => {
     });
   }
 
+  for (const slot of GRID_SLOTS) {
+    it(`medkit tático (item_medkit_large) na grade ${slot} também conta como medkit possuído`, () => {
+      const view = viewWithInstance(
+        slot,
+        ammoItem('item_medkit_large', 1).instance,
+      );
+
+      expect(computeBasicKitGrant(view)).toEqual(medkitGrant);
+      expect(isBasicKitNeeded(view)).toBe(true);
+    });
+  }
+
   it('vários medkits em grades diferentes também zeram `medkits` do grant', () => {
     const view: BaseShelterView = {
       ...makeView(EMPTY_LOADOUT, [gridItem(ammoItem('item_medkit', 1).instance)]),

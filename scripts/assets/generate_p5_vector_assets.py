@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
-Gera os 2 novos ícones UI HD 3x (vetoriais provisórios) da Onda P5.3:
+Gera os 3 novos ícones UI HD 3x (vetoriais provisórios) da Onda P5:
   - icon_backpack_pouch       (32x32 lógico -> 96x96 HD 3x) — Pochete Improvisada (Tier 1, 3x3)
   - icon_backpack_expedition  (32x32 lógico -> 96x96 HD 3x) — Mochila de Expedição (Tier 5, 10x7)
+  - icon_medkit_large         (32x32 lógico -> 96x96 HD 3x) — Medkit Tático (2x1, +75 HP)
 
 Estilo: "Noir Industrial Recortado" (contornos escuros nítidos, paleta 70/25/5,
 sombreamento fosco/desgastado, supersampling 4x sobre HD 3x).
@@ -50,6 +51,9 @@ TAN_LIGHT = (158, 138, 108, 255)
 RUST_MID = (138, 76, 46, 255)
 AMBER_MID = (218, 148, 38, 255)
 AMBER_HOT = (248, 198, 92, 255)
+RED_MED = (196, 56, 52, 255)
+RED_HOT = (232, 92, 86, 255)
+WHITE_CREAM = (232, 236, 228, 255)
 CYAN_MID = (52, 186, 204, 255)
 CYAN_HOT = (146, 238, 246, 255)
 
@@ -97,6 +101,17 @@ P5_SPECS: list[SpriteSpec] = [
         sockets={},
         fallback={"shape": "rect", "color": "#3d595c", "label": "EXPED"},
         tags=["ui", "icon", "equipment", "backpack", "p5", "ai-upgrade-pending"],
+    ),
+    SpriteSpec(
+        key="icon_medkit_large",
+        category="ui/icons",
+        rel_path="ui/icons/icon_medkit_large.png",
+        logical_w=32,
+        logical_h=32,
+        pivot={"x": 16, "y": 16},
+        sockets={},
+        fallback={"shape": "rect", "color": "#c43834", "label": "MED+"},
+        tags=["ui", "icon", "consumable", "medical", "p5", "ai-upgrade-pending"],
     ),
 ]
 
@@ -207,9 +222,35 @@ def draw_icon_backpack_expedition(spec: SpriteSpec) -> Image.Image:
     return finish_sprite(im, spec, seed=552)
 
 
+def draw_icon_medkit_large(spec: SpriteSpec) -> Image.Image:
+    """Medkit Tático (2x1, +75 HP): maleta médica rígida larga com alça, fechos âmbar e cruz vermelha."""
+    im, d = make_canvas(spec)
+    ol = 12
+    # Alça superior rígida
+    rect(d, 10.8, 3.6, 21.2, 8.2, radius=8, fill=GUN_MID, outline=INK, width=10)
+    rect(d, 12.6, 5.2, 19.4, 7.6, radius=4, fill=(0, 0, 0, 0), outline=INK, width=6)
+    # Corpo principal largo tipo maleta tática
+    rect(d, 2.2, 7.4, 29.8, 26.8, radius=18, fill=OLIVE_DARK, outline=INK, width=ol)
+    # Tampa superior + friso metálico
+    rect(d, 2.8, 7.8, 29.2, 13.0, radius=12, fill=GUN_MID, outline=INK, width=9)
+    # Fechos laterais âmbar
+    rect(d, 5.2, 10.6, 8.6, 14.4, radius=4, fill=AMBER_MID, outline=INK, width=7)
+    rect(d, 23.4, 10.6, 26.8, 14.4, radius=4, fill=AMBER_MID, outline=INK, width=7)
+    # Emblema médico central branco + cruz vermelha destacada
+    rect(d, 10.4, 14.4, 21.6, 24.4, radius=10, fill=WHITE_CREAM, outline=INK, width=9)
+    rect(d, 14.4, 15.8, 17.6, 23.0, radius=3, fill=RED_MED)
+    rect(d, 12.0, 17.8, 20.0, 21.0, radius=3, fill=RED_MED)
+    rect(d, 15.1, 16.4, 16.9, 18.0, radius=2, fill=RED_HOT)
+    # Faixa tática lateral ciano discreta (identificador de kit avançado)
+    rect(d, 4.4, 17.2, 7.2, 23.4, radius=4, fill=CYAN_MID, outline=INK, width=6)
+    rect(d, 24.8, 17.2, 27.6, 23.4, radius=4, fill=CYAN_MID, outline=INK, width=6)
+    return finish_sprite(im, spec, seed=553)
+
+
 DRAWERS = {
     "icon_backpack_pouch": draw_icon_backpack_pouch,
     "icon_backpack_expedition": draw_icon_backpack_expedition,
+    "icon_medkit_large": draw_icon_medkit_large,
 }
 
 
