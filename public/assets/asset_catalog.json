@@ -2585,8 +2585,7 @@
       "tags": [
         "weapon",
         "carbine",
-        "556",
-        "ai-upgrade-pending"
+        "556"
       ],
       "available": true
     },
@@ -2639,8 +2638,7 @@
       "tags": [
         "weapon",
         "rifle",
-        "556",
-        "ai-upgrade-pending"
+        "556"
       ],
       "available": true
     },
@@ -2693,8 +2691,7 @@
       "tags": [
         "weapon",
         "sniper",
-        "762",
-        "ai-upgrade-pending"
+        "762"
       ],
       "available": true
     },
@@ -2747,8 +2744,7 @@
       "tags": [
         "weapon",
         "heavy",
-        "40mm",
-        "ai-upgrade-pending"
+        "40mm"
       ],
       "available": true
     },
@@ -2776,8 +2772,7 @@
       },
       "tags": [
         "mod",
-        "stock",
-        "ai-upgrade-pending"
+        "stock"
       ],
       "available": true
     },
@@ -2805,8 +2800,7 @@
       },
       "tags": [
         "mod",
-        "stock",
-        "ai-upgrade-pending"
+        "stock"
       ],
       "available": true
     },
@@ -2830,8 +2824,7 @@
       "tags": [
         "fx",
         "explosive",
-        "breach",
-        "ai-upgrade-pending"
+        "breach"
       ],
       "available": true
     },
@@ -3183,8 +3176,7 @@
         "faction:corporate",
         "elite",
         "rig:body",
-        "emissive",
-        "ai-upgrade-pending"
+        "emissive"
       ],
       "available": true
     },
@@ -3214,8 +3206,7 @@
         "enemy",
         "faction:corporate",
         "elite",
-        "rig:backpack",
-        "ai-upgrade-pending"
+        "rig:backpack"
       ],
       "available": true
     },
@@ -3249,8 +3240,7 @@
         "enemy",
         "faction:corporate",
         "elite",
-        "rig:foot",
-        "ai-upgrade-pending"
+        "rig:foot"
       ],
       "available": true
     },
@@ -3280,8 +3270,7 @@
         "enemy",
         "faction:corporate",
         "elite",
-        "rig:hand",
-        "ai-upgrade-pending"
+        "rig:hand"
       ],
       "available": true
     },
@@ -3323,8 +3312,7 @@
         "enemy",
         "faction:researcher",
         "rig:body",
-        "emissive",
-        "ai-upgrade-pending"
+        "emissive"
       ],
       "available": true
     },
@@ -3354,8 +3342,7 @@
         "enemy",
         "faction:researcher",
         "rig:backpack",
-        "emissive",
-        "ai-upgrade-pending"
+        "emissive"
       ],
       "available": true
     },
@@ -3388,8 +3375,7 @@
       "tags": [
         "enemy",
         "faction:researcher",
-        "rig:foot",
-        "ai-upgrade-pending"
+        "rig:foot"
       ],
       "available": true
     },
@@ -3418,8 +3404,7 @@
       "tags": [
         "enemy",
         "faction:researcher",
-        "rig:hand",
-        "ai-upgrade-pending"
+        "rig:hand"
       ],
       "available": true
     },
@@ -3453,8 +3438,7 @@
         "enemy",
         "faction:mutant",
         "melee",
-        "emissive",
-        "ai-upgrade-pending"
+        "emissive"
       ],
       "available": true
     },
@@ -3488,8 +3472,7 @@
         "enemy",
         "faction:mutant",
         "melee",
-        "emissive",
-        "ai-upgrade-pending"
+        "emissive"
       ],
       "available": true
     },
@@ -3524,8 +3507,7 @@
         "faction:mutant",
         "heavy",
         "melee",
-        "emissive",
-        "ai-upgrade-pending"
+        "emissive"
       ],
       "available": true
     },
@@ -3560,8 +3542,7 @@
         "faction:mutant",
         "heavy",
         "melee",
-        "emissive",
-        "ai-upgrade-pending"
+        "emissive"
       ],
       "available": true
     },
@@ -3711,8 +3692,7 @@
         "enemy",
         "boss",
         "rig:body",
-        "emissive",
-        "ai-upgrade-pending"
+        "emissive"
       ],
       "available": true
     },
@@ -3742,8 +3722,7 @@
         "enemy",
         "boss",
         "rig:backpack",
-        "emissive",
-        "ai-upgrade-pending"
+        "emissive"
       ],
       "available": true
     },
@@ -3776,8 +3755,7 @@
       "tags": [
         "enemy",
         "boss",
-        "rig:foot",
-        "ai-upgrade-pending"
+        "rig:foot"
       ],
       "available": true
     },
@@ -3806,8 +3784,7 @@
       "tags": [
         "enemy",
         "boss",
-        "rig:hand",
-        "ai-upgrade-pending"
+        "rig:hand"
       ],
       "available": true
     },
