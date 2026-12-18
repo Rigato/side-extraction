@@ -11,6 +11,9 @@ import type { EnemyArchetypeId } from './combat';
 import type { ItemId } from './items';
 import type { LootTableId } from './loot';
 import type { LootCrateProfileId } from './lootCrateProfile';
+import type { RoomThemeId, StitchProfileId } from './procgen/roomTheme';
+
+export type { RoomThemeId, StitchProfileId } from './procgen/roomTheme';
 
 /**
  * Tipos de sólido reconhecidos pelo render/motor v0.3.
@@ -67,6 +70,13 @@ export interface SectorSolid {
    * Ex.: uma barricada frágil é `{ tile: 'wall', kind: 'fragile' }`.
    */
   kind?: SectorSolidKindV04;
+  /**
+   * P6.2/WP2: meia-cobertura tática real (~32–36 px, gerada com 34 px).
+   * O topo fica a `HALF_COVER_HEIGHT_PX` acima do piso mantendo x/width e a
+   * base alinhados ao grid de 48 px; `checkWorld` aceita esse offset vertical
+   * apenas quando `halfCover` é verdadeiro. Não é superfície caminhável.
+   */
+  halfCover?: boolean;
 }
 
 /** Resolve o tipo efetivo de um sólido para as regras da v0.4. */
@@ -127,14 +137,26 @@ export interface SectorDoorway {
   columnTiles?: number;
 }
 
-/** Metadado de nicho/superfície especial deixado pelos templates (P4-B). */
+/**
+ * Metadado de nicho/superfície especial deixado pelos templates (P4-B).
+ *
+ * ONDA P6.2 (WP1): separação explícita entre cobertura real e plataforma
+ * one-way:
+ * - `cover` é SOMENTE obstáculo sólido (`wall`) que bloqueia linha de tiro;
+ * - `ledge` / `platform` são lajes/passarelas `metal` one-way (não bloqueiam
+ *   tiro) e nunca devem ser usadas como cobertura pela IA;
+ * - `grapple_lane` é uma viga/passarela alta opcional de flanco (sem escada).
+ */
 export type SectorRoomFeatureKind =
   | 'niche'
   | 'cover'
+  | 'ledge'
+  | 'platform'
   | 'bridge'
   | 'hazard_basin'
   | 'hatch'
-  | 'container_anchor';
+  | 'container_anchor'
+  | 'grapple_lane';
 
 export interface SectorRoomFeature {
   kind: SectorRoomFeatureKind;
@@ -142,6 +164,8 @@ export interface SectorRoomFeature {
   y: number;
   width: number;
   height: number;
+  /** P6.2/WP2: feature `cover` derivada de sólido `halfCover` (34 px reais). */
+  halfCover?: boolean;
 }
 
 export interface SectorRoom {
@@ -159,6 +183,16 @@ export interface SectorRoom {
   connectionIds?: string[];
   /** Nichos/pontes/coberturas expostos pelos templates para P4.9/P4-C. */
   features?: SectorRoomFeature[];
+  /**
+   * P6.2/WP2: tema determinístico da sala (`control|storage|utility|medical|security`).
+   * Opcional para manter fixtures legadas válidas; layouts gerados preenchem.
+   */
+  theme?: RoomThemeId;
+  /**
+   * P6.2/WP3: perfil determinístico de corredores `stitch-*`
+   * (`bulkhead|tactical|technical`). Opcional para fixtures legadas.
+   */
+  stitchProfile?: StitchProfileId;
 }
 
 /** Variantes arquitetônicas das câmaras de extração (P4-B). */

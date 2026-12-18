@@ -18,6 +18,7 @@
  * nichos e coberturas variam por seed, bioma e portas recebidas.
  */
 import type { BiomeId } from '../biomes';
+import { solidTileKind } from '../sector';
 import type {
   DoorSide,
   RoomKind,
@@ -644,6 +645,8 @@ export interface TileRect {
 export interface TileSolidSpec extends TileRect {
   readonly tile: SectorTile;
   readonly kind?: 'fragile';
+  /** P6.2/WP2: meia-cobertura real (materializada em ~34 px no sectorBuilder). */
+  readonly halfCover?: boolean;
 }
 
 export interface RoomDoorSpec {
@@ -663,6 +666,7 @@ export interface InstantiatedDoorway {
 
 export interface RoomFeatureSpec extends TileRect {
   readonly kind: SectorRoomFeatureKind;
+  readonly halfCover?: boolean;
 }
 
 export interface InstantiatedRoom {
@@ -897,6 +901,21 @@ function validateDoors(
 /* Conteúdo interno determinístico (P4-B)                                     */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * P6.2/WP1/P2: cobertura tática de piso.
+ *
+ * O footprint tático continua reservando 1 tile (48 px) em x/width no grid,
+ * mas os pares de piso são materializados como **meia-cobertura real**: base
+ * apoiada no piso e topo a `HALF_COVER_HEIGHT_PX` (34 px) acima dele. O
+ * `collider` agachado (34 px) fica protegido e o collider em pé (50 px) atira
+ * por cima. O `sectorBuilder` aplica a altura em px e o `checkWorld` aceita
+ * esse offset vertical (32–36 px) apenas para sólidos marcados `halfCover`.
+ */
+export const LOW_COVER_HEIGHT_TILES = 1;
+export const HALF_COVER_HEIGHT_PX = 34;
+export const HALF_COVER_MIN_HEIGHT_PX = 32;
+export const HALF_COVER_MAX_HEIGHT_PX = 36;
+
 interface ContentContext {
   readonly templateId: RoomTemplateId;
   readonly widthTiles: number;
@@ -906,6 +925,10 @@ interface ContentContext {
   readonly solids: TileSolidSpec[];
   readonly reserved: TileRect[];
   readonly features: RoomFeatureSpec[];
+  /** Colunas iniciais de escotilhas `bottom` (para localizar o beacon). */
+  readonly bottomDoorColumns: readonly number[];
+  /** Faixas de acesso de portas laterais que plataformas altas não devem cobrir. */
+  readonly doorLanes: readonly TileRect[];
 }
 
 function isFree(ctx: ContentContext, rect: TileRect): boolean {
@@ -943,6 +966,199 @@ function place(ctx: ContentContext, rect: TileRect, tile: SectorTile): boolean {
 
 function addFeature(ctx: ContentContext, kind: SectorRoomFeatureKind, rect: TileRect): void {
   ctx.features.push({ kind, x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+}
+
+/** Sólido `wall` + feature `cover`: cobertura real (bloqueia tiro). */
+function addSolidCover(ctx: ContentContext, rect: TileRect): boolean {
+  if (!place(ctx, rect, 'wall')) {
+    return false;
+  }
+  addFeature(ctx, 'cover', rect);
+  return true;
+}
+
+/**
+ * P6.2/WP2: meia-cobertura real (`halfCover: true`). O footprint em tiles é
+ * 1 tile para colisão de layout/reserva, mas o sectorBuilder materializa em
+ * px com `HALF_COVER_HEIGHT_PX` (34 px), base apoiada no piso.
+ */
+function addHalfCover(ctx: ContentContext, rect: TileRect): boolean {
+  if (!isFree(ctx, rect)) {
+    return false;
+  }
+  ctx.solids.push({
+    x: rect.x,
+    y: rect.y,
+    width: rect.width,
+    height: rect.height,
+    tile: 'wall',
+    halfCover: true,
+  });
+  ctx.features.push({
+    kind: 'cover',
+    x: rect.x,
+    y: rect.y,
+    width: rect.width,
+    height: rect.height,
+    halfCover: true,
+  });
+  return true;
+}
+
+/**
+ * Coluna do beacon de extração, replicando exatamente `floorSegmentsOf` do
+ * `sectorBuilder`: o piso é dividido pelas escotilhas `bottom` e o ponto usa
+ * o centro do segmento mais largo (empate pela esquerda).
+ */
+function extractionBeaconColumn(ctx: ContentContext): number {
+  const openings = ctx.bottomDoorColumns
+    .map((column) => ({ x: column, width: DOORWAY_TILES }))
+    .sort((a, b) => a.x - b.x);
+  const segments: Array<{ x: number; width: number }> = [];
+  let cursor = 0;
+  for (const opening of openings) {
+    if (opening.x > cursor) {
+      segments.push({ x: cursor, width: opening.x - cursor });
+    }
+    cursor = Math.max(cursor, opening.x + opening.width);
+  }
+  if (cursor < ctx.widthTiles) {
+    segments.push({ x: cursor, width: ctx.widthTiles - cursor });
+  }
+  const usable = segments
+    .filter((segment) => segment.width >= 1)
+    .sort((a, b) => b.width - a.width || a.x - b.x);
+  const first = usable[0];
+  if (!first) {
+    return Math.floor(ctx.widthTiles / 2);
+  }
+  return first.x + Math.max(0, Math.floor(first.width / 2));
+}
+
+function isExtractionTemplate(templateId: RoomTemplateId): boolean {
+  return (
+    templateId === 'extraction_chamber' ||
+    templateId === 'extraction_open' ||
+    templateId === 'extraction_well' ||
+    templateId === 'extraction_sublevel'
+  );
+}
+
+/**
+ * P6.2/WP1: par espaçado de coberturas táticas de piso (`wall` sólidos +
+ * `cover`) simétrico em torno do eixo central da sala, desviando de portas
+ * (`reserved`), escadas, sólidos existentes e do beacon de extração.
+ * Determinístico (sem consumir RNG) para garantir presença em toda seed.
+ */
+function addFloorCoverPair(
+  ctx: ContentContext,
+  options: { readonly avoidCenterColumns?: number } = {},
+): number {
+  // Footprint de 1 tile no grid; a altura real (34 px) é materializada em px.
+  const height = 1;
+  const y = ctx.heightTiles - 1 - height;
+  const center = Math.floor(ctx.widthTiles / 2);
+  const extraction = isExtractionTemplate(ctx.templateId);
+  const beaconColumn = extraction ? extractionBeaconColumn(ctx) : null;
+  const avoidCenter = options.avoidCenterColumns ?? 0;
+
+  const columnAllowed = (x: number): boolean => {
+    if (x < 1 || x > ctx.widthTiles - 2) {
+      return false;
+    }
+    if (beaconColumn !== null && (x === beaconColumn - 1 || x === beaconColumn)) {
+      return false;
+    }
+    if (avoidCenter > 0 && x >= center - avoidCenter && x <= center + avoidCenter - 1) {
+      return false;
+    }
+    return isFree(ctx, { x, y, width: 1, height });
+  };
+
+  const maxOffset = Math.max(1, Math.floor((ctx.widthTiles - 4) / 2));
+  const preferred = Math.max(1, Math.floor(ctx.widthTiles * 0.22));
+  const offsets: number[] = [];
+  for (let d = 1; d <= maxOffset; d += 1) {
+    offsets.push(d);
+  }
+  offsets.sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred) || a - b);
+
+  for (const d of offsets) {
+    const leftX = center - 1 - d;
+    const rightX = center + d;
+    if (leftX === rightX) {
+      continue;
+    }
+    if (!columnAllowed(leftX) || !columnAllowed(rightX)) {
+      continue;
+    }
+    addHalfCover(ctx, { x: leftX, y, width: 1, height });
+    addHalfCover(ctx, { x: rightX, y, width: 1, height });
+    return 2;
+  }
+
+  // Fallback assimétrico (ex.: escada/porta ocupa um dos lados): escolhe as
+  // duas colunas livres mais afastadas entre si, deterministicamente.
+  const free: number[] = [];
+  for (let x = 1; x <= ctx.widthTiles - 2; x += 1) {
+    if (columnAllowed(x)) {
+      free.push(x);
+    }
+  }
+  if (free.length === 0) {
+    return 0;
+  }
+  const left = free[0];
+  const right = free[free.length - 1];
+  if (left === undefined) {
+    return 0;
+  }
+  if (right === undefined || right === left) {
+    return addHalfCover(ctx, { x: left, y, width: 1, height }) ? 1 : 0;
+  }
+  addHalfCover(ctx, { x: left, y, width: 1, height });
+  addHalfCover(ctx, { x: right, y, width: 1, height });
+  return 2;
+}
+
+/**
+ * P6.2/WP1 (item 3): viga/passarela alta opcional de flanco (`metal`, one-way)
+ * a 4–6 tiles do piso, sem escada obrigatória. Fica fora das faixas de portas
+ * laterais e só é emitida quando o RNG da sala sorteia a variante.
+ */
+function addGrappleLane(ctx: ContentContext): void {
+  if (ctx.rng() >= 0.72) {
+    return;
+  }
+  const maxWidth = Math.min(4, Math.max(2, ctx.widthTiles - 4));
+  const width = randomInt(3, Math.max(3, maxWidth), ctx.rng);
+  const preferredLevel = randomInt(4, 6, ctx.rng);
+  const levels = [preferredLevel, 5, 4, 6].filter(
+    (level, index, list) => list.indexOf(level) === index,
+  );
+  const startSide: LateralSide = ctx.rng() < 0.5 ? 'left' : 'right';
+  const sides: LateralSide[] = [startSide, startSide === 'left' ? 'right' : 'left'];
+
+  for (const level of levels) {
+    const row = ctx.heightTiles - 1 - level;
+    if (row < 1 || row > ctx.heightTiles - 2) {
+      continue;
+    }
+    for (const side of sides) {
+      const x = side === 'left' ? 1 : ctx.widthTiles - 1 - width;
+      const rect = { x, y: row, width, height: 1 };
+      if (!isFree(ctx, rect)) {
+        continue;
+      }
+      if (ctx.doorLanes.some((lane) => rectsOverlap(rect, lane))) {
+        continue;
+      }
+      if (place(ctx, rect, 'metal')) {
+        addFeature(ctx, 'grapple_lane', rect);
+        return;
+      }
+    }
+  }
 }
 
 function addSideAccessLadder(
@@ -1024,7 +1240,7 @@ function addMezzanineSlabs(
   ctx: ContentContext,
   topLevel: number,
   widthRatio: number,
-  kind: SectorRoomFeatureKind = 'cover',
+  kind: SectorRoomFeatureKind = 'platform',
 ): void {
   const inner = Math.max(1, ctx.widthTiles - 2);
   const baseSlabWidth = Math.max(2, Math.min(inner, Math.floor(inner * widthRatio)));
@@ -1071,7 +1287,7 @@ function addStaggeredLedges(ctx: ContentContext, topLevel: number): void {
     const x = side === 'left' ? 1 : ctx.widthTiles - 1 - width;
     const rect = { x, y: row, width, height: 1 };
     if (place(ctx, rect, 'metal')) {
-      addFeature(ctx, 'cover', rect);
+      addFeature(ctx, 'ledge', rect);
     }
     side = side === 'left' ? 'right' : 'left';
   }
@@ -1175,6 +1391,238 @@ function addExtractionGeometry(ctx: ContentContext): void {
   }
 }
 
+/**
+ * `extraction_open` (P6.2/WP1): barricadas táticas laterais nos dois acessos
+ * (1–2 tiles de altura), mantendo o centro/beacon livre e sem sobrepor portas.
+ */
+function addExtractionOpenBarricades(ctx: ContentContext): void {
+  const height = Math.min(2, Math.max(1, ctx.heightTiles - 3));
+  const y = ctx.heightTiles - 1 - height;
+  const beaconColumn = extractionBeaconColumn(ctx);
+  const columnAllowed = (x: number): boolean => {
+    if (x < 1 || x > ctx.widthTiles - 2) {
+      return false;
+    }
+    if (x === beaconColumn - 1 || x === beaconColumn) {
+      return false;
+    }
+    return isFree(ctx, { x, y, width: 1, height });
+  };
+
+  let leftX: number | null = null;
+  for (let x = 3; x <= ctx.widthTiles - 4; x += 1) {
+    if (columnAllowed(x)) {
+      leftX = x;
+      break;
+    }
+  }
+  let rightX: number | null = null;
+  for (let x = ctx.widthTiles - 4; x >= 3; x -= 1) {
+    if (x !== leftX && columnAllowed(x)) {
+      rightX = x;
+      break;
+    }
+  }
+  if (leftX !== null) {
+    addSolidCover(ctx, { x: leftX, y, width: 1, height });
+  }
+  if (rightX !== null) {
+    addSolidCover(ctx, { x: rightX, y, width: 1, height });
+  }
+}
+
+/**
+ * `extraction_well` (P6.2/WP1): abas/cobertura superior sólida acima do piso
+ * para bloquear tiros vindos da escotilha vertical do poço, desviando da
+ * coluna reservada da escotilha.
+ */
+function addWellCanopy(ctx: ContentContext): void {
+  const floorRow = ctx.heightTiles - 1;
+  const row = floorRow - 4;
+  if (row < 1) {
+    return;
+  }
+  const width = Math.min(3, Math.max(2, ctx.widthTiles - 2));
+  if (width < 1) {
+    return;
+  }
+  const center = Math.floor(ctx.widthTiles / 2);
+  const candidates: number[] = [];
+  for (let x = 1; x <= ctx.widthTiles - 1 - width; x += 1) {
+    candidates.push(x);
+  }
+  candidates.sort((a, b) => {
+    const da = Math.abs(a + width / 2 - center);
+    const db = Math.abs(b + width / 2 - center);
+    return da - db || a - b;
+  });
+
+  let placed = 0;
+  for (const x of candidates) {
+    if (placed >= 2) {
+      break;
+    }
+    const rect = { x, y: row, width, height: 1 };
+    if (!isFree(ctx, rect)) {
+      continue;
+    }
+    if (place(ctx, rect, 'wall')) {
+      addFeature(ctx, 'cover', rect);
+      placed += 1;
+    }
+  }
+}
+
+/**
+ * `extraction_sublevel` (P6.2/WP1): plataformas de controle elevadas nos dois
+ * flancos (3 e 6 tiles) vigiando a entrada inferior, cada uma com cobertura
+ * baixa voltada para o centro.
+ */
+function addSublevelControlPlatforms(ctx: ContentContext): void {
+  const floorRow = ctx.heightTiles - 1;
+  const topLevel = Math.min(maxLadderLevel(ctx.heightTiles), 6);
+  const width = Math.min(3, Math.max(2, Math.floor(ctx.widthTiles * 0.24)));
+  const levels: number[] = [];
+  for (const level of [LADDER_STEP_TILES, LADDER_STEP_TILES * 2]) {
+    if (level <= topLevel) {
+      levels.push(level);
+    }
+  }
+
+  for (const level of levels) {
+    const row = floorRow - level;
+    if (row < 1) {
+      continue;
+    }
+    for (const side of ['left', 'right'] as const) {
+      const maxStep = Math.max(0, ctx.widthTiles - 2 - width - 1);
+      for (let step = 0; step <= maxStep; step += 1) {
+        const x = side === 'left' ? 1 + step : ctx.widthTiles - 1 - width - step;
+        const rect = { x, y: row, width, height: 1 };
+        if (!isFree(ctx, rect)) {
+          continue;
+        }
+        if (!place(ctx, rect, 'metal')) {
+          continue;
+        }
+        addFeature(ctx, 'container_anchor', rect);
+        const coverX = side === 'left' ? rect.x + rect.width - 1 : rect.x;
+        const coverRect = { x: coverX, y: row - 1, width: 1, height: 1 };
+        if (row - 1 >= 1 && isFree(ctx, coverRect)) {
+          if (place(ctx, coverRect, 'wall')) {
+            addFeature(ctx, 'cover', coverRect);
+          }
+        }
+        break;
+      }
+    }
+  }
+}
+
+/**
+ * `ambush_u` (P6.2/WP1): fosso central marcado como `hazard_basin` e duas
+ * varandas laterais elevadas de fogo cruzado (plataformas `metal` `platform`,
+ * com cobertura voltada ao centro), distinto do layout em L de `ambush_l`.
+ */
+function addAmbushUPitAndBalconies(ctx: ContentContext, topLevel: number): void {
+  const floorRow = ctx.heightTiles - 1;
+  const center = Math.floor(ctx.widthTiles / 2);
+  const pitWidth = Math.min(6, Math.max(2, Math.floor(ctx.widthTiles * 0.25)));
+  const pitX = Math.min(
+    Math.max(1, center - Math.floor(pitWidth / 2)),
+    Math.max(1, ctx.widthTiles - 1 - pitWidth),
+  );
+  addFeature(ctx, 'hazard_basin', {
+    x: pitX,
+    y: floorRow,
+    width: Math.min(pitWidth, ctx.widthTiles - 2),
+    height: 1,
+  });
+
+  const balconyWidth = Math.min(4, Math.max(2, Math.floor(ctx.widthTiles * 0.26)));
+  const maxBalconyLevel = Math.min(topLevel, 9);
+  const levels: number[] = [];
+  for (let level = LADDER_STEP_TILES; level <= maxBalconyLevel; level += LADDER_STEP_TILES) {
+    levels.push(level);
+  }
+
+  let placedPair = false;
+  for (const level of levels) {
+    const row = floorRow - level;
+    if (row < 1) {
+      continue;
+    }
+    const leftRect = { x: 1, y: row, width: balconyWidth, height: 1 };
+    const rightRect = {
+      x: ctx.widthTiles - 1 - balconyWidth,
+      y: row,
+      width: balconyWidth,
+      height: 1,
+    };
+    if (!isFree(ctx, leftRect) || !isFree(ctx, rightRect)) {
+      continue;
+    }
+    if (place(ctx, leftRect, 'metal')) {
+      addFeature(ctx, 'platform', leftRect);
+    }
+    if (place(ctx, rightRect, 'metal')) {
+      addFeature(ctx, 'platform', rightRect);
+    }
+    const leftCoverRow = row - 1;
+    if (leftCoverRow >= 1) {
+      const leftCover = {
+        x: leftRect.x + leftRect.width - 1,
+        y: leftCoverRow,
+        width: 1,
+        height: 1,
+      };
+      const rightCover = { x: rightRect.x, y: leftCoverRow, width: 1, height: 1 };
+      if (isFree(ctx, leftCover) && place(ctx, leftCover, 'wall')) {
+        addFeature(ctx, 'cover', leftCover);
+      }
+      if (isFree(ctx, rightCover) && place(ctx, rightCover, 'wall')) {
+        addFeature(ctx, 'cover', rightCover);
+      }
+    }
+    placedPair = true;
+    break;
+  }
+
+  // Fallback: garante ao menos uma varanda de cada lado se um nível colidiu.
+  if (!placedPair) {
+    for (const level of levels) {
+      const row = floorRow - level;
+      if (row < 1) {
+        continue;
+      }
+      const leftRect = { x: 1, y: row, width: balconyWidth, height: 1 };
+      if (isFree(ctx, leftRect) && place(ctx, leftRect, 'metal')) {
+        addFeature(ctx, 'platform', leftRect);
+      }
+      const rightRect = {
+        x: ctx.widthTiles - 1 - balconyWidth,
+        y: row,
+        width: balconyWidth,
+        height: 1,
+      };
+      if (isFree(ctx, rightRect) && place(ctx, rightRect, 'metal')) {
+        addFeature(ctx, 'platform', rightRect);
+      }
+      if (
+        ctx.features.some(
+          (feature) => feature.kind === 'platform' && feature.y === row,
+        )
+      ) {
+        break;
+      }
+    }
+  }
+
+  addFloorCoverPair(ctx, {
+    avoidCenterColumns: Math.ceil(pitWidth / 2),
+  });
+}
+
 function addMicroLedge(ctx: ContentContext): void {
   for (let attempt = 0; attempt < 6; attempt += 1) {
     const width = randomInt(2, 3, ctx.rng);
@@ -1183,7 +1631,7 @@ function addMicroLedge(ctx: ContentContext): void {
     const x = side === 'left' ? 1 : ctx.widthTiles - 1 - width;
     const rect = { x, y: row, width, height: 1 };
     if (place(ctx, rect, 'metal')) {
-      addFeature(ctx, 'cover', rect);
+      addFeature(ctx, 'ledge', rect);
       return;
     }
   }
@@ -1218,7 +1666,10 @@ function generateTemplateContent(ctx: ContentContext): void {
         const row = ctx.heightTiles - 2;
         const width = Math.min(4, ctx.widthTiles - 2);
         const x = side === 'left' ? 1 : ctx.widthTiles - 1 - width;
-        place(ctx, { x, y: row, width, height: 1 }, 'metal');
+        const rect = { x, y: row, width, height: 1 };
+        if (place(ctx, rect, 'metal')) {
+          addFeature(ctx, 'ledge', rect);
+        }
       }
       return;
     }
@@ -1226,13 +1677,17 @@ function generateTemplateContent(ctx: ContentContext): void {
       addCoverPillars(ctx, randomInt(2, 4, ctx.rng), ctx.heightTiles >= 7 ? 2 : 1);
       return;
     case 'ambush_l':
-    case 'ambush_u':
+      addFloorCoverPair(ctx);
       addAmbushCover(ctx);
       if (!metro) {
         addMezzanineSlabs(ctx, Math.min(topLevel, 9), 0.45);
       }
       return;
+    case 'ambush_u':
+      addAmbushUPitAndBalconies(ctx, topLevel);
+      return;
     case 'mezzanine_hatch':
+      addFloorCoverPair(ctx);
       addMezzanineSlabs(ctx, Math.min(topLevel, 9), 0.62);
       addCoverPillars(ctx, 1, 1);
       return;
@@ -1241,6 +1696,7 @@ function generateTemplateContent(ctx: ContentContext): void {
       if (!metro) {
         addMezzanineSlabs(ctx, Math.min(topLevel, 9), 0.55, 'bridge');
       }
+      addGrappleLane(ctx);
       return;
     case 'niche_vaults':
       addNicheAlcoves(ctx);
@@ -1249,34 +1705,66 @@ function generateTemplateContent(ctx: ContentContext): void {
       }
       return;
     case 'gallery_split':
+      addFloorCoverPair(ctx);
+      addCoverPillars(ctx, randomInt(2, 4, ctx.rng), 2);
+      if (!metro) {
+        addMezzanineSlabs(ctx, Math.min(topLevel, 9), 0.58);
+      }
+      addGrappleLane(ctx);
+      return;
     case 'hall_columns':
+      addFloorCoverPair(ctx);
       addCoverPillars(ctx, randomInt(2, 4, ctx.rng), 2);
       if (!metro) {
         addMezzanineSlabs(ctx, Math.min(topLevel, 9), 0.58);
       }
       return;
     case 'hall_tall':
+      addFloorCoverPair(ctx);
+      addMezzanineSlabs(ctx, Math.min(topLevel, 9), 0.62);
+      addGrappleLane(ctx);
+      return;
     case 'shop_room':
+      addFloorCoverPair(ctx);
+      addMezzanineSlabs(ctx, Math.min(topLevel, 6), 0.62);
+      return;
     case 'walkway_split':
-      addMezzanineSlabs(ctx, Math.min(topLevel, ctx.templateId === 'hall_tall' ? 9 : 6), 0.62);
+      addMezzanineSlabs(ctx, Math.min(topLevel, 6), 0.62);
       return;
     case 'atrium_stacked':
+      addFloorCoverPair(ctx);
       addMezzanineSlabs(ctx, Math.min(topLevel, 12), 0.6);
       addCoverPillars(ctx, 1, 1);
       return;
     case 'atrium_grand':
+      addFloorCoverPair(ctx);
       addMezzanineSlabs(ctx, Math.min(topLevel, 12), 0.64);
       addCoverPillars(ctx, 2, 1);
+      addGrappleLane(ctx);
       return;
     case 'vault_room':
       // Cofre usa o piso para o container; sem lajes largas no metrô.
       addCoverPillars(ctx, 1, 1);
       return;
     case 'extraction_chamber':
-    case 'extraction_open':
-    case 'extraction_well':
-    case 'extraction_sublevel':
       addExtractionGeometry(ctx);
+      addFloorCoverPair(ctx);
+      addMicroLedge(ctx);
+      return;
+    case 'extraction_open':
+      addExtractionGeometry(ctx);
+      addExtractionOpenBarricades(ctx);
+      addMicroLedge(ctx);
+      return;
+    case 'extraction_well':
+      addExtractionGeometry(ctx);
+      addFloorCoverPair(ctx);
+      addWellCanopy(ctx);
+      addMicroLedge(ctx);
+      return;
+    case 'extraction_sublevel':
+      addSublevelControlPlatforms(ctx);
+      addFloorCoverPair(ctx);
       addMicroLedge(ctx);
       return;
     default:
@@ -1390,6 +1878,22 @@ export function instantiateRoom(
     });
   }
 
+  const bottomDoorColumns = bottomDoors.map((door) => door.columnTiles ?? 1);
+  const doorLanes: TileRect[] = [];
+  for (const door of lateral) {
+    const rect = sideDoorwayRect(widthTiles, heightTiles, door.side, door.levelTiles);
+    const lane: TileRect =
+      door.side === 'left'
+        ? { x: 0, y: Math.max(1, rect.y - 1), width: 3, height: rect.height + 2 }
+        : {
+            x: widthTiles - 3,
+            y: Math.max(1, rect.y - 1),
+            width: 3,
+            height: rect.height + 2,
+          };
+    doorLanes.push(lane);
+  }
+
   const ctx: ContentContext = {
     templateId,
     widthTiles,
@@ -1399,6 +1903,8 @@ export function instantiateRoom(
     solids,
     reserved,
     features,
+    bottomDoorColumns,
+    doorLanes,
   };
 
   // Acessos primeiro; features internas desviam das plataformas/escadas.
@@ -1532,8 +2038,40 @@ export function collectSurfaces(
   const left = bounds.x;
   const right = bounds.x + bounds.width;
 
+  const blocksSurface = (blocker: SectorSolid, surface: SectorSolid, x: number, x2: number): boolean => {
+    if (blocker === surface) {
+      return false;
+    }
+    // P6.2/WP2: meia-cobertura não segmenta a análise de piso (continua
+    // sólida contra containers/spawns via sobreposição), evitando desconectar
+    // segmentos de piso em salas com escotilhas; patrulhas são segmentadas no
+    // sectorBuilder para não atravessar a meia-cobertura.
+    if (blocker.halfCover === true) {
+      return false;
+    }
+    const kind = solidTileKind(blocker);
+    if (kind !== 'wall' && kind !== 'fragile') {
+      return false;
+    }
+    // Bloqueadores apoiados sobre a superfície (base no topo dela).
+    if (blocker.y + blocker.height !== surface.y) {
+      return false;
+    }
+    // Paredes laterais da sala encostadas nos limites não segmentam o piso.
+    if (blocker.x <= left || blocker.x + blocker.width >= right) {
+      return false;
+    }
+    return blocker.x < x2 && blocker.x + blocker.width > x;
+  };
+
   for (const solid of solids) {
     if (solid.y <= bounds.y) {
+      continue;
+    }
+
+    // P6.2/WP2: meia-cobertura (sólido `wall` de ~34 px) não é superfície
+    // caminhável — nunca deve receber spawn, patrulha ou container.
+    if (solid.halfCover === true) {
       continue;
     }
 
@@ -1549,7 +2087,40 @@ export function collectSurfaces(
       continue;
     }
 
-    surfaces.push({ x, y: solid.y, width });
+    const blocked: Array<[number, number]> = [];
+    for (const blocker of solids) {
+      if (!blocksSurface(blocker, solid, x, x2)) {
+        continue;
+      }
+      const start = Math.max(x, blocker.x);
+      const end = Math.min(x2, blocker.x + blocker.width);
+      if (end > start) {
+        blocked.push([start, end]);
+      }
+    }
+
+    if (blocked.length === 0) {
+      surfaces.push({ x, y: solid.y, width });
+      continue;
+    }
+
+    blocked.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    let cursor = x;
+    for (const [start, end] of blocked) {
+      if (start > cursor) {
+        const segmentWidth = start - cursor;
+        if (segmentWidth >= minWidthPx) {
+          surfaces.push({ x: cursor, y: solid.y, width: segmentWidth });
+        }
+      }
+      cursor = Math.max(cursor, end);
+    }
+    if (x2 > cursor) {
+      const segmentWidth = x2 - cursor;
+      if (segmentWidth >= minWidthPx) {
+        surfaces.push({ x: cursor, y: solid.y, width: segmentWidth });
+      }
+    }
   }
 
   surfaces.sort((a, b) => a.y - b.y || a.x - b.x);

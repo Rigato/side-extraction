@@ -26,10 +26,11 @@ import { populationProfileForBiome } from '../biomes';
 import type { EnemyArchetypeId } from '../combat';
 import type { ItemId } from '../items';
 import type { LootTableId } from '../loot';
+import type { LootCrateProfileId } from '../lootCrateProfile';
 import {
-  pickLootCrateProfile,
-  type LootCrateProfileId,
-} from '../lootCrateProfile';
+  deriveRoomTheme,
+  pickThemedLootCrateProfile,
+} from './roomTheme';
 import { RAID_CONFIG } from '../raid';
 import type { ExtractionTopology, RoomKind } from '../sector';
 import {
@@ -44,7 +45,15 @@ import {
   type VerticalSide,
   type WeightedCount,
 } from './roomTemplates';
-import { fnv1a, mulberry32, pickWeighted, randomInt, shuffle, type Rng } from './seedMath';
+import {
+  fnv1a,
+  mulberry32,
+  pickWeighted,
+  randomInt,
+  seedForBiome,
+  shuffle,
+  type Rng,
+} from './seedMath';
 
 /* -------------------------------------------------------------------------- */
 /* Constantes                                                                 */
@@ -673,6 +682,16 @@ function chooseHostLevel(template: RoomTemplate, heightTiles: number): number {
   return allowed[allowed.length - 1] ?? 0;
 }
 
+/**
+ * P6.2/WP2 (item 6): espelhamento determinístico das folhas elevadas por seed.
+ * `false` mantém o cofre à esquerda (layout legado); `true` coloca o cofre à
+ * direita e a folha opcional à esquerda. A decisão não consome RNG de retry.
+ */
+function shouldMirrorLeaves(seed: number, biome: BiomeId): boolean {
+  const salt = biome === 'industrial' ? 'p4:mirror' : `p4:mirror:${biome}`;
+  return fnv1a(seed, salt) % 2 === 1;
+}
+
 function planTemplates(
   candidate: TopologyCandidate,
   optionalCells: readonly string[],
@@ -833,6 +852,7 @@ function planTemplates(
   }
 
   // Hosts precisam de altura suficiente para a porta elevada.
+  const mirrorLeaves = shouldMirrorLeaves(seed, biome);
   const leaves: TemplatePlan['leaves'][number][] = [];
   for (const [hostKey, hostRow] of hosts) {
     const host = assignment.get(hostKey);
@@ -856,7 +876,12 @@ function planTemplates(
       return null;
     }
     const side: 'left' | 'right' = hostKey.startsWith('0:') ? 'left' : 'right';
-    const role: 'vault' | 'optional' = side === 'left' ? 'vault' : 'optional';
+    const naturalRole: 'vault' | 'optional' = side === 'left' ? 'vault' : 'optional';
+    const role: 'vault' | 'optional' = mirrorLeaves
+      ? naturalRole === 'vault'
+        ? 'optional'
+        : 'vault'
+      : naturalRole;
     leaves.push({
       role,
       templateId: role === 'vault' ? vaultTemplate : optionalLeafTemplate,
@@ -1146,10 +1171,19 @@ function thematicContainerPlan(
   node: SectorGraphNode,
   slotIndex: number,
 ): ContainerPlan {
-  const profile = pickLootCrateProfile({
+  // P6.2/WP2: o tema da sala (derivado com a mesma seed de conteúdo do
+  // sectorBuilder) enviesa os containers ordinários sem quebrar especiais.
+  const theme = deriveRoomTheme(
+    seedForBiome(layoutSeed, biome),
+    node.id,
+    node.templateId,
+    biome,
+  );
+  const profile = pickThemedLootCrateProfile({
     roomKind: node.kind,
     biomeId: biome,
     seed: thematicCrateSeed(layoutSeed, biome, node.id, slotIndex),
+    theme,
   });
   return {
     profileId: profile.id,

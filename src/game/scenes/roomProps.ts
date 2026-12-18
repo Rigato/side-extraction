@@ -22,6 +22,14 @@ import {
 } from '../../shared/biomes';
 import { mulberry32, randomInt, shuffle, type Rng } from '../../shared/rng';
 import { seedForRoom } from '../../shared/procgen/seedMath';
+import {
+  deriveRoomTheme,
+  deriveStitchProfile,
+  getRoomTheme,
+  isRoomThemeId,
+  type RoomThemeId,
+  type StitchProfileId,
+} from '../../shared/procgen/roomTheme';
 import type { SectorLayout, SectorRoom } from '../../shared/sector';
 
 /** Catálogo de props de piso (largura em px para o espaçamento). */
@@ -102,6 +110,48 @@ const PROP_VISUALS: Readonly<
 
 function visualFor(key: string): { readonly tint?: number; readonly light?: 'fixture' | 'terminal' } {
   return PROP_VISUALS[key] ?? {};
+}
+
+/** P6.2/WP3: tema efetivo da sala (usa `room.theme` ou deriva determinístico). */
+export function resolveRoomTheme(
+  seed: number,
+  room: SectorRoom,
+  biome: BiomeId = 'industrial',
+): RoomThemeId {
+  return isRoomThemeId(room.theme)
+    ? room.theme
+    : deriveRoomTheme(seed, room.id, room.templateId, biome);
+}
+
+function isStitchCorridor(room: SectorRoom): boolean {
+  return room.kind === 'corridor' && room.id.startsWith('stitch-');
+}
+
+function stitchProfileFor(
+  seed: number,
+  room: SectorRoom,
+): StitchProfileId | undefined {
+  if (!isStitchCorridor(room)) {
+    return undefined;
+  }
+  return room.stitchProfile ?? deriveStitchProfile(seed, room.id);
+}
+
+function validPropKeys(keys: readonly string[]): string[] {
+  return keys.filter(
+    (key) => Object.prototype.hasOwnProperty.call(ROOM_PROP_SIZES, key),
+  );
+}
+
+function themedFloorSpecs(themeId: RoomThemeId, fallback: readonly FloorPropSpec[]): readonly FloorPropSpec[] {
+  const keys = validPropKeys(getRoomTheme(themeId).floorProps);
+  if (keys.length === 0) {
+    return fallback;
+  }
+  return keys.map((key) => ({
+    key,
+    width: ROOM_PROP_SIZES[key as keyof typeof ROOM_PROP_SIZES]?.width ?? 24,
+  }));
 }
 
 /** Props de teto/parede e fumaça ambiente. */
@@ -209,6 +259,21 @@ function overlapsDoorway(room: SectorRoom, x: number, halfWidth: number): boolea
   });
 }
 
+/** P6.2/WP3: escotilhas verticais não exigem a folga lateral extra de portas de piso. */
+function overlapsHazardDoorway(
+  room: SectorRoom,
+  x: number,
+  halfWidth: number,
+): boolean {
+  return room.doorways.some((doorway) => {
+    const verticalHatch = doorway.side === 'top' || doorway.side === 'bottom';
+    const clearance = verticalHatch ? 0 : DOOR_CLEARANCE;
+    const center = doorway.x + doorway.width / 2;
+    const limit = doorway.width / 2 + halfWidth + clearance;
+    return Math.abs(center - x) < limit;
+  });
+}
+
 function overlapsContainer(layout: SectorLayout, room: SectorRoom, x: number, halfWidth: number): boolean {
   const floorTop = room.bounds.y + room.bounds.height - 48;
   return layout.containers.some((container) => {
@@ -228,6 +293,25 @@ function overlapsContainer(layout: SectorLayout, room: SectorRoom, x: number, ha
 function overlapsEnemy(layout: SectorLayout, roomId: string, x: number, halfWidth: number): boolean {
   return layout.enemySpawns.some((spawn) => {
     if (spawn.roomId !== roomId) {
+      return false;
+    }
+    return Math.abs(spawn.x - x) < halfWidth + 44;
+  });
+}
+
+/** Inimigos elevados (mezanino/plataforma) não ocupam o corredor de piso do hazard. */
+function overlapsFloorEnemy(
+  layout: SectorLayout,
+  room: SectorRoom,
+  x: number,
+  halfWidth: number,
+): boolean {
+  const floorTop = room.bounds.y + room.bounds.height - 48;
+  return layout.enemySpawns.some((spawn) => {
+    if (spawn.roomId !== room.id) {
+      return false;
+    }
+    if (Math.abs(spawn.y - floorTop) > 96) {
       return false;
     }
     return Math.abs(spawn.x - x) < halfWidth + 44;
@@ -258,10 +342,21 @@ function fitsFloor(
   if (overlapsDoorway(room, x, halfWidth)) {
     return false;
   }
+  // P6.2/WP3: mantém a bacia de hazard livre para óleo/barril/poça.
+  if (
+    (room.features ?? []).some(
+      (feature) =>
+        feature.kind === 'hazard_basin' &&
+        x + halfWidth > feature.x - 12 &&
+        x - halfWidth < feature.x + feature.width + 12,
+    )
+  ) {
+    return false;
+  }
   if (overlapsContainer(layout, room, x, halfWidth)) {
     return false;
   }
-  if (overlapsEnemy(layout, room.id, x, halfWidth)) {
+  if (overlapsFloorEnemy(layout, room, x, halfWidth)) {
     return false;
   }
   if (overlapsExtraction(layout, room.id, x, halfWidth)) {
@@ -285,6 +380,7 @@ function planFloorProps(
   out: PlannedRoomProp[],
   biome: BiomeId,
   deckState: FloorDeckState | null,
+  themeId: RoomThemeId,
 ): FloorPlacement[] {
   const count = floorRate(room);
   const floorTop = room.bounds.y + room.bounds.height - 48;
@@ -293,16 +389,27 @@ function planFloorProps(
     return placed;
   }
   const floorProps = BIOME_FLOOR_PROPS[biome];
+  const themeProps = themedFloorSpecs(themeId, floorProps);
 
   for (let index = 0; index < count; index += 1) {
     // Novos biomas usam um baralho embaralhado pela seed (garante que cada
-    // prop da lista apareça no setor); o industrial mantém o sorteio legado.
-    // O baralho só avança quando um prop é de fato colocado: salas estreitas
-    // ou lotadas (containers temáticos em mezanino/plataforma) não "queimam"
-    // uma carta e todos os props do perfil continuam presentes no setor.
-    const prop = deckState
-      ? deckState.deck[deckState.next % deckState.deck.length]
-      : floorProps[randomInt(0, floorProps.length - 1, rng)];
+    // prop do perfil do bioma apareça no setor) enquanto houver cartas do
+    // perfil base; depois disso cada sala consome o tema (`ROOM_THEMES`).
+    // O industrial mantém o sorteio legado, agora ponderado pelo tema.
+    // Os primeiros props colocados do setor esgotam o baralho base do bioma
+    // (todos os props-assinatura aparecem); depois cada sala consome o tema.
+    const useBiomeDeck =
+      deckState !== null && deckState.next < deckState.deck.length;
+    let prop: FloorPropSpec | undefined;
+    if (useBiomeDeck && deckState) {
+      prop = deckState.deck[deckState.next % deckState.deck.length];
+    } else if (themeProps.length > 0) {
+      prop = themeProps[randomInt(0, themeProps.length - 1, rng)];
+    } else if (deckState) {
+      prop = deckState.deck[deckState.next % deckState.deck.length];
+    } else {
+      prop = floorProps[randomInt(0, floorProps.length - 1, rng)];
+    }
     if (!prop) {
       continue;
     }
@@ -327,7 +434,7 @@ function planFloorProps(
       continue;
     }
 
-    if (deckState) {
+    if (useBiomeDeck && deckState) {
       deckState.next += 1;
     }
     placed.push({ x: chosen, width: prop.width });
@@ -345,30 +452,98 @@ function planFloorProps(
   return placed;
 }
 
-function planCeilingProp(
+/** P6.2/WP3: 1 luminária a cada 8–10 tiles (`ceilingLightSpacingTiles`). */
+export function ceilingLightCountForRoom(
+  room: SectorRoom,
+  themeId: RoomThemeId,
+): number {
+  const meta = getRoomTheme(themeId);
+  const spacingTiles = Math.min(10, Math.max(8, meta.ceilingLightSpacingTiles));
+  const widthTiles = Math.max(1, Math.round(room.bounds.width / 48));
+  return Math.max(1, Math.round(widthTiles / spacingTiles));
+}
+
+function planCeilingProps(
+  layout: SectorLayout,
   room: SectorRoom,
   rng: Rng,
   out: PlannedRoomProp[],
   biome: BiomeId,
+  themeId: RoomThemeId,
 ): void {
-  if (room.kind === 'corridor' || room.kind === 'extraction') {
-    return;
-  }
-
-  const ceilingProps = BIOME_CEILING_PROPS[biome];
-  if (ceilingProps.length === 0) {
-    return;
-  }
-
   const y = room.bounds.y + 48;
-  const minX = room.bounds.x + EDGE_MARGIN;
-  const maxX = room.bounds.x + room.bounds.width - EDGE_MARGIN;
+  const minX = room.bounds.x + Math.min(EDGE_MARGIN, room.bounds.width / 2);
+  const maxX = room.bounds.x + room.bounds.width - Math.min(EDGE_MARGIN, room.bounds.width / 2);
   if (maxX <= minX) {
     return;
   }
 
-  const x = quantize(minX + rng() * (maxX - minX), minX, maxX);
-  const key = ceilingProps[randomInt(0, ceilingProps.length - 1, rng)] ?? CEILING_PROP_KEY;
+  const meta = getRoomTheme(themeId);
+  const lightCount = ceilingLightCountForRoom(room, themeId);
+  const fixtureXs: number[] = [];
+  for (let index = 0; index < lightCount; index += 1) {
+    const raw = room.bounds.x + ((index + 0.5) / lightCount) * room.bounds.width;
+    const x = quantize(raw, minX, maxX);
+    fixtureXs.push(x);
+    out.push({
+      key: 'prop_light_fixture',
+      x,
+      y,
+      depth: 0.8,
+      roomId: room.id,
+      layer: 'ceiling',
+      ...visualFor('prop_light_fixture'),
+    });
+  }
+
+  const profile = stitchProfileFor(layout.seed, room);
+  if (profile === 'bulkhead' || profile === 'tactical') {
+    // Assinaturas enxutas: luminária + placa (bulkhead) / luminária + meia-cobertura (tactical).
+    return;
+  }
+
+  const themeCeiling = validPropKeys(meta.ceilingProps).filter(
+    (key) => key !== 'prop_light_fixture',
+  );
+  const biomeCeiling = BIOME_CEILING_PROPS[biome].filter(
+    (key) => key !== 'prop_light_fixture',
+  );
+  const ceilingProps = themeCeiling.length > 0 ? themeCeiling : biomeCeiling;
+  if (ceilingProps.length === 0) {
+    return;
+  }
+
+  let x: number | null = null;
+  if (profile === 'technical') {
+    x = quantize(
+      room.bounds.x + room.bounds.width * 0.25,
+      minX,
+      maxX,
+    );
+    if (fixtureXs.some((fixtureX) => Math.abs(fixtureX - x!) < 24)) {
+      x = quantize(room.bounds.x + room.bounds.width * 0.75, minX, maxX);
+    }
+  } else {
+    let attempts = 0;
+    while (attempts < 6) {
+      attempts += 1;
+      const candidate = quantize(minX + rng() * (maxX - minX), minX, maxX);
+      if (fixtureXs.every((fixtureX) => Math.abs(fixtureX - candidate) >= 36)) {
+        x = candidate;
+        break;
+      }
+    }
+  }
+  if (x === null) {
+    return;
+  }
+
+  const key =
+    profile === 'technical'
+      ? ceilingProps.includes('prop_cables')
+        ? 'prop_cables'
+        : ceilingProps[0] ?? CEILING_PROP_KEY
+      : ceilingProps[randomInt(0, ceilingProps.length - 1, rng)] ?? CEILING_PROP_KEY;
   out.push({
     key,
     x,
@@ -381,17 +556,34 @@ function planCeilingProp(
 }
 
 function planWallProp(
+  layout: SectorLayout,
   room: SectorRoom,
   rng: Rng,
   floorPlacements: readonly FloorPlacement[],
   out: PlannedRoomProp[],
   biome: BiomeId,
+  themeId: RoomThemeId,
 ): void {
-  if (room.kind === 'corridor' || room.kind === 'shaft') {
+  if (room.kind === 'shaft') {
     return;
   }
 
-  const wallProps = BIOME_WALL_PROPS[biome];
+  const profile = stitchProfileFor(layout.seed, room);
+  if (room.kind === 'corridor') {
+    if (profile === 'bulkhead') {
+      // Placa direcional obrigatória no bulkhead/airlock.
+    } else if (profile !== undefined) {
+      if (rng() >= 0.45) {
+        return;
+      }
+    } else if (rng() >= 0.5) {
+      return;
+    }
+  }
+
+  const meta = getRoomTheme(themeId);
+  const themeWalls = validPropKeys(meta.wallProps);
+  const wallProps = themeWalls.length > 0 ? themeWalls : BIOME_WALL_PROPS[biome];
   if (wallProps.length === 0) {
     return;
   }
@@ -409,9 +601,13 @@ function planWallProp(
   }
 
   const key =
-    wallProps.length === 1
-      ? (wallProps[0] ?? WALL_PROP_KEY)
-      : (wallProps[randomInt(0, wallProps.length - 1, rng)] ?? WALL_PROP_KEY);
+    profile === 'bulkhead'
+      ? wallProps.includes('prop_sign_industrial')
+        ? 'prop_sign_industrial'
+        : wallProps[0] ?? WALL_PROP_KEY
+      : wallProps.length === 1
+        ? (wallProps[0] ?? WALL_PROP_KEY)
+        : (wallProps[randomInt(0, wallProps.length - 1, rng)] ?? WALL_PROP_KEY);
   out.push({
     key,
     x,
@@ -465,6 +661,46 @@ function planSmoke(
 }
 
 /**
+ * P6.2/WP3: assinatura visual determinística dos corredores `stitch-*`.
+ * O sólido de meia-cobertura do perfil `tactical` nasce no `sectorBuilder`;
+ * aqui entram os props/fx de cena (luminária já vem de `planCeilingProps`).
+ */
+function planStitchProps(
+  layout: SectorLayout,
+  room: SectorRoom,
+  out: PlannedRoomProp[],
+): void {
+  const profile = stitchProfileFor(layout.seed, room);
+  if (profile !== 'technical') {
+    return;
+  }
+
+  const floorTop = room.bounds.y + room.bounds.height - 48;
+  const centerX = quantize(
+    room.bounds.x + room.bounds.width / 2,
+    room.bounds.x + 24,
+    room.bounds.x + room.bounds.width - 24,
+  );
+  out.push({
+    key: 'prop_pipes',
+    x: centerX,
+    y: floorTop,
+    depth: 1,
+    roomId: room.id,
+    layer: 'floor',
+    ...visualFor('prop_pipes'),
+  });
+  out.push({
+    key: SMOKE_PROP_KEY,
+    x: centerX,
+    y: floorTop,
+    depth: 0.9,
+    roomId: room.id,
+    layer: 'smoke',
+  });
+}
+
+/**
  * Plano determinístico de props para todas as salas do setor. Salas sem
  * `kind` conhecido (stitches viram `corridor`) seguem as mesmas regras.
  */
@@ -484,11 +720,23 @@ export function planRoomProps(layout: SectorLayout): PlannedRoomProp[] {
 
   for (const room of layout.rooms) {
     const rng = mulberry32(seedForRoom(layout.seed, `${room.id}:props`));
-    const floorPlacements = planFloorProps(layout, room, rng, out, biome, deckState);
-    planCeilingProp(room, rng, out, biome);
-    planWallProp(room, rng, floorPlacements, out, biome);
-    // A fumaça ambiente é do lote industrial legado; os novos biomas usam
-    // apenas as listas próprias de `biomes.ts` (hazards reativos ficam para C2).
+    const themeId = resolveRoomTheme(layout.seed, room, biome);
+    const floorPlacements = isStitchCorridor(room)
+      ? []
+      : planFloorProps(
+          layout,
+          room,
+          rng,
+          out,
+          biome,
+          deckState,
+          themeId,
+        );
+    planCeilingProps(layout, room, rng, out, biome, themeId);
+    planWallProp(layout, room, rng, floorPlacements, out, biome, themeId);
+    planStitchProps(layout, room, out);
+    // A fumaça ambiente do lote industrial continua restrita a vault/extração/poço;
+    // os corredores técnicos recebem `fx_smoke` pelo próprio perfil.
     if (biome === 'industrial') {
       planSmoke(layout, room, rng, floorPlacements, out);
     }
@@ -497,11 +745,131 @@ export function planRoomProps(layout: SectorLayout): PlannedRoomProp[] {
   return out;
 }
 
+/*
+ * P6.2/WP3: âncoras puras de névoa rasteira (`wispPoints`).
+ * Preferem `hazard_basin`/poço/tubulações/vent conforme `wispAnchorKinds`
+ * do tema da sala; caem no centro de salas legadas (vault/extração/poço/hall)
+ * quando não há âncora física, mantendo o orçamento de 10 pontos do LightingSystem.
+ */
+export interface PlannedWispPoint {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+}
+
+export function planWispPoints(layout: SectorLayout): PlannedWispPoint[] {
+  const biome = biomeOf(layout);
+  const props = planRoomProps(layout);
+  const propsByRoom = new Map<string, PlannedRoomProp[]>();
+  for (const prop of props) {
+    const list = propsByRoom.get(prop.roomId) ?? [];
+    list.push(prop);
+    propsByRoom.set(prop.roomId, list);
+  }
+
+  const points: PlannedWispPoint[] = [];
+  const usedIds = new Set<string>();
+  const usedPositions: Array<{ x: number; y: number }> = [];
+  const MAX_WISP_POINTS = 10;
+
+  const addPoint = (id: string, x: number, y: number): boolean => {
+    if (points.length >= MAX_WISP_POINTS || usedIds.has(id)) {
+      return false;
+    }
+    if (usedPositions.some((point) => Math.abs(point.x - x) < 12 && Math.abs(point.y - y) < 12)) {
+      return false;
+    }
+    usedIds.add(id);
+    usedPositions.push({ x, y });
+    points.push({ id, x, y });
+    return true;
+  };
+
+  const orderedRooms = [
+    ...layout.rooms.filter((room) => (room.features ?? []).some((feature) => feature.kind === 'hazard_basin')),
+    ...layout.rooms.filter((room) => !(room.features ?? []).some((feature) => feature.kind === 'hazard_basin')),
+  ];
+
+  for (const room of orderedRooms) {
+    if (points.length >= MAX_WISP_POINTS) {
+      break;
+    }
+    const themeId = resolveRoomTheme(layout.seed, room, biome);
+    const meta = getRoomTheme(themeId);
+    const floorY = room.bounds.y + room.bounds.height - 34;
+    const centerX = room.bounds.x + room.bounds.width / 2;
+    const roomProps = propsByRoom.get(room.id) ?? [];
+    const basinFeature = (room.features ?? []).find(
+      (feature) => feature.kind === 'hazard_basin',
+    );
+
+    if (basinFeature) {
+      const x = basinFeature.x + basinFeature.width / 2;
+      if (addPoint(`wisp-${room.id}-hazard_basin`, x, floorY)) {
+        continue;
+      }
+    }
+
+    let anchored = false;
+    for (const anchorKind of meta.wispAnchorKinds) {
+      if (anchorKind === 'hazard_basin') {
+        if (!basinFeature) {
+          continue;
+        }
+        anchored = addPoint(
+          `wisp-${room.id}-hazard_basin`,
+          basinFeature.x + basinFeature.width / 2,
+          floorY,
+        );
+      } else if (anchorKind === 'shaft') {
+        if (room.kind !== 'shaft') {
+          continue;
+        }
+        anchored = addPoint(`wisp-${room.id}-shaft`, centerX, floorY);
+      } else if (anchorKind === 'pipes') {
+        const pipe = roomProps.find((prop) => prop.key === 'prop_pipes');
+        if (!pipe) {
+          continue;
+        }
+        anchored = addPoint(`wisp-${room.id}-pipes`, pipe.x, floorY);
+      } else if (anchorKind === 'vent') {
+        const vent = roomProps.find(
+          (prop) =>
+            prop.key === 'prop_vent_duct' ||
+            prop.key === 'prop_cables' ||
+            prop.key === 'prop_mall_neon_sign',
+        );
+        if (!vent) {
+          continue;
+        }
+        anchored = addPoint(`wisp-${room.id}-vent`, vent.x, floorY);
+      }
+      if (anchored) {
+        break;
+      }
+    }
+    if (anchored) {
+      continue;
+    }
+
+    if (
+      room.kind === 'vault' ||
+      room.kind === 'extraction' ||
+      room.kind === 'shaft' ||
+      room.kind === 'hall'
+    ) {
+      addPoint(`wisp-${room.id}`, centerX, floorY);
+    }
+  }
+
+  return points;
+}
+
 /* -------------------------------------------------------------------------- */
 /* WP0.3: planejamento determinístico dos hazards inflamáveis                 */
 /* -------------------------------------------------------------------------- */
 
-/** Quantidade de barris explosivos por tipo de sala (0 = sala sem hazards). */
+/** Quantidade de barris explosivos por tipo de sala (industrial legado). */
 function hazardBarrelCount(room: SectorRoom): number {
   switch (room.kind) {
     case 'vault':
@@ -517,6 +885,34 @@ function hazardBarrelCount(room: SectorRoom): number {
   }
 }
 
+function isTacticalHazardRoom(room: SectorRoom): boolean {
+  return (
+    room.kind === 'hall' ||
+    room.kind === 'walkway' ||
+    room.kind === 'extraction' ||
+    room.kind === 'vault'
+  );
+}
+
+function hazardBasinFeatureOf(room: SectorRoom) {
+  return (room.features ?? []).find((feature) => feature.kind === 'hazard_basin');
+}
+
+function nonIndustrialBarrelChance(themeId: RoomThemeId): number {
+  switch (themeId) {
+    case 'utility':
+    case 'security':
+      return 0.5;
+    case 'storage':
+      return 0.4;
+    case 'control':
+      return 0.32;
+    case 'medical':
+    default:
+      return 0.25;
+  }
+}
+
 function distanceToSpawn(layout: SectorLayout, room: SectorRoom, x: number): boolean {
   if (layout.spawn.y < room.bounds.y || layout.spawn.y > room.bounds.y + room.bounds.height) {
     return false;
@@ -527,32 +923,62 @@ function distanceToSpawn(layout: SectorLayout, room: SectorRoom, x: number): boo
 /** Largura lógica de um prop de piso decorativo (para não sobrepor hazard). */
 function floorDecorWidth(key: string): number {
   const entry = FLOOR_PROPS.find((prop) => prop.key === key);
-  return entry ? entry.width : 24;
+  if (entry) {
+    return entry.width;
+  }
+  const mirrored = ROOM_PROP_SIZES[key as keyof typeof ROOM_PROP_SIZES];
+  return mirrored ? mirrored.width : 24;
 }
 
-/** Barreira completa: portas, containers, inimigos, extração e spawn. */
+/** Sólidos (paredes, coberturas e meia-coberturas) ocupam o volume do hazard. */
+function overlapsRoomSolid(
+  room: SectorRoom,
+  x: number,
+  halfWidth: number,
+  height: number,
+): boolean {
+  const floorTop = room.bounds.y + room.bounds.height - 48;
+  const left = x - halfWidth;
+  const right = x + halfWidth;
+  const top = floorTop - height;
+  return room.solids.some(
+    (solid) =>
+      solid.width > 0 &&
+      solid.height > 0 &&
+      solid.x < right &&
+      solid.x + solid.width > left &&
+      solid.y < floorTop &&
+      solid.y + solid.height > top,
+  );
+}
+
+/** Barreira completa: portas, containers, inimigos, extração, spawn e sólidos. */
 function fitsHazard(
   layout: SectorLayout,
   room: SectorRoom,
   x: number,
   halfWidth: number,
+  height: number,
   placed: readonly FloorPlacement[],
   clearance = PROP_CLEARANCE,
   decor: readonly PlannedRoomProp[] = [],
 ): boolean {
-  if (overlapsDoorway(room, x, halfWidth)) {
+  if (overlapsHazardDoorway(room, x, halfWidth)) {
     return false;
   }
   if (overlapsContainer(layout, room, x, halfWidth)) {
     return false;
   }
-  if (overlapsEnemy(layout, room.id, x, halfWidth)) {
+  if (overlapsFloorEnemy(layout, room, x, halfWidth)) {
     return false;
   }
   if (overlapsExtraction(layout, room.id, x, halfWidth)) {
     return false;
   }
   if (distanceToSpawn(layout, room, x)) {
+    return false;
+  }
+  if (overlapsRoomSolid(room, x, halfWidth, height)) {
     return false;
   }
   if (
@@ -569,28 +995,112 @@ function fitsHazard(
   );
 }
 
-function pickHazardX(
+function hazardCandidateXs(
+  room: SectorRoom,
+  halfWidth: number,
+  basin?: { readonly x: number; readonly width: number },
+): number[] {
+  const roomMin = room.bounds.x + EDGE_MARGIN + halfWidth;
+  const roomMax = room.bounds.x + room.bounds.width - EDGE_MARGIN - halfWidth;
+  const minX = basin ? Math.max(roomMin, basin.x) : roomMin;
+  const maxX = basin ? Math.min(roomMax, basin.x + basin.width) : roomMax;
+  if (maxX < minX) {
+    return [];
+  }
+
+  const values = new Set<number>();
+  const add = (value: number): void => {
+    values.add(quantize(value, minX, maxX));
+  };
+  add(minX);
+  add(maxX);
+  add((minX + maxX) / 2);
+  const gridStart = Math.ceil(minX / GRID) * GRID;
+  for (let value = gridStart; value <= maxX; value += GRID) {
+    add(value);
+  }
+  return [...values].sort((a, b) => a - b);
+}
+
+function gapToFeature(x: number, feature: { readonly x: number; readonly width: number }): number {
+  const left = feature.x;
+  const right = feature.x + feature.width;
+  if (x < left) {
+    return left - x;
+  }
+  if (x > right) {
+    return x - right;
+  }
+  return 0;
+}
+
+function hazardCoverScore(room: SectorRoom, x: number, halfWidth: number): number {
+  let coverScore = 64;
+  for (const feature of room.features ?? []) {
+    if (feature.kind !== 'cover' && feature.kind !== 'niche') {
+      continue;
+    }
+    const physicalGap = Math.max(0, gapToFeature(x, feature) - halfWidth);
+    coverScore = Math.min(coverScore, Math.min(64, Math.abs(physicalGap - 12)));
+  }
+  let doorScore = 48;
+  for (const doorway of room.doorways) {
+    const center = doorway.x + doorway.width / 2;
+    const gap = Math.abs(center - x) - doorway.width / 2 - halfWidth;
+    if (gap >= 0) {
+      doorScore = Math.min(doorScore, Math.abs(gap - 44));
+    }
+  }
+  return coverScore + doorScore * 0.35;
+}
+
+/**
+ * Escolhe determinísticamente uma posição válida para hazard.
+ * - `basin`: restringe o centro à região horizontal da feature `hazard_basin`
+ *   e prefere o centro da bacia (óleo/barril obrigatórios do industrial).
+ * - sem `basin`: prioriza coberturas (`cover`/`niche`) e gargalos de porta,
+ *   mantendo o stream RNG da sala para variar entre seeds.
+ */
+function pickHazardXSmart(
   layout: SectorLayout,
   room: SectorRoom,
   rng: Rng,
   halfWidth: number,
+  height: number,
   placed: readonly FloorPlacement[],
   clearance: number,
   decor: readonly PlannedRoomProp[],
+  basin?: { readonly x: number; readonly width: number },
 ): number | null {
-  const minX = room.bounds.x + EDGE_MARGIN + halfWidth;
-  const maxX = room.bounds.x + room.bounds.width - EDGE_MARGIN - halfWidth;
-  if (maxX < minX) {
+  const candidates = hazardCandidateXs(room, halfWidth, basin);
+  if (candidates.length === 0) {
     return null;
   }
 
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    const candidate = quantize(minX + rng() * (maxX - minX), minX, maxX);
-    if (fitsHazard(layout, room, candidate, halfWidth, placed, clearance, decor)) {
-      return candidate;
+  const scored: Array<{ x: number; score: number }> = [];
+  for (const x of candidates) {
+    if (!fitsHazard(layout, room, x, halfWidth, height, placed, clearance, decor)) {
+      continue;
     }
+    const score = basin
+      ? Math.abs(x - (basin.x + basin.width / 2))
+      : hazardCoverScore(room, x, halfWidth);
+    scored.push({ x, score });
   }
-  return null;
+  if (scored.length === 0) {
+    return null;
+  }
+
+  scored.sort((a, b) => a.score - b.score || a.x - b.x);
+  const best = scored[0];
+  if (!best) {
+    return null;
+  }
+  const pool = scored
+    .filter((entry) => entry.score <= best.score + 18)
+    .slice(0, 6);
+  const pick = pool[randomInt(0, pool.length - 1, rng)] ?? best;
+  return pick.x;
 }
 
 /**
@@ -598,17 +1108,19 @@ function pickHazardX(
  *
  * Stream de RNG próprio (`<sala>:hazards`) — não altera a posição dos props
  * decorativos existentes. Barris vêm primeiro; as poças ficam perto de um
- * barril (para a cadeia) ou num trecho livre do corredor, sempre longe de
- * portas, containers, inimigos, extração e do spawn.
+ * barril (para a cadeia) ou num trecho livre, sempre longe de portas,
+ * containers, inimigos, extração, spawn e sólidos.
+ *
+ * P6.2/WP3: salas com feature `hazard_basin` recebem obrigatoriamente
+ * óleo+barril ancorados na bacia no bioma industrial; nos demais biomas a
+ * bacia é coberta pelo hazard reativo de `biomeHazardMath` e pode receber
+ * 0–1 barril. Salas táticas fora do industrial também podem receber 0–1
+ * barril (e poça opcional) de forma determinística.
  */
 export function planHazardProps(layout: SectorLayout): PlannedHazardProp[] {
   const out: PlannedHazardProp[] = [];
-  // WP2.3/C1b: barris/oil continuam exclusivos do Complexo Industrial.
-  // Hazards reativos dos novos biomas (água/gás/cacos) entram na C2 via
-  // `hazardPropsForBiome` (src/shared/biomes.ts).
-  if (biomeOf(layout) !== 'industrial') {
-    return out;
-  }
+  const biome = biomeOf(layout);
+  const industrial = biome === 'industrial';
 
   const decorByRoom = new Map<string, PlannedRoomProp[]>();
   for (const prop of planRoomProps(layout)) {
@@ -621,32 +1133,31 @@ export function planHazardProps(layout: SectorLayout): PlannedHazardProp[] {
   }
 
   for (const room of layout.rooms) {
-    const barrels = hazardBarrelCount(room);
-    if (barrels === 0) {
-      continue;
-    }
-
     const rng = mulberry32(seedForRoom(layout.seed, `${room.id}:hazards`));
     const floorTop = room.bounds.y + room.bounds.height - 48;
     const placed: FloorPlacement[] = [];
     const decor = decorByRoom.get(room.id) ?? [];
     const barrelSize = HAZARD_PROP_SIZES[BARREL_HAZARD_KEY];
+    const oilSize = HAZARD_PROP_SIZES[OIL_HAZARD_KEY];
+    const basin = hazardBasinFeatureOf(room);
+    const themeId = resolveRoomTheme(layout.seed, room, biome);
+
+    let desiredBarrels: number;
+    if (industrial) {
+      desiredBarrels = Math.max(hazardBarrelCount(room), basin ? 1 : 0);
+    } else if (basin) {
+      desiredBarrels = isTacticalHazardRoom(room) ? 1 : 0;
+    } else if (isTacticalHazardRoom(room)) {
+      desiredBarrels =
+        rng() < nonIndustrialBarrelChance(themeId) ? 1 : 0;
+    } else {
+      desiredBarrels = 0;
+    }
 
     let barrelCount = 0;
-    for (let index = 0; index < barrels; index += 1) {
-      const x = pickHazardX(
-        layout,
-        room,
-        rng,
-        barrelSize.width / 2,
-        placed,
-        PROP_CLEARANCE,
-        decor,
-      );
-      if (x === null) {
-        continue;
-      }
+    let oilPlaced = 0;
 
+    const addBarrel = (x: number): void => {
       placed.push({ x, width: barrelSize.width });
       out.push({
         id: `hazard-barrel-${room.id}-${barrelCount}`,
@@ -660,45 +1171,9 @@ export function planHazardProps(layout: SectorLayout): PlannedHazardProp[] {
         seed: randomInt(0, 0xffffffff, rng),
       });
       barrelCount += 1;
-    }
+    };
 
-    if (barrelCount === 0) {
-      continue;
-    }
-
-    const oilSize = HAZARD_PROP_SIZES[OIL_HAZARD_KEY];
-    const oilHalfWidth = oilSize.width / 2;
-    const oilCount = rng() < 0.55 ? 2 : 1;
-    let oilPlaced = 0;
-
-    for (let index = 0; index < oilCount; index += 1) {
-      let x: number | null = null;
-
-      // 80% das poças nascem encostadas a um barril (propagação legível).
-      if (rng() < 0.8) {
-        const anchor = placed[randomInt(0, placed.length - 1, rng)];
-        if (anchor) {
-          const side = rng() < 0.5 ? -1 : 1;
-          const gap = 10 + rng() * 34;
-          const minX = room.bounds.x + EDGE_MARGIN + oilHalfWidth;
-          const maxX = room.bounds.x + room.bounds.width - EDGE_MARGIN - oilHalfWidth;
-          const raw = anchor.x + side * (anchor.width / 2 + oilHalfWidth + gap);
-          if (maxX >= minX) {
-            const candidate = quantize(raw, minX, maxX);
-            if (fitsHazard(layout, room, candidate, oilHalfWidth, placed, 10, decor)) {
-              x = candidate;
-            }
-          }
-        }
-      }
-
-      if (x === null) {
-        x = pickHazardX(layout, room, rng, oilHalfWidth, placed, 10, decor);
-      }
-      if (x === null) {
-        continue;
-      }
-
+    const addOil = (x: number): void => {
       placed.push({ x, width: oilSize.width });
       out.push({
         id: `hazard-oil-${room.id}-${oilPlaced}`,
@@ -712,6 +1187,209 @@ export function planHazardProps(layout: SectorLayout): PlannedHazardProp[] {
         seed: randomInt(0, 0xffffffff, rng),
       });
       oilPlaced += 1;
+    };
+
+    // Industrial com bacia: óleo + barril obrigatórios na região da bacia.
+    if (basin && industrial) {
+      // Busca conjunta determinística do par (óleo, barril) dentro da bacia;
+      // evita que a poça escolhida no centro deixe o barril sem folga na borda.
+      const oilHalf = oilSize.width / 2;
+      const barrelHalf = barrelSize.width / 2;
+      const oilCandidates = hazardCandidateXs(room, oilHalf, basin).filter((x) =>
+        fitsHazard(layout, room, x, oilHalf, oilSize.height, [], 10, decor),
+      );
+      const barrelCandidates = hazardCandidateXs(room, barrelHalf, basin).filter(
+        (x) =>
+          fitsHazard(
+            layout,
+            room,
+            x,
+            barrelHalf,
+            barrelSize.height,
+            [],
+            10,
+            decor,
+          ),
+      );
+      const basinCenter = basin.x + basin.width / 2;
+      let bestPair: { oilX: number; barrelX: number; score: number } | null = null;
+      for (const oilX of oilCandidates) {
+        for (const barrelX of barrelCandidates) {
+          if (
+            Math.abs(oilX - barrelX) <
+            oilHalf + barrelHalf + 10
+          ) {
+            continue;
+          }
+          if (
+            !fitsHazard(
+              layout,
+              room,
+              barrelX,
+              barrelHalf,
+              barrelSize.height,
+              [{ x: oilX, width: oilSize.width }],
+              10,
+              decor,
+            )
+          ) {
+            continue;
+          }
+          const score =
+            Math.abs(oilX - basinCenter) +
+            Math.abs(barrelX - basinCenter) * 0.75;
+          if (
+            !bestPair ||
+            score < bestPair.score ||
+            (score === bestPair.score &&
+              (oilX < bestPair.oilX ||
+                (oilX === bestPair.oilX && barrelX < bestPair.barrelX)))
+          ) {
+            bestPair = { oilX, barrelX, score };
+          }
+        }
+      }
+      if (bestPair) {
+        addOil(bestPair.oilX);
+        addBarrel(bestPair.barrelX);
+      } else {
+        const oilX = pickHazardXSmart(
+          layout,
+          room,
+          rng,
+          oilHalf,
+          oilSize.height,
+          placed,
+          10,
+          decor,
+          basin,
+        );
+        if (oilX !== null) {
+          addOil(oilX);
+        }
+        const basinBarrelX =
+          pickHazardXSmart(
+            layout,
+            room,
+            rng,
+            barrelHalf,
+            barrelSize.height,
+            placed,
+            10,
+            decor,
+            basin,
+          ) ??
+          pickHazardXSmart(
+            layout,
+            room,
+            rng,
+            barrelHalf,
+            barrelSize.height,
+            placed,
+            PROP_CLEARANCE,
+            decor,
+          );
+        if (basinBarrelX !== null) {
+          addBarrel(basinBarrelX);
+        }
+      }
+    }
+
+    while (barrelCount < desiredBarrels) {
+      const x = pickHazardXSmart(
+        layout,
+        room,
+        rng,
+        barrelSize.width / 2,
+        barrelSize.height,
+        placed,
+        PROP_CLEARANCE,
+        decor,
+        basin && !industrial && barrelCount === 0 ? basin : undefined,
+      );
+      if (x === null) {
+        break;
+      }
+      addBarrel(x);
+    }
+
+    if (barrelCount === 0) {
+      continue;
+    }
+
+    const basinOilWanted = basin && industrial && oilPlaced === 0;
+    let desiredOils: number;
+    if (industrial) {
+      const legacyOils = rng() < 0.55 ? 2 : 1;
+      desiredOils = Math.max(legacyOils, basin ? 1 : 0);
+    } else if (basin) {
+      // Bioma novo já recebe o hazard reativo na bacia; não duplicar poça.
+      desiredOils = 0;
+    } else {
+      desiredOils = rng() < 0.35 ? 1 : 0;
+    }
+
+    const oilHalfWidth = oilSize.width / 2;
+    for (let index = oilPlaced; index < desiredOils; index += 1) {
+      let x: number | null = null;
+
+      // 80% das poças nascem encostadas a um barril (propagação legível).
+      if (rng() < 0.8) {
+        const anchor = placed[randomInt(0, placed.length - 1, rng)];
+        if (anchor) {
+          const side = rng() < 0.5 ? -1 : 1;
+          const gap = 10 + rng() * 34;
+          const minX = room.bounds.x + EDGE_MARGIN + oilHalfWidth;
+          const maxX = room.bounds.x + room.bounds.width - EDGE_MARGIN - oilHalfWidth;
+          const raw = anchor.x + side * (anchor.width / 2 + oilHalfWidth + gap);
+          if (maxX >= minX) {
+            const candidate = quantize(raw, minX, maxX);
+            if (
+              fitsHazard(
+                layout,
+                room,
+                candidate,
+                oilHalfWidth,
+                oilSize.height,
+                placed,
+                10,
+                decor,
+              )
+            ) {
+              x = candidate;
+            }
+          }
+        }
+      }
+
+      if (x === null) {
+        x =
+          pickHazardXSmart(
+            layout,
+            room,
+            rng,
+            oilHalfWidth,
+            oilSize.height,
+            placed,
+            10,
+            decor,
+            basinOilWanted ? basin : undefined,
+          ) ??
+          pickHazardXSmart(
+            layout,
+            room,
+            rng,
+            oilHalfWidth,
+            oilSize.height,
+            placed,
+            10,
+            decor,
+          );
+      }
+      if (x === null) {
+        continue;
+      }
+      addOil(x);
     }
   }
 

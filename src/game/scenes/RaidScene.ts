@@ -174,7 +174,7 @@ import {
 } from './raidLevelAssembly';
 import { GAMEPLAY_CAMERA_ZOOM } from './cameraTuning';
 import { createRaidBackdrop } from './raidBackdrop';
-import { planHazardProps, planRoomProps } from './roomProps';
+import { planHazardProps, planRoomProps, planWispPoints } from './roomProps';
 
 /**
  * Seed de desenvolvimento quando nada é passado ao iniciar a cena.
@@ -2073,26 +2073,9 @@ export class RaidScene extends Phaser.Scene {
    * layout. O LightingSystem limita ao pool e faz o drift horizontal.
    */
   private buildWispPoints(): LightingPoint[] {
-    const points: LightingPoint[] = [];
-    for (const room of this.layout.rooms) {
-      if (points.length >= 10) {
-        break;
-      }
-      if (
-        room.kind !== 'vault' &&
-        room.kind !== 'extraction' &&
-        room.kind !== 'shaft' &&
-        room.kind !== 'hall'
-      ) {
-        continue;
-      }
-      points.push({
-        id: `wisp-${room.id}`,
-        x: room.bounds.x + room.bounds.width / 2,
-        y: room.bounds.y + room.bounds.height - 34,
-      });
-    }
-    return points;
+    // P6.2/WP3: âncoras puras em hazard_basin/shaft/tubulações/vent conforme
+    // `ROOM_THEMES[...].wispAnchorKinds`; determinístico por layout.
+    return planWispPoints(this.layout);
   }
 
   /** Frame-a-frame da explosão do lote v4 (F4). Sem arte, não faz nada. */

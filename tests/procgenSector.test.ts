@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { buildSector, MAX_SECTOR_ATTEMPTS } from '../src/shared/procgen/sectorBuilder';
 import { validateLayout } from '../src/shared/procgen/validation';
 import {
+  HALF_COVER_HEIGHT_PX,
+  HALF_COVER_MAX_HEIGHT_PX,
+  HALF_COVER_MIN_HEIGHT_PX,
   MIN_OPENING_PX,
   MIN_SHAFT_HEIGHT_PX,
   SPAWN_SAFE_RADIUS_PX,
@@ -131,6 +134,22 @@ describe('buildSector — mundo e dimensões', () => {
         }
 
         for (const solid of room.solids) {
+          if (solid.halfCover === true) {
+            // P6.2/WP2: meia-cobertura real de 34 px mantém x/width/base no
+            // grid de 48 px; sem a flag o alinhamento estrito continua abaixo.
+            expect(isTileAligned(solid.x), `seed ${seed} / ${room.id} halfCover x`).toBe(true);
+            expect(isTileAligned(solid.width), `seed ${seed} / ${room.id} halfCover width`).toBe(true);
+            expect(
+              isTileAligned(solid.y + solid.height),
+              `seed ${seed} / ${room.id} halfCover base`,
+            ).toBe(true);
+            expect(solid.height, `seed ${seed} / ${room.id} halfCover height`).toBe(
+              HALF_COVER_HEIGHT_PX,
+            );
+            expect(solid.height).toBeGreaterThanOrEqual(HALF_COVER_MIN_HEIGHT_PX);
+            expect(solid.height).toBeLessThanOrEqual(HALF_COVER_MAX_HEIGHT_PX);
+            continue;
+          }
           for (const value of [solid.x, solid.y, solid.width, solid.height]) {
             expect(isTileAligned(value), `seed ${seed} / ${room.id} sólido`).toBe(true);
           }

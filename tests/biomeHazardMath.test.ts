@@ -88,7 +88,15 @@ describe('biomeHazardMath — geração determinística por bioma', () => {
         expect(zone.heightPx).toBe(GLASS_HAZARD_TUNING.heightPx);
         expectValidZone(layout, zone);
         const room = layout.rooms.find((candidate) => candidate.id === zone.roomId);
-        expect(['hall', 'corridor']).toContain(room?.kind);
+        // P6.2/WP3: `walkway` com `hazard_basin` (ex.: bridge_hazard) também
+        // recebe a zona de cacos ancorada na bacia.
+        const hasBasin = (room?.features ?? []).some(
+          (feature) => feature.kind === 'hazard_basin',
+        );
+        expect(
+          ['hall', 'corridor'].includes(room?.kind ?? '') || hasBasin,
+          `mall/${seed}/${zone.roomId}: ${room?.kind}`,
+        ).toBe(true);
       }
     }
   });

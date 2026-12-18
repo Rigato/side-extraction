@@ -22,6 +22,7 @@ import {
   type BiomeId,
 } from '../src/shared/biomes';
 import { buildSector } from '../src/shared/procgen/sectorBuilder';
+import { ROOM_THEME_IDS, ROOM_THEMES } from '../src/shared/procgen/roomTheme';
 import type { SectorLayout } from '../src/shared/sector';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -110,10 +111,21 @@ describe('planRoomProps — props por bioma (WP2.3/C1b)', () => {
         const props = planRoomProps(layout);
         expect(props.length, `${biome}/${seed}`).toBeGreaterThan(0);
 
+        // P6.2: cada bioma mantém suas listas-base, mas as salas agora usam
+        // props temáticos de `ROOM_THEMES` (piso/parede/teto) e corredores
+        // `stitch-*` técnicos podem emitir `fx_smoke`.
         const allowed = new Set<string>(propsForBiome(biome));
-        if (biome === 'industrial') {
-          allowed.add(SMOKE_PROP_KEY);
+        for (const themeId of ROOM_THEME_IDS) {
+          const meta = ROOM_THEMES[themeId];
+          for (const key of [
+            ...meta.floorProps,
+            ...meta.wallProps,
+            ...meta.ceilingProps,
+          ]) {
+            allowed.add(key);
+          }
         }
+        allowed.add(SMOKE_PROP_KEY);
         for (const prop of props) {
           expect(allowed.has(prop.key), `${biome}/${seed}: ${prop.key}`).toBe(true);
           expect(prop.key).not.toBe(BARREL_HAZARD_KEY);
@@ -302,10 +314,53 @@ describe('planHazardProps — barris explosivos e poças de óleo (WP0.3)', () =
     }
   });
 
-  it('não gera barris/poças nos novos biomas; hazardPropsForBiome fica pronto para C2', () => {
+  it('novos biomas: 0–1 barril só em salas táticas, sem poça em hazard_basin; hazardPropsForBiome inalterado', () => {
     for (const biome of ['mall', 'metro', 'labs'] as const) {
       for (const seed of SEEDS) {
-        expect(planHazardProps(buildSector(seed, biome)), `${biome}/${seed}`).toEqual([]);
+        const layout = buildSector(seed, biome);
+        const hazards = planHazardProps(layout);
+        expect(hazards, `${biome}/${seed}`).toEqual(planHazardProps(layout));
+
+        const byRoom = new Map<string, typeof hazards>();
+        for (const hazard of hazards) {
+          const room = layout.rooms.find((candidate) => candidate.id === hazard.roomId);
+          expect(room, `${biome}/${seed}/${hazard.id}`).toBeDefined();
+          if (!room) {
+            continue;
+          }
+          // Novos biomas nunca geram hazards em spawn/corredor/poço.
+          expect(
+            ['hall', 'walkway', 'extraction', 'vault'],
+            `${biome}/${seed}/${room.id}: ${room.kind}`,
+          ).toContain(room.kind);
+          const list = byRoom.get(room.id) ?? [];
+          list.push(hazard);
+          byRoom.set(room.id, list);
+        }
+
+        for (const [roomId, list] of byRoom) {
+          const room = layout.rooms.find((candidate) => candidate.id === roomId);
+          if (!room) {
+            continue;
+          }
+          const barrels = list.filter((hazard) => hazard.kind === 'barrel');
+          const oils = list.filter((hazard) => hazard.kind === 'oil');
+          expect(barrels.length, `${biome}/${seed}/${roomId}`).toBeLessThanOrEqual(1);
+          const hasBasin = (room.features ?? []).some(
+            (feature) => feature.kind === 'hazard_basin',
+          );
+          if (hasBasin) {
+            expect(oils, `${biome}/${seed}/${roomId}: poça sobre bacia`).toEqual([]);
+          }
+          for (const oil of oils) {
+            expect(oil.key).toBe(OIL_HAZARD_KEY);
+            expect(oil.y).toBe(room.bounds.y + room.bounds.height - 48);
+          }
+          for (const barrel of barrels) {
+            expect(barrel.key).toBe(BARREL_HAZARD_KEY);
+            expect(barrel.y).toBe(room.bounds.y + room.bounds.height - 48);
+          }
+        }
       }
     }
     expect(hazardPropsForBiome('industrial')).toEqual([BARREL_HAZARD_KEY, OIL_HAZARD_KEY]);

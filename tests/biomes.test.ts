@@ -90,12 +90,16 @@ function sha256(value: string): string {
 // P5.2: baseline industrial atualizado de forma intencional — BUG #8 passou a
 // incluir o sufixo da seed/contentSeed nos ids de container e o Item #7 passou
 // a marcar `isVaultRoom` nos containers da sala do cofre.
+// P6.2: baseline atualizado de forma intencional — metadados `theme`/
+// `stitchProfile`, meia-cobertura 34 px, folhas elevadas espelháveis por seed,
+// cobertura de piso, grapple_lane, barris/hazards ancorados em `hazard_basin`,
+// `facing` para a entrada e recompensa garantida atrás de frágil.
 const INDUSTRIAL_BASELINE: Readonly<Record<number, string>> = {
-  1: 'f9d61bbd887ebf8884a2a7ec8c0167bb541e96fb9f18c97c86c5462fa7833b6e',
-  7: 'f1bda01768711f7031ccb7df022751403d8080f172bfb9dac052d33f96559121',
-  42: '06b6e3755663f730402be14d4ce2748a5e04475e2f371a6a9c30610d8a44bbb3',
-  4242: '2d5c575528f4acfbd2fcee5d91716398c9a1de39b284b24c34b3963dba8920c6',
-  20261209: 'e39cc1078f1d0464bbcba2695b3047c78da67c7ba696e8a97d65c2ceaa1941f5',
+  1: '082111f388822b15a973e837786c19323126b459b93069e9a744bc069d605067',
+  7: '45b65f05abc6769ce446c97e98a3e15ba8caca9ebdf8060a45dcc2fc93403c63',
+  42: '2f46a927dfc8d10c9a0caf6c18d276bf2a07feb9b1f1ff25493dad88ca146b2c',
+  4242: '6a7fe8ac48d45f04dde954eb9617e937ed934026cdcd753c004b7fc890df8cbf',
+  20261209: '52509887446276f82cc964917513ca24876a7d9e5fa7146fdce9eacd5392311c',
 };
 
 describe('metadados dos biomas', () => {
@@ -480,12 +484,23 @@ describe('estrutura distinta por bioma', () => {
       }
       expect(rooms.some((room) => room.kind === 'corridor')).toBe(true);
 
-      const stackedMezzanines = rooms.filter(
-        (room) =>
-          room.solids.filter(
-            (solid) => solid.tile === 'metal' && solid.width >= 4 * TILE,
-          ).length >= 2,
-      );
+      // P6.2: `ambush_u` tem varandas laterais (mesmo nível) e `gallery_split`
+      // pode ter `grapple_lane`; medimos mezaninos reais (features
+      // platform/bridge largas em níveis distintos), ignorando `grapple_lane`
+      // e patamares de porta.
+      const stackedMezzanines = rooms.filter((room) => {
+        const levels = new Set<number>();
+        for (const feature of room.features ?? []) {
+          if (feature.kind !== 'platform' && feature.kind !== 'bridge') {
+            continue;
+          }
+          if (feature.width < 4 * TILE) {
+            continue;
+          }
+          levels.add(feature.y);
+        }
+        return levels.size >= 2;
+      });
       expect(stackedMezzanines).toEqual([]);
     }
   });

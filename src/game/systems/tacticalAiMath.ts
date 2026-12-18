@@ -1363,7 +1363,14 @@ export function findCoverPoint(options: {
 
   const features: readonly SectorRoomFeature[] = room.features ?? [];
   for (const feature of features) {
+    // P6.2/WP1: `ledge`/`platform`/`grapple_lane` são lajes one-way (não
+    // bloqueiam tiro); só `cover`/`niche` sólidos servem de cobertura.
     if (feature.kind !== 'cover' && feature.kind !== 'niche') {
+      continue;
+    }
+    // Alinhamento vertical: evita que inimigos no piso se abriguem em
+    // features do teto/plataformas altas (mesma faixa de 1 tile).
+    if (Math.abs(feature.y - self.y) > 48) {
       continue;
     }
     const featureCenterX = feature.x + feature.width / 2;

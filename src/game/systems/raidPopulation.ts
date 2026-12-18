@@ -272,12 +272,53 @@ interface RoomSpawnSpot {
   readonly patrolMaxX: number;
 }
 
+/**
+ * P6.2/WP2: orienta o spawn para a porta mais próxima da sala em vez de
+ * sortear uma direção (não olha aleatoriamente para a parede).
+ */
+function facingTowardRoomEntrance(
+  room: SectorRoom | undefined,
+  x: number,
+  y: number,
+): Facing {
+  if (!room) {
+    return 1;
+  }
+  if (room.doorways.length === 0) {
+    const centerX = room.bounds.x + room.bounds.width / 2;
+    return x < centerX ? 1 : -1;
+  }
+  let nearest = room.doorways[0]!;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const doorway of room.doorways) {
+    const centerX = doorway.x + doorway.width / 2;
+    const centerY = doorway.y + doorway.height / 2;
+    const dist = (centerX - x) ** 2 + (centerY - y) ** 2;
+    if (
+      dist < bestDist ||
+      (dist === bestDist &&
+        (doorway.x < nearest.x || (doorway.x === nearest.x && doorway.y < nearest.y)))
+    ) {
+      bestDist = dist;
+      nearest = doorway;
+    }
+  }
+  const centerX = nearest.x + nearest.width / 2;
+  if (Math.abs(centerX - x) <= 0.5) {
+    const roomCenterX = room.bounds.x + room.bounds.width / 2;
+    return x < roomCenterX ? 1 : -1;
+  }
+  return x < centerX ? 1 : -1;
+}
+
 /** Escolhe um apoio largo e determinístico na sala (sem RNG de plataforma). */
 function spawnSpotInRoom(room: SectorRoom): RoomSpawnSpot | null {
   const solids = room.solids
     .filter(
       (solid) =>
-        solid.width >= WANDER_MIN_SOLID_WIDTH_PX && solid.height > 0,
+        solid.halfCover !== true &&
+        solid.width >= WANDER_MIN_SOLID_WIDTH_PX &&
+        solid.height > 0,
     )
     .sort(
       (a, b) =>
@@ -434,7 +475,7 @@ function deriveIndustrialEnemySpawns(
       continue;
     }
     const id = `enemy-dark-${room.id}-0`;
-    const facing: Facing = rng() < 0.5 ? -1 : 1;
+    const facing = facingTowardRoomEntrance(room, spot.x, spot.y);
     const archetypeId: EnemyArchetypeId =
       rng() < 0.72 ? 'mutant_stalker' : 'mutant_brute';
     result.push({
@@ -463,7 +504,7 @@ function deriveIndustrialEnemySpawns(
           archetypeId: 'boss_warden',
           x: spot.x,
           y: spot.y,
-          facing: -1,
+          facing: facingTowardRoomEntrance(vaultRoom, spot.x, spot.y),
           patrolMinX: spot.patrolMinX,
           patrolMaxX: spot.patrolMaxX,
           deathSeed: seedFromId(id),
@@ -611,7 +652,7 @@ function ensureBiomeMutants(
         return;
       }
       const id = `enemy-dark-${room.id}-0`;
-      const facing: Facing = rng() < 0.5 ? -1 : 1;
+      const facing = facingTowardRoomEntrance(room, spot.x, spot.y);
       result.push({
         id,
         archetypeId: mutant,
@@ -741,7 +782,7 @@ function deriveBiomeEnemySpawns(
           archetypeId: 'boss_warden',
           x: spot.x,
           y: spot.y,
-          facing: -1,
+          facing: facingTowardRoomEntrance(vaultRoom, spot.x, spot.y),
           patrolMinX: spot.patrolMinX,
           patrolMaxX: spot.patrolMaxX,
           deathSeed: seedFromId(id),
@@ -803,7 +844,9 @@ interface WanderSpot {
 function wanderSolidsOf(room: SectorRoom): SectorSolid[] {
   return room.solids.filter(
     (solid) =>
-      solid.width >= WANDER_MIN_SOLID_WIDTH_PX && solid.height > 0,
+      solid.halfCover !== true &&
+      solid.width >= WANDER_MIN_SOLID_WIDTH_PX &&
+      solid.height > 0,
   );
 }
 
@@ -842,6 +885,7 @@ export function deriveWanderingPatrols(
 
   for (let index = 0; index < count; index += 1) {
     let spot: WanderSpot | null = null;
+    let spotRoom: SectorRoom | null = null;
 
     // Tenta salas sorteadas até achar um sólido largo o bastante; o laço é
     // limitado pelo número de salas, então nunca gira para sempre.
@@ -866,6 +910,7 @@ export function deriveWanderingPatrols(
         minX: solid.x + WANDER_EDGE_MARGIN_PX,
         maxX: solid.x + solid.width - WANDER_EDGE_MARGIN_PX,
       };
+      spotRoom = room;
     }
 
     if (!spot) {
@@ -874,7 +919,7 @@ export function deriveWanderingPatrols(
 
     const id = `enemy-wander-${normalized}-${index}`;
     const x = randomInt(spot.minX, spot.maxX, rng);
-    const facing: Facing = rng() < 0.5 ? -1 : 1;
+    const facing = facingTowardRoomEntrance(spotRoom ?? undefined, x, spot.y);
     const archetypeId: EnemyArchetypeId = pickPatrolArchetype(
       rng,
       biomeOf(layout),
@@ -1504,7 +1549,7 @@ function deriveLegacyExtractionReinforcements(
       patrolMaxX > patrolMinX
         ? randomInt(patrolMinX, patrolMaxX, rng)
         : solid.x + solid.width / 2;
-    const facing: Facing = rng() < 0.5 ? -1 : 1;
+    const facing = facingTowardRoomEntrance(room, x, solid.y);
     const archetypeId: EnemyArchetypeId = pickPatrolArchetype(
       rng,
       biomeOf(layout),

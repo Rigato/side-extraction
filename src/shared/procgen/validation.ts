@@ -47,6 +47,8 @@ import {
 } from './graphBuilder';
 import {
   collectSurfaces,
+  HALF_COVER_MAX_HEIGHT_PX,
+  HALF_COVER_MIN_HEIGHT_PX,
   MIN_OPENING_PX,
   MIN_SHAFT_HEIGHT_PX,
   SAFE_GAP_PX,
@@ -57,6 +59,7 @@ import {
   WORLD_MAX_WIDTH,
   type Surface,
 } from './roomTemplates';
+import { isRoomThemeId } from './roomTheme';
 
 const TILE = TILE_SIZE;
 
@@ -102,7 +105,9 @@ export type ValidationCode =
   | 'vault-door'
   | 'v04-guarantee'
   | 'connections'
-  | 'extraction-metadata';
+  | 'extraction-metadata'
+  | 'room-feature'
+  | 'room-theme';
 
 export interface ValidationViolation {
   readonly code: ValidationCode;
@@ -526,7 +531,24 @@ export function checkWorld(layout: SectorLayout): ValidationViolation[] {
     }
 
     for (const solid of room.solids) {
-      if (
+      if (solid.halfCover === true) {
+        // P6.2/WP2: meia-cobertura real aceita offset vertical/altura 32–36 px
+        // com x/width e base (y+height) alinhados ao grid de 48 px.
+        const alignedX = isTileAligned(solid.x) && isTileAligned(solid.width);
+        const alignedBottom = isTileAligned(solid.y + solid.height);
+        const heightOk =
+          solid.height >= HALF_COVER_MIN_HEIGHT_PX &&
+          solid.height <= HALF_COVER_MAX_HEIGHT_PX;
+        if (!alignedX || !alignedBottom || !heightOk) {
+          violations.push(
+            violation(
+              'tile-alignment',
+              `Sala "${room.id}": meia-cobertura ${solid.x},${solid.y} ${solid.width}×${solid.height} exige x/width/base múltiplos de 48 e altura ${HALF_COVER_MIN_HEIGHT_PX}–${HALF_COVER_MAX_HEIGHT_PX} px.`,
+              [room.id],
+            ),
+          );
+        }
+      } else if (
         !isTileAligned(solid.x) ||
         !isTileAligned(solid.y) ||
         !isTileAligned(solid.width) ||
@@ -596,6 +618,92 @@ export function checkWorld(layout: SectorLayout): ValidationViolation[] {
     }
   }
 
+  return violations;
+}
+
+/**
+ * P6.2/WP2: features opcionais (`ledge`/`platform`/`grapple_lane`) são aceitas
+ * fora da rota crítica; validamos apenas geometria, e que `grapple_lane` não
+ * bloqueia portas nem fica baixa o bastante para participar da rota obrigatória.
+ */
+export function checkRoomFeatures(layout: SectorLayout): ValidationViolation[] {
+  const violations: ValidationViolation[] = [];
+
+  for (const room of layout.rooms) {
+    const floorTop = room.bounds.y + room.bounds.height - TILE;
+    for (const feature of room.features ?? []) {
+      if (
+        !Number.isFinite(feature.x) ||
+        !Number.isFinite(feature.y) ||
+        !Number.isFinite(feature.width) ||
+        !Number.isFinite(feature.height) ||
+        feature.width <= 0 ||
+        feature.height <= 0
+      ) {
+        violations.push(
+          violation(
+            'room-feature',
+            `Sala "${room.id}": feature "${feature.kind}" com geometria inválida.`,
+            [room.id],
+          ),
+        );
+        continue;
+      }
+
+      if (!rectInside(feature, room.bounds, 0)) {
+        violations.push(
+          violation(
+            'room-feature',
+            `Sala "${room.id}": feature "${feature.kind}" fora dos bounds.`,
+            [room.id],
+          ),
+        );
+      }
+
+      if (feature.kind === 'grapple_lane') {
+        if (feature.y + feature.height > floorTop - 3 * TILE) {
+          violations.push(
+            violation(
+              'room-feature',
+              `Sala "${room.id}": grapple_lane baixa demais (participa da rota crítica).`,
+              [room.id],
+            ),
+          );
+        }
+        const blocksDoor = room.doorways.some((doorway) => {
+          const overlap = overlapAmount(feature, doorway);
+          return overlap.x > 0 && overlap.y > 0;
+        });
+        if (blocksDoor) {
+          violations.push(
+            violation(
+              'room-feature',
+              `Sala "${room.id}": grapple_lane sobrepõe uma porta.`,
+              [room.id],
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  return violations;
+}
+
+/** P6.2/WP2: valida o tema quando presente (compatível com fixtures legadas). */
+export function checkRoomThemes(layout: SectorLayout): ValidationViolation[] {
+  const violations: ValidationViolation[] = [];
+  for (const room of layout.rooms) {
+    if (room.theme !== undefined && !isRoomThemeId(room.theme)) {
+      violations.push(
+        violation(
+          'room-theme',
+          `Sala "${room.id}" com tema inválido "${String(room.theme)}".`,
+          [room.id],
+        ),
+      );
+    }
+  }
   return violations;
 }
 
@@ -850,6 +958,7 @@ export function checkSpawnSafe(layout: SectorLayout): ValidationViolation[] {
 
   const supported = spawnRoom.solids.some(
     (solid) =>
+      solid.halfCover !== true &&
       solid.y >= layout.spawn.y - TILE / 2 &&
       solid.y <= layout.spawn.y + SUPPORT_TOLERANCE_PX &&
       layout.spawn.x >= solid.x &&
@@ -889,6 +998,7 @@ function supportSolidFor(
   const candidates = room.solids.filter(
     (solid) =>
       solidTileKind(solid) !== 'fragile' &&
+      solid.halfCover !== true &&
       solid.y >= enemy.y - TILE / 2 &&
       solid.y <= enemy.y + SUPPORT_TOLERANCE_PX &&
       enemy.x >= solid.x &&
@@ -1290,6 +1400,7 @@ export function checkV04Guarantees(layout: SectorLayout): ValidationViolation[] 
     );
   }
 
+  const fragileRoomsChecked = new Set<string>();
   for (const solid of fragile) {
     // Correspondência geométrica: um `JSON.parse(JSON.stringify(layout))`
     // clona `solids` e `room.solids` em objetos distintos, então identidade
@@ -1310,6 +1421,30 @@ export function checkV04Guarantees(layout: SectorLayout): ValidationViolation[] 
           'v04-guarantee',
           `Parede frágil em ${solid.x},${solid.y} não está num ramo opcional.`,
           room ? [room.id] : undefined,
+        ),
+      );
+      continue;
+    }
+
+    // P6.2/WP2 (item 6): recompensa tangível atrás de toda parede frágil.
+    if (fragileRoomsChecked.has(room.id)) {
+      continue;
+    }
+    fragileRoomsChecked.add(room.id);
+    const hasRewardContainer = layout.containers.some(
+      (container) =>
+        container.roomId === room.id &&
+        (container.profileId === 'military' ||
+          container.profileId === 'tech' ||
+          container.profileId === 'medical'),
+    );
+    const shortcutSaving = fragileShortcutSaving(layout, graph, room.id);
+    if (!hasRewardContainer && shortcutSaving < 2) {
+      violations.push(
+        violation(
+          'v04-guarantee',
+          `Sala "${room.id}" selada por parede frágil sem recompensa tangível (container military/tech/medical ou atalho >= 2 arestas).`,
+          [room.id],
         ),
       );
     }
@@ -1379,6 +1514,40 @@ export function checkV04Guarantees(layout: SectorLayout): ValidationViolation[] 
   }
 
   return violations;
+}
+
+/**
+ * P6.2/WP2: quanto o atalho pela sala frágil economiza (em arestas do grafo
+ * principal) versus o caminho sem ela. Retorna >= 2 quando o atalho é real.
+ */
+function fragileShortcutSaving(
+  layout: SectorLayout,
+  graph: RoomGraph,
+  roomId: string,
+): number {
+  const base = bfsDistances(graph.main, graph.spawnRoomId);
+  const adjacency = new Map<string, string[]>();
+  for (const [id, neighbors] of graph.main) {
+    if (id === roomId) {
+      continue;
+    }
+    adjacency.set(
+      id,
+      neighbors.filter((neighbor) => neighbor !== roomId),
+    );
+  }
+  const without = bfsDistances(adjacency, graph.spawnRoomId);
+  let best = 0;
+  for (const [id, dist] of base) {
+    if (id === roomId || id === graph.spawnRoomId) {
+      continue;
+    }
+    const alt = without.get(id) ?? -1;
+    if (alt >= 0 && dist >= 0) {
+      best = Math.max(best, alt - dist);
+    }
+  }
+  return best;
 }
 
 function doorwayAt(
@@ -1905,6 +2074,7 @@ function checkContainerContent(layout: SectorLayout, violations: ValidationViola
       (solid) =>
         (solid.tile === 'floor' || solid.tile === 'metal') &&
         solidTileKind(solid) !== 'fragile' &&
+        solid.halfCover !== true &&
         solid.height <= TILE &&
         solid.y === container.y + TILE &&
         container.x >= solid.x &&
@@ -2008,6 +2178,8 @@ function checkContainerContent(layout: SectorLayout, violations: ValidationViola
 export function validateLayout(layout: SectorLayout): ValidationResult {
   const violations: ValidationViolation[] = [
     ...checkWorld(layout),
+    ...checkRoomFeatures(layout),
+    ...checkRoomThemes(layout),
     ...checkRoomCount(layout),
     ...checkOverlap(layout),
     ...checkDoorwayAlignment(layout),

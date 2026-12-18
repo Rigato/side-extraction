@@ -687,28 +687,40 @@ interface RoomPriority {
   readonly order: number;
 }
 
+function hazardBasinFeaturesOf(room: SectorRoom) {
+  return (room.features ?? []).filter(
+    (feature) => feature.kind === 'hazard_basin',
+  );
+}
+
 function roomPriority(room: SectorRoom, biome: BiomeId): number | null {
   switch (biome) {
     case 'mall':
       if (room.kind === 'hall') return 0;
       if (room.kind === 'corridor') return 1;
-      return null;
+      break;
     case 'metro':
       // Prioriza corredores e salas longas antes de salas curtas.
       if (room.kind === 'corridor') return 0;
       if (room.kind === 'hall') return 1;
       if (room.kind === 'walkway') return 2;
       if (room.kind === 'vault') return 3;
-      return null;
+      break;
     case 'labs':
       if (room.kind === 'hall') return 0;
       if (room.kind === 'corridor') return 1;
       if (room.kind === 'walkway') return 2;
       if (room.kind === 'vault') return 3;
-      return null;
+      break;
     default:
-      return null;
+      break;
   }
+  // P6.2/WP3: salas com `hazard_basin` (ex.: bridge_hazard no mall/walkway)
+  // entram na fila mesmo quando o `kind` não teria hazard de bioma.
+  if (hazardBasinFeaturesOf(room).length > 0) {
+    return 4;
+  }
+  return null;
 }
 
 function hazardCountForRoom(
@@ -790,8 +802,15 @@ export function biomeHazardPositionAllowed(
 
   for (const doorway of room.doorways) {
     const center = doorway.x + doorway.width / 2;
+    // P6.2/WP3: escotilhas verticais (top/bottom) podem cruzar a projeção da
+    // bacia (ex.: bridge_hazard); exigem folga do corpo da zona, mas não a
+    // folga lateral extra de portas de piso.
+    const verticalHatch =
+      doorway.side === 'top' || doorway.side === 'bottom';
     const limit =
-      doorway.width / 2 + span + BIOME_HAZARD_TUNING.doorClearancePx;
+      doorway.width / 2 +
+      span +
+      (verticalHatch ? 0 : BIOME_HAZARD_TUNING.doorClearancePx);
     if (Math.abs(center - x) < limit) {
       return false;
     }
@@ -819,8 +838,12 @@ export function biomeHazardPositionAllowed(
     return false;
   }
 
+  const floorTop = room.bounds.y + room.bounds.height - 48;
   for (const container of layout.containers) {
     if (container.roomId !== room.id) {
+      continue;
+    }
+    if (Math.abs(container.y + 48 - floorTop) > 96) {
       continue;
     }
     if (
@@ -835,6 +858,9 @@ export function biomeHazardPositionAllowed(
     if (enemy.roomId !== room.id) {
       continue;
     }
+    if (Math.abs(enemy.y - floorTop) > 96) {
+      continue;
+    }
     if (
       Math.abs(enemy.x - x) < span + BIOME_HAZARD_TUNING.propClearancePx
     ) {
@@ -847,6 +873,122 @@ export function biomeHazardPositionAllowed(
       Math.abs(other.x - x) >=
       other.radiusPx + span + BIOME_HAZARD_TUNING.propClearancePx,
   );
+}
+
+/**
+ * P6.2/WP3: escolhe o centro de uma zona ancorada numa feature `hazard_basin`.
+ * Prefere o centro da bacia (ou a faixa interna quando o raio cabe), sempre
+ * respeitando o predicado puro de portas/spawn/containers/inimigos/extração.
+ */
+function basinHazardPositionAllowed(
+  layout: SectorLayout,
+  room: SectorRoom,
+  x: number,
+  radiusPx: number,
+  placed: readonly { readonly x: number; readonly radiusPx: number }[],
+): boolean {
+  if (!Number.isFinite(x)) {
+    return false;
+  }
+  const span = Math.max(1, radiusPx);
+
+  for (const doorway of room.doorways) {
+    const verticalHatch = doorway.side === 'top' || doorway.side === 'bottom';
+    const center = doorway.x + doorway.width / 2;
+    const limit =
+      doorway.width / 2 +
+      span +
+      (verticalHatch ? 0 : BIOME_HAZARD_TUNING.doorClearancePx);
+    if (Math.abs(center - x) < limit) {
+      return false;
+    }
+  }
+
+  for (const point of layout.extractionPoints) {
+    if (point.roomId !== room.id) {
+      continue;
+    }
+    if (
+      Math.abs(point.x - x) <
+      span + BIOME_HAZARD_TUNING.extractionClearancePx
+    ) {
+      return false;
+    }
+  }
+
+  if (
+    layout.spawn.y >= room.bounds.y &&
+    layout.spawn.y <= room.bounds.y + room.bounds.height &&
+    Math.abs(layout.spawn.x - x) <
+      span + BIOME_HAZARD_TUNING.spawnClearancePx
+  ) {
+    return false;
+  }
+
+  // Enemies/containers podem ocupar a bacia (o hazard os afeta também);
+  // a âncora obrigatória prioriza portas/spawn/extração e não sobrepor zonas.
+  return placed.every(
+    (other) =>
+      Math.abs(other.x - x) >=
+      other.radiusPx + span + BIOME_HAZARD_TUNING.propClearancePx,
+  );
+}
+
+function pickBasinHazardX(
+  layout: SectorLayout,
+  room: SectorRoom,
+  feature: { readonly x: number; readonly y: number; readonly width: number; readonly height: number },
+  radiusPx: number,
+  placed: readonly { readonly x: number; readonly radiusPx: number }[],
+  rng: Rng,
+): number | null {
+  const roomMin = room.bounds.x + BIOME_HAZARD_TUNING.edgeMarginPx;
+  const roomMax =
+    room.bounds.x + room.bounds.width - BIOME_HAZARD_TUNING.edgeMarginPx;
+  if (roomMax < roomMin) {
+    return null;
+  }
+
+  const scanMin = Math.max(roomMin, feature.x);
+  const scanMax = Math.min(roomMax, feature.x + feature.width);
+  if (scanMax < scanMin) {
+    return null;
+  }
+
+  const values = new Set<number>();
+  const add = (value: number): void => {
+    values.add(quantize(value, scanMin, scanMax));
+  };
+  add(scanMin);
+  add(scanMax);
+  add((scanMin + scanMax) / 2);
+  const gridStart = Math.ceil(scanMin / BIOME_HAZARD_TUNING.gridPx) * BIOME_HAZARD_TUNING.gridPx;
+  for (let value = gridStart; value <= scanMax; value += BIOME_HAZARD_TUNING.gridPx) {
+    add(value);
+  }
+
+  const center = feature.x + feature.width / 2;
+  const scored: Array<{ x: number; distance: number }> = [];
+  for (const x of values) {
+    if (
+      !basinHazardPositionAllowed(layout, room, x, radiusPx, placed)
+    ) {
+      continue;
+    }
+    scored.push({ x, distance: Math.abs(x - center) });
+  }
+  if (scored.length === 0) {
+    return null;
+  }
+  scored.sort((a, b) => a.distance - b.distance || a.x - b.x);
+  const best = scored[0];
+  if (!best) {
+    return null;
+  }
+  const pool = scored
+    .filter((entry) => entry.distance <= best.distance + 12)
+    .slice(0, 4);
+  return (pool[randomInt(0, pool.length - 1, rng)] ?? best).x;
 }
 
 /**
@@ -894,50 +1036,88 @@ export function generateBiomeHazardZones(
   });
 
   const out: BiomeHazardZoneDefinition[] = [];
-  for (const { room } of ordered) {
+  const mandatoryZonesOf = (room: SectorRoom): number =>
+    hazardBasinFeaturesOf(room).length;
+
+  for (let orderIndex = 0; orderIndex < ordered.length; orderIndex += 1) {
     if (out.length >= cap) {
       break;
     }
+    const entry = ordered[orderIndex];
+    if (!entry) {
+      continue;
+    }
+    const { room } = entry;
+    const basins = hazardBasinFeaturesOf(room);
+    const futureMandatory = ordered
+      .slice(orderIndex + 1)
+      .reduce((sum, next) => sum + mandatoryZonesOf(next.room), 0);
 
     const rng = mulberry32(
       seedForRoom(layout.seed, `${room.id}:biome-hazards:${biome}`),
     );
-    const count = hazardCountForRoom(room, biome, rng);
+    let count = hazardCountForRoom(room, biome, rng);
+    if (basins.length > 0) {
+      count = Math.max(count, basins.length);
+    }
+    // P6.2/WP3: reserva espaço no teto para as zonas obrigatórias de bacia
+    // ainda não processadas, sem reordenar as demais zonas existentes.
+    const maxCount = cap - out.length - futureMandatory;
+    if (basins.length === 0) {
+      count = Math.min(count, Math.max(0, maxCount));
+    } else {
+      count = Math.min(count, Math.max(basins.length, maxCount));
+    }
     const placed: { readonly x: number; readonly radiusPx: number }[] = [];
     const floorTop = room.bounds.y + room.bounds.height - 48;
 
     for (let index = 0; index < count && out.length < cap; index += 1) {
       const dims = hazardDimensions(kind, rng);
-      const half = dims.radiusPx;
-      const minX =
-        room.bounds.x + BIOME_HAZARD_TUNING.edgeMarginPx + half;
-      const maxX =
-        room.bounds.x +
-        room.bounds.width -
-        BIOME_HAZARD_TUNING.edgeMarginPx -
-        half;
-      if (maxX < minX) {
-        continue;
-      }
-
       let chosen: number | null = null;
-      for (let attempt = 0; attempt < 10; attempt += 1) {
-        const candidate = quantize(
-          minX + rng() * (maxX - minX),
-          minX,
-          maxX,
-        );
-        if (
-          biomeHazardPositionAllowed(
+      if (index < basins.length) {
+        const basinFeature = basins[index];
+        if (basinFeature) {
+          chosen = pickBasinHazardX(
             layout,
             room,
-            candidate,
-            half,
+            basinFeature,
+            dims.radiusPx,
             placed,
-          )
-        ) {
-          chosen = candidate;
-          break;
+            rng,
+          );
+        }
+      }
+      if (chosen === null) {
+        const half = dims.radiusPx;
+        const minX =
+          room.bounds.x + BIOME_HAZARD_TUNING.edgeMarginPx + half;
+        const maxX =
+          room.bounds.x +
+          room.bounds.width -
+          BIOME_HAZARD_TUNING.edgeMarginPx -
+          half;
+        if (maxX < minX) {
+          continue;
+        }
+
+        for (let attempt = 0; attempt < 10; attempt += 1) {
+          const candidate = quantize(
+            minX + rng() * (maxX - minX),
+            minX,
+            maxX,
+          );
+          if (
+            biomeHazardPositionAllowed(
+              layout,
+              room,
+              candidate,
+              half,
+              placed,
+            )
+          ) {
+            chosen = candidate;
+            break;
+          }
         }
       }
       if (chosen === null) {
@@ -945,7 +1125,7 @@ export function generateBiomeHazardZones(
       }
 
       const seed = randomInt(0, 0xffffffff, rng);
-      placed.push({ x: chosen, radiusPx: half });
+      placed.push({ x: chosen, radiusPx: dims.radiusPx });
       out.push({
         id: `hazard-${kind}-${room.id}-${index}`,
         biome,

@@ -36,6 +36,7 @@ import type {
 } from '../sector';
 import {
   buildSectorGraph,
+  MAX_CONTAINERS,
   nodeById,
   type ContainerPlan,
   type GridLeafPlan,
@@ -45,6 +46,7 @@ import {
 } from './graphBuilder';
 import {
   collectSurfaces,
+  HALF_COVER_HEIGHT_PX,
   instantiateRoom,
   instantiateStitch,
   TILE_SIZE,
@@ -56,6 +58,11 @@ import {
   type RoomDoorSpec,
   type StitchDoorSpec,
 } from './roomTemplates';
+import {
+  deriveRoomTheme,
+  deriveStitchProfile,
+  fragileRewardProfileIdForTheme,
+} from './roomTheme';
 import {
   mulberry32,
   randomInt,
@@ -514,6 +521,20 @@ function instantiateRoomPx(
 
   const solids: SectorSolid[] = instantiated.solids.map((solid) => {
     const px = tileRectToPx(solid, originX, originY);
+    if (solid.halfCover) {
+      // P6.2/WP2: meia-cobertura real — base no piso (grid), topo 34 px acima.
+      const bottom = px.y + px.height;
+      const height = HALF_COVER_HEIGHT_PX;
+      return {
+        x: px.x,
+        y: bottom - height,
+        width: px.width,
+        height,
+        tile: solid.tile,
+        halfCover: true,
+        ...(biome === 'industrial' ? {} : { textureKey: textureKeyForTile(solid.tile, biome) }),
+      };
+    }
     return {
       x: px.x,
       y: px.y,
@@ -539,6 +560,18 @@ function instantiateRoomPx(
 
   const features: SectorRoomFeature[] | undefined = instantiated.features?.map((feature) => {
     const px = tileRectToPx(feature, originX, originY);
+    if (feature.halfCover) {
+      const bottom = px.y + px.height;
+      const height = HALF_COVER_HEIGHT_PX;
+      return {
+        kind: feature.kind,
+        x: px.x,
+        y: bottom - height,
+        width: px.width,
+        height,
+        halfCover: true,
+      };
+    }
     return {
       kind: feature.kind,
       x: px.x,
@@ -553,6 +586,7 @@ function instantiateRoomPx(
       id: placement.nodeId,
       kind: placement.kind,
       templateId: placement.templateId,
+      theme: deriveRoomTheme(seed, placement.nodeId, placement.templateId, biome),
       bounds: {
         x: originX,
         y: originY,
@@ -569,6 +603,7 @@ function instantiateRoomPx(
 
 function instantiateStitchPx(
   stitch: StitchPlacement,
+  seed: number,
   offsetX: number,
   offsetY: number,
   biome: BiomeId,
@@ -576,6 +611,7 @@ function instantiateStitchPx(
   const instantiated = instantiateStitch(stitch.widthTiles, stitch.heightTiles, stitch.doors);
   const originX = stitch.x + offsetX;
   const originY = stitch.y + offsetY;
+  const stitchProfile = deriveStitchProfile(seed, stitch.id);
 
   const solids: SectorSolid[] = instantiated.solids.map((solid) => {
     const px = tileRectToPx(solid, originX, originY);
@@ -588,6 +624,39 @@ function instantiateStitchPx(
       ...(biome === 'industrial' ? {} : { textureKey: textureKeyForTile(solid.tile, biome) }),
     };
   });
+
+  const features: SectorRoomFeature[] = [];
+
+  // P6.2/WP3: "passagem tática" — meia-cobertura real (34 px) validada pelo
+  // contrato `halfCover`/feature `cover`. Fica numa faixa lateral interna,
+  // deixando sempre a outra faixa livre de porta a porta (sem bloquear a
+  // navegabilidade do corredor).
+  if (stitchProfile === 'tactical') {
+    const widthTiles = stitch.widthTiles;
+    const laneHash = seedForRoom(seed, `${stitch.id}:cover-lane`);
+    const interiorColumn =
+      widthTiles >= 6 ? 2 + (laneHash & 1) : 1 + (laneHash & 1);
+    const floorTop = originY + (stitch.heightTiles - 1) * TILE;
+    const x = originX + interiorColumn * TILE;
+    const y = floorTop - HALF_COVER_HEIGHT_PX;
+    solids.push({
+      x,
+      y,
+      width: TILE,
+      height: HALF_COVER_HEIGHT_PX,
+      tile: 'wall',
+      halfCover: true,
+      ...(biome === 'industrial' ? {} : { textureKey: textureKeyForTile('wall', biome) }),
+    });
+    features.push({
+      kind: 'cover',
+      x,
+      y,
+      width: TILE,
+      height: HALF_COVER_HEIGHT_PX,
+      halfCover: true,
+    });
+  }
 
   const doorways: SectorDoorway[] = instantiated.doorways.map((doorway) => {
     const px = tileRectToPx(doorway.rect, originX, originY);
@@ -604,6 +673,8 @@ function instantiateStitchPx(
   return {
     id: stitch.id,
     kind: 'corridor',
+    theme: deriveRoomTheme(seed, stitch.id, 'stitch', biome),
+    stitchProfile,
     bounds: {
       x: originX,
       y: originY,
@@ -612,6 +683,7 @@ function instantiateStitchPx(
     },
     solids,
     doorways,
+    ...(features.length > 0 ? { features } : {}),
   };
 }
 
@@ -691,6 +763,7 @@ function containerSupport(
     (solid) =>
       (solid.tile === 'floor' || solid.tile === 'metal') &&
       solidTileKind(solid) !== 'fragile' &&
+      solid.halfCover !== true &&
       solid.height <= TILE &&
       solid.y === y + CONTAINER_SIZE &&
       x >= solid.x &&
@@ -878,6 +951,191 @@ function resolvePlanMetadata(
   };
 }
 
+/** P6.2/WP2: arquétipos ranged/táticos priorizam overwatch; CQB prioriza piso. */
+const TACTICAL_ENEMY_ARCHETYPES: ReadonlySet<string> = new Set([
+  'corporate',
+  'researcher',
+]);
+const PRESSURE_ENEMY_ARCHETYPES: ReadonlySet<string> = new Set([
+  'scavenger',
+  'mutant_stalker',
+  'mutant_brute',
+]);
+
+function doorwayCenter(doorway: SectorDoorway): { x: number; y: number } {
+  return {
+    x: doorway.x + doorway.width / 2,
+    y: doorway.y + doorway.height / 2,
+  };
+}
+
+/**
+ * P6.2/WP2: `facing` inicial aponta para a porta de entrada mais próxima,
+ * priorizando a entrada no grafo (aresta para o nó pai/menor profundidade).
+ */
+function facingTowardRoomEntrance(
+  room: SectorRoom,
+  node: SectorGraphNode,
+  graph: SectorGraph,
+  x: number,
+  y: number,
+): 1 | -1 {
+  const entranceSides = new Set<DoorSide>();
+  for (const edge of graph.edges) {
+    let otherId: string | null = null;
+    let side: DoorSide | undefined;
+    if (edge.from === node.id) {
+      otherId = edge.to;
+      side = edge.fromSide as DoorSide | undefined;
+    } else if (edge.to === node.id) {
+      otherId = edge.from;
+      side = edge.toSide as DoorSide | undefined;
+    }
+    if (!otherId || !side) {
+      continue;
+    }
+    const otherNode = graph.nodes.find((candidate) => candidate.id === otherId);
+    if (!otherNode) {
+      continue;
+    }
+    if (otherNode.depth < node.depth || otherId === node.parentId) {
+      entranceSides.add(side);
+    }
+  }
+
+  const allDoorways = room.doorways;
+  const entranceDoorways =
+    entranceSides.size > 0
+      ? allDoorways.filter(
+          (doorway) =>
+            doorway.side !== undefined && entranceSides.has(doorway.side),
+        )
+      : [];
+  const pool = entranceDoorways.length > 0 ? entranceDoorways : allDoorways;
+  if (pool.length === 0) {
+    const centerX = room.bounds.x + room.bounds.width / 2;
+    return x < centerX ? 1 : -1;
+  }
+
+  let nearest = pool[0]!;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const doorway of pool) {
+    const center = doorwayCenter(doorway);
+    const dist = (center.x - x) ** 2 + (center.y - y) ** 2;
+    if (
+      dist < bestDist ||
+      (dist === bestDist &&
+        (doorway.x < nearest.x || (doorway.x === nearest.x && doorway.y < nearest.y)))
+    ) {
+      bestDist = dist;
+      nearest = doorway;
+    }
+  }
+  const center = doorwayCenter(nearest);
+  if (Math.abs(center.x - x) <= 0.5) {
+    const roomCenterX = room.bounds.x + room.bounds.width / 2;
+    return x < roomCenterX ? 1 : -1;
+  }
+  return x < center.x ? 1 : -1;
+}
+
+/**
+ * P6.2/WP2: divide um segmento caminhável nas faixas livres de meia-cobertura
+ * (os sólidos `halfCover` continuam bloqueando o corpo/patrulha, mas não a
+ * análise de piso). Segmentos menores que 1 tile são descartados.
+ */
+function patrolSegmentsForSurface(
+  room: SectorRoom,
+  surface: { x: number; y: number; width: number },
+): Array<{ x: number; y: number; width: number }> {
+  const start = surface.x;
+  const end = surface.x + surface.width;
+  const blockers = room.solids
+    .filter(
+      (solid) =>
+        solid.halfCover === true &&
+        solid.y + solid.height === surface.y &&
+        solid.x < end &&
+        solid.x + solid.width > start,
+    )
+    .map((solid) => ({
+      start: Math.max(start, solid.x),
+      end: Math.min(end, solid.x + solid.width),
+    }))
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+  if (blockers.length === 0) {
+    return [surface];
+  }
+  const segments: Array<{ x: number; y: number; width: number }> = [];
+  let cursor = start;
+  const consider = (segStart: number, segEnd: number): void => {
+    const width = segEnd - segStart;
+    if (width >= 2 * TILE) {
+      segments.push({ x: segStart, y: surface.y, width });
+    }
+  };
+  for (const blocker of blockers) {
+    consider(cursor, blocker.start);
+    cursor = Math.max(cursor, blocker.end);
+  }
+  consider(cursor, end);
+  return segments;
+}
+
+/** Ponto alinhado mais próximo de cobertura/porta para arquétipos CQB. */
+function preferredPressureX(
+  room: SectorRoom,
+  surface: { x: number; y: number; width: number },
+  alignedMin: number,
+  alignedMax: number,
+): number | null {
+  if (alignedMax < alignedMin) {
+    return null;
+  }
+  const center = surface.x + surface.width / 2;
+  let target: number | null = null;
+  let best = Number.POSITIVE_INFINITY;
+  const consider = (anchorX: number): void => {
+    const dist = Math.abs(anchorX - center);
+    if (dist < best) {
+      best = dist;
+      target = anchorX;
+    }
+  };
+  for (const feature of room.features ?? []) {
+    if (feature.kind === 'cover' || feature.kind === 'niche') {
+      consider(feature.x + feature.width / 2);
+    }
+  }
+  for (const doorway of room.doorways) {
+    consider(doorway.x + doorway.width / 2);
+  }
+  if (target === null) {
+    return null;
+  }
+  const snapped = Math.round(target / TILE) * TILE;
+  return Math.min(alignedMax, Math.max(alignedMin, snapped));
+}
+
+/** Proximidade de um segmento de piso a coberturas e portas (menor = melhor). */
+function floorSurfaceProximity(
+  surface: { x: number; y: number; width: number },
+  room: SectorRoom,
+): number {
+  const centerX = surface.x + surface.width / 2;
+  let best = Number.POSITIVE_INFINITY;
+  for (const feature of room.features ?? []) {
+    if (feature.kind !== 'cover' && feature.kind !== 'niche') {
+      continue;
+    }
+    best = Math.min(best, Math.abs(centerX - (feature.x + feature.width / 2)));
+  }
+  for (const doorway of room.doorways) {
+    best = Math.min(best, Math.abs(centerX - (doorway.x + doorway.width / 2)));
+  }
+  return best;
+}
+
 function buildPopulation(
   graph: SectorGraph,
   roomsById: Map<string, SectorRoom>,
@@ -895,12 +1153,26 @@ function buildPopulation(
     }
 
     const rng = mulberry32(seedForRoom(seed, `${node.id}:pop`));
-    const surfaces = collectSurfaces(room.solids, room.bounds, {
-      minWidthPx: 3 * TILE,
+    const rawSurfaces = collectSurfaces(room.solids, room.bounds, {
+      minWidthPx: 2 * TILE,
       maxHeightPx: TILE,
     });
+    const splitSurfaces = rawSurfaces.flatMap((surface) =>
+      patrolSegmentsForSurface(room, surface),
+    );
+    const surfaces = splitSurfaces.length > 0 ? splitSurfaces : rawSurfaces;
     const orderedSurfaces = [...surfaces].sort((a, b) => a.y - b.y || a.x - b.x);
     const floorTop = room.bounds.y + room.bounds.height - TILE;
+    const floorSurfaces = orderedSurfaces.filter((surface) => surface.y >= floorTop);
+    const elevatedSurfaces = orderedSurfaces.filter((surface) => surface.y < floorTop);
+    const pressureFloorSurfaces = [...floorSurfaces].sort(
+      (a, b) =>
+        floorSurfaceProximity(a, room) - floorSurfaceProximity(b, room) ||
+        a.x - b.x ||
+        a.y - b.y,
+    );
+    let tacticalSurfaceIndex = 0;
+    let pressureSurfaceIndex = 0;
 
     const spots = containerSpotsOf(room, extractionPoints);
     const occupiedRects: Array<{ readonly x: number; readonly y: number; readonly width: number; readonly height: number }> = [];
@@ -938,21 +1210,60 @@ function buildPopulation(
     containers.push(...placedContainers);
 
     plan.enemies.forEach((enemy, index) => {
-      const surface = orderedSurfaces[index % Math.max(1, orderedSurfaces.length)] ?? {
+      const fallbackSurface = {
         x: room.bounds.x + TILE,
         y: floorTop,
         width: Math.max(TILE, room.bounds.width - 2 * TILE),
       };
-      const patrolMinX = surface.x + Math.min(TILE, Math.max(0, surface.width - TILE));
-      const patrolMaxX = surface.x + Math.max(0, surface.width - TILE);
-      const spanTiles = Math.max(0, Math.floor((patrolMaxX - patrolMinX) / TILE));
-      let x = patrolMinX;
+      let surface = orderedSurfaces[index % Math.max(1, orderedSurfaces.length)];
+      if (
+        TACTICAL_ENEMY_ARCHETYPES.has(enemy.archetypeId) &&
+        elevatedSurfaces.length > 0
+      ) {
+        surface =
+          elevatedSurfaces[tacticalSurfaceIndex % elevatedSurfaces.length] ??
+          surface;
+        tacticalSurfaceIndex += 1;
+      } else if (
+        PRESSURE_ENEMY_ARCHETYPES.has(enemy.archetypeId) &&
+        pressureFloorSurfaces.length > 0
+      ) {
+        surface =
+          pressureFloorSurfaces[
+            pressureSurfaceIndex % pressureFloorSurfaces.length
+          ] ?? surface;
+        pressureSurfaceIndex += 1;
+      }
+      const chosen = surface ?? fallbackSurface;
+      const margin = Math.min(TILE, Math.max(0, (chosen.width - TILE) / 2));
+      const patrolMinX = chosen.x + margin;
+      const patrolMaxX = chosen.x + chosen.width - margin;
+      const alignedMin = Math.ceil(patrolMinX / TILE) * TILE;
+      const alignedMax = Math.floor(patrolMaxX / TILE) * TILE;
+      const spanTiles =
+        alignedMax >= alignedMin ? Math.floor((alignedMax - alignedMin) / TILE) : 0;
+      let x = alignedMax >= alignedMin ? alignedMin : patrolMinX;
+      const pressurePreferred = PRESSURE_ENEMY_ARCHETYPES.has(enemy.archetypeId)
+        ? preferredPressureX(room, chosen, alignedMin, alignedMax)
+        : null;
 
       for (let attempt = 0; attempt < 6; attempt += 1) {
-        const candidate = patrolMinX + randomInt(0, spanTiles, rng) * TILE;
+        const candidate =
+          attempt === 0 && pressurePreferred !== null
+            ? pressurePreferred
+            : alignedMax >= alignedMin
+              ? alignedMin + randomInt(0, spanTiles, rng) * TILE
+              : patrolMinX;
         const free = occupiedX.every((other) => Math.abs(other - candidate) >= 2 * TILE);
+        const collidesWithHalfCover = room.solids.some(
+          (solid) =>
+            solid.halfCover === true &&
+            solid.y + solid.height === chosen.y &&
+            candidate >= solid.x &&
+            candidate < solid.x + solid.width,
+        );
         x = candidate;
-        if (free) {
+        if (free && !collidesWithHalfCover) {
           break;
         }
       }
@@ -963,8 +1274,8 @@ function buildPopulation(
         roomId: node.id,
         archetypeId: enemy.archetypeId,
         x,
-        y: surface.y,
-        facing: rng() < 0.5 ? 1 : -1,
+        y: chosen.y,
+        facing: facingTowardRoomEntrance(room, node, graph, x, chosen.y),
         patrolMinX,
         patrolMaxX,
         deathSeed: seedForEnemy(seed, `${node.id}:${index}`),
@@ -1078,6 +1389,120 @@ function chooseKeycardContainer(
   return pool[index] ?? null;
 }
 
+function ordinaryContainersInRoom(
+  layout: SectorLayout,
+  roomId: string,
+): SectorContainer[] {
+  return layout.containers
+    .filter(
+      (container) =>
+        container.roomId === roomId &&
+        container.profileId !== undefined &&
+        container.tableId !== 'vault_crate' &&
+        container.tableId !== KEYCARD_LOOT_TABLE_ID,
+    )
+    .sort((a, b) => compareIdsBinary(a.id, b.id));
+}
+
+function hasTangibleRewardProfile(container: SectorContainer): boolean {
+  return (
+    container.profileId === 'military' ||
+    container.profileId === 'tech' ||
+    container.profileId === 'medical'
+  );
+}
+
+function applyRewardProfile(
+  container: SectorContainer,
+  profileId: ReturnType<typeof fragileRewardProfileIdForTheme>,
+): void {
+  const profile = getLootCrateProfile(profileId);
+  container.tableId = profile.tableId;
+  container.title = profile.title;
+  container.profileId = profile.id;
+  container.textureKey = profile.textureKey;
+  delete container.guaranteed;
+}
+
+function findFragileRewardSpot(
+  layout: SectorLayout,
+  room: SectorRoom,
+  seed: number,
+): ContainerSpot | null {
+  if (layout.containers.length >= MAX_CONTAINERS) {
+    return null;
+  }
+  const spots = containerSpotsOf(room, layout.extractionPoints);
+  const occupied = layout.containers.map((container) =>
+    containerRect(container.x, container.y),
+  );
+  const rng = mulberry32(seedForRoom(seed, `${room.id}:fragile-reward`));
+  return chooseContainerSpot(spots, occupied, rng);
+}
+
+function canHostFragileReward(
+  layout: SectorLayout,
+  room: SectorRoom,
+  seed: number,
+): boolean {
+  if (ordinaryContainersInRoom(layout, room.id).length > 0) {
+    return true;
+  }
+  return findFragileRewardSpot(layout, room, seed) !== null;
+}
+
+/**
+ * P6.2/WP2 (item 5): toda sala selada por parede frágil precisa de recompensa
+ * tangível. Preferimos garantir um container temático não-comum
+ * (`military`/`tech`/`medical`) na sala: reaproveitamos um ordinário existente
+ * ou adicionamos um dentro das cotas/template quando há vaga livre.
+ */
+function ensureFragileReward(
+  layout: SectorLayout,
+  room: SectorRoom,
+  seed: number,
+): boolean {
+  const ordinary = ordinaryContainersInRoom(layout, room.id);
+  const rewardProfile = fragileRewardProfileIdForTheme(room.theme);
+  if (ordinary.length > 0) {
+    const target =
+      ordinary.find((container) => hasTangibleRewardProfile(container)) ??
+      ordinary[0];
+    if (!target) {
+      return false;
+    }
+    if (!hasTangibleRewardProfile(target)) {
+      applyRewardProfile(target, rewardProfile);
+    }
+    return true;
+  }
+
+  const spot = findFragileRewardSpot(layout, room, seed);
+  if (!spot) {
+    return false;
+  }
+  const existingIds = new Set(layout.containers.map((container) => container.id));
+  let index = layout.containers.filter((container) => container.roomId === room.id).length;
+  let id = `container-${room.id}-${index}-${(seed >>> 0).toString(36)}`;
+  while (existingIds.has(id)) {
+    index += 1;
+    id = `container-${room.id}-${index}-${(seed >>> 0).toString(36)}`;
+  }
+  const profile = getLootCrateProfile(rewardProfile);
+  layout.containers.push({
+    id,
+    roomId: room.id,
+    title: profile.title,
+    x: spot.x,
+    y: spot.y,
+    seed: seedForContainer(seed, id),
+    tableId: profile.tableId,
+    profileId: profile.id,
+    textureKey: profile.textureKey,
+  });
+  return true;
+}
+
 function addFragileWalls(
   layout: SectorLayout,
   seed: number,
@@ -1088,7 +1513,7 @@ function addFragileWalls(
   const graph = buildRoomGraph(layout);
   const rng = mulberry32(seedForRoom(seed, 'v04:fragile'));
 
-  const eligible = layout.rooms.filter((room): room is SectorRoom => {
+  const eligibleByGraph = layout.rooms.filter((room): room is SectorRoom => {
     if (
       !allowedOptionalRoomIds.has(room.id) ||
       room.id.startsWith(STITCH_ID_PREFIX) ||
@@ -1104,6 +1529,7 @@ function addFragileWalls(
     }
     return isOptionalMainRoom(layout, graph, room.id);
   });
+  const eligible = eligibleByGraph.filter((room) => canHostFragileReward(layout, room, seed));
 
   if (eligible.length === 0) {
     return;
@@ -1130,6 +1556,9 @@ function addFragileWalls(
       .sort((a, b) => a.y - b.y || a.x - b.x)[0];
     if (!doorway) {
       throw new PlacementFailure(`addFragileWalls: sala "${room.id}" sem porta de piso.`);
+    }
+    if (!ensureFragileReward(layout, room, seed)) {
+      continue;
     }
 
     room.solids.push({
@@ -1386,7 +1815,7 @@ function buildLayoutFromSketch(
 
   const stitches = [...sketch.stitches].sort((a, b) => compareIdsBinary(a.id, b.id));
   for (const stitch of stitches) {
-    roomsById.set(stitch.id, instantiateStitchPx(stitch, offsetX, offsetY, biome));
+    roomsById.set(stitch.id, instantiateStitchPx(stitch, seed, offsetX, offsetY, biome));
   }
 
   const roomOrder = [

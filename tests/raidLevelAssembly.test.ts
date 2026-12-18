@@ -47,6 +47,11 @@ import {
 } from '../src/shared/biomes';
 import { buildSector } from '../src/shared/procgen/sectorBuilder';
 import { isPlatformTile } from '../src/shared/platformMath';
+import {
+  HALF_COVER_HEIGHT_PX,
+  HALF_COVER_MAX_HEIGHT_PX,
+  HALF_COVER_MIN_HEIGHT_PX,
+} from '../src/shared/procgen/roomTemplates';
 import { solidTileKind } from '../src/shared/sector';
 import type { SectorLayout, SectorSolid, SectorTile } from '../src/shared/sector';
 
@@ -474,10 +479,24 @@ describe('planLevelAssembly — layout real do buildSector', () => {
       expect(plan.tiles.length, `seed ${seed}`).toBeGreaterThan(0);
 
       for (const tile of plan.tiles) {
-        expect(isTileAligned(tile.x), `seed ${seed} x=${tile.x}`).toBe(true);
-        expect(isTileAligned(tile.y), `seed ${seed} y=${tile.y}`).toBe(true);
-        expect(isTileAligned(tile.width), `seed ${seed} w=${tile.width}`).toBe(true);
-        expect(isTileAligned(tile.height), `seed ${seed} h=${tile.height}`).toBe(true);
+        if (tile.halfCover === true) {
+          // P6.2/WP2: meia-cobertura real preserva a altura gerada (34 px),
+          // com x/width/base alinhados ao grid; sem flag o teste fica estrito.
+          expect(isTileAligned(tile.x), `seed ${seed} halfCover x=${tile.x}`).toBe(true);
+          expect(isTileAligned(tile.width), `seed ${seed} halfCover w=${tile.width}`).toBe(true);
+          expect(
+            isTileAligned(tile.y + tile.height),
+            `seed ${seed} halfCover base=${tile.y + tile.height}`,
+          ).toBe(true);
+          expect(tile.height, `seed ${seed} halfCover h`).toBe(HALF_COVER_HEIGHT_PX);
+          expect(tile.height).toBeGreaterThanOrEqual(HALF_COVER_MIN_HEIGHT_PX);
+          expect(tile.height).toBeLessThanOrEqual(HALF_COVER_MAX_HEIGHT_PX);
+        } else {
+          expect(isTileAligned(tile.x), `seed ${seed} x=${tile.x}`).toBe(true);
+          expect(isTileAligned(tile.y), `seed ${seed} y=${tile.y}`).toBe(true);
+          expect(isTileAligned(tile.width), `seed ${seed} w=${tile.width}`).toBe(true);
+          expect(isTileAligned(tile.height), `seed ${seed} h=${tile.height}`).toBe(true);
+        }
         expect(tile.width, `seed ${seed}`).toBeGreaterThan(0);
         expect(tile.height, `seed ${seed}`).toBeGreaterThan(0);
       }

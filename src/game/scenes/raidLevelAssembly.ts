@@ -123,6 +123,8 @@ export interface PlannedTile {
   readonly oneWay: boolean;
   /** Chave de textura do catálogo resolvida a partir de `tile`/`kind`. */
   readonly textureKey: string;
+  /** P6.2/WP2: meia-cobertura real (~34 px); mantém geometria/altura reais. */
+  readonly halfCover?: boolean;
 }
 
 /**
@@ -241,6 +243,7 @@ export function planLevelAssembly(layout: SectorLayout): PlannedLevel {
       kind,
       oneWay: isPlatformTile(kind),
       textureKey,
+      ...(solid.halfCover ? { halfCover: true } : {}),
     };
   });
 
