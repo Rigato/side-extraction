@@ -1,13 +1,30 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BASE_ARENA_LIGHT_PALETTE,
+  BASE_CEILING_FIXTURE_Y,
+  BASE_CEILING_LIGHTS,
+  BASE_CEILING_Y,
+  BASE_DUST_MOTES,
+  BASE_DUST_MOTE_COUNT,
   BASE_INTERACTION_RANGE_PX,
+  BASE_PARALLAX_LAYERS,
+  BASE_PLATFORM_DRESSING,
+  BASE_PLATFORMS,
   BASE_SCENE_ASSET_SPECS,
   BASE_SHORTCUTS,
   BASE_SPAWN,
   BASE_STATIONS,
+  BASE_VAULT_DOOR_SCALE,
+  BASE_WING_BANNER_Y,
+  BASE_WING_BANNERS,
+  BASE_WING_DOORS,
+  BASE_WING_LED_COLORS,
+  BASE_WING_LIGHT_PALETTES,
+  BASE_WING_SHADE_DEFS,
   BASE_WORLD,
   applyShortcutIntent,
   baseAssetOrigin,
+  buildBaseDustMotes,
   findNearestStation,
   resolveBaseShortcut,
   resolveBaseStations,
@@ -83,7 +100,7 @@ describe('baseSceneMath — estações/NPCs por ala', () => {
       id: 'base_terminal',
       wing: 1,
       kind: 'prop',
-      spriteKey: 'prop_locker',
+      spriteKey: 'prop_terminal',
       label: 'TERMINAL DA BASE',
       prompt: '[E] TERMINAL DA BASE — EXPANSÃO',
       x: 950,
@@ -439,5 +456,203 @@ describe('baseSceneMath — assets P3 e fallback', () => {
     bus.clear();
     expect(bus.getBasePanel()).toBeNull();
     expect(bus.getBaseScene()).toEqual({ active: false, prompt: null });
+  });
+});
+
+describe('baseSceneMath — P6.3 cenário/parallax, portas e iluminação (dados puros)', () => {
+  it('BASE_PARALLAX_LAYERS tem 4 camadas com scrollFactor 0.25/0.45/0.65/1.0 e chaves do catálogo', () => {
+    expect(BASE_PARALLAX_LAYERS.map((layer) => layer.key)).toEqual([
+      'bg_industrial_arches',
+      'bg_industrial_pipes',
+      'bg_industrial_machinery',
+      'bg_base_bunker',
+    ]);
+    expect(BASE_PARALLAX_LAYERS.map((layer) => layer.scrollFactor)).toEqual([
+      0.25, 0.45, 0.65, 1,
+    ]);
+    expect(new Set(BASE_PARALLAX_LAYERS.map((layer) => layer.id)).size).toBe(4);
+    expect(new Set(BASE_PARALLAX_LAYERS.map((layer) => layer.depth)).size).toBe(4);
+
+    for (const layer of BASE_PARALLAX_LAYERS) {
+      expect(layer.alpha, layer.key).toBeGreaterThan(0);
+      expect(layer.alpha, layer.key).toBeLessThanOrEqual(1);
+      expect(Number.isFinite(layer.tint), layer.key).toBe(true);
+      const spec = BASE_SCENE_ASSET_SPECS[layer.key];
+      expect(spec, `${layer.key} sem spec local`).toBeDefined();
+      expect(spec?.kind, layer.key).toBe('bg');
+    }
+  });
+
+  it('BASE_WING_DOORS: Ala 2 em x=1200 e Ala 3 em x=2160 com porta/leitor e LED por estado', () => {
+    expect(BASE_WING_DOORS).toEqual([
+      { wing: 2, x: 1200, label: 'ALA 2' },
+      { wing: 3, x: 2160, label: 'ALA 3' },
+    ]);
+    for (const door of BASE_WING_DOORS) {
+      expect(door.x).toBeGreaterThan(0);
+      expect(door.x).toBeLessThan(BASE_WORLD.width);
+    }
+    expect(BASE_VAULT_DOOR_SCALE).toBeGreaterThan(1);
+    expect(BASE_SCENE_ASSET_SPECS.prop_vault_door).toMatchObject({
+      kind: 'prop',
+      width: 48,
+      height: 96,
+    });
+    expect(BASE_SCENE_ASSET_SPECS.prop_keycard_reader).toMatchObject({
+      kind: 'prop',
+      width: 12,
+      height: 16,
+    });
+
+    // Vermelho quando bloqueada; verde (Ala 2) e ciano (Ala 3) ao destravar.
+    expect(BASE_WING_LED_COLORS.locked).not.toBe(BASE_WING_LED_COLORS.wing2Unlocked);
+    expect(BASE_WING_LED_COLORS.locked).not.toBe(BASE_WING_LED_COLORS.wing3Unlocked);
+    expect(BASE_WING_LED_COLORS.wing2Unlocked).not.toBe(BASE_WING_LED_COLORS.wing3Unlocked);
+    const red = BASE_WING_LED_COLORS.locked;
+    const green = BASE_WING_LED_COLORS.wing2Unlocked;
+    const cyan = BASE_WING_LED_COLORS.wing3Unlocked;
+    expect((red >> 16) & 0xff).toBeGreaterThan((red >> 8) & 0xff);
+    expect((green >> 8) & 0xff).toBeGreaterThan((green >> 16) & 0xff);
+    expect((cyan >> 8) & 0xff).toBeGreaterThan((cyan >> 16) & 0xff);
+    expect(cyan & 0xff).toBeGreaterThan((cyan >> 16) & 0xff);
+  });
+
+  it('BASE_WING_SHADE_DEFS cobrem Alas 2/3 até o piso sem invadir a Ala 1', () => {
+    expect(BASE_WING_SHADE_DEFS.map((shade) => shade.wing)).toEqual([2, 3]);
+    for (const shade of BASE_WING_SHADE_DEFS) {
+      expect(shade.y).toBe(BASE_CEILING_Y);
+      expect(shade.height).toBe(BASE_WORLD.floorTop - BASE_CEILING_Y);
+      expect(shade.width).toBeGreaterThan(0);
+      expect(shade.x).toBeGreaterThanOrEqual(1200);
+      expect(shade.x + shade.width).toBeLessThanOrEqual(BASE_WORLD.width);
+      expect(shade.y + shade.height).toBe(BASE_WORLD.floorTop);
+    }
+    const [wing2, wing3] = BASE_WING_SHADE_DEFS;
+    expect(wing2?.x).toBe(BASE_WING_DOORS[0]?.x);
+    expect(wing3?.x).toBe(BASE_WING_DOORS[1]?.x);
+    expect((wing2?.x ?? 0) + (wing2?.width ?? 0)).toBe(wing3?.x);
+  });
+
+  it('BASE_WING_BANNERS ficam em altura legível de câmera (560–620) e dentro do mundo', () => {
+    expect(BASE_WING_BANNER_Y).toBeGreaterThanOrEqual(560);
+    expect(BASE_WING_BANNER_Y).toBeLessThanOrEqual(620);
+    expect(BASE_WING_BANNERS.map((banner) => banner.wing)).toEqual([1, 2, 3]);
+    for (const banner of BASE_WING_BANNERS) {
+      expect(banner.title.length).toBeGreaterThan(0);
+      expect(banner.width).toBeGreaterThan(0);
+      expect(banner.x - banner.width / 2).toBeGreaterThanOrEqual(0);
+      expect(banner.x + banner.width / 2).toBeLessThanOrEqual(BASE_WORLD.width);
+    }
+  });
+
+  it('BASE_CEILING_LIGHTS: paletas distintas por Ala e pulso vermelho-âmbar só na Arena', () => {
+    expect(BASE_CEILING_LIGHTS.length).toBeGreaterThanOrEqual(12);
+    expect(BASE_CEILING_LIGHTS.filter((light) => light.wing === 1).length).toBeGreaterThan(0);
+    expect(BASE_CEILING_LIGHTS.filter((light) => light.wing === 2).length).toBeGreaterThan(0);
+    expect(BASE_CEILING_LIGHTS.filter((light) => light.zone === 'medical').length).toBeGreaterThan(0);
+    expect(BASE_CEILING_LIGHTS.filter((light) => light.zone === 'arena').length).toBeGreaterThan(0);
+
+    for (const light of BASE_CEILING_LIGHTS) {
+      expect(light.x, light.id).toBeGreaterThan(0);
+      expect(light.x, light.id).toBeLessThan(BASE_WORLD.width);
+      expect(light.y, light.id).toBe(BASE_CEILING_FIXTURE_Y);
+      expect(light.y, light.id).toBeLessThan(BASE_CEILING_Y);
+      expect(light.coneAlpha, light.id).toBeGreaterThan(0);
+      expect(light.coneAlpha, light.id).toBeLessThanOrEqual(1);
+      expect(light.glowAlpha, light.id).toBeGreaterThan(0);
+      expect(light.glowAlpha, light.id).toBeLessThanOrEqual(1);
+      expect(light.pulse, light.id).toBe(light.zone === 'arena');
+      if (light.wing === 1) expect(light.zone, light.id).toBe('shelter');
+      if (light.wing === 2) expect(light.zone, light.id).toBe('workshop');
+      if (light.wing === 3) expect(['medical', 'arena'], light.id).toContain(light.zone);
+
+      const palette =
+        light.zone === 'arena'
+          ? BASE_ARENA_LIGHT_PALETTE
+          : BASE_WING_LIGHT_PALETTES[light.wing];
+      expect(light.fixtureTint, light.id).toBe(palette.fixture);
+      expect(light.coneTint, light.id).toBe(palette.cone);
+      expect(light.glowTint, light.id).toBe(palette.glow);
+    }
+
+    const signature = (palette: { fixture: number; cone: number; glow: number }): string =>
+      `${palette.fixture.toString(16)}:${palette.cone.toString(16)}:${palette.glow.toString(16)}`;
+    const signatures = [
+      signature(BASE_WING_LIGHT_PALETTES[1]),
+      signature(BASE_WING_LIGHT_PALETTES[2]),
+      signature(BASE_WING_LIGHT_PALETTES[3]),
+      signature(BASE_ARENA_LIGHT_PALETTE),
+    ];
+    expect(new Set(signatures).size).toBe(4);
+  });
+
+  it('BASE_PLATFORM_DRESSING usa chaves permitidas e fica dentro das 6 plataformas', () => {
+    const allowed = new Set([
+      'prop_crate',
+      'prop_base_ammo_crate',
+      'prop_sign_industrial',
+    ]);
+    expect(BASE_PLATFORM_DRESSING.length).toBeGreaterThanOrEqual(BASE_PLATFORMS.length);
+    for (const dressing of BASE_PLATFORM_DRESSING) {
+      expect(allowed.has(dressing.key), dressing.key).toBe(true);
+      expect(BASE_SCENE_ASSET_SPECS[dressing.key], dressing.key).toBeDefined();
+      expect(dressing.scale, dressing.key).toBeGreaterThan(0);
+      expect(Number.isFinite(dressing.tint), dressing.key).toBe(true);
+      const host = BASE_PLATFORMS.find(
+        (platform) =>
+          dressing.x >= platform.x &&
+          dressing.x <= platform.x + platform.width &&
+          dressing.y >= platform.y &&
+          dressing.y <= platform.y + platform.height,
+      );
+      expect(host, `${dressing.key}@${dressing.x},${dressing.y}`).toBeDefined();
+    }
+    for (const platform of BASE_PLATFORMS) {
+      const onPlatform = BASE_PLATFORM_DRESSING.filter(
+        (dressing) =>
+          dressing.x >= platform.x &&
+          dressing.x <= platform.x + platform.width &&
+          dressing.y >= platform.y &&
+          dressing.y <= platform.y + platform.height,
+      );
+      expect(onPlatform.length, platform.id).toBeGreaterThan(0);
+    }
+  });
+
+  it('buildBaseDustMotes é determinístico, finito e contido no mundo', () => {
+    const first = buildBaseDustMotes();
+    const second = buildBaseDustMotes();
+    expect(first).toEqual(second);
+    expect(first).toHaveLength(BASE_DUST_MOTE_COUNT);
+    expect(BASE_DUST_MOTES).toEqual(buildBaseDustMotes());
+    expect(buildBaseDustMotes(123)).toEqual(buildBaseDustMotes(123));
+    expect(buildBaseDustMotes(123)).not.toEqual(first);
+    expect(BASE_DUST_MOTE_COUNT).toBeGreaterThan(0);
+
+    const allowedTints = [
+      BASE_WING_LIGHT_PALETTES[1].glow,
+      BASE_WING_LIGHT_PALETTES[2].glow,
+      BASE_WING_LIGHT_PALETTES[3].glow,
+      BASE_ARENA_LIGHT_PALETTE.glow,
+    ];
+    expect(first.map((mote) => mote.id)).toEqual(
+      Array.from({ length: BASE_DUST_MOTE_COUNT }, (_, index) => index),
+    );
+    for (const mote of first) {
+      expect(Number.isFinite(mote.x), `x#${mote.id}`).toBe(true);
+      expect(Number.isFinite(mote.y), `y#${mote.id}`).toBe(true);
+      expect(mote.x, `x#${mote.id}`).toBeGreaterThanOrEqual(64);
+      expect(mote.x, `x#${mote.id}`).toBeLessThanOrEqual(BASE_WORLD.width - 64);
+      expect(mote.y, `y#${mote.id}`).toBeGreaterThanOrEqual(150);
+      expect(mote.y, `y#${mote.id}`).toBeLessThanOrEqual(BASE_WORLD.floorTop - 90);
+      expect(mote.radius, `radius#${mote.id}`).toBeGreaterThan(0);
+      expect(mote.phase, `phase#${mote.id}`).toBeGreaterThanOrEqual(0);
+      expect(mote.phase, `phase#${mote.id}`).toBeLessThanOrEqual(Math.PI * 2);
+      expect(mote.speed, `speed#${mote.id}`).toBeGreaterThan(0);
+      expect(mote.alpha, `alpha#${mote.id}`).toBeGreaterThan(0);
+      expect(mote.alpha, `alpha#${mote.id}`).toBeLessThanOrEqual(1);
+      expect(mote.scale, `scale#${mote.id}`).toBeGreaterThan(0);
+      expect(allowedTints, `tint#${mote.id}`).toContain(mote.tint);
+    }
   });
 });
