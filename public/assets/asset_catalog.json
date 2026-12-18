@@ -4421,7 +4421,7 @@
         "world",
         "tile",
         "base",
-        "ai-upgrade-pending"
+        "ai-production"
       ],
       "available": true
     },
@@ -4446,7 +4446,7 @@
         "world",
         "tile",
         "base",
-        "ai-upgrade-pending"
+        "ai-production"
       ],
       "available": true
     },
@@ -4472,7 +4472,7 @@
         "tile",
         "platform",
         "base",
-        "ai-upgrade-pending"
+        "ai-production"
       ],
       "available": true
     },
@@ -4498,7 +4498,7 @@
         "background",
         "parallax",
         "base",
-        "ai-upgrade-pending"
+        "ai-production"
       ],
       "available": true
     },

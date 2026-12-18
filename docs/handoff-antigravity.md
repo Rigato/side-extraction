@@ -1,7 +1,7 @@
-# Handoff Antigravity — Side Extraction (Pós-P5.11 + Pacotes IA A/B/C/D)
+# Handoff Antigravity — Side Extraction (P6.1 + Arte Base IA P6.3 / Base `b24a601`)
 
-**Data:** 2026-12-17  
-**HEAD em `origin/main`:** `976859c` + Pacote D de arte IA  
+**Data:** 2026-12-18  
+**HEAD em `origin/main`:** `b24a601` (`feat(ui): rework P6.1 da UI (Tarkov x Zero Sievert) e limpeza tática`) + upgrade IA dos 4 assets arquitetônicos da Base 2D (`process_p6_ai_base.py`)  
 **URLs publicadas (GitHub Pages):**  
 * Jogo: `https://rigato.github.io/side-extraction/` (boot padrão abre o Menu Principal com 3 slots de save)  
 * Asset Lab: `https://rigato.github.io/side-extraction/?lab=1`
@@ -45,15 +45,19 @@ Todos os ciclos planejados a partir do brainstorm original foram implementados, 
   * **P5.8 (`9513629`):** auto-equip de mochila/armadura/capacete/cinto/arma ao coletar do chão (`E`) com slot livre, `Ctrl + Clique` equipando automaticamente de Container ou Stash quando o slot correspondente está vazio, e blindagem definitiva contra grade fantasma em `swapBackpackGrid` e `Container.moveContainerItem`.
   * **P5.9 (`5ebd8fc`):** fix definitivo dos 5 gargalos das ondas de extração (sem freeze no ar, pulo `168 px`, `roomTransitionPoint` em `stitch-*`, spawn mais próximo válido `>= 480 px`, `assaultSpeedMultiplier = 1.65×`, ondas `3s`/`8.5s`), fix da FSM do `scavenger` com 4 pellets reais de shotgun (`fireRange 360`, `hp 60`) + IA mais agressiva, rebalanceamento completo das 7 armas + novos grids (`SMG 2×2`, `Shotgun 4×1`, `Carabina 5.56 auto 30 balas 3×2`, `Rifle 7.62 semi 20 balas dano 34`, `Sniper dano 130 5×1`, `Lança-Granadas 4×2`), 2 Medkits (`item_medkit` `1×1 stack 2 +35 HP` e `item_medkit_large` `2×1 stack 1 +75 HP` com novo ícone HD 3× `icon_medkit_large`), `weapon_smg` adicionada ao loot + boost `5.56`/`7.62`, desmontagem monotônica por tier, stack maior→menor, remoção de `prop_crate`/`prop_light_fixture` do piso de Shopping/Metrô, e `CAIXA` (âmbar) acima da `MOCHILA` (ciano) na UI de container.
   * **P5.10 (`61f0f8c`):** `ItemIcon` com `width`/`height` retangulares em `ItemCard` e `DragGhost` (armas `2×1`, `4×1`, `5×1`, `3×2`, `4×2` e `Medkit Tático 2×1` preenchendo proporcionalmente a célula), nova política de morte punitiva determinística (`resolveDeathPenalty` — mochila e cinto equipados sempre perdidos, armadura/capacete com `45%` de perda ou `20%–60%` de dano na durabilidade, armas equipadas sofrendo `20%–60%` de dano na durabilidade, Stash e Cofre Pet intactos), `equipPouch` anti-softlock no `EQUIPAMENTO BÁSICO`, e custos de reparo convexos escalando por dano perdido e tier/`value` em CR e sucata.
-  * **P5.11 (`209903c`) + Pacotes IA A/B/C:** 10 novos itens valiosos de venda 100% CR (`loot_copper_coil` `150 CR` até `loot_blackbox` `2.400 CR`) integrados na loot pool com ícones IA HD 3× + upgrade IA plug-and-play de 28 assets prioritários (3 retratos NPC, 4 armas novas, 2 coronhas, C4, Mini-Drone `idle`/`move`, Mutantes `Stalker`/`Brute`, Boss Warden, Heavy Juggernaut e Researcher Hazmat).
+  * **P5.11 (`209903c`) + Pacotes IA A/B/C/D (`976859c`, `3016d98`):** 10 novos itens valiosos de venda 100% CR (`loot_copper_coil` `150 CR` até `loot_blackbox` `2.400 CR`) integrados na loot pool com ícones IA HD 3× + upgrade IA plug-and-play de 53 assets prioritários (3 retratos NPC, 4 armas novas, 2 coronhas, C4, Mini-Drone `idle`/`move`, Mutantes `Stalker`/`Brute`, Boss Warden, Heavy Juggernaut, Researcher Hazmat, 4 NPCs físicos da Base, 6 estações da Base, 3 caixas temáticas, 4 terminais de extração, Portão da Arena e 7 props hero dos biomas).
+  * **P5.12 (`4493114`):** `cmd:unloadWeapon` para descarregar munição de qualquer arma (equipada, mochila ou stash) com descarga parcial segura, persistência aditiva de `ammoInMagazine` em `ItemInstance`/save/drops/containers (anti-exploit de munição infinita), devolução de excedente ao remover `mod_extended_mag`, e UI `CARREGADOR: X / Y` + botão `DESCARREGAR` em `ItemDetails`.
+* **P6 (Em andamento — plano ativo em `./docs/plano-p6-rework-ui-procgen-base.md`):**
+  * **P6.1 (`b24a601`):** Rework completo da UI (Tarkov × Zero Sievert) com remoção de clutter, redundância e debug leak.
+  * **P6.3 (Arte IA concluída):** Upgrade IA HD 3× dos 4 assets arquitetônicos da Base 2D (`bg_base_bunker`, `tile_base_floor`, `tile_base_wall`, `tile_base_platform`) publicados em `./public/assets/`. Código P6.2 (Procgen) e P6.3 (Base 2D) pendentes de execução no OpenCode.
 
 ---
 
 ## 3. Estado da Arte, Catálogo e Cota do Nano Banana
 
 * **Catálogo (`./public/assets/asset_catalog.json`):** **211 entradas validadas** (`0` faltantes):
-  * **144 PNGs HD 3× de produção IA (Nano Banana):** Chibi 1.6H base + Lote P0 + Pacote A (3 retratos NPC + 10 itens valiosos) + Pacote B (4 armas novas + 2 coronhas + C4 + Mini-Drone) + Pacote C (Mutantes + Boss Warden + Heavy + Researcher) + Pacote D (4 NPCs físicos da Base + 6 estações da Base + 3 caixas temáticas + 4 terminais de extração + Portão da Arena + 7 props hero dos biomas Shopping/Metrô/Labs).
-  * **58 PNGs HD 3× vetoriais provisórios** restantes (apenas tiles `48×48`, 5 fundos escuros `bg_*`, FX de gás/água/anomalias, 6 gatilhos pequenos e 26 ícones técnicos `32×32`).
+  * **148 PNGs HD 3× de produção IA (Nano Banana):** Chibi 1.6H base + Lote P0 + Pacote A (3 retratos NPC + 10 itens valiosos) + Pacote B (4 armas novas + 2 coronhas + C4 + Mini-Drone) + Pacote C (Mutantes + Boss Warden + Heavy + Researcher) + Pacote D (4 NPCs físicos da Base + 6 estações da Base + 3 caixas temáticas + 4 terminais de extração + Portão da Arena + 7 props hero dos biomas Shopping/Metrô/Labs) + P6.3 Base Arquitetura (`bg_base_bunker`, `tile_base_floor`, `tile_base_wall`, `tile_base_platform`).
+  * **54 PNGs HD 3× vetoriais provisórios** restantes (tiles de biomas `48×48`, 4 fundos escuros `bg_*`, FX de gás/água/anomalias, 6 gatilhos pequenos e 26 ícones técnicos `32×32`).
   * **9 texturas procedurais 1×** de iluminação/atmosfera (`./scripts/assets/generate_lighting_assets.py`).
 * **Cota de Geração de Imagem (Nano Banana / Google AI Pro):**
   * Atingiu o **teto semanal** em `2026-12-14 10:59 BRT` (`HTTP 429 RESOURCE_EXHAUSTED`, reset reportado `75h33m` → **previsão de renovação: `2026-12-17 ~14:30 BRT`**).

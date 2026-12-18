@@ -60,7 +60,7 @@ Este documento registra todos os assets que foram produzidos em **modo vetorial/
 
 | Grupo | Chaves (`asset_catalog.json`) | Lógico → HD 3× | Prioridade de Upgrade IA |
 | :--- | :--- | :---: | :---: |
-| **Base 2D Arquitetura (4)** | `tile_base_floor/wall/platform`, `bg_base_bunker` | `48×48`..`216×96` (×3) | **Média** (painel bunker aconchegante) |
+| **Base 2D Arquitetura (4)** | `tile_base_floor/wall/platform`, `bg_base_bunker` | `48×48`..`216×96` (×3) | **CONCLUÍDO em IA** *(P6.3 — 2026-12-18)* |
 | **6 Estações da Base (6)** | `prop_base_elevator`, `prop_base_weapon_rack`, `prop_base_med_cabinet`, `prop_base_ammo_crate`, `prop_base_workbench`, `prop_base_pet_station` | `36×48`..`56×68` (×3) | **CONCLUÍDO em IA** *(Pacote D)* |
 | **4 NPCs (4)** | `npc_trader_idle`, `npc_mechanic_idle`, `npc_medic_idle`, `npc_pet_handler_idle` | `36×44` (×3) | **CONCLUÍDO em IA** *(Pacote D)* |
 | **Talentos, Quick-Stack & Arena (6 restantes)** | `icon_skill_combat/logistics/survival`, `icon_quick_stack`, `icon_arena_pass`, `bg_arena_pit` *(`prop_arena_gate` **CONCLUÍDO em IA — Pacote D**)* | `32×32`..`216×96` (×3) | **Baixa** |
