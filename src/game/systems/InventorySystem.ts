@@ -1140,21 +1140,66 @@ export class InventorySystem implements InventoryPort {
     };
 
     let remaining = target;
-    if (simulatedBackpack) {
-      remaining = this.addQuantityToGrid(
-        simulatedBackpack,
-        def.id,
-        remaining,
-        draftOptions,
-      );
-    }
-    if (remaining > 0 && simulatedBelt && isBeltEligible) {
-      remaining = this.addQuantityToGrid(
-        simulatedBelt,
-        def.id,
-        remaining,
-        draftOptions,
-      );
+    // P6.5/WP2: para empilháveis 1×1 elegíveis ao cinto, completar primeiro
+    // stacks existentes no cinto (maior→menor, somente merge, sem abrir slot),
+    // depois stacks existentes na mochila (maior→menor), depois criar novos
+    // stacks na mochila e só então usar o cinto como fallback de espaço. O
+    // restante (não elegível ao cinto ou `stackMax <= 1`) mantém o fluxo
+    // legado mochila → cinto. Os merges não alocam IDs nem registram
+    // `newInstances`; apenas pilhas novas passam por `addQuantityToGrid`.
+    const beltPriorityStack =
+      isBeltEligible && simulatedBelt !== null && def.stackMax > 1;
+    if (beltPriorityStack) {
+      const mergeTemp: ItemInstance = {
+        instanceId: '__draft-merge',
+        defId: def.id,
+        quantity: remaining,
+      };
+      if (simulatedBelt) {
+        remaining = mergeInstanceIntoGrid(
+          simulatedBelt,
+          mergeTemp,
+        ).remainingQuantity;
+      }
+      if (remaining > 0 && simulatedBackpack) {
+        remaining = mergeInstanceIntoGrid(
+          simulatedBackpack,
+          mergeTemp,
+        ).remainingQuantity;
+      }
+      if (remaining > 0 && simulatedBackpack) {
+        remaining = this.addQuantityToGrid(
+          simulatedBackpack,
+          def.id,
+          remaining,
+          draftOptions,
+        );
+      }
+      if (remaining > 0 && simulatedBelt) {
+        remaining = this.addQuantityToGrid(
+          simulatedBelt,
+          def.id,
+          remaining,
+          draftOptions,
+        );
+      }
+    } else {
+      if (simulatedBackpack) {
+        remaining = this.addQuantityToGrid(
+          simulatedBackpack,
+          def.id,
+          remaining,
+          draftOptions,
+        );
+      }
+      if (remaining > 0 && simulatedBelt && isBeltEligible) {
+        remaining = this.addQuantityToGrid(
+          simulatedBelt,
+          def.id,
+          remaining,
+          draftOptions,
+        );
+      }
     }
 
     let autoEquipSlot: WeaponSlotIndex | null = null;

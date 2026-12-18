@@ -160,16 +160,40 @@ describe('P6.2/WP1 — assinaturas geométricas distintas dos templates', () => 
 
     const well = instantiate('extraction_well');
     const floorRowWell = 12 - 1;
-    const canopies = (well.features ?? []).filter(
-      (feature) =>
-        feature.kind === 'cover' && feature.width >= 2 && feature.y < floorRowWell - 2,
-    );
-    expect(canopies.length).toBeGreaterThanOrEqual(2);
-    expect(
-      canopies.every((feature) =>
+    // P6.5/WP1: a antiga cobertura alta (`wall` sobre plataforma `metal`) foi
+    // removida; o poço permanece distinto pelo shaft/âncoras elevadas e
+    // coberturas apoiadas no piso real, sem nenhum `cover` sobre `metal`.
+    const wellMetal = well.solids.filter((solid) => solid.tile === 'metal');
+    expect(wellMetal.length).toBeGreaterThanOrEqual(2);
+    const wellCovers = (well.features ?? []).filter((feature) => feature.kind === 'cover');
+    expect(wellCovers.length).toBeGreaterThanOrEqual(2);
+    const coverOnMetal = (rect: { x: number; y: number; width: number; height: number }) => {
+      const base = rect.y + rect.height;
+      return wellMetal.some(
+        (metal) =>
+          metal.y === base &&
+          rect.x < metal.x + metal.width &&
+          rect.x + rect.width > metal.x,
+      );
+    };
+    expect(wellCovers.some((feature) => coverOnMetal(feature))).toBe(false);
+    for (const feature of wellCovers) {
+      const matching = well.solids.find((solid) => matchesRect(solid, feature));
+      expect(matching, `cover sem sólido: ${feature.x},${feature.y}`).toBeDefined();
+      expect(
         well.solids.some(
-          (solid) => solid.tile === 'wall' && matchesRect(solid, feature),
+          (solid) =>
+            solid.tile === 'floor' &&
+            solid.y === feature.y + feature.height &&
+            solid.x <= feature.x &&
+            solid.x + solid.width >= feature.x + feature.width,
         ),
+        `cover sem apoio em piso: ${feature.x},${feature.y}`,
+      ).toBe(true);
+    }
+    expect(
+      (well.features ?? []).some(
+        (feature) => feature.kind === 'container_anchor' && feature.y < floorRowWell - 2,
       ),
     ).toBe(true);
 

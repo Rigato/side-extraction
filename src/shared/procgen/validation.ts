@@ -37,6 +37,7 @@ import {
   type SectorEnemySpawn,
   type SectorLayout,
   type SectorRoom,
+  type SectorSolid,
 } from '../sector';
 import {
   ENEMY_BOUNDS,
@@ -107,6 +108,7 @@ export type ValidationCode =
   | 'connections'
   | 'extraction-metadata'
   | 'room-feature'
+  | 'cover-on-platform'
   | 'room-theme';
 
 export interface ValidationViolation {
@@ -683,6 +685,136 @@ export function checkRoomFeatures(layout: SectorLayout): ValidationViolation[] {
             ),
           );
         }
+      }
+    }
+  }
+
+  return violations;
+}
+
+function isStructuralBoundaryWall(room: SectorRoom, solid: SectorSolid): boolean {
+  return (
+    solid.x === room.bounds.x ||
+    solid.x + solid.width === room.bounds.x + room.bounds.width ||
+    solid.y === room.bounds.y
+  );
+}
+
+/**
+ * P6.5/WP1: classifica sólidos de cobertura (`halfCover` ou `wall` interno).
+ * Paredes-limite laterais/teto são estruturais e não entram como cobertura.
+ */
+function isCoverSolid(room: SectorRoom, solid: SectorSolid): boolean {
+  if (solid.halfCover === true) {
+    return true;
+  }
+  if (solidTileKind(solid) !== 'wall') {
+    return false;
+  }
+  return !isStructuralBoundaryWall(room, solid);
+}
+
+function coverRestsOnMetal(room: SectorRoom, rect: { x: number; y: number; width: number; height: number }): boolean {
+  const base = rect.y + rect.height;
+  return room.solids.some(
+    (metal) =>
+      solidTileKind(metal) === 'metal' &&
+      metal.halfCover !== true &&
+      metal.width > 0 &&
+      metal.height > 0 &&
+      metal.y === base &&
+      rect.x < metal.x + metal.width &&
+      rect.x + rect.width > metal.x,
+  );
+}
+
+function coverSupportedByFloor(room: SectorRoom, rect: { x: number; y: number; width: number; height: number }): boolean {
+  const base = rect.y + rect.height;
+  return room.solids.some(
+    (floor) =>
+      floor.tile === 'floor' &&
+      solidTileKind(floor) !== 'fragile' &&
+      floor.halfCover !== true &&
+      floor.width > 0 &&
+      floor.height > 0 &&
+      floor.y === base &&
+      floor.x <= rect.x &&
+      floor.x + floor.width >= rect.x + rect.width,
+  );
+}
+
+/**
+ * P6.5/WP1 (`cover-on-platform`): nenhum sólido de cobertura (`wall`/`halfCover`)
+ * pode ficar apoiado/sobre plataforma one-way `metal`; coberturas sólidas
+ * precisam de apoio em piso sólido real (`tile === 'floor'`). Features `cover`
+ * também precisam de um sólido correspondente apoiado no piso real.
+ */
+export function checkCoverOnPlatform(layout: SectorLayout): ValidationViolation[] {
+  const violations: ValidationViolation[] = [];
+  const rectKey = (rect: { x: number; y: number; width: number; height: number }): string =>
+    `${rect.x}:${rect.y}:${rect.width}:${rect.height}`;
+
+  for (const room of layout.rooms) {
+    const reportedRects = new Set<string>();
+    for (const solid of room.solids) {
+      if (!isCoverSolid(room, solid)) {
+        continue;
+      }
+      const onMetal = coverRestsOnMetal(room, solid);
+      const onFloor = coverSupportedByFloor(room, solid);
+      if (onMetal) {
+        reportedRects.add(rectKey(solid));
+        violations.push(
+          violation(
+            'cover-on-platform',
+            `Sala "${room.id}": sólido de cobertura ${solid.x},${solid.y} ${solid.width}×${solid.height} apoiado sobre plataforma metal em y=${solid.y + solid.height}.`,
+            [room.id],
+          ),
+        );
+      } else if (!onFloor) {
+        reportedRects.add(rectKey(solid));
+        violations.push(
+          violation(
+            'cover-on-platform',
+            `Sala "${room.id}": sólido de cobertura ${solid.x},${solid.y} ${solid.width}×${solid.height} sem apoio em piso sólido real (base y=${solid.y + solid.height}).`,
+            [room.id],
+          ),
+        );
+      }
+    }
+
+    for (const feature of room.features ?? []) {
+      if (feature.kind !== 'cover') {
+        continue;
+      }
+      const matching = room.solids.find(
+        (solid) =>
+          solid.x === feature.x &&
+          solid.y === feature.y &&
+          solid.width === feature.width &&
+          solid.height === feature.height,
+      );
+      if (!matching) {
+        violations.push(
+          violation(
+            'cover-on-platform',
+            `Sala "${room.id}": feature cover ${feature.x},${feature.y} ${feature.width}×${feature.height} sem sólido de apoio.`,
+            [room.id],
+          ),
+        );
+        continue;
+      }
+      if (reportedRects.has(rectKey(feature))) {
+        continue;
+      }
+      if (!coverSupportedByFloor(room, matching)) {
+        violations.push(
+          violation(
+            'cover-on-platform',
+            `Sala "${room.id}": feature cover ${feature.x},${feature.y} ${feature.width}×${feature.height} sem apoio em piso sólido real.`,
+            [room.id],
+          ),
+        );
       }
     }
   }
@@ -2179,6 +2311,7 @@ export function validateLayout(layout: SectorLayout): ValidationResult {
   const violations: ValidationViolation[] = [
     ...checkWorld(layout),
     ...checkRoomFeatures(layout),
+    ...checkCoverOnPlatform(layout),
     ...checkRoomThemes(layout),
     ...checkRoomCount(layout),
     ...checkOverlap(layout),

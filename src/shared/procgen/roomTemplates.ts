@@ -1432,51 +1432,10 @@ function addExtractionOpenBarricades(ctx: ContentContext): void {
 }
 
 /**
- * `extraction_well` (P6.2/WP1): abas/cobertura superior sólida acima do piso
- * para bloquear tiros vindos da escotilha vertical do poço, desviando da
- * coluna reservada da escotilha.
- */
-function addWellCanopy(ctx: ContentContext): void {
-  const floorRow = ctx.heightTiles - 1;
-  const row = floorRow - 4;
-  if (row < 1) {
-    return;
-  }
-  const width = Math.min(3, Math.max(2, ctx.widthTiles - 2));
-  if (width < 1) {
-    return;
-  }
-  const center = Math.floor(ctx.widthTiles / 2);
-  const candidates: number[] = [];
-  for (let x = 1; x <= ctx.widthTiles - 1 - width; x += 1) {
-    candidates.push(x);
-  }
-  candidates.sort((a, b) => {
-    const da = Math.abs(a + width / 2 - center);
-    const db = Math.abs(b + width / 2 - center);
-    return da - db || a - b;
-  });
-
-  let placed = 0;
-  for (const x of candidates) {
-    if (placed >= 2) {
-      break;
-    }
-    const rect = { x, y: row, width, height: 1 };
-    if (!isFree(ctx, rect)) {
-      continue;
-    }
-    if (place(ctx, rect, 'wall')) {
-      addFeature(ctx, 'cover', rect);
-      placed += 1;
-    }
-  }
-}
-
-/**
- * `extraction_sublevel` (P6.2/WP1): plataformas de controle elevadas nos dois
- * flancos (3 e 6 tiles) vigiando a entrada inferior, cada uma com cobertura
- * baixa voltada para o centro.
+ * `extraction_sublevel` (P6.2/WP1/P6.5): plataformas de controle elevadas nos
+ * dois flancos (3 e 6 tiles) vigiando a entrada inferior. A cobertura sólida
+ * que ficava sobre o topo da plataforma `metal` foi removida (P6.5/WP1); as
+ * coberturas táticas ficam no piso real via `addFloorCoverPair`.
  */
 function addSublevelControlPlatforms(ctx: ContentContext): void {
   const floorRow = ctx.heightTiles - 1;
@@ -1506,13 +1465,6 @@ function addSublevelControlPlatforms(ctx: ContentContext): void {
           continue;
         }
         addFeature(ctx, 'container_anchor', rect);
-        const coverX = side === 'left' ? rect.x + rect.width - 1 : rect.x;
-        const coverRect = { x: coverX, y: row - 1, width: 1, height: 1 };
-        if (row - 1 >= 1 && isFree(ctx, coverRect)) {
-          if (place(ctx, coverRect, 'wall')) {
-            addFeature(ctx, 'cover', coverRect);
-          }
-        }
         break;
       }
     }
@@ -1520,9 +1472,11 @@ function addSublevelControlPlatforms(ctx: ContentContext): void {
 }
 
 /**
- * `ambush_u` (P6.2/WP1): fosso central marcado como `hazard_basin` e duas
- * varandas laterais elevadas de fogo cruzado (plataformas `metal` `platform`,
- * com cobertura voltada ao centro), distinto do layout em L de `ambush_l`.
+ * `ambush_u` (P6.2/WP1/P6.5): fosso central marcado como `hazard_basin` e
+ * duas varandas laterais elevadas de fogo cruzado (plataformas `metal`
+ * `platform`, sem cobertura sólida em cima — a versão anterior colocava um
+ * `wall` apoiado no topo da plataforma). A cobertura tática fica no piso real
+ * via `addFloorCoverPair`.
  */
 function addAmbushUPitAndBalconies(ctx: ContentContext, topLevel: number): void {
   const floorRow = ctx.heightTiles - 1;
@@ -1567,22 +1521,6 @@ function addAmbushUPitAndBalconies(ctx: ContentContext, topLevel: number): void 
     }
     if (place(ctx, rightRect, 'metal')) {
       addFeature(ctx, 'platform', rightRect);
-    }
-    const leftCoverRow = row - 1;
-    if (leftCoverRow >= 1) {
-      const leftCover = {
-        x: leftRect.x + leftRect.width - 1,
-        y: leftCoverRow,
-        width: 1,
-        height: 1,
-      };
-      const rightCover = { x: rightRect.x, y: leftCoverRow, width: 1, height: 1 };
-      if (isFree(ctx, leftCover) && place(ctx, leftCover, 'wall')) {
-        addFeature(ctx, 'cover', leftCover);
-      }
-      if (isFree(ctx, rightCover) && place(ctx, rightCover, 'wall')) {
-        addFeature(ctx, 'cover', rightCover);
-      }
     }
     placedPair = true;
     break;
@@ -1757,9 +1695,11 @@ function generateTemplateContent(ctx: ContentContext): void {
       addMicroLedge(ctx);
       return;
     case 'extraction_well':
+      // P6.5/WP1: a antiga cobertura alta sobre a plataforma `metal` do nível 3
+      // violava `cover-on-platform`; o poço mantém identidade pelo shaft mais
+      // alto (âncoras de nível 3 e 6) e coberturas apoiadas no piso real.
       addExtractionGeometry(ctx);
       addFloorCoverPair(ctx);
-      addWellCanopy(ctx);
       addMicroLedge(ctx);
       return;
     case 'extraction_sublevel':

@@ -20,6 +20,10 @@ import {
   wallPropsForBiome,
   type BiomeId,
 } from '../../shared/biomes';
+import {
+  generateBiomeHazardZones,
+  type BiomeHazardZoneDefinition,
+} from '../../shared/biomeHazardMath';
 import { mulberry32, randomInt, shuffle, type Rng } from '../../shared/rng';
 import { seedForRoom } from '../../shared/procgen/seedMath';
 import {
@@ -30,7 +34,11 @@ import {
   type RoomThemeId,
   type StitchProfileId,
 } from '../../shared/procgen/roomTheme';
-import type { SectorLayout, SectorRoom } from '../../shared/sector';
+import {
+  deriveSilentTrigger,
+  type SilentTriggerPlan,
+} from '../../shared/silentExtractionMath';
+import { solidTileKind, type SectorLayout, type SectorRoom } from '../../shared/sector';
 
 /** Catálogo de props de piso (largura em px para o espaçamento). */
 export const FLOOR_PROPS = [
@@ -71,15 +79,33 @@ export const ROOM_PROP_SIZES = {
 
 type FloorPropSpec = { readonly key: string; readonly width: number };
 
+/**
+ * P6.5/WP1: `prop_crate` permanece apenas como chave de container real no
+ * catálogo; nunca pode ser instanciado como prop decorativo (mesmo que alguma
+ * lista legada volte a contê-lo).
+ */
+const FORBIDDEN_DECORATIVE_KEYS: ReadonlySet<string> = new Set(['prop_crate']);
+
+function isDecorativeKeyAllowed(key: string): boolean {
+  return (
+    Object.prototype.hasOwnProperty.call(ROOM_PROP_SIZES, key) &&
+    !FORBIDDEN_DECORATIVE_KEYS.has(key)
+  );
+}
+
+function decorativePropHeight(key: string): number {
+  return ROOM_PROP_SIZES[key as keyof typeof ROOM_PROP_SIZES]?.height ?? 48;
+}
+
 function floorSpecs(keys: readonly string[]): readonly FloorPropSpec[] {
-  return keys.map((key) => ({
+  return keys.filter(isDecorativeKeyAllowed).map((key) => ({
     key,
     width: ROOM_PROP_SIZES[key as keyof typeof ROOM_PROP_SIZES]?.width ?? 24,
   }));
 }
 
 const BIOME_FLOOR_PROPS: Readonly<Record<BiomeId, readonly FloorPropSpec[]>> = {
-  industrial: FLOOR_PROPS,
+  industrial: FLOOR_PROPS.filter((prop) => isDecorativeKeyAllowed(prop.key)),
   mall: floorSpecs(floorPropsForBiome('mall')),
   metro: floorSpecs(floorPropsForBiome('metro')),
   labs: floorSpecs(floorPropsForBiome('labs')),
@@ -138,9 +164,7 @@ function stitchProfileFor(
 }
 
 function validPropKeys(keys: readonly string[]): string[] {
-  return keys.filter(
-    (key) => Object.prototype.hasOwnProperty.call(ROOM_PROP_SIZES, key),
-  );
+  return keys.filter(isDecorativeKeyAllowed);
 }
 
 function themedFloorSpecs(themeId: RoomThemeId, fallback: readonly FloorPropSpec[]): readonly FloorPropSpec[] {
@@ -208,6 +232,9 @@ const CONTAINER_CLEARANCE = 34;
 const PROP_CLEARANCE = 18;
 /** Grade de quantização: 12 px (1/4 do tile) mantém tudo alinhado. */
 const GRID = 12;
+/** P6.5/WP1: folga horizontal mínima contra hazards/gatilhos/sólidos no piso. */
+const HAZARD_CLEARANCE = PROP_CLEARANCE;
+const SILENT_TRIGGER_HALF_WIDTH = 18;
 
 export type RoomPropLayer = 'floor' | 'ceiling' | 'wall' | 'smoke';
 
@@ -332,12 +359,108 @@ function overlapsExtraction(
   });
 }
 
+interface FloorPlacementContext {
+  readonly hazardsByRoom: ReadonlyMap<string, readonly PlannedHazardProp[]>;
+  readonly biomeZonesByRoom: ReadonlyMap<string, readonly BiomeHazardZoneDefinition[]>;
+  readonly silentTrigger: SilentTriggerPlan | null;
+}
+
+function overlapsPlannedHazards(
+  hazards: readonly PlannedHazardProp[] | undefined,
+  x: number,
+  halfWidth: number,
+): boolean {
+  if (!hazards || hazards.length === 0) {
+    return false;
+  }
+  return hazards.some((hazard) => {
+    const hazardHalf = hazard.width / 2;
+    return (
+      Math.abs(hazard.x - x) <
+      halfWidth + hazardHalf + HAZARD_CLEARANCE
+    );
+  });
+}
+
+function overlapsBiomeHazardZones(
+  zones: readonly BiomeHazardZoneDefinition[] | undefined,
+  x: number,
+  halfWidth: number,
+): boolean {
+  if (!zones || zones.length === 0) {
+    return false;
+  }
+  return zones.some((zone) => {
+    const zoneHalf = Math.max(zone.widthPx, zone.radiusPx * 2) / 2;
+    return (
+      Math.abs(zone.x - x) <
+      halfWidth + zoneHalf + PROP_CLEARANCE
+    );
+  });
+}
+
+function overlapsSilentTrigger(
+  trigger: SilentTriggerPlan | null,
+  roomId: string,
+  x: number,
+  halfWidth: number,
+): boolean {
+  if (!trigger || trigger.roomId !== roomId) {
+    return false;
+  }
+  return (
+    Math.abs(trigger.x - x) <
+    halfWidth + SILENT_TRIGGER_HALF_WIDTH + PROP_CLEARANCE
+  );
+}
+
+function isStructuralWall(room: SectorRoom, solid: { x: number; y: number; width: number }): boolean {
+  return (
+    solid.x === room.bounds.x ||
+    solid.x + solid.width === room.bounds.x + room.bounds.width ||
+    solid.y === room.bounds.y
+  );
+}
+
+/**
+ * P6.5/WP1: sólidos internos de cobertura (`wall`/`halfCover`) bloqueiam a
+ * posição do prop decorativo de piso com folga horizontal mínima. Paredes-limite
+ * estruturais (laterais/teto) ficam de fora para não esvaziar corredores.
+ */
+function overlapsInteriorCoverSolid(
+  room: SectorRoom,
+  x: number,
+  halfWidth: number,
+  height: number,
+): boolean {
+  const floorTop = room.bounds.y + room.bounds.height - 48;
+  const left = x - halfWidth - PROP_CLEARANCE;
+  const right = x + halfWidth + PROP_CLEARANCE;
+  const top = floorTop - Math.max(1, height);
+  return room.solids.some((solid) => {
+    const coverLike =
+      solid.halfCover === true ||
+      (solidTileKind(solid) === 'wall' && !isStructuralWall(room, solid));
+    if (!coverLike || solid.width <= 0 || solid.height <= 0) {
+      return false;
+    }
+    return (
+      solid.x < right &&
+      solid.x + solid.width > left &&
+      solid.y < floorTop &&
+      solid.y + solid.height > top
+    );
+  });
+}
+
 function fitsFloor(
   layout: SectorLayout,
   room: SectorRoom,
   x: number,
   halfWidth: number,
+  height: number,
   placed: readonly FloorPlacement[],
+  context: FloorPlacementContext,
 ): boolean {
   if (overlapsDoorway(room, x, halfWidth)) {
     return false;
@@ -362,10 +485,64 @@ function fitsFloor(
   if (overlapsExtraction(layout, room.id, x, halfWidth)) {
     return false;
   }
+  if (distanceToSpawn(layout, room, x)) {
+    return false;
+  }
+  if (overlapsPlannedHazards(context.hazardsByRoom.get(room.id), x, halfWidth)) {
+    return false;
+  }
+  if (overlapsBiomeHazardZones(context.biomeZonesByRoom.get(room.id), x, halfWidth)) {
+    return false;
+  }
+  if (overlapsSilentTrigger(context.silentTrigger, room.id, x, halfWidth)) {
+    return false;
+  }
+  if (overlapsInteriorCoverSolid(room, x, halfWidth, height)) {
+    return false;
+  }
   return placed.every(
     (other) =>
       Math.abs(other.x - x) >= other.width / 2 + halfWidth + PROP_CLEARANCE,
   );
+}
+
+function fitsStitchPipe(
+  layout: SectorLayout,
+  room: SectorRoom,
+  x: number,
+  halfWidth: number,
+  height: number,
+  context: FloorPlacementContext,
+): boolean {
+  if (room.doorways.some((doorway) => {
+    const center = doorway.x + doorway.width / 2;
+    return Math.abs(center - x) <= DOOR_CLEARANCE;
+  })) {
+    return false;
+  }
+  if (
+    (room.features ?? []).some(
+      (feature) =>
+        feature.kind === 'hazard_basin' &&
+        x + halfWidth > feature.x - 12 &&
+        x - halfWidth < feature.x + feature.width + 12,
+    )
+  ) {
+    return false;
+  }
+  if (
+    overlapsContainer(layout, room, x, halfWidth) ||
+    overlapsFloorEnemy(layout, room, x, halfWidth) ||
+    overlapsExtraction(layout, room.id, x, halfWidth) ||
+    distanceToSpawn(layout, room, x) ||
+    overlapsPlannedHazards(context.hazardsByRoom.get(room.id), x, halfWidth) ||
+    overlapsBiomeHazardZones(context.biomeZonesByRoom.get(room.id), x, halfWidth) ||
+    overlapsSilentTrigger(context.silentTrigger, room.id, x, halfWidth) ||
+    overlapsInteriorCoverSolid(room, x, halfWidth, height)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 interface FloorDeckState {
@@ -381,6 +558,7 @@ function planFloorProps(
   biome: BiomeId,
   deckState: FloorDeckState | null,
   themeId: RoomThemeId,
+  context: FloorPlacementContext,
 ): FloorPlacement[] {
   const count = floorRate(room);
   const floorTop = room.bounds.y + room.bounds.height - 48;
@@ -410,11 +588,12 @@ function planFloorProps(
     } else {
       prop = floorProps[randomInt(0, floorProps.length - 1, rng)];
     }
-    if (!prop) {
+    if (!prop || !isDecorativeKeyAllowed(prop.key)) {
       continue;
     }
 
     const halfWidth = prop.width / 2;
+    const height = decorativePropHeight(prop.key);
     const minX = room.bounds.x + EDGE_MARGIN + halfWidth;
     const maxX = room.bounds.x + room.bounds.width - EDGE_MARGIN - halfWidth;
     if (maxX < minX) {
@@ -424,10 +603,33 @@ function planFloorProps(
     let chosen: number | null = null;
     for (let attempt = 0; attempt < 12; attempt += 1) {
       const candidate = quantize(minX + rng() * (maxX - minX), minX, maxX);
-      if (fitsFloor(layout, room, candidate, halfWidth, placed)) {
+      if (fitsFloor(layout, room, candidate, halfWidth, height, placed, context)) {
         chosen = candidate;
         break;
       }
+    }
+    if (chosen === null) {
+      // P6.5/WP1: fallback determinístico em grade quando todas as tentativas
+      // aleatórias caem em áreas bloqueadas por hazards/cobertura.
+      const mid = (minX + maxX) / 2;
+      const candidates: number[] = [];
+      for (let value = minX; value <= maxX; value += GRID) {
+        const candidate = quantize(value, minX, maxX);
+        if (!candidates.includes(candidate)) {
+          candidates.push(candidate);
+        }
+      }
+      const last = quantize(maxX, minX, maxX);
+      if (!candidates.includes(last)) {
+        candidates.push(last);
+      }
+      candidates.sort(
+        (a, b) => Math.abs(a - mid) - Math.abs(b - mid) || a - b,
+      );
+      chosen =
+        candidates.find((candidate) =>
+          fitsFloor(layout, room, candidate, halfWidth, height, placed, context),
+        ) ?? null;
     }
 
     if (chosen === null) {
@@ -669,6 +871,7 @@ function planStitchProps(
   layout: SectorLayout,
   room: SectorRoom,
   out: PlannedRoomProp[],
+  context: FloorPlacementContext,
 ): void {
   const profile = stitchProfileFor(layout.seed, room);
   if (profile !== 'technical') {
@@ -676,14 +879,37 @@ function planStitchProps(
   }
 
   const floorTop = room.bounds.y + room.bounds.height - 48;
+  const halfWidth = (ROOM_PROP_SIZES.prop_pipes?.width ?? 48) / 2;
+  const height = decorativePropHeight('prop_pipes');
+  const minX = room.bounds.x + EDGE_MARGIN + halfWidth;
+  const maxX = room.bounds.x + room.bounds.width - EDGE_MARGIN - halfWidth;
   const centerX = quantize(
     room.bounds.x + room.bounds.width / 2,
-    room.bounds.x + 24,
-    room.bounds.x + room.bounds.width - 24,
+    Math.min(minX, maxX),
+    Math.max(minX, maxX),
   );
+  let pipeX = centerX;
+  if (!fitsStitchPipe(layout, room, pipeX, halfWidth, height, context)) {
+    const candidates: number[] = [];
+    for (let x = minX; x <= maxX; x += GRID) {
+      const candidate = quantize(x, minX, maxX);
+      if (!candidates.includes(candidate)) {
+        candidates.push(candidate);
+      }
+    }
+    candidates.sort(
+      (a, b) => Math.abs(a - centerX) - Math.abs(b - centerX) || a - b,
+    );
+    const chosen = candidates.find((candidate) =>
+      fitsStitchPipe(layout, room, candidate, halfWidth, height, context),
+    );
+    if (chosen !== undefined) {
+      pipeX = chosen;
+    }
+  }
   out.push({
     key: 'prop_pipes',
-    x: centerX,
+    x: pipeX,
     y: floorTop,
     depth: 1,
     roomId: room.id,
@@ -692,7 +918,7 @@ function planStitchProps(
   });
   out.push({
     key: SMOKE_PROP_KEY,
-    x: centerX,
+    x: pipeX,
     y: floorTop,
     depth: 0.9,
     roomId: room.id,
@@ -707,6 +933,24 @@ function planStitchProps(
 export function planRoomProps(layout: SectorLayout): PlannedRoomProp[] {
   const out: PlannedRoomProp[] = [];
   const biome = biomeOf(layout);
+  const hazardsByRoom = new Map<string, PlannedHazardProp[]>();
+  for (const hazard of planHazardPropsCore(layout)) {
+    const list = hazardsByRoom.get(hazard.roomId) ?? [];
+    list.push(hazard);
+    hazardsByRoom.set(hazard.roomId, list);
+  }
+  const biomeZonesByRoom = new Map<string, BiomeHazardZoneDefinition[]>();
+  for (const zone of generateBiomeHazardZones(layout)) {
+    const list = biomeZonesByRoom.get(zone.roomId) ?? [];
+    list.push(zone);
+    biomeZonesByRoom.set(zone.roomId, list);
+  }
+  const silentTrigger = deriveSilentTrigger(layout);
+  const context: FloorPlacementContext = {
+    hazardsByRoom,
+    biomeZonesByRoom,
+    silentTrigger,
+  };
   const deckState: FloorDeckState | null =
     biome === 'industrial'
       ? null
@@ -731,10 +975,11 @@ export function planRoomProps(layout: SectorLayout): PlannedRoomProp[] {
           biome,
           deckState,
           themeId,
+          context,
         );
     planCeilingProps(layout, room, rng, out, biome, themeId);
     planWallProp(layout, room, rng, floorPlacements, out, biome, themeId);
-    planStitchProps(layout, room, out);
+    planStitchProps(layout, room, out, context);
     // A fumaça ambiente do lote industrial continua restrita a vault/extração/poço;
     // os corredores técnicos recebem `fx_smoke` pelo próprio perfil.
     if (biome === 'industrial') {
@@ -1117,26 +1362,22 @@ function pickHazardXSmart(
  * 0–1 barril. Salas táticas fora do industrial também podem receber 0–1
  * barril (e poça opcional) de forma determinística.
  */
-export function planHazardProps(layout: SectorLayout): PlannedHazardProp[] {
+/**
+ * Núcleo acyclic de planejamento de hazards (P6.5/WP1): não consulta props
+ * decorativos nem `planRoomProps`, então pode ser chamado por `planRoomProps`
+ * para os props de piso evitarem os hazards finais sem recursão. Os hazards
+ * planejados primeiro independem do decor; props depois desviam deles.
+ */
+function planHazardPropsCore(layout: SectorLayout): PlannedHazardProp[] {
   const out: PlannedHazardProp[] = [];
   const biome = biomeOf(layout);
   const industrial = biome === 'industrial';
-
-  const decorByRoom = new Map<string, PlannedRoomProp[]>();
-  for (const prop of planRoomProps(layout)) {
-    if (prop.layer !== 'floor') {
-      continue;
-    }
-    const list = decorByRoom.get(prop.roomId) ?? [];
-    list.push(prop);
-    decorByRoom.set(prop.roomId, list);
-  }
+  const decor: readonly PlannedRoomProp[] = [];
 
   for (const room of layout.rooms) {
     const rng = mulberry32(seedForRoom(layout.seed, `${room.id}:hazards`));
     const floorTop = room.bounds.y + room.bounds.height - 48;
     const placed: FloorPlacement[] = [];
-    const decor = decorByRoom.get(room.id) ?? [];
     const barrelSize = HAZARD_PROP_SIZES[BARREL_HAZARD_KEY];
     const oilSize = HAZARD_PROP_SIZES[OIL_HAZARD_KEY];
     const basin = hazardBasinFeatureOf(room);
@@ -1394,4 +1635,9 @@ export function planHazardProps(layout: SectorLayout): PlannedHazardProp[] {
   }
 
   return out;
+}
+
+/** Contrato público de `planHazardProps` preservado (hazards finais determinísticos). */
+export function planHazardProps(layout: SectorLayout): PlannedHazardProp[] {
+  return planHazardPropsCore(layout);
 }

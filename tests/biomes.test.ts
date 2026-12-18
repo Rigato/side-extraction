@@ -94,12 +94,14 @@ function sha256(value: string): string {
 // `stitchProfile`, meia-cobertura 34 px, folhas elevadas espelháveis por seed,
 // cobertura de piso, grapple_lane, barris/hazards ancorados em `hazard_basin`,
 // `facing` para a entrada e recompensa garantida atrás de frágil.
+// P6.5/WP1: baseline atualizado após remover coberturas sólidas sobre
+// plataformas `metal` dos templates (mudança intencional de layout).
 const INDUSTRIAL_BASELINE: Readonly<Record<number, string>> = {
-  1: '082111f388822b15a973e837786c19323126b459b93069e9a744bc069d605067',
-  7: '45b65f05abc6769ce446c97e98a3e15ba8caca9ebdf8060a45dcc2fc93403c63',
-  42: '2f46a927dfc8d10c9a0caf6c18d276bf2a07feb9b1f1ff25493dad88ca146b2c',
-  4242: '6a7fe8ac48d45f04dde954eb9617e937ed934026cdcd753c004b7fc890df8cbf',
-  20261209: '52509887446276f82cc964917513ca24876a7d9e5fa7146fdce9eacd5392311c',
+  1: '75bf1cf8245e207115165df94411f736a99281e69e2011e756994c8750111f7f',
+  7: '5226629b379c29379e0468bb1e00696718658cfb3476196738eb5db33b31862e',
+  42: 'e06591b4681a972a5f1287402275d75895dadf644bc780d52be6eb9ecc728cd0',
+  4242: '5decef90c32323eb5423eb6cfcc68d40f615ed634fa5b51d67a0cc9ff29a6336',
+  20261209: 'b9917d5049ec920401559fb79bea62b2d2aa80b77ea9cfd655f00fda5ad78bdb',
 };
 
 describe('metadados dos biomas', () => {

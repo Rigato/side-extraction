@@ -499,6 +499,51 @@ function sketchSector(graph: SectorGraph, seed: number, biome: BiomeId): Sketch 
 /* Instanciação em px                                                         */
 /* -------------------------------------------------------------------------- */
 
+function stripCoversOnMetal(room: SectorRoom): void {
+  const removedRects = new Set<string>();
+  const keyOf = (rect: { x: number; y: number; width: number; height: number }): string =>
+    `${rect.x}:${rect.y}:${rect.width}:${rect.height}`;
+
+  room.solids = room.solids.filter((solid) => {
+    const coverLike =
+      solid.halfCover === true ||
+      (solidTileKind(solid) === 'wall' &&
+        solid.x !== room.bounds.x &&
+        solid.x + solid.width !== room.bounds.x + room.bounds.width &&
+        solid.y !== room.bounds.y);
+    if (!coverLike) {
+      return true;
+    }
+    const base = solid.y + solid.height;
+    const restsOnMetal = room.solids.some(
+      (metal) =>
+        metal !== solid &&
+        solidTileKind(metal) === 'metal' &&
+        metal.halfCover !== true &&
+        metal.width > 0 &&
+        metal.height > 0 &&
+        metal.y === base &&
+        solid.x < metal.x + metal.width &&
+        solid.x + solid.width > metal.x,
+    );
+    if (restsOnMetal) {
+      removedRects.add(keyOf(solid));
+      return false;
+    }
+    return true;
+  });
+
+  if (removedRects.size > 0 && room.features) {
+    room.features = room.features.filter(
+      (feature) =>
+        !(
+          feature.kind === 'cover' &&
+          removedRects.has(keyOf(feature))
+        ),
+    );
+  }
+}
+
 function instantiateRoomPx(
   placement: RoomPlacement,
   seed: number,
@@ -581,24 +626,25 @@ function instantiateRoomPx(
     };
   });
 
-  return {
-    room: {
-      id: placement.nodeId,
-      kind: placement.kind,
-      templateId: placement.templateId,
-      theme: deriveRoomTheme(seed, placement.nodeId, placement.templateId, biome),
-      bounds: {
-        x: originX,
-        y: originY,
-        width: placement.widthTiles * TILE,
-        height: placement.heightTiles * TILE,
-      },
-      solids,
-      doorways,
-      ...(features && features.length > 0 ? { features } : {}),
+  const room: SectorRoom = {
+    id: placement.nodeId,
+    kind: placement.kind,
+    templateId: placement.templateId,
+    theme: deriveRoomTheme(seed, placement.nodeId, placement.templateId, biome),
+    bounds: {
+      x: originX,
+      y: originY,
+      width: placement.widthTiles * TILE,
+      height: placement.heightTiles * TILE,
     },
-    instantiated,
+    solids,
+    doorways,
+    ...(features && features.length > 0 ? { features } : {}),
   };
+  // P6.5/WP1: defesa em profundidade na materialização px — nunca aceitar
+  // cobertura sólida gerada sobre plataforma one-way `metal`.
+  stripCoversOnMetal(room);
+  return { room, instantiated };
 }
 
 function instantiateStitchPx(
@@ -670,7 +716,7 @@ function instantiateStitchPx(
     };
   });
 
-  return {
+  const room: SectorRoom = {
     id: stitch.id,
     kind: 'corridor',
     theme: deriveRoomTheme(seed, stitch.id, 'stitch', biome),
@@ -685,6 +731,8 @@ function instantiateStitchPx(
     doorways,
     ...(features.length > 0 ? { features } : {}),
   };
+  stripCoversOnMetal(room);
+  return room;
 }
 
 /* -------------------------------------------------------------------------- */
