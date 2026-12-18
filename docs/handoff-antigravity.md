@@ -1,7 +1,7 @@
-# Handoff Antigravity — Side Extraction (Pós-P6.4 / Base `fd0e699`)
+# Handoff Antigravity — Side Extraction (Pós-P6.5 / Base `656b7b4`)
 
 **Data:** 2026-12-18  
-**HEAD em `origin/main`:** `fd0e699` (`fix(p6.4): durabilidade das 7 armas + cinto 1x1 + paridade total belt/backpack + testes`)  
+**HEAD em `origin/main`:** `656b7b4` (`fix(p6.5): blocos em plataformas, stack prioritário no cinto e remoção de prop_crate decorativo com blindagem de props + testes`)  
 **URLs publicadas (GitHub Pages):**  
 * Jogo: `https://rigato.github.io/side-extraction/` (boot padrão abre o Menu Principal com 3 slots de save)  
 * Asset Lab: `https://rigato.github.io/side-extraction/?lab=1`
@@ -52,6 +52,7 @@ Todos os ciclos planejados a partir do brainstorm original foram implementados, 
   * **P6.2 (`5965588`):** Refinamento profundo do procgen (cobertura tática, hazards contextuais, `roomTheme`, distribuição inteligente de inimigos e estruturas frágeis).
   * **P6.3 (`22e5d99` + `6957676`):** Upgrade IA HD 3× dos 4 assets arquitetônicos da Base 2D (`bg_base_bunker`, `tile_base_floor`, `tile_base_wall`, `tile_base_platform`) + revitalização visual completa da `BaseScene` 2D (iluminação, atmosfera, camadas de profundidade e legibilidade diegética).
   * **P6.4 (`fd0e699`):** Redução do desgaste percentual das 7 armas (`maxDurability` calibrado `+40%..+62%`), cintos desequipados em `1×1` (`equip_belt_basic/t2/t3`) e paridade total do cinto (`beltGrid`) com a mochila no uso direto de consumíveis/explosivos, atalhos, crafting, venda, desmontagem, equip e passe de arena.
+  * **P6.5 (`656b7b4`):** Remoção de blocos sólidos `wall`/`cover` sobre plataformas `metal` elevadas, stack prioritário no Cinto ao coletar consumíveis/munição do chão (`planLootPickup`), remoção definitiva de `prop_crate` decorativo em todos os temas/biomas e blindagem de `fitsFloor` contra overlap com containers/hazards/extrações/coberturas.
   * **Fontes da verdade sincronizadas (`6dac06d`):** `docs/gdd-preliminar.md` e `docs/especificacao-tecnica.md` atualizados para **v0.6**.
 
 ---
