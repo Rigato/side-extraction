@@ -377,12 +377,12 @@ describe('WP3.1 — bônus persistente da Ala 2 (−10% reparo/crafting)', () =>
       stash: [damaged],
     });
     const def = getItemDef('weapon_smg');
-    // P5.10: SMG (value 320, max 160) com 50 ⇒ f = 110/160 = 0,6875;
-    // severity = 0,45·f + 0,85·f^1,5 ⇒ base ceil(320 × severity × 1,1) = 280 CR;
-    // com o desconto de 10% da Ala 2: floor(280 × 0,9) = 252 CR.
+    // P6.4: SMG (value 320, max 240) com 50 ⇒ f = 190/240 = 0,791666…;
+    // base ceil(320 × severity × 1,1) = 337 CR;
+    // com o desconto de 10% da Ala 2: floor(337 × 0,9) = 303 CR.
     expect(def).toBeDefined();
     expect(system.repairItem('rep-smg', 'credits')).toBe(true);
-    expect(system.getCredits()).toBe(248);
+    expect(system.getCredits()).toBe(197);
   });
 });
 

@@ -154,7 +154,7 @@ describe('ItemDetails — WP2.1 calibre, 5 slots de mod e fallback de ícone', (
 
 describe('ItemDetails — durabilidade e reparo (WP2.1)', () => {
   it('mostra barra/percentual de durabilidade e alerta abaixo de 25% na arma', () => {
-    // P5.3: pistola 200 → 110; 20/110 = 18% mantém o alerta de desgaste crítico.
+    // P6.4: pistola 200 → 160; 20/160 = 13% mantém o alerta de desgaste crítico.
     const weapon = { ...makeItem('dur-pistol', 'weapon_pistol'), durability: 20 };
     render(
       <ItemDetails
@@ -164,11 +164,11 @@ describe('ItemDetails — durabilidade e reparo (WP2.1)', () => {
     );
 
     expect(screen.getByText('DURABILIDADE')).toBeTruthy();
-    expect(screen.getByText('20/110 · 18%')).toBeTruthy();
+    expect(screen.getByText('20/160 · 13%')).toBeTruthy();
     expect(screen.getByText('DESGASTE CRÍTICO · DISPERSÃO ×1,5')).toBeTruthy();
     const meter = screen.getByRole('meter', { name: 'Durabilidade' });
     expect(meter.getAttribute('aria-valuenow')).toBe('20');
-    expect(meter.getAttribute('aria-valuemax')).toBe('110');
+    expect(meter.getAttribute('aria-valuemax')).toBe('160');
   });
 
   it('mostra alerta de proteção zerada em armadura com durabilidade 0', () => {
@@ -195,8 +195,8 @@ describe('ItemDetails — durabilidade e reparo (WP2.1)', () => {
     const repair: RepairActionView = {
       full: false,
       current: 100,
-      max: 110,
-      creditsCost: 54,
+      max: 160,
+      creditsCost: 73,
       scrapCost: 3,
       creditsAvailable: 100,
       scrapAvailable: 3,
@@ -214,18 +214,18 @@ describe('ItemDetails — durabilidade e reparo (WP2.1)', () => {
     );
 
     expect(screen.queryByText('REPARO // ABRIGO')).toBeNull();
-    expect(screen.getByText('100/110 · 91%')).toBeTruthy();
+    expect(screen.getByText('100/160 · 63%')).toBeTruthy();
     expect(screen.getByText(/SALDO 100 CR · SUCATA 3×/)).toBeTruthy();
 
     const creditsButton = screen.getByRole('button', {
-      name: 'Reparar Pistola 9mm com créditos (54 CR)',
+      name: 'Reparar Pistola 9mm com créditos (73 CR)',
     }) as HTMLButtonElement;
     const scrapButton = screen.getByRole('button', {
       name: 'Reparar Pistola 9mm com sucata (3× Sucata)',
     }) as HTMLButtonElement;
     expect(creditsButton.disabled).toBe(false);
     expect(scrapButton.disabled).toBe(false);
-    expect(creditsButton.textContent).toContain('54 CR');
+    expect(creditsButton.textContent).toContain('73 CR');
     expect(scrapButton.textContent).toContain('3 SUCATA');
 
     await user.click(creditsButton);

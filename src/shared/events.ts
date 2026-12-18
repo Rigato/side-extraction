@@ -116,8 +116,9 @@ export interface GameEventMap {
   'cmd:dropEquippedWeapon': { slot: WeaponSlotIndex };
   'cmd:switchWeapon': { index: WeaponSlotIndex };
   /**
-   * Equipa armadura/cinto/mochila de um item da mochila/stash (v0.3.2, E3).
-   * O backend valida o `EquipmentDef` e a `stashAvailable`.
+   * Equipa armadura/cinto/mochila de um item da mochila/cinto/stash
+   * (v0.3.2, E3 + paridade P6.4). O backend valida o `EquipmentDef` e a
+   * `stashAvailable` (itens do cinto equipam mesmo com mochila cheia).
    */
   'cmd:equipEquipment': { instanceId: string; slot: EquipmentSlotId };
   /**
@@ -219,34 +220,44 @@ export interface GameEventMap {
    */
   'cmd:sortGrid': { target: 'stash' | 'backpack' };
   /**
-   * WP0.4: vender a pilha inteira de `instanceId` na stash/mochila. O backend
-   * bloqueia `item_keycard` e recusa quando a stash está travada na incursão.
+   * WP0.4 + P6.4: vender a pilha inteira de `instanceId` na
+   * stash/mochila/cinto. O backend bloqueia `item_keycard` e recusa quando a
+   * stash está travada na incursão (itens do cinto/mochila seguem vendáveis
+   * se permitidos pelo fluxo).
    */
-  'cmd:sellItem': { instanceId: string; from: 'stash' | 'backpack' };
+  'cmd:sellItem': { instanceId: string; from: 'stash' | 'backpack' | 'belt' };
   /**
-   * WP0.4: vender em massa só itens `loot`; `from` default = `'both'` e o
-   * cartão-chave é sempre preservado (mesmo sendo categoria loot).
+   * WP0.4 + P6.4: vender em massa só itens `loot`; `from` default = `'both'`
+   * (legado: Stash + Mochila) e `'all'` cobre Stash + Mochila + Cinto; `'belt'`
+   * vende só o cinto. O cartão-chave é sempre preservado (mesmo sendo loot).
    */
-  'cmd:sellAllLoot': { from?: 'stash' | 'backpack' | 'both' };
+  'cmd:sellAllLoot': {
+    from?: 'stash' | 'backpack' | 'belt' | 'both' | 'all';
+  };
   /** WP0.4: comprar uma oferta fixa do catálogo do comerciante. */
   'cmd:buyItem': { offerId: string };
   /**
    * WP1.3: fabricar na Bancada do Abrigo. `recipeId` é um ID literal da tabela
-   * canônica `CRAFT_RECIPES`; o backend valida recursos/espaço antes de consumir.
+   * canônica `CRAFT_RECIPES`; o backend valida recursos/espaço antes de
+   * consumir (materiais da Stash, Mochila e Cinto com paridade P6.4).
    */
   'cmd:craftItem': { recipeId: CraftRecipeId };
   /**
-   * Desmontar um item (WP1.3 + WP4.7). `instanceId` é obrigatório e basta para
-   * os chamadores antigos; `source` é opcional e informa a grade de origem
-   * (`backpack`/`stash`) quando a UI sabe qual item foi selecionado. O backend
-   * detecta o modo (campo com Multitool vs. Abrigo gratuito +20%) por conta
-   * própria, nunca confiando apenas na UI.
+   * Desmontar um item (WP1.3 + WP4.7 + P6.4). `instanceId` é obrigatório e
+   * basta para os chamadores antigos; `source` é opcional e informa a grade de
+   * origem (`backpack`/`stash`/`belt`) quando a UI sabe qual item foi
+   * selecionado. O backend detecta o modo (campo com Multitool vs. Abrigo
+   * gratuito +20%) por conta própria, nunca confiando apenas na UI.
    */
-  'cmd:disassembleItem': { instanceId: string; source?: 'backpack' | 'stash' };
+  'cmd:disassembleItem': {
+    instanceId: string;
+    source?: 'backpack' | 'stash' | 'belt';
+  };
   /**
-   * WP2.1: reparar arma/armadura/capacete no Abrigo (fora de raid, stash
-   * destravada) pagando com créditos ou sucata (Stash + Mochila, sem cinto).
-   * O backend valida pagamento e atomicidade antes de restaurar a durabilidade.
+   * WP2.1 + P6.4: reparar arma/armadura/capacete no Abrigo (fora de raid,
+   * stash destravada) pagando com créditos ou sucata (Stash + Mochila +
+   * Cinto). O backend valida pagamento e atomicidade antes de restaurar a
+   * durabilidade.
    */
   'cmd:repairItem': { instanceId: string; payment: RepairPayment };
   'cmd:resetSave': undefined;
@@ -277,10 +288,10 @@ export interface GameEventMap {
    */
   'cmd:grantXp': { amount: number };
   /**
-   * WP3.3: entrar na Arena de Sobrevivência pelo Portão da Base/HUD. O
-   * backend (`InventorySystem`) consome 1 `item_arena_pass` da Stash ou da
-   * Mochila atomicamente, persiste e só então emite `arena:entered`. Sem
-   * passe (ou passe apenas no cinto) ⇒ toast e nada muda.
+   * WP3.3 + P6.4: entrar na Arena de Sobrevivência pelo Portão da Base/HUD. O
+   * backend (`InventorySystem`) consome 1 `item_arena_pass` da Stash, Mochila
+   * ou Cinto atomicamente (nessa ordem), persiste e só então emite
+   * `arena:entered`. Sem passe ⇒ toast e nada muda.
    */
   'cmd:enterArena': { seed?: number };
   /** WP3.3: passe consumido com sucesso; a `BaseScene` inicia `ArenaScene`. */
@@ -305,14 +316,15 @@ export interface GameEventMap {
   /** WP3.3: sessão da Arena encerrada (extração ou morte) — retido no bus. */
   'arena:ended': ArenaEndedPayload;
   /**
-   * WP3.1: desbloqueia a Ala 2 (Oficina & Arsenal) ou Ala 3 (Ala Médica,
-   * Doca do Drone & Portão da Arena). Custo em CR + materiais da Stash +
-   * Mochila, atômico; falha = nada muda.
+   * WP3.1 + P6.4: desbloqueia a Ala 2 (Oficina & Arsenal) ou Ala 3 (Ala
+   * Médica, Doca do Drone & Portão da Arena). Custo em CR + materiais da
+   * Stash + Mochila + Cinto, atômico; falha = nada muda.
    */
   'cmd:unlockBaseWing': { wing: 2 | 3 };
   /**
-   * WP3.1: Especialista em Drones expande o `safeGrid` 2×2 → 3×2. Exige Ala 3
-   * + custo; atômico, itens existentes preservados.
+   * WP3.1 + P6.4: Especialista em Drones expande o `safeGrid` 2×2 → 3×2.
+   * Exige Ala 3 + custo (materiais da Stash + Mochila + Cinto); atômico,
+   * itens existentes preservados.
    */
   'cmd:upgradeDroneSafe': undefined;
   /**

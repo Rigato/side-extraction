@@ -1168,8 +1168,8 @@ describe('durabilidade no save v4 (aditiva e retrocompatível)', () => {
     expect(parsed).toEqual(SAVE_V4_FIXTURE);
     const weapon = parsed.loadout.weapons[0];
     expect(weapon?.durability).toBeUndefined();
-    expect(weapon && getItemDurability(weapon)).toBe(160);
-    expect(getItemMaxDurability(weapon?.defId ?? '')).toBe(160);
+    expect(weapon && getItemDurability(weapon)).toBe(240);
+    expect(getItemMaxDurability(weapon?.defId ?? '')).toBe(240);
     expect(
       parsed.loadout.equipment.armor?.durability,
     ).toBeUndefined();
@@ -1204,12 +1204,19 @@ describe('durabilidade no save v4 (aditiva e retrocompatível)', () => {
       return raw as unknown as Record<string, unknown>;
     };
 
-    for (const invalid of [-1, 1.5, '100', 161]) {
+    // P6.4: SMG agora tem teto 240 — 161 é válido (save antigo compatível) e
+    // o limite de rejeição passa a ser > 240.
+    for (const invalid of [-1, 1.5, '100', 241]) {
       const parsed = parseSave(makeRaw('weapon', invalid));
       expect(parsed.ok, String(invalid)).toBe(false);
       if (!parsed.ok) {
         expect(parsed.reason).toContain('durabilidade');
       }
+    }
+    const legacy161 = parseSave(makeRaw('weapon', 161));
+    expect(legacy161.ok).toBe(true);
+    if (legacy161.ok) {
+      expect(legacy161.save.loadout.weapons[0]?.durability).toBe(161);
     }
 
     const onScrap = parseSave(makeRaw('scrap', 1));

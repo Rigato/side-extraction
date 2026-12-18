@@ -830,7 +830,7 @@ describe('InventorySystem — morte E4', () => {
     expect(system.equipEquipment(armorId, 'armor')).toBe(true);
     const scheduleCalls = vi.mocked(sink.schedule).mock.calls.length;
 
-    // Seed 1: armadura sobrevive e sofre dano (105 → 84); SMG 160 → 94.
+    // Seed 1: armadura sobrevive e sofre dano (105 → 84); SMG 240 → 141.
     const penalty = system.handleDeath(1);
 
     expect(system.getEquipment().armor?.instanceId).toBe(armorId);
@@ -845,7 +845,7 @@ describe('InventorySystem — morte E4', () => {
       'armor',
       'weapon0',
     ]);
-    expect(system.getWeaponSlots()[0]?.durability).toBe(94);
+    expect(system.getWeaponSlots()[0]?.durability).toBe(141);
     expect(system.getBeltGrid()).toEqual({ width: 3, height: 1, items: [] });
     expect(system.getBackpack()).toEqual({ width: 8, height: 6, items: [] });
     expect(countInGrid(system.getBackpack(), 'ammo_9mm')).toBe(0);
@@ -859,7 +859,7 @@ describe('InventorySystem — morte E4', () => {
     expect(saved?.loadout.equipment?.backpack).toBeNull();
     expect(saved?.loadout.equipment?.belt).toBeNull();
     expect(saved?.loadout.equipment?.armor?.durability).toBe(84);
-    expect(saved?.loadout.weapons[0]?.durability).toBe(94);
+    expect(saved?.loadout.weapons[0]?.durability).toBe(141);
   });
 });
 

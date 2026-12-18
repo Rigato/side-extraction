@@ -26,7 +26,13 @@
  *   `costMultiplier` e incidem sobre o inteiro final (floor, mínimo 1).
  *   Fração faltante = `(max - atual) / max`.
  */
-import { getItemDef, type ItemDef, type ItemInstance } from './items';
+import { findItem, removeItem } from './inventoryMath';
+import {
+  getItemDef,
+  type InventoryGrid,
+  type ItemDef,
+  type ItemInstance,
+} from './items';
 
 export type RepairPayment = 'credits' | 'scrap';
 
@@ -369,6 +375,153 @@ export function repairCostScrap(
     ),
   );
   return discountedCost(base, costMultiplier);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Reparo — planejamento/consumo puro de sucata (P6.4: paridade do cinto)     */
+/* -------------------------------------------------------------------------- */
+
+export type RepairConsumptionTarget = 'stash' | 'backpack' | 'belt';
+
+export interface RepairScrapConsumptionStep {
+  readonly target: RepairConsumptionTarget;
+  readonly instanceId: string;
+  readonly quantity: number;
+}
+
+export interface RepairScrapConsumptionPlan {
+  readonly ok: boolean;
+  readonly required: number;
+  readonly available: number;
+  readonly missing: number;
+  /** Passos determinísticos (Stash → Mochila → Cinto); vazio se `!ok`. */
+  readonly steps: readonly RepairScrapConsumptionStep[];
+}
+
+function safeScrapAmount(value: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.floor(value)
+    : 0;
+}
+
+/**
+ * Planeja o pagamento de reparo em sucata (`loot_scrap`) com paridade total
+ * do cinto (P6.4). Ordem determinística: Stash, Mochila, Cinto. O `belt` é
+ * opcional e retrocompatível (omitido = contrato legado Stash + Mochila).
+ * Nunca muta as grades.
+ */
+export function planRepairScrapConsumption(
+  scrapCost: number,
+  stash: InventoryGrid | null | undefined,
+  backpack: InventoryGrid | null | undefined,
+  belt: InventoryGrid | null | undefined = null,
+): RepairScrapConsumptionPlan {
+  const required = safeScrapAmount(scrapCost);
+  const grids = [stash, backpack, belt];
+  let available = 0;
+  for (const grid of grids) {
+    if (!grid) {
+      continue;
+    }
+    for (const entry of grid.items) {
+      if (entry.instance.defId !== REPAIR_SCRAP_ITEM_ID) {
+        continue;
+      }
+      const qty = entry.instance.quantity;
+      if (typeof qty === 'number' && Number.isFinite(qty) && qty > 0) {
+        available += Math.floor(qty);
+      }
+    }
+  }
+
+  if (required <= 0) {
+    return { ok: true, required: 0, available, missing: 0, steps: [] };
+  }
+  if (available < required) {
+    return {
+      ok: false,
+      required,
+      available,
+      missing: required - available,
+      steps: [],
+    };
+  }
+
+  const steps: RepairScrapConsumptionStep[] = [];
+  let remaining = required;
+  for (const target of ['stash', 'backpack', 'belt'] as const) {
+    if (remaining <= 0) {
+      break;
+    }
+    const grid =
+      target === 'stash' ? stash : target === 'backpack' ? backpack : belt;
+    if (!grid) {
+      continue;
+    }
+    for (const entry of grid.items) {
+      if (remaining <= 0) {
+        break;
+      }
+      if (entry.instance.defId !== REPAIR_SCRAP_ITEM_ID) {
+        continue;
+      }
+      const qty = entry.instance.quantity;
+      if (typeof qty !== 'number' || !Number.isFinite(qty) || qty <= 0) {
+        continue;
+      }
+      const taken = Math.min(remaining, Math.floor(qty));
+      if (taken <= 0) {
+        continue;
+      }
+      steps.push({
+        target,
+        instanceId: entry.instance.instanceId,
+        quantity: taken,
+      });
+      remaining -= taken;
+    }
+  }
+
+  return {
+    ok: true,
+    required,
+    available,
+    missing: 0,
+    steps,
+  };
+}
+
+/**
+ * Aplica passos de consumo de sucata em grades **já clonadas** (mesmo padrão
+ * de `applyConsumptionSteps` em crafting). `belt` opcional cobre alvos
+ * `'belt'`; sem ele, passes de cinto são ignorados com segurança.
+ */
+export function applyRepairScrapConsumption(
+  stash: InventoryGrid,
+  backpack: InventoryGrid,
+  steps: readonly RepairScrapConsumptionStep[],
+  belt: InventoryGrid | null = null,
+): void {
+  for (const step of steps) {
+    const grid =
+      step.target === 'stash'
+        ? stash
+        : step.target === 'backpack'
+          ? backpack
+          : belt;
+    if (!grid) {
+      continue;
+    }
+    const entry = findItem(grid, step.instanceId);
+    if (!entry) {
+      continue;
+    }
+    if (step.quantity >= entry.instance.quantity) {
+      removeItem(grid, step.instanceId);
+    } else {
+      entry.instance.quantity -= step.quantity;
+    }
+  }
 }
 
 /** Resumo de reparo de uma instância, ou `null` para item sem durabilidade. */

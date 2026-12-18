@@ -318,13 +318,13 @@ describe('canPlaceInBelt (v0.3.2)', () => {
     expect(canPlaceInBelt(grid, scrap, 0, 1)).toBe(false);
   });
 
-  it('recusa itens maiores que 1×1 mesmo com espaço livre e aceita medkit 1×1', () => {
+  it('recusa itens maiores que 1×1 mesmo com espaço livre e aceita medkit/cinto 1×1', () => {
     const grid = beltGrid();
-    const belt = makeItem('equip_belt_basic'); // 2×1
+    const belt = makeItem('equip_belt_basic'); // 1×1 (P6.4)
     const medkit = makeItem('item_medkit'); // 1×1 (P5.9)
     const medkitLarge = makeItem('item_medkit_large'); // 2×1
 
-    expect(canPlaceInBelt(grid, belt, 0, 0)).toBe(false);
+    expect(canPlaceInBelt(grid, belt, 0, 0)).toBe(true);
     expect(canPlaceInBelt(grid, medkit, 0, 0)).toBe(true);
     expect(canPlaceInBelt(grid, medkitLarge, 0, 0)).toBe(false);
   });

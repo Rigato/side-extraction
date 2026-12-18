@@ -7,7 +7,7 @@
  * - perks roguelike (1 entre 3) e modificadores efetivos da sessão;
  * - drops instantâneos entre ondas (cura + munição);
  * - XP da sessão via `xpForRun(arenaWaves)` (sem tocar `biomeProgress`);
- * - decisão pura do Portão da Arena (Ala 3 + passe na Stash/Mochila).
+ * - decisão pura do Portão da Arena (Ala 3 + passe na Stash/Mochila/Cinto).
  */
 import type { BaseWings } from './baseExpansion';
 import { isArenaGateUnlocked } from './baseExpansion';
@@ -74,13 +74,18 @@ export interface ArenaPassGridLike {
   }[];
 }
 
-/** Soma passes na Stash + Mochila (o cinto NÃO conta — padrão do jogo). */
+/**
+ * Soma passes na Stash + Mochila + Cinto (P6.4: paridade total do cinto).
+ * O terceiro parâmetro é opcional e retrocompatível: chamadas antigas com só
+ * Stash/Mochila preservam exatamente o resultado legado.
+ */
 export function countArenaPasses(
   stash: ArenaPassGridLike | null | undefined,
   backpack: ArenaPassGridLike | null | undefined,
+  belt: ArenaPassGridLike | null | undefined = null,
 ): number {
   let total = 0;
-  for (const grid of [stash, backpack]) {
+  for (const grid of [stash, backpack, belt]) {
     if (!grid) {
       continue;
     }
@@ -101,7 +106,7 @@ export type ArenaGateDecision = 'locked' | 'no-pass' | 'enter';
 /**
  * Decisão pura do Portão da Arena na Base:
  * - Ala 3 bloqueada ⇒ `locked`;
- * - sem passe na Stash/Mochila ⇒ `no-pass`;
+ * - sem passe na Stash/Mochila/Cinto ⇒ `no-pass`;
  * - caso contrário ⇒ `enter` (o backend ainda consome 1 passe atomicamente).
  */
 export function resolveArenaGateDecision(

@@ -296,6 +296,7 @@ export function BaseOverlay({
       credits={credits}
       stash={state.stash}
       backpack={state.backpack}
+      belt={state.belt?.grid ?? null}
       defs={defs}
       sellMultiplier={skillModifiers(progression.allocated).sellValueMultiplier}
     />

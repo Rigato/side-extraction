@@ -435,7 +435,7 @@ describe('BaseOverlay — EQUIPAMENTO BÁSICO (regra estrita P5.1)', () => {
 });
 
 describe('BaseOverlay — REPARAR no Abrigo (WP2.1)', () => {
-  it('mostra o novo custo convexo (359 CR / 6× Sucata) e repara com créditos/sucata', async () => {
+  it('mostra o novo custo convexo (391 CR / 6× Sucata) e repara com créditos/sucata', async () => {
     const user = userEvent.setup();
     const commands: GameEventMap['cmd:repairItem'][] = [];
     const unsubscribe = gameBus.on('cmd:repairItem', (payload) => {
@@ -443,10 +443,10 @@ describe('BaseOverlay — REPARAR no Abrigo (WP2.1)', () => {
     });
     const base = makeInventoryState();
     const damagedWeapon = { ...makeItem('ui-weapon', 'weapon_smg'), durability: 27 };
-    // SMG (value 320, max 160) a 27/160: fração faltante 0.83125 ⇒
-    // créditos 359 CR e sucata 6× pela curva convexa P5.10.
+    // P6.4: SMG (value 320, max 240) a 27/240: fração faltante 0.8875 ⇒
+    // créditos 391 CR e sucata 6× pela curva convexa P5.10.
     const costs = getRepairCosts(damagedWeapon, ITEM_DEFS.weapon_smg);
-    expect(costs?.creditsCost).toBe(359);
+    expect(costs?.creditsCost).toBe(391);
     expect(costs?.scrapCost).toBe(6);
     const state = makeInventoryState({
       loadout: {
@@ -468,12 +468,12 @@ describe('BaseOverlay — REPARAR no Abrigo (WP2.1)', () => {
     });
 
     render(<BaseOverlay state={state} seed={null} />);
-    expect(await screen.findByText('27/160 · 17%')).toBeTruthy();
+    expect(await screen.findByText('27/240 · 11%')).toBeTruthy();
     expect(screen.getByText('DESGASTE CRÍTICO · DISPERSÃO ×1,5')).toBeTruthy();
     expect(screen.queryByText('REPARO // ABRIGO')).toBeNull();
 
     const creditsButton = screen.getByRole('button', {
-      name: 'Reparar SMG 9mm com créditos (359 CR)',
+      name: 'Reparar SMG 9mm com créditos (391 CR)',
     }) as HTMLButtonElement;
     const scrapButton = screen.getByRole('button', {
       name: 'Reparar SMG 9mm com sucata (6× Sucata)',
@@ -644,7 +644,7 @@ describe('BaseOverlay — Comerciante (WP0.4/P2.1)', () => {
     unsubscribe();
   });
 
-  it('VENDER TODO LOOT publica both e sinaliza o cartão-chave preservado', async () => {
+  it('VENDER TODO LOOT publica all e sinaliza o cartão-chave preservado', async () => {
     const user = userEvent.setup();
     const commands: GameEventMap['cmd:sellAllLoot'][] = [];
     const unsubscribe = gameBus.on('cmd:sellAllLoot', (payload) => commands.push(payload));
@@ -657,7 +657,7 @@ describe('BaseOverlay — Comerciante (WP0.4/P2.1)', () => {
     render(<BaseOverlay state={state} initialPanel="trader" />);
     expect(screen.getByText(/CARTÃO-CHAVE PRESERVADO/)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'VENDER TODO LOOT' }));
-    expect(commands).toEqual([{ from: 'both' }]);
+    expect(commands).toEqual([{ from: 'all' }]);
     unsubscribe();
   });
 });

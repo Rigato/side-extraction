@@ -216,8 +216,7 @@ export const KEYCARD_ITEM_ID = 'item_keycard' as const;
  * Arena na Base. Não é vendável (como o cartão-chave, para não ser perdido no
  * "VENDER TODO LOOT" nem virar arbitragem de compra/venda) e não é
  * desmontável (a desmontagem só cobre arma/mod/equipamento). A entrada aceita
- * o passe na Stash ou na Mochila — o cinto é reserva tática de combate e não
- * é consultado (padrão do jogo para compras/custos).
+ * o passe na Stash, na Mochila ou no Cinto (paridade total P6.4).
  */
 export const ARENA_PASS_ITEM_ID = 'item_arena_pass' as const;
 
@@ -277,7 +276,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 1.2,
     stackMax: 1,
     value: 180,
-    maxDurability: 110,
+    maxDurability: 160,
   },
   weapon_smg: {
     id: 'weapon_smg',
@@ -287,7 +286,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 2.6,
     stackMax: 1,
     value: 320,
-    maxDurability: 160,
+    maxDurability: 240,
   },
   weapon_shotgun: {
     id: 'weapon_shotgun',
@@ -297,7 +296,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 4.4,
     stackMax: 1,
     value: 450,
-    maxDurability: 100,
+    maxDurability: 140,
   },
   weapon_carbine: {
     id: 'weapon_carbine',
@@ -309,7 +308,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 3.1,
     stackMax: 1,
     value: 380,
-    maxDurability: 130,
+    maxDurability: 210,
   },
   weapon_rifle: {
     id: 'weapon_rifle',
@@ -321,7 +320,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 3.8,
     stackMax: 1,
     value: 520,
-    maxDurability: 140,
+    maxDurability: 200,
   },
   weapon_sniper: {
     id: 'weapon_sniper',
@@ -333,7 +332,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 5.4,
     stackMax: 1,
     value: 680,
-    maxDurability: 60,
+    maxDurability: 85,
   },
   weapon_grenade_launcher: {
     id: 'weapon_grenade_launcher',
@@ -345,7 +344,7 @@ const ITEM_DEFINITIONS = {
     weightKg: 6.8,
     stackMax: 1,
     value: 750,
-    maxDurability: 35,
+    maxDurability: 50,
   },
   mod_suppressor: {
     id: 'mod_suppressor',
@@ -550,7 +549,7 @@ const ITEM_DEFINITIONS = {
     id: 'equip_belt_basic',
     name: 'Cinto Tático',
     category: 'equipment',
-    grid: { w: 2, h: 1 },
+    grid: { w: 1, h: 1 },
     weightKg: 0.35,
     stackMax: 1,
     value: 25,
@@ -565,7 +564,7 @@ const ITEM_DEFINITIONS = {
     name: 'Cinto Reforçado',
     description: 'Cinto tático de 4 slots 1×1 para reserva de campo.',
     category: 'equipment',
-    grid: { w: 2, h: 1 },
+    grid: { w: 1, h: 1 },
     weightKg: 0.45,
     stackMax: 1,
     value: 70,
@@ -580,7 +579,7 @@ const ITEM_DEFINITIONS = {
     name: 'Cinto de Assalto',
     description: 'Cinto de assalto com 5 slots 1×1 para munição e itens rápidos.',
     category: 'equipment',
-    grid: { w: 2, h: 1 },
+    grid: { w: 1, h: 1 },
     weightKg: 0.55,
     stackMax: 1,
     value: 140,

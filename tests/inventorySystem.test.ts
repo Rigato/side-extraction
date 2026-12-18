@@ -1001,10 +1001,10 @@ describe('InventorySystem — uso, morte e comandos', () => {
     // = 4,05 kg; sem mochila a capacidade nominal é 14 kg (ratio 4,05/14).
     expect(system.getWeightRatio()).toBeCloseTo(4.05 / 14);
     expect(system.getStash().items).toHaveLength(stashCount);
-    // Armas nunca são perdidas; seed 0 danifica SMG (160 → 111) e pistola (110 → 88).
-    expect(system.getWeaponSlots()[0]?.durability).toBe(111);
+    // Armas nunca são perdidas; P6.4 seed 0 danifica SMG (240 → 166) e pistola (160 → 128).
+    expect(system.getWeaponSlots()[0]?.durability).toBe(166);
     expect(system.getEquippedWeapon()?.defId).toBe('weapon_pistol');
-    expect(system.getEquippedWeapon()?.durability).toBe(88);
+    expect(system.getEquippedWeapon()?.durability).toBe(128);
     expect(system.getAttachedMods().optic?.defId).toBe('mod_optic');
   });
 
@@ -2267,7 +2267,7 @@ describe('InventorySystem — WP2.1 munições, calibres e coronha', () => {
     const fullWeapon = item('w-pistol-full', 'weapon_pistol');
     const lowWeapon: ItemInstance = {
       ...item('w-pistol-low', 'weapon_pistol'),
-      durability: 20, // ~18% de 110 (abaixo de 25%)
+      durability: 20, // 12,5% de 160 (abaixo de 25%)
     };
     const full = makeSystem({
       initialSave: saveWithLoadout([fullWeapon, null]),
@@ -2277,14 +2277,14 @@ describe('InventorySystem — WP2.1 munições, calibres e coronha', () => {
     }).system;
 
     const fullHud = full.getWeaponHudState();
-    expect(fullHud?.durability).toBe(110);
-    expect(fullHud?.maxDurability).toBe(110);
-    expect(fullHud?.slots[0].durability).toBe(110);
+    expect(fullHud?.durability).toBe(160);
+    expect(fullHud?.maxDurability).toBe(160);
+    expect(fullHud?.slots[0].durability).toBe(160);
     expect(fullHud?.spreadDeg).toBe(1.2);
 
     const lowHud = low.getWeaponHudState();
     expect(lowHud?.durability).toBe(20);
-    expect(lowHud?.maxDurability).toBe(110);
+    expect(lowHud?.maxDurability).toBe(160);
     expect(lowHud?.spreadDeg).toBeCloseTo(1.2 * 1.5, 10);
     expect(lowHud?.spreadDeg).toBeGreaterThan(fullHud?.spreadDeg ?? 0);
   });
@@ -2298,10 +2298,10 @@ describe('InventorySystem — WP2.1 munições, calibres e coronha', () => {
     const revision = bus.getInventory()?.revision ?? 0;
 
     expect(system.wearWeaponDurability('w-pistol')).toBe(true);
-    expect(system.getWeaponSlots()[0]?.durability).toBe(109);
-    expect(bus.getInventory()?.loadout.weapons[0]?.durability).toBe(109);
+    expect(system.getWeaponSlots()[0]?.durability).toBe(159);
+    expect(bus.getInventory()?.loadout.weapons[0]?.durability).toBe(159);
     expect(bus.getInventory()?.revision).toBe(revision + 1);
-    expect(vi.mocked(sink.schedule).mock.calls.at(-1)?.[0].loadout.weapons[0]?.durability).toBe(109);
+    expect(vi.mocked(sink.schedule).mock.calls.at(-1)?.[0].loadout.weapons[0]?.durability).toBe(159);
   });
 });
 
@@ -2685,7 +2685,7 @@ describe('InventorySystem — Progressão RPG (WP3.2)', () => {
     expect(repair.repairItem('r-smg', 'credits')).toBe(true);
     // Curva P5.10: 458 CR (f=1, value 320) × 0,85 = 389,3 → 389 CR.
     expect(repair.getCredits()).toBe(111);
-    expect(findEntry(repair.getStash(), 'weapon_smg')?.instance.durability).toBe(160);
+    expect(findEntry(repair.getStash(), 'weapon_smg')?.instance.durability).toBe(240);
   });
 
   it('combat_durability reduz o desgaste médio em 15% (acumulador fracionário)', () => {
@@ -2988,7 +2988,7 @@ describe('WP3.3 — Arena de Sobrevivência (passe, extração, morte e abandono
     expect(entered).toEqual([{}]);
   });
 
-  it('sem passe (ou só no cinto) não inicia, não muta e mostra toast', () => {
+  it('sem passe não inicia, não muta e mostra toast; P6.4 aceita e consome passe do cinto', () => {
     const noPass = makeArenaSystem({
       stash: [arenaEntry('scrap', 'loot_scrap', 0, 0)],
     });
@@ -3004,22 +3004,25 @@ describe('WP3.3 — Arena de Sobrevivência (passe, extração, morte e abandono
     expect(noPass.toasts.at(-1)?.tone).toBe('warning');
     expect(noPass.toasts.at(-1)?.message).toContain('Passe da Arena necessário');
 
-    // Passe no cinto não é consultado (decisão documentada: Stash/Mochila).
+    // P6.4: passe no cinto conta e é consumido (paridade total com mochila/stash).
     const beltOnly = makeArenaSystem({
       belt: [arenaEntry('belt-pass', 'item_arena_pass', 0, 0)],
     });
     const beltEntered: unknown[] = [];
     beltOnly.bus.on('arena:entered', (payload) => beltEntered.push(payload));
+    expect(beltOnly.system.countArenaPasses()).toBe(1);
     beltOnly.bus.emit('cmd:enterArena', {});
 
-    expect(beltEntered).toEqual([]);
+    expect(beltEntered).toEqual([{}]);
     expect(
       beltOnly.system
         .getBeltGrid()
         ?.items.filter((e) => e.instance.defId === 'item_arena_pass')
         .reduce((sum, e) => sum + e.instance.quantity, 0),
-    ).toBe(1);
-    expect(beltOnly.toasts.at(-1)?.message).toContain('cinto não conta');
+    ).toBe(0);
+    expect(beltOnly.scheduled.at(-1)?.belt?.items).toEqual([]);
+    expect(beltOnly.toasts.at(-1)?.tone).toBe('success');
+    expect(beltOnly.toasts.at(-1)?.message).toContain('PASSE DA ARENA CONSUMIDO');
   });
 
   it('cmd:extractArena credita CR + itens na Stash e XP de ondas SEM contar extração de bioma', () => {
@@ -3220,12 +3223,12 @@ describe('WP3.3 — Arena de Sobrevivência (passe, extração, morte e abandono
     });
     expect(parsed.save.loadout.equipment.belt).toBeNull();
     expect(parsed.save.loadout.equipment.backpack).toBeNull();
-    // Arma preservada e danificada (pistola 110 → 65).
+    // Arma preservada e danificada (pistola 160 → 94).
     expect(parsed.save.loadout.weapons[0]?.instanceId).toBe(
       activeSave.loadout.weapons[0]?.instanceId,
     );
     expect(parsed.save.loadout.weapons[0]?.defId).toBe('weapon_pistol');
-    expect(parsed.save.loadout.weapons[0]?.durability).toBe(65);
+    expect(parsed.save.loadout.weapons[0]?.durability).toBe(94);
     expect(parsed.save.loadout.weapons[1]).toBeNull();
     expect(parsed.save.stash).toEqual(stashAfterEntry);
     // Passe consumido (1 de 2) continua consumido; nenhum prêmio foi creditado.
@@ -3363,13 +3366,13 @@ describe('InventorySystem — P5.1 morte sem refill, dimensões e posses preserv
     expect(system.getSafeGrid().items.map((entry) => entry.instance.instanceId)).toEqual([
       'death-safe-key',
     ]);
-    // Armas nunca são perdidas; seed 0 danifica pistola (110 → 88) e shotgun (100 → 71).
+    // Armas nunca são perdidas; P6.4 seed 0 danifica pistola (160 → 128) e shotgun (140 → 99).
     expect(system.getWeaponSlots()[0]?.instanceId).toBe('death-w0');
     expect(system.getWeaponSlots()[0]?.defId).toBe('weapon_pistol');
-    expect(system.getWeaponSlots()[0]?.durability).toBe(88);
+    expect(system.getWeaponSlots()[0]?.durability).toBe(128);
     expect(system.getWeaponSlots()[1]?.instanceId).toBe('death-w1');
     expect(system.getWeaponSlots()[1]?.defId).toBe('weapon_shotgun');
-    expect(system.getWeaponSlots()[1]?.durability).toBe(71);
+    expect(system.getWeaponSlots()[1]?.durability).toBe(99);
     expect(system.getActiveWeaponSlot()).toBe(0);
     // Seed 0 perde a armadura; mochila e cinto sempre perdidos.
     expect(system.getEquipment().armor).toBeNull();
@@ -3398,8 +3401,8 @@ describe('InventorySystem — P5.1 morte sem refill, dimensões e posses preserv
     expect(system.getEquipment().backpack).toBeNull();
     expect(system.getEquipment().belt).toBeNull();
     expect(system.getEquipment().armor).toBeNull();
-    expect(system.getWeaponSlots()[0]?.durability).toBe(88);
-    expect(system.getWeaponSlots()[1]?.durability).toBe(71);
+    expect(system.getWeaponSlots()[0]?.durability).toBe(128);
+    expect(system.getWeaponSlots()[1]?.durability).toBe(99);
     expect(system.getCredits()).toBe(777);
     expect(system.createSaveData().backpack).toEqual({
       width: 8,

@@ -119,7 +119,7 @@ describe('TraderPanel — comerciante (WP0.4)', () => {
     ).toBe(false);
   });
 
-  it('VENDER TODO LOOT desabilitado sem loot e publica both quando há loot', async () => {
+  it('VENDER TODO LOOT desabilitado sem loot e publica all quando há loot', async () => {
     const user = userEvent.setup();
     const { rerender } = render(
       <TraderPanel credits={500} stash={emptyStash()} backpack={emptyBackpack()} />,
@@ -139,7 +139,7 @@ describe('TraderPanel — comerciante (WP0.4)', () => {
     rerender(<TraderPanel credits={500} stash={stash} backpack={emptyBackpack()} />);
 
     await user.click(screen.getByRole('button', { name: 'VENDER TODO LOOT' }));
-    expect(commands).toEqual([{ from: 'both' }]);
+    expect(commands).toEqual([{ from: 'all' }]);
     unsubscribe();
   });
 });
@@ -258,7 +258,7 @@ describe('TraderPanel — catálogo P2.1 (tiers e capacetes)', () => {
 });
 
 describe('TraderPanel — P5.11 itens valiosos', () => {
-  it('lista os novos valiosos a 100%, preserva o cartão-chave e emite VENDER TODO LOOT both', async () => {
+  it('lista os novos valiosos a 100%, preserva o cartão-chave e emite VENDER TODO LOOT all', async () => {
     const user = userEvent.setup();
     const commands: GameEventMap['cmd:sellAllLoot'][] = [];
     const unsubscribe = gameBus.on('cmd:sellAllLoot', (payload) => {
@@ -289,7 +289,7 @@ describe('TraderPanel — P5.11 itens valiosos', () => {
     expect(sellAll.disabled).toBe(false);
     expect(sellAll.title).toContain('2× loot');
     await user.click(sellAll);
-    expect(commands).toEqual([{ from: 'both' }]);
+    expect(commands).toEqual([{ from: 'all' }]);
     unsubscribe();
   });
 });

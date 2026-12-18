@@ -266,7 +266,7 @@ export interface GridItemsView {
   readonly items: readonly GridItem[];
 }
 
-/** Soma unidades de `defId` em uma grade (Stash, Mochila etc.). */
+/** Soma unidades de `defId` em uma grade (Stash, Mochila, Cinto etc.). */
 export function countDefInGrid(
   grid: GridItemsView | null | undefined,
   defId: ItemId,
@@ -283,13 +283,22 @@ export function countDefInGrid(
   return total;
 }
 
-/** Soma unidades de `defId` em Stash + Mochila (o cinto não conta). */
+/**
+ * Soma unidades de `defId` em Stash + Mochila + Cinto (P6.4: paridade total
+ * do cinto). O `belt` é opcional e retrocompatível — omitido, preserva a
+ * contagem legada apenas Stash/Mochila.
+ */
 export function countDefInBaseMaterials(
   defId: ItemId,
   stash: GridItemsView | null | undefined,
   backpack: GridItemsView | null | undefined,
+  belt: GridItemsView | null | undefined = null,
 ): number {
-  return countDefInGrid(stash, defId) + countDefInGrid(backpack, defId);
+  return (
+    countDefInGrid(stash, defId) +
+    countDefInGrid(backpack, defId) +
+    countDefInGrid(belt, defId)
+  );
 }
 
 export interface BaseCostCheck {
@@ -298,17 +307,21 @@ export interface BaseCostCheck {
   readonly affordable: boolean;
 }
 
-/** Verifica saldo e materiais (Stash + Mochila) sem mutar nada. */
+/**
+ * Verifica saldo e materiais (Stash + Mochila + Cinto opcional) sem mutar
+ * nada. O `belt` opcional preserva chamadas antigas com 4 argumentos.
+ */
 export function checkBaseCost(
   cost: BaseCost,
   credits: number,
   stash: GridItemsView | null | undefined,
   backpack: GridItemsView | null | undefined,
+  belt: GridItemsView | null | undefined = null,
 ): BaseCostCheck {
   const creditsShort = Math.max(0, cost.credits - Math.max(0, credits));
   const missing: BaseCostItem[] = [];
   for (const item of cost.items) {
-    const have = countDefInBaseMaterials(item.defId, stash, backpack);
+    const have = countDefInBaseMaterials(item.defId, stash, backpack, belt);
     if (have < item.quantity) {
       missing.push({ defId: item.defId, quantity: item.quantity - have });
     }

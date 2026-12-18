@@ -41,6 +41,8 @@ export interface TraderPanelProps {
   stash: InventoryGrid;
   /** Mochila do operador; segunda origem de venda e fallback de compra. */
   backpack: InventoryGrid;
+  /** Cinto equipado (P6.4: paridade total na venda); opcional. */
+  belt?: InventoryGrid | null;
   /** Catálogo fixo; override permite fixtures determinísticas em testes. */
   offers?: readonly TraderOffer[];
   /** Tabela de definições; padrão `ITEM_DEFS`. */
@@ -56,7 +58,7 @@ interface SellRow {
   readonly name: string;
   readonly quantity: number;
   readonly value: number;
-  readonly source: 'stash' | 'backpack';
+  readonly source: 'stash' | 'backpack' | 'belt';
 }
 
 /**
@@ -68,6 +70,7 @@ export function TraderPanel({
   credits,
   stash,
   backpack,
+  belt = null,
   offers = TRADER_OFFERS,
   defs,
   sellMultiplier = 1,
@@ -89,8 +92,11 @@ export function TraderPanel({
   let lootCount = 0;
   let hasKeycard = false;
 
-  for (const source of ['stash', 'backpack'] as const) {
-    const grid = source === 'stash' ? stash : backpack;
+  for (const source of ['stash', 'backpack', 'belt'] as const) {
+    const grid = source === 'stash' ? stash : source === 'backpack' ? backpack : belt;
+    if (!grid) {
+      continue;
+    }
     for (const entry of grid.items) {
       const def = resolveDef(entry.instance.defId);
       if (!def) {
@@ -226,11 +232,11 @@ export function TraderPanel({
               title={
                 lootCount > 0
                   ? `Vende ${lootCount}× loot; cartão-chave preservado.`
-                  : 'Nenhum loot vendável na stash ou na mochila.'
+                  : 'Nenhum loot vendável na stash, na mochila ou no cinto.'
               }
               onClick={() => {
                 emitUiClick(0.6);
-                gameBus.emit('cmd:sellAllLoot', { from: 'both' });
+                gameBus.emit('cmd:sellAllLoot', { from: 'all' });
               }}
               className={`mb-1.5 w-full border px-2 py-1.5 text-[10px] tracking-[0.16em] transition-colors ${FOCUS_RING} ${
                 lootCount > 0
@@ -260,7 +266,12 @@ export function TraderPanel({
                       {row.quantity > 1 ? ` ×${row.quantity}` : ''}
                     </p>
                     <p className="text-[9px] tracking-[0.1em] text-olive">
-                      {formatCredits(row.value)} · {row.source === 'stash' ? 'STASH' : 'MOCHILA'}
+                      {formatCredits(row.value)} ·{' '}
+                      {row.source === 'stash'
+                        ? 'STASH'
+                        : row.source === 'backpack'
+                          ? 'MOCHILA'
+                          : 'CINTO'}
                     </p>
                   </div>
                   <button
@@ -282,7 +293,7 @@ export function TraderPanel({
               ))}
               {sellRows.length === 0 && (
                 <li className="border border-dashed border-line/80 px-3 py-4 text-center text-[9px] tracking-[0.12em] text-muted/80">
-                  NENHUM ITEM VENDÁVEL NO STASH OU NA MOCHILA
+                  NENHUM ITEM VENDÁVEL NO STASH, NA MOCHILA OU NO CINTO
                 </li>
               )}
             </ul>

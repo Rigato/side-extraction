@@ -603,6 +603,7 @@ export function InventoryWorkspace({
   ): boolean => {
     if (
       meta.source !== 'backpack' &&
+      meta.source !== 'belt' &&
       meta.source !== 'stash' &&
       meta.source !== 'container'
     ) {
@@ -1365,9 +1366,9 @@ export function InventoryWorkspace({
   const safeItemSelected = petUnlocked && resolved?.kind === 'safe';
 
   /**
-   * WP2.1: reparo disponível no Abrigo para itens duráveis na Stash, Mochila
-   * ou equipados (armas/armadura/capacete). Cinto e cofre ficam de fora da
-   * origem aceita pelo backend.
+   * WP2.1 + P6.4: reparo disponível no Abrigo para itens duráveis na Stash,
+   * Mochila, Cinto ou equipados (armas/armadura/capacete). Cofre e Caixa
+   * ficam de fora da origem aceita pelo backend.
    */
   const repairView: RepairActionView | null = (() => {
     if (!allowRepair || !resolved?.item) {
@@ -1376,10 +1377,7 @@ export function InventoryWorkspace({
     if (resolved.kind === 'safe') {
       return null;
     }
-    if (
-      resolved.kind === 'container' &&
-      (resolved.container === 'belt' || resolved.container === 'container')
-    ) {
+    if (resolved.kind === 'container' && resolved.container === 'container') {
       return null;
     }
 
@@ -1398,7 +1396,8 @@ export function InventoryWorkspace({
     const creditsAvailable = state.credits ?? 0;
     const scrapAvailable =
       countGridDefQuantity(state.stash, REPAIR_SCRAP_ITEM_ID) +
-      countGridDefQuantity(state.backpack, REPAIR_SCRAP_ITEM_ID);
+      countGridDefQuantity(state.backpack, REPAIR_SCRAP_ITEM_ID) +
+      (beltGrid ? countGridDefQuantity(beltGrid, REPAIR_SCRAP_ITEM_ID) : 0);
 
     return {
       full: costs.full,
@@ -1422,9 +1421,10 @@ export function InventoryWorkspace({
   };
 
   /**
-   * P5.12: descarga do carregador disponível para armas equipadas (slot 0/1,
-   * ativa ou inativa), na mochila ou na stash. Caixa, Cofre Pet e cinto não
-   * suportam o comando — o botão nem é passado ao ItemDetails nesses casos.
+   * P5.12 + P6.4: descarga do carregador disponível para armas equipadas (slot
+   * 0/1, ativa ou inativa), na mochila, no cinto ou na stash. Caixa e Cofre
+   * Pet não suportam o comando — o botão nem é passado ao ItemDetails nesses
+   * casos.
    */
   const canUnloadWeapon = Boolean(
     resolved?.item &&
@@ -1432,6 +1432,7 @@ export function InventoryWorkspace({
       (resolved.kind === 'weapon' ||
         (resolved.kind === 'container' &&
           (resolved.container === 'backpack' ||
+            resolved.container === 'belt' ||
             resolved.container === 'stash'))),
   );
 
@@ -1446,7 +1447,9 @@ export function InventoryWorkspace({
       });
     } else if (
       resolved.kind === 'container' &&
-      (resolved.container === 'backpack' || resolved.container === 'stash')
+      (resolved.container === 'backpack' ||
+        resolved.container === 'belt' ||
+        resolved.container === 'stash')
     ) {
       inventoryCommands.unloadWeapon({
         source: resolved.container,
@@ -1457,12 +1460,13 @@ export function InventoryWorkspace({
   };
 
   /**
-   * WP4.7: desmontagem diferenciada. Em campo (TAB) só a Mochila é elegível e
-   * a prévia usa `fieldDisassemblyAvailability` — sem ferramenta com carga o
-   * botão aparece desabilitado com `REQUER MULTITOOL`. Na Base as grades
-   * Mochila e Stash são elegíveis, não há custo de ferramenta e a prévia já
-   * traz o +20% de `baseDisassemblyYield`. Categorias não conversíveis
-   * (munição, consumíveis, explosivos e loot) continuam fora.
+   * WP4.7 + P6.4: desmontagem diferenciada. Em campo (TAB) Mochila e Cinto
+   * são elegíveis e a prévia usa `fieldDisassemblyAvailability` — sem
+   * ferramenta com carga o botão aparece desabilitado com `REQUER MULTITOOL`.
+   * Na Base as grades Mochila, Stash e Cinto são elegíveis, não há custo de
+   * ferramenta e a prévia já traz o +20% de `baseDisassemblyYield`.
+   * Categorias não conversíveis (munição, consumíveis, explosivos e loot)
+   * continuam fora.
    */
   const scrapBonus = skillModifiers(state.progression?.allocated).disassemblyScrapBonus;
   const disassembly = (() => {
@@ -1471,7 +1475,7 @@ export function InventoryWorkspace({
     }
 
     if (disassemblyMode === 'base') {
-      if (resolved.container !== 'backpack' && resolved.container !== 'stash') {
+      if (resolved.container === 'container') {
         return null;
       }
       const yieldResult = baseDisassemblyYield(
@@ -1490,7 +1494,7 @@ export function InventoryWorkspace({
       };
     }
 
-    if (resolved.container !== 'backpack') {
+    if (resolved.container !== 'backpack' && resolved.container !== 'belt') {
       return null;
     }
     const availability = fieldDisassemblyAvailability(
@@ -1507,7 +1511,7 @@ export function InventoryWorkspace({
       detail: availability.requiresMultitool
         ? availability.label
         : `${availability.charges} CARGA(S) · MULTITOOL PRONTA`,
-      source: 'backpack' as const,
+      source: resolved.container,
     };
   })();
 

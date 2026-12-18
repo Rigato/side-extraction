@@ -41,7 +41,7 @@ const FOCUS_RING =
 const ACTION_BUTTON = `shrink-0 border px-2 py-1 text-[9px] tracking-[0.14em] transition-colors ${FOCUS_RING}`;
 
 export interface CraftingPanelProps {
-  /** Inventário publicado pelo backend (Stash + Mochila). */
+  /** Inventário publicado pelo backend (Stash + Mochila + Cinto). */
   state: InventoryUiState;
   /** Lookup opcional para fixtures de teste; padrão `ITEM_DEFS`. */
   defs?: ItemDefLookup;
@@ -58,13 +58,13 @@ interface RecipeView {
  * Lista de receitas com custo, disponibilidade e botão `FABRICAR`.
  *
  * O botão só habilita quando o plano atômico fecha (ingredientes + espaço +
- * peso). A origem exibida é sempre Stash + Mochila; o cinto é deliberadamente
- * omitido, como no backend.
+ * peso). A origem exibida é Stash + Mochila + Cinto (P6.4), como no backend.
  */
 export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
   const lookup = defs ?? ITEM_DEFS;
   const petUnlocked = isPetUnlocked(state);
-  const available = availableIngredients(state.stash, state.backpack);
+  const beltGrid = state.belt?.grid ?? null;
+  const available = availableIngredients(state.stash, state.backpack, beltGrid);
   // `state.weight.kg` é a carga total (mochila + cinto); subtraímos a mochila
   // para isolar o peso do cinto já considerado pelo backend.
   const beltWeightKg = Math.max(
@@ -89,6 +89,7 @@ export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
       stashAvailable: state.stashAvailable,
       beltWeightKg,
       maxWeightKg,
+      beltGrid,
       costMultiplier:
         skillMods.repairCraftCostMultiplier *
         baseRepairCraftCostMultiplier(state.baseWings),
@@ -102,9 +103,9 @@ export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
     >
       <p
         className="mb-2 border border-line/70 bg-void/35 px-2 py-1 text-[9px] tracking-[0.06em] text-muted"
-        title="O produto vai para a STASH; se não houver espaço, vai para a MOCHILA. Ingredientes só são consumidos quando o resultado cabe (sem perdas)."
+        title="O produto vai para a STASH; se não houver espaço, vai para a MOCHILA. Ingredientes são consumidos da Stash, da Mochila e do Cinto, só quando o resultado cabe (sem perdas)."
       >
-        RECURSOS: STASH + MOCHILA · CINTO FORA · SAÍDA: STASH → MOCHILA
+        RECURSOS: STASH + MOCHILA + CINTO · SAÍDA: STASH → MOCHILA
       </p>
 
       <ul className="grid max-h-[30rem] gap-1.5 overflow-y-auto pr-1 md:grid-cols-2">

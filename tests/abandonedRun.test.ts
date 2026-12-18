@@ -134,12 +134,12 @@ describe('applyAbandonedRun — run abandonada por reload', () => {
     expect(JSON.stringify(result.stash)).toBe(stashSnapshot);
     expect(result.loadout.weapons[0]?.instanceId).toBe('fixture-weapon-smg');
     expect(result.loadout.weapons[0]?.defId).toBe('weapon_smg');
-    // SMG (max 160) começa cheia: perde 32–96, ficando com 64–128.
+    // P6.4: SMG (max 240) começa cheia: perde 48–144, ficando com 96–192.
     const durability = result.loadout.weapons[0]?.durability;
     expect(durability).toBeDefined();
-    expect(durability).toBeGreaterThanOrEqual(64);
-    expect(durability).toBeLessThanOrEqual(128);
-    expect(durability).toBeLessThan(160);
+    expect(durability).toBeGreaterThanOrEqual(96);
+    expect(durability).toBeLessThanOrEqual(192);
+    expect(durability).toBeLessThan(240);
     // A entrada original permanece intacta e a instância retornada é clonada.
     expect(weaponBefore.durability).toBeUndefined();
     expect(result.loadout.weapons[0]).not.toBe(weaponBefore);
@@ -356,9 +356,9 @@ describe('applyAbandonedRun — save v4 (WP5/5B)', () => {
     expect(stored.save.loadout.equipment.armor?.durability).toBe(84);
     expect(stored.save.loadout.equipment.belt).toBeNull();
     expect(stored.save.loadout.equipment.backpack).toBeNull();
-    // A arma nunca é perdida; sofre dano (SMG 160 → 94).
+    // A arma nunca é perdida; P6.4 sofre dano (SMG 240 → 141).
     expect(stored.save.loadout.weapons[0]?.defId).toBe('weapon_smg');
-    expect(stored.save.loadout.weapons[0]?.durability).toBe(94);
+    expect(stored.save.loadout.weapons[0]?.durability).toBe(141);
   });
 
   it('a mochila abandonada fica vazia (sem refill de kit) e sem equipamento no save v4', () => {

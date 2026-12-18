@@ -7,15 +7,17 @@
  *
  * - **Campo (raid):** exige uma `item_multitool` com `durability >= 1` na
  *   Mochila, no Cinto ou no `safeGrid` do Pet (nesta ordem de prioridade).
- *   Cada desmontagem gasta 1 carga; ao chegar a 0 a ferramenta quebra e é
- *   removida da grade. O rendimento é o **base** de campo (`disassemblyYield`).
- *   Sem ferramenta, o plano devolve `reason: 'requires-multitool'` e a UI pode
- *   exibir `REQUER MULTITOOL` (botão desabilitado/aviso).
+ *   O item desmontado pode estar na Mochila ou no Cinto (P6.4: paridade total
+ *   do cinto). Cada desmontagem gasta 1 carga; ao chegar a 0 a ferramenta
+ *   quebra e é removida da grade. O rendimento é o **base** de campo
+ *   (`disassemblyYield`). Sem ferramenta, o plano devolve
+ *   `reason: 'requires-multitool'` e a UI pode exibir `REQUER MULTITOOL`
+ *   (botão desabilitado/aviso).
  * - **Base:** custo zero de multitool e rendimento **+20% arredondado para
  *   cima**, com garantia de pelo menos `+1` sucata quando a tabela base já
  *   rende sucata. Os materiais são entregues na **mesma grade de origem**
- *   (Mochila ou Stash); cada plano devolve a grade clonada, pronta para o
- *   backend commitar de forma atômica na Fase 2.
+ *   (Mochila, Stash ou Cinto); cada plano devolve a grade clonada, pronta
+ *   para o backend commitar de forma atômica na Fase 2.
  *
  * Convenção de mutação: nenhuma função desta arquivo altera as grades
  * recebidas. Todos os planos devolve clones estruturais (`cloneInventoryGrid`)
@@ -59,6 +61,9 @@ export interface MultitoolGrids {
   readonly belt: InventoryGrid | null;
   readonly safeGrid: InventoryGrid | null;
 }
+
+/** Grades onde o item desmontado pode estar em campo (P6.4 inclui o Cinto). */
+export type FieldDisassemblySource = 'backpack' | 'belt';
 
 /** Onde a ferramenta utilizável foi encontrada (antes de qualquer consumo). */
 export interface MultitoolLocation {
@@ -350,6 +355,8 @@ export interface FieldDisassemblyPlan {
   readonly yield: DisassemblyYield | null;
   /** Ferramenta que será consumida (quando `ok`). */
   readonly tool: MultitoolLocation | null;
+  /** Grade de origem do item desmontado (`null` quando não localizado). */
+  readonly source: FieldDisassemblySource | null;
   /** Desmontagem em campo sempre entrega na Mochila. */
   readonly target: 'backpack' | null;
   /**
@@ -363,13 +370,24 @@ function failedFieldPlan(
   reason: FieldDisassemblyPlan['reason'],
   yieldResult: DisassemblyYield | null = null,
   tool: MultitoolLocation | null = null,
+  source: FieldDisassemblySource | null = null,
 ): FieldDisassemblyPlan {
-  return { ok: false, reason, yield: yieldResult, tool, target: null, grids: null };
+  return {
+    ok: false,
+    reason,
+    yield: yieldResult,
+    tool,
+    source,
+    target: null,
+    grids: null,
+  };
 }
 
 /**
  * Planeja uma desmontagem em campo. Exige multitool com carga e gasta 1 carga
- * no clone devolvido; o rendimento é o base de campo. Não muta as entradas.
+ * no clone devolvido; o rendimento é o base de campo. O item pode vir da
+ * Mochila ou do Cinto (P6.4); os materiais continuam sendo entregues na
+ * Mochila. Não muta as entradas.
  */
 export function planFieldDisassembly(
   instance: ItemInstance,
@@ -393,14 +411,20 @@ export function planFieldDisassembly(
   }
 
   const sim = cloneMultitoolGrids(grids);
-  if (!findItem(sim.backpack, instance.instanceId)) {
+  let source: FieldDisassemblySource | null = null;
+  if (findItem(sim.backpack, instance.instanceId)) {
+    source = 'backpack';
+  } else if (sim.belt && findItem(sim.belt, instance.instanceId)) {
+    source = 'belt';
+  }
+  if (!source) {
     return failedFieldPlan('source-not-found', yieldResult, tool);
   }
-  removeItem(sim.backpack, instance.instanceId);
+  removeItem(source === 'backpack' ? sim.backpack : sim.belt!, instance.instanceId);
 
   const consumption = consumeMultitoolCharge(sim, 1, defs);
   if (!consumption.ok) {
-    return failedFieldPlan('requires-multitool', yieldResult, tool);
+    return failedFieldPlan('requires-multitool', yieldResult, tool, source);
   }
   const ready = consumption.grids;
 
@@ -411,15 +435,25 @@ export function planFieldDisassembly(
         `field-disassemble-${outputIndex++}-${output.defId}`,
       )
     ) {
-      return failedFieldPlan('no-space', yieldResult, tool);
+      return failedFieldPlan('no-space', yieldResult, tool, source);
     }
   }
 
   if (options.beltWeightKg !== undefined && options.maxWeightKg !== undefined) {
+    let effectiveBeltWeightKg = options.beltWeightKg;
+    if (grids.belt && ready.belt) {
+      const beltDelta =
+        sumGridWeight(ready.belt, ITEM_DEFS) -
+        sumGridWeight(grids.belt, ITEM_DEFS);
+      effectiveBeltWeightKg = Math.max(
+        0,
+        effectiveBeltWeightKg + beltDelta,
+      );
+    }
     const projected =
-      sumGridWeight(ready.backpack, ITEM_DEFS) + options.beltWeightKg;
+      sumGridWeight(ready.backpack, ITEM_DEFS) + effectiveBeltWeightKg;
     if (projected > options.maxWeightKg + 1e-9) {
-      return failedFieldPlan('overweight', yieldResult, tool);
+      return failedFieldPlan('overweight', yieldResult, tool, source);
     }
   }
 
@@ -428,14 +462,15 @@ export function planFieldDisassembly(
     reason: null,
     yield: yieldResult,
     tool,
+    source,
     target: 'backpack',
     grids: ready,
   };
 }
 
-/** Grade de origem da desmontagem na Base (Mochila ou Stash). */
+/** Grade de origem da desmontagem na Base (Mochila, Stash ou Cinto). */
 export interface BaseSourceGrid {
-  readonly target: 'backpack' | 'stash';
+  readonly target: 'backpack' | 'stash' | 'belt';
   readonly grid: InventoryGrid;
 }
 
@@ -452,7 +487,7 @@ export interface BaseDisassemblyPlan {
   /** Rendimento já bonificado (+20%) da Base. */
   readonly yield: DisassemblyYield | null;
   /** Mesma grade de origem informada pelo chamador. */
-  readonly target: 'backpack' | 'stash' | null;
+  readonly target: 'backpack' | 'stash' | 'belt' | null;
   /** Grade clonada e pronta para commit atômico; `null` se `ok=false`. */
   readonly grid: InventoryGrid | null;
   /** A Base nunca gasta carga de multitool. */
@@ -510,9 +545,21 @@ export function planBaseDisassembly(
     }
   }
 
-  if (source.target === 'backpack') {
+  if (source.target !== 'stash') {
     if (options.beltWeightKg !== undefined && options.maxWeightKg !== undefined) {
-      const projected = sumGridWeight(sim, ITEM_DEFS) + options.beltWeightKg;
+      // Mochila: `beltWeightKg` já cobre cinto + equipamento. Cinto: a própria
+      // grade de origem é o cinto, então o peso novo do cinto substitui o
+      // antigo dentro de `beltWeightKg` (mantendo apenas cinto-externo/equip.).
+      let projected: number;
+      if (source.target === 'backpack') {
+        projected = sumGridWeight(sim, ITEM_DEFS) + options.beltWeightKg;
+      } else {
+        const extraEquipmentWeightKg = Math.max(
+          0,
+          options.beltWeightKg - sumGridWeight(source.grid, ITEM_DEFS),
+        );
+        projected = sumGridWeight(sim, ITEM_DEFS) + extraEquipmentWeightKg;
+      }
       if (projected > options.maxWeightKg + 1e-9) {
         return failedBasePlan('overweight', yieldResult);
       }

@@ -539,8 +539,8 @@ describe('InventoryWorkspace — reparo só no Abrigo (WP2.1)', () => {
     render(<InventoryOverlay />);
 
     expect(await screen.findByText('DURABILIDADE')).toBeTruthy();
-    // P5.3: SMG 300 → 160; 100/160 = 63%.
-    expect(screen.getByText('100/160 · 63%')).toBeTruthy();
+    // P6.4: SMG 300 → 240; 100/240 = 42%.
+    expect(screen.getByText('100/240 · 42%')).toBeTruthy();
     expect(screen.queryByText('REPARO // ABRIGO')).toBeNull();
     expect(screen.queryByRole('button', { name: /Reparar/ })).toBeNull();
     expect(system.getEquippedWeapon()?.durability).toBe(100);

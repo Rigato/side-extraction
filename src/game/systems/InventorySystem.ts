@@ -101,9 +101,11 @@ import {
   LOW_DURABILITY_RATIO,
   REPAIR_SCRAP_ITEM_ID,
   WEAPON_DURABILITY_WEAR_PER_SHOT,
+  applyRepairScrapConsumption,
   getItemDurability,
   getItemMaxDurability,
   getRepairCosts,
+  planRepairScrapConsumption,
   repairCostCredits,
   repairCostScrap,
   weaponDurabilitySpreadMultiplier,
@@ -1732,8 +1734,8 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * Equipa armadura/cinto/mochila (v0.3.2, E3) a partir da mochila ou da stash
-   * (respeitando `stashAvailable`).
+   * Equipa armadura/cinto/mochila (v0.3.2, E3; P6.4: também do cinto) a partir
+   * da mochila, do cinto ou da stash (respeitando `stashAvailable`).
    *
    * Regras atômicas:
    * - valida `EquipmentDef` × `slot` (item de armadura só entra em armor etc.);
@@ -1755,8 +1757,13 @@ export class InventorySystem implements InventoryPort {
     }
 
     const backpackEntry = findItem(this.backpack, instanceId);
-    const stashEntry = backpackEntry ? undefined : findItem(this.stash, instanceId);
-    const entry = backpackEntry ?? stashEntry;
+    const beltEntry =
+      !backpackEntry && this.beltGrid
+        ? findItem(this.beltGrid, instanceId)
+        : undefined;
+    const stashEntry =
+      !backpackEntry && !beltEntry ? findItem(this.stash, instanceId) : undefined;
+    const entry = backpackEntry ?? beltEntry ?? stashEntry;
 
     if (!entry) {
       this.toast('error', 'Equipamento não encontrado no inventário.');
@@ -1764,7 +1771,7 @@ export class InventorySystem implements InventoryPort {
     }
 
     // v0.3.1: equipar puxando da stash move o item para fora dela.
-    if (!backpackEntry && !this.stashAvailable) {
+    if (!backpackEntry && !beltEntry && !this.stashAvailable) {
       this.stashLockedToast();
       return false;
     }
@@ -1790,9 +1797,13 @@ export class InventorySystem implements InventoryPort {
     // Grade da mochila simulada, já sem o item que está sendo equipado.
     let workingBackpack = cloneGrid(this.backpack);
     let workingStash = this.stash;
+    let workingBelt = this.beltGrid;
 
     if (backpackEntry) {
       removeItem(workingBackpack, instanceId);
+    } else if (beltEntry) {
+      workingBelt = cloneGrid(this.beltGrid as InventoryGrid);
+      removeItem(workingBelt, instanceId);
     } else {
       const simulatedStash = cloneGrid(this.stash);
       removeItem(simulatedStash, instanceId);
@@ -1825,19 +1836,25 @@ export class InventorySystem implements InventoryPort {
       }
     }
 
-    // O item substituído volta para a mochila, sem espaço ⇒ recusa atômica.
+    // O item substituído volta para a mochila, sem espaço ⇒ tenta o cinto se
+    // o item veio do cinto (paridade P6.4); sem nenhum espaço, recusa atômica.
     const previous = this.equipment[slot];
     if (previous) {
-      const stored = cloneInstance(previous);
-      const result = addItem(workingBackpack, stored);
+      const result = addItem(workingBackpack, cloneInstance(previous));
       if (result.remainingQuantity > 0) {
-        this.toast('warning', 'Sem espaço na mochila para o item substituído.');
-        return false;
+        let storedInBelt = false;
+        if (beltEntry && workingBelt && isBeltItem(previous)) {
+          const beltResult = addItem(workingBelt, cloneInstance(previous));
+          storedInBelt = beltResult.remainingQuantity <= 0;
+        }
+        if (!storedInBelt) {
+          this.toast('warning', 'Sem espaço na mochila para o item substituído.');
+          return false;
+        }
       }
     }
 
     // Cinto: cria/preserva a grade vestível (3×1 no cinto básico).
-    let workingBelt = this.beltGrid;
     if (slot === 'belt') {
       const slots = def.equipment.beltSlots ?? BELT_GRID.w;
       const needsRebuild =
@@ -1877,7 +1894,7 @@ export class InventorySystem implements InventoryPort {
     this.backpack = workingBackpack;
     this.stash = workingStash;
     this.equipment[slot] = entry.instance;
-    if (slot === 'belt') {
+    if (slot === 'belt' || beltEntry) {
       this.beltGrid = workingBelt;
     }
 
@@ -2681,15 +2698,20 @@ export class InventorySystem implements InventoryPort {
     }
 
     const backpackEntry = findItem(this.backpack, instanceId);
-    const stashEntry = backpackEntry ? undefined : findItem(this.stash, instanceId);
-    const entry = backpackEntry ?? stashEntry;
+    const beltEntry =
+      !backpackEntry && this.beltGrid
+        ? findItem(this.beltGrid, instanceId)
+        : undefined;
+    const stashEntry =
+      !backpackEntry && !beltEntry ? findItem(this.stash, instanceId) : undefined;
+    const entry = backpackEntry ?? beltEntry ?? stashEntry;
     if (!entry) {
       this.toast('error', 'Mod não encontrado no inventário.');
       return false;
     }
 
     // v0.3.1: acoplar um mod que está na stash o move para a arma — recusado.
-    if (!backpackEntry && !this.stashAvailable) {
+    if (!backpackEntry && !beltEntry && !this.stashAvailable) {
       this.stashLockedToast();
       return false;
     }
@@ -2721,19 +2743,31 @@ export class InventorySystem implements InventoryPort {
     const weightBefore = this.getCarriedWeightKg();
     const previousMod = weapon.mods?.[slot] ?? null;
     const simulated = cloneGrid(this.backpack);
+    const simulatedBelt = this.beltGrid ? cloneGrid(this.beltGrid) : null;
 
     if (backpackEntry) {
       const removed = removeItem(simulated, instanceId);
       if (!removed) {
         return false;
       }
+    } else if (beltEntry) {
+      if (!simulatedBelt || !removeItem(simulatedBelt, instanceId)) {
+        return false;
+      }
     }
 
+    let previousReturnedToBelt = false;
     if (previousMod) {
       const result = addItem(simulated, cloneInstance(previousMod));
       if (result.remainingQuantity > 0) {
-        this.toast('warning', 'Sem espaço para devolver o mod atual à mochila.');
-        return false;
+        if (beltEntry && simulatedBelt) {
+          const beltResult = addItem(simulatedBelt, cloneInstance(previousMod));
+          previousReturnedToBelt = beltResult.remainingQuantity <= 0;
+        }
+        if (!previousReturnedToBelt) {
+          this.toast('warning', 'Sem espaço para devolver o mod atual à mochila.');
+          return false;
+        }
       }
     }
 
@@ -2748,7 +2782,7 @@ export class InventorySystem implements InventoryPort {
     ];
     if (
       this.exceedsWeightLimit(
-        this.carriedWeightWith(simulated, this.beltGrid, {
+        this.carriedWeightWith(simulated, simulatedBelt, {
           weapons: candidateWeapons,
         }),
       )
@@ -2757,15 +2791,16 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
-    if (backpackEntry) {
+    if (stashEntry && !removeItem(this.stash, instanceId)) {
+      return false;
+    }
+    if (beltEntry || previousReturnedToBelt) {
+      if (simulatedBelt) {
+        this.beltGrid = simulatedBelt;
+      }
+    }
+    if (backpackEntry || (previousMod && !previousReturnedToBelt)) {
       this.backpack = simulated;
-    } else {
-      if (!removeItem(this.stash, instanceId)) {
-        return false;
-      }
-      if (previousMod) {
-        this.backpack = simulated;
-      }
     }
 
     const mods: Partial<Record<EquipSlot, ItemInstance>> = { ...(weapon.mods ?? {}) };
@@ -3968,16 +4003,23 @@ export class InventorySystem implements InventoryPort {
   }
 
   useItem(instanceId: string): boolean {
+    // P6.4: paridade total do cinto — busca mochila → cinto → stash.
     const backpackEntry = findItem(this.backpack, instanceId);
-    const stashEntry = backpackEntry ? undefined : findItem(this.stash, instanceId);
-    const entry = backpackEntry ?? stashEntry;
+    const beltEntry =
+      !backpackEntry && this.beltGrid
+        ? findItem(this.beltGrid, instanceId)
+        : undefined;
+    const stashEntry =
+      !backpackEntry && !beltEntry ? findItem(this.stash, instanceId) : undefined;
+    const entry = backpackEntry ?? beltEntry ?? stashEntry;
     if (!entry) {
       this.toast('error', 'Item não encontrado no inventário.');
       return false;
     }
 
     // v0.3.1: consumir da stash a retira de lá — recusado na incursão.
-    if (!backpackEntry && !this.stashAvailable) {
+    // O cinto é sempre acessível em raid (mesmo sem mochila).
+    if (!backpackEntry && !beltEntry && !this.stashAvailable) {
       this.stashLockedToast();
       return false;
     }
@@ -3997,7 +4039,11 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
-    const sourceGrid = backpackEntry ? this.backpack : this.stash;
+    const sourceGrid = backpackEntry
+      ? this.backpack
+      : beltEntry
+        ? (this.beltGrid as InventoryGrid)
+        : this.stash;
 
     if (entry.instance.quantity > 1) {
       entry.instance.quantity -= 1;
@@ -4005,8 +4051,11 @@ export class InventorySystem implements InventoryPort {
       removeItem(sourceGrid, instanceId);
     }
 
-    // Mochila é de sessão; usar da stash altera o save do stash.
-    this.commit(backpackEntry !== undefined, stashEntry !== undefined);
+    // P6.4: persistência/sync do cinto garantida ao consumir da grade dele.
+    this.commit(
+      backpackEntry !== undefined || beltEntry !== undefined,
+      stashEntry !== undefined || beltEntry !== undefined,
+    );
     return true;
   }
 
@@ -4222,8 +4271,8 @@ export class InventorySystem implements InventoryPort {
    * para vender parte, use o split/drag antes). Keycard é bloqueado com toast
    * dedicado — nunca entra no cálculo de CR.
    */
-  sellItem(instanceId: string, from: 'stash' | 'backpack'): boolean {
-    if (from !== 'stash' && from !== 'backpack') {
+  sellItem(instanceId: string, from: 'stash' | 'backpack' | 'belt'): boolean {
+    if (from !== 'stash' && from !== 'backpack' && from !== 'belt') {
       this.toast('error', 'Origem de venda inválida.');
       return false;
     }
@@ -4235,7 +4284,7 @@ export class InventorySystem implements InventoryPort {
 
     const grid = this.gridFor(from);
     if (!grid) {
-      this.toast('error', 'Item não encontrado para venda.');
+      this.toast('error', from === 'belt' ? 'Nenhum cinto equipado.' : 'Item não encontrado para venda.');
       return false;
     }
 
@@ -4275,31 +4324,44 @@ export class InventorySystem implements InventoryPort {
     const quantity = entry.instance.quantity;
     removeItem(grid, instanceId);
     this.credits += value;
-    this.commit(from === 'backpack', true);
+    this.commit(from !== 'stash', true);
     this.toast('success', `Vendido: ${name} ×${quantity} · +${formatCredits(value)}.`);
     return true;
   }
 
   /**
    * Atalho `VENDER TODO LOOT`: vende só itens de categoria `loot`, de `stash`,
-   * `backpack` ou `both` (default). O `item_keycard` é preservado mesmo sendo
-   * `loot` — a política do plano é explícita nesse ponto.
+   * `backpack`, `belt`, `both` (legado: stash + mochila) ou `all`
+   * (stash + mochila + cinto; default `both`). O `item_keycard` é preservado
+   * mesmo sendo `loot` — a política do plano é explícita nesse ponto.
    *
    * Nada é debitado/creditado se não houver loot vendável.
    */
-  sellAllLoot(from: 'stash' | 'backpack' | 'both' = 'both'): boolean {
-    if (from !== 'stash' && from !== 'backpack' && from !== 'both') {
+  sellAllLoot(
+    from: 'stash' | 'backpack' | 'belt' | 'both' | 'all' = 'both',
+  ): boolean {
+    if (
+      from !== 'stash' &&
+      from !== 'backpack' &&
+      from !== 'belt' &&
+      from !== 'both' &&
+      from !== 'all'
+    ) {
       this.toast('error', 'Origem de venda inválida.');
       return false;
     }
 
-    if (from !== 'backpack' && !this.stashAvailable) {
+    const targets: readonly ('stash' | 'backpack' | 'belt')[] =
+      from === 'both'
+        ? ['stash', 'backpack']
+        : from === 'all'
+          ? ['stash', 'backpack', 'belt']
+          : [from];
+
+    if (targets.includes('stash') && !this.stashAvailable) {
       this.stashLockedToast();
       return false;
     }
-
-    const targets: readonly ('stash' | 'backpack')[] =
-      from === 'both' ? ['stash', 'backpack'] : [from];
 
     let sold = 0;
     let total = 0;
@@ -4331,14 +4393,17 @@ export class InventorySystem implements InventoryPort {
         removeItem(grid, entry.instance.instanceId);
         sold += 1;
         total += value;
-        if (target === 'backpack') {
+        if (target === 'backpack' || target === 'belt') {
           weightChanged = true;
         }
       }
     }
 
     if (sold === 0) {
-      this.toast('info', 'Nenhum loot vendável no stash ou na mochila.');
+      this.toast(
+        'info',
+        'Nenhum loot vendável no stash, na mochila ou no cinto.',
+      );
       return false;
     }
 
@@ -4534,13 +4599,18 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * WP3.1: consome CR + materiais (Stash primeiro, Mochila depois; cinto não
-   * conta) de forma atômica. Devolve grades simuladas ou `null` sem mutação.
+   * WP3.1 + P6.4: consome CR + materiais (Stash → Mochila → Cinto, nessa
+   * ordem) de forma atômica. Devolve grades simuladas (incluindo o cinto, se
+   * equipado) ou `null` sem mutação.
    */
   private prepareBaseCostPayment(
     cost: BaseCost,
     label: string,
-  ): { stash: InventoryGrid; backpack: InventoryGrid } | null {
+  ): {
+    stash: InventoryGrid;
+    backpack: InventoryGrid;
+    belt: InventoryGrid | null;
+  } | null {
     if (this.credits < cost.credits) {
       this.toast(
         'warning',
@@ -4555,6 +4625,7 @@ export class InventorySystem implements InventoryPort {
         item.defId,
         this.stash,
         this.backpack,
+        this.beltGrid,
       );
       if (have < item.quantity) {
         const name = getItemDef(item.defId)?.name ?? item.defId;
@@ -4571,19 +4642,16 @@ export class InventorySystem implements InventoryPort {
 
     const simStash = cloneGrid(this.stash);
     const simBackpack = cloneGrid(this.backpack);
+    const simBelt = this.beltGrid ? cloneGrid(this.beltGrid) : null;
     for (const item of cost.items) {
-      const fromStash = this.consumeDefFromGrid(
-        simStash,
-        item.defId,
-        item.quantity,
-      );
-      this.consumeDefFromGrid(
-        simBackpack,
-        item.defId,
-        item.quantity - fromStash,
-      );
+      let remaining = item.quantity;
+      remaining -= this.consumeDefFromGrid(simStash, item.defId, remaining);
+      remaining -= this.consumeDefFromGrid(simBackpack, item.defId, remaining);
+      if (remaining > 0 && simBelt) {
+        this.consumeDefFromGrid(simBelt, item.defId, remaining);
+      }
     }
-    return { stash: simStash, backpack: simBackpack };
+    return { stash: simStash, backpack: simBackpack, belt: simBelt };
   }
 
   /**
@@ -4612,6 +4680,9 @@ export class InventorySystem implements InventoryPort {
     this.credits -= cost.credits;
     this.stash = payment.stash;
     this.backpack = payment.backpack;
+    if (this.beltGrid && payment.belt) {
+      this.beltGrid = payment.belt;
+    }
     this.baseWings = withWingUnlocked(this.baseWings, wing);
     const weightChanged =
       Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
@@ -4669,6 +4740,9 @@ export class InventorySystem implements InventoryPort {
     this.credits -= DRONE_SAFE_UPGRADE_COST.credits;
     this.stash = payment.stash;
     this.backpack = payment.backpack;
+    if (this.beltGrid && payment.belt) {
+      this.beltGrid = payment.belt;
+    }
     this.safeGrid = {
       width: SAFE_GRID_UPGRADED.w,
       height: SAFE_GRID_UPGRADED.h,
@@ -4914,36 +4988,32 @@ export class InventorySystem implements InventoryPort {
   /* WP3.3 — Arena de Sobrevivência/Ondas                                   */
   /* ---------------------------------------------------------------------- */
 
-  /** Passes da Arena disponíveis na Stash + Mochila (o cinto não conta). */
+  /** Passes da Arena disponíveis na Stash + Mochila + Cinto (P6.4). */
   countArenaPasses(): number {
-    return countArenaPassesPure(this.stash, this.backpack);
+    return countArenaPassesPure(this.stash, this.backpack, this.beltGrid);
   }
 
   /**
-   * `cmd:enterArena`: consome 1 `item_arena_pass` da Stash (preferência) ou
-   * da Mochila de forma atômica e persiste. O cinto é reserva tática e NÃO é
-   * consultado (padrão do jogo para custos/entradas). Sem passe ⇒ toast, nada
-   * muda e `arena:entered` não é emitido.
+   * `cmd:enterArena`: consome 1 `item_arena_pass` da Stash, da Mochila ou do
+   * Cinto (nessa ordem; P6.4: paridade total do cinto) de forma atômica e
+   * persiste. Sem passe ⇒ toast, nada muda e `arena:entered` não é emitido.
    */
   enterArena(seed?: number): boolean {
     const available = this.countArenaPasses();
     if (available < 1) {
-      const inBelt = this.beltGrid
-        ? countArenaPassesPure(null, this.beltGrid)
-        : 0;
       this.toast(
         'warning',
-        inBelt > 0
-          ? 'O Passe da Arena no cinto não conta — guarde na Stash ou na Mochila.'
-          : 'Passe da Arena necessário (compre no Comerciante ou encontre em cofres/chefes).',
+        'Passe da Arena necessário (compre no Comerciante ou encontre em cofres/chefes).',
       );
       return false;
     }
 
     const simStash = cloneGrid(this.stash);
     const simBackpack = cloneGrid(this.backpack);
+    const simBelt = this.beltGrid ? cloneGrid(this.beltGrid) : null;
     let consumed = this.consumeDefFromGrid(simStash, ARENA_PASS_ITEM_ID, 1);
     let fromBackpack = false;
+    let fromBelt = false;
     if (consumed < 1) {
       const extra = this.consumeDefFromGrid(
         simBackpack,
@@ -4953,6 +5023,15 @@ export class InventorySystem implements InventoryPort {
       fromBackpack = extra > 0;
       consumed += extra;
     }
+    if (consumed < 1 && simBelt) {
+      const extra = this.consumeDefFromGrid(
+        simBelt,
+        ARENA_PASS_ITEM_ID,
+        1 - consumed,
+      );
+      fromBelt = extra > 0;
+      consumed += extra;
+    }
     if (consumed < 1) {
       this.toast('warning', 'Passe da Arena necessário.');
       return false;
@@ -4960,9 +5039,11 @@ export class InventorySystem implements InventoryPort {
 
     this.stash = simStash;
     this.backpack = simBackpack;
-    // Só a Mochila altera o peso carregado; o passe saiu da Mochila se a
-    // Stash não tinha unidade.
-    this.commit(fromBackpack, true);
+    if (this.beltGrid && simBelt) {
+      this.beltGrid = simBelt;
+    }
+    // Mochila e cinto alteram o peso carregado; a Stash não.
+    this.commit(fromBackpack || fromBelt, true);
     this.toast(
       'success',
       'PASSE DA ARENA CONSUMIDO — SESSÃO DE SOBREVIVÊNCIA INICIADA.',
@@ -5219,10 +5300,11 @@ export class InventorySystem implements InventoryPort {
   /**
    * FABRICAR na Bancada do Abrigo (fora de raid, stash destravada).
    *
-   * Ordem atômica: clona as grades → `planCraft` (Stash + Mochila; sem cinto)
-   * → aplica o plano de consumo nas CÓPIAS → entrega o produto na Stash (ou
-   * Mochila se a Stash não comportar) → só então troca o estado real, publica
-   * e persiste. Qualquer falha anterior deixa as grades e o save intactos.
+   * Ordem atômica: clona as grades → `planCraft` (Stash + Mochila + Cinto,
+   * P6.4) → aplica o plano de consumo nas CÓPIAS → entrega o produto na Stash
+   * (ou Mochila se a Stash não comportar) → só então troca o estado real,
+   * publica e persiste. Qualquer falha anterior deixa as grades e o save
+   * intactos.
    */
   craftItem(recipeId: string): boolean {
     if (this.raidWasActive || !this.stashAvailable) {
@@ -5244,11 +5326,13 @@ export class InventorySystem implements InventoryPort {
 
     const simStash = cloneGrid(this.stash);
     const simBackpack = cloneGrid(this.backpack);
+    const simBelt = this.beltGrid ? cloneGrid(this.beltGrid) : null;
     const plan = planCraft(recipeId, simStash, simBackpack, {
       stashAvailable: true,
       beltWeightKg: this.beltWeightKg(),
       maxWeightKg: this.getMaxCarryLimitKg(),
       costMultiplier: this.getRepairCraftCostMultiplier(),
+      beltGrid: simBelt,
     });
 
     if (!plan.ok || !plan.recipe) {
@@ -5267,15 +5351,18 @@ export class InventorySystem implements InventoryPort {
         return false;
       }
 
-      applyConsumptionSteps(simStash, simBackpack, plan.steps);
+      applyConsumptionSteps(simStash, simBackpack, plan.steps, simBelt);
       this.petUnlocked = true;
       // O cofre já nasce 2×2 vazio no save padrão; itens/conteúdo legados
       // eventualmente presentes nunca são apagados ao liberar o Pet.
       const specialWeightChanged = plan.steps.some(
-        (step) => step.target === 'backpack',
+        (step) => step.target === 'backpack' || step.target === 'belt',
       );
       this.stash = simStash;
       this.backpack = simBackpack;
+      if (this.beltGrid && simBelt) {
+        this.beltGrid = simBelt;
+      }
       this.commit(specialWeightChanged, true);
       this.toast(
         'success',
@@ -5289,7 +5376,7 @@ export class InventorySystem implements InventoryPort {
       return false;
     }
 
-    applyConsumptionSteps(simStash, simBackpack, plan.steps);
+    applyConsumptionSteps(simStash, simBackpack, plan.steps, simBelt);
 
     const output = plan.output;
     const targetGrid = plan.target === 'stash' ? simStash : simBackpack;
@@ -5303,9 +5390,14 @@ export class InventorySystem implements InventoryPort {
 
     const weightChanged =
       plan.target === 'backpack' ||
-      plan.steps.some((step) => step.target === 'backpack');
+      plan.steps.some(
+        (step) => step.target === 'backpack' || step.target === 'belt',
+      );
     this.stash = simStash;
     this.backpack = simBackpack;
+    if (this.beltGrid && simBelt) {
+      this.beltGrid = simBelt;
+    }
     this.commit(weightChanged, true);
 
     const name = getItemDef(output.defId)?.name ?? output.defId;
@@ -5320,7 +5412,10 @@ export class InventorySystem implements InventoryPort {
     if (reason === 'unknown-recipe') {
       this.toast('error', `Receita desconhecida: ${String(recipeId)}.`);
     } else if (reason === 'missing-ingredients') {
-      this.toast('warning', 'Faltam ingredientes na stash ou na mochila.');
+      this.toast(
+        'warning',
+        'Faltam ingredientes na stash, na mochila ou no cinto.',
+      );
     } else if (reason === 'overweight') {
       this.toast('warning', this.weightLimitMessage());
     } else {
@@ -5342,14 +5437,19 @@ export class InventorySystem implements InventoryPort {
    * feitos os guardas de posse/equipamento, o commit atômico das grades
    * resultantes, a geração de IDs únicos e os toasts.
    */
-  disassembleItem(instanceId: string, source?: 'backpack' | 'stash'): boolean {
+  disassembleItem(
+    instanceId: string,
+    source?: 'backpack' | 'stash' | 'belt',
+  ): boolean {
     const fromBase = this.stashAvailable && !this.raidWasActive;
-    const origin: 'backpack' | 'stash' =
-      source === 'stash' || source === 'backpack'
+    const origin: 'backpack' | 'stash' | 'belt' =
+      source === 'stash' || source === 'backpack' || source === 'belt'
         ? source
         : findItem(this.backpack, instanceId)
           ? 'backpack'
-          : 'stash';
+          : this.beltGrid && findItem(this.beltGrid, instanceId)
+            ? 'belt'
+            : 'stash';
 
     if (
       this.findEquippedWeaponSlot(instanceId) !== null ||
@@ -5366,10 +5466,19 @@ export class InventorySystem implements InventoryPort {
     };
 
     if (fromBase) {
-      const grid = origin === 'stash' ? this.stash : this.backpack;
+      const grid =
+        origin === 'stash'
+          ? this.stash
+          : origin === 'backpack'
+            ? this.backpack
+            : this.beltGrid;
+      if (!grid) {
+        this.toast('warning', 'Item não encontrado na mochila, na stash nem no cinto.');
+        return false;
+      }
       const entry = findItem(grid, instanceId);
       if (!entry) {
-        this.toast('warning', 'Item não encontrado na mochila nem na stash.');
+        this.toast('warning', 'Item não encontrado na mochila, na stash nem no cinto.');
         return false;
       }
 
@@ -5387,27 +5496,37 @@ export class InventorySystem implements InventoryPort {
       this.remapPlannedOutputIds(plan.grid);
       if (origin === 'stash') {
         this.stash = plan.grid;
-      } else {
+      } else if (origin === 'backpack') {
         this.backpack = plan.grid;
+      } else {
+        this.beltGrid = plan.grid;
       }
-      this.commit(origin === 'backpack', true);
+      this.commit(origin !== 'stash', true);
       this.toast(
         'success',
         `Desmontado na Base (+20%): ${name} → ${formatDisassemblyYield(plan.yield)} · ${
-          origin === 'stash' ? 'stash' : 'mochila'
+          origin === 'stash' ? 'stash' : origin === 'backpack' ? 'mochila' : 'cinto'
         }.`,
       );
       return true;
     }
 
-    // Campo/raid: a origem é sempre a Mochila; a stash está travada.
-    if (origin !== 'backpack') {
-      this.toast('warning', 'Só é possível desmontar itens da mochila durante a incursão.');
+    // Campo/raid: origem aceita é a Mochila ou o Cinto; a stash está travada.
+    if (origin !== 'backpack' && origin !== 'belt') {
+      this.toast(
+        'warning',
+        'Só é possível desmontar itens da mochila ou do cinto durante a incursão.',
+      );
       return false;
     }
-    const entry = findItem(this.backpack, instanceId);
+    const entry =
+      origin === 'belt'
+        ? this.beltGrid
+          ? findItem(this.beltGrid, instanceId)
+          : undefined
+        : findItem(this.backpack, instanceId);
     if (!entry) {
-      this.toast('warning', 'Só é possível desmontar itens da mochila.');
+      this.toast('warning', 'Só é possível desmontar itens da mochila ou do cinto.');
       return false;
     }
 
@@ -5470,7 +5589,7 @@ export class InventorySystem implements InventoryPort {
 
   private baseDisassemblyFailureToast(
     plan: BaseDisassemblyPlan,
-    origin: 'backpack' | 'stash',
+    origin: 'backpack' | 'stash' | 'belt',
   ): void {
     if (plan.reason === 'not-disassemblable') {
       this.toast('warning', 'Este item não pode ser desmontado.');
@@ -5479,7 +5598,9 @@ export class InventorySystem implements InventoryPort {
     } else if (plan.reason === 'no-space') {
       this.toast(
         'warning',
-        `Sem espaço na ${origin === 'stash' ? 'stash' : 'mochila'} para o resultado da desmontagem.`,
+        `Sem espaço na ${
+          origin === 'stash' ? 'stash' : origin === 'backpack' ? 'mochila' : 'cinto'
+        } para o resultado da desmontagem.`,
       );
     } else {
       this.toast('warning', 'Item não encontrado na grade de origem.');
@@ -5499,7 +5620,7 @@ export class InventorySystem implements InventoryPort {
     } else if (plan.reason === 'no-space') {
       this.toast('warning', 'Sem espaço na mochila para o resultado da desmontagem.');
     } else {
-      this.toast('warning', 'Item não encontrado na mochila.');
+      this.toast('warning', 'Item não encontrado na mochila ou no cinto.');
     }
   }
 
@@ -5648,14 +5769,14 @@ export class InventorySystem implements InventoryPort {
   }
 
   /**
-   * REPARAR (WP2.1): restaura a durabilidade ao máximo no Abrigo, fora de raid
-   * e com a stash destravada.
+   * REPARAR (WP2.1; P6.4: paridade do cinto): restaura a durabilidade ao
+   * máximo no Abrigo, fora de raid e com a stash destravada.
    *
-   * Alvo: instância durável na Stash, Mochila ou equipada (armas do loadout,
-   * armadura/capacete). Custo determinístico:
+   * Alvo: instância durável na Stash, Mochila, Cinto ou equipada (armas do
+   * loadout, armadura/capacete). Custo determinístico:
    * - `credits`: `max(1, ceil(fraçãoFaltante × def.value × 0,6))` CR;
    * - `scrap`: `ceil(1 + fraçãoFaltante × 3)` × `loot_scrap` consumidas da
-   *   Stash primeiro e depois da Mochila (sem cinto).
+   *   Stash, da Mochila e do Cinto (nessa ordem via helpers puros).
    *
    * Atômico: valida pagamento antes; no caso de sucata o consumo roda em
    * grades clonadas e só é aplicado junto com a restauração. Falha = nada muda.
@@ -5725,27 +5846,26 @@ export class InventorySystem implements InventoryPort {
     const weightBefore = this.getCarriedWeightKg();
     const simStash = cloneGrid(this.stash);
     const simBackpack = cloneGrid(this.backpack);
-    const fromStash = this.consumeDefFromGrid(
-      simStash,
-      REPAIR_SCRAP_ITEM_ID,
+    const simBelt = this.beltGrid ? cloneGrid(this.beltGrid) : null;
+    const scrapPlan = planRepairScrapConsumption(
       scrapCost,
-    );
-    const fromBackpack = this.consumeDefFromGrid(
+      simStash,
       simBackpack,
-      REPAIR_SCRAP_ITEM_ID,
-      scrapCost - fromStash,
+      simBelt,
     );
-    if (fromStash + fromBackpack < scrapCost) {
+    if (!scrapPlan.ok) {
       this.toast(
         'warning',
         `Sucata insuficiente: reparo de ${name} exige ${scrapCost}× Sucata.`,
       );
       return false;
     }
+    applyRepairScrapConsumption(simStash, simBackpack, scrapPlan.steps, simBelt);
 
     const simTarget = this.findRepairTarget(instanceId, {
       stash: simStash,
       backpack: simBackpack,
+      belt: simBelt,
     });
     if (!simTarget) {
       this.toast('error', 'Item não encontrado no inventário.');
@@ -5756,6 +5876,9 @@ export class InventorySystem implements InventoryPort {
     this.weaponWearCarry.delete(instanceId);
     this.stash = simStash;
     this.backpack = simBackpack;
+    if (this.beltGrid && simBelt) {
+      this.beltGrid = simBelt;
+    }
     const weightChanged =
       Math.abs(this.getCarriedWeightKg() - weightBefore) > WEIGHT_EPSILON;
     this.commit(weightChanged, true);
@@ -5763,13 +5886,19 @@ export class InventorySystem implements InventoryPort {
     return true;
   }
 
-  /** Busca a instância no escopo de reparo (Stash, Mochila, armas, equipamento). */
+  /** Busca a instância no escopo de reparo (Stash, Mochila, Cinto, armas, equipamento). */
   private findRepairTarget(
     instanceId: string,
-    grids?: { readonly stash: InventoryGrid; readonly backpack: InventoryGrid },
+    grids?: {
+      readonly stash: InventoryGrid;
+      readonly backpack: InventoryGrid;
+      readonly belt?: InventoryGrid | null;
+    },
   ): ItemInstance | null {
     const stash = grids?.stash ?? this.stash;
     const backpack = grids?.backpack ?? this.backpack;
+    const belt =
+      grids && grids.belt !== undefined ? grids.belt : this.beltGrid;
     const fromStash = findItem(stash, instanceId);
     if (fromStash) {
       return fromStash.instance;
@@ -5777,6 +5906,10 @@ export class InventorySystem implements InventoryPort {
     const fromBackpack = findItem(backpack, instanceId);
     if (fromBackpack) {
       return fromBackpack.instance;
+    }
+    const fromBelt = belt ? findItem(belt, instanceId) : undefined;
+    if (fromBelt) {
+      return fromBelt.instance;
     }
     for (const weapon of this.weapons) {
       if (weapon?.instanceId === instanceId) {

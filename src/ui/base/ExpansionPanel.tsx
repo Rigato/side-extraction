@@ -32,7 +32,13 @@ function shortfallLabel(
   credits: number,
   state: InventoryUiState,
 ): string | null {
-  const check = checkBaseCost(cost, credits, state.stash, state.backpack);
+  const check = checkBaseCost(
+    cost,
+    credits,
+    state.stash,
+    state.backpack,
+    state.belt?.grid ?? null,
+  );
   if (check.affordable) {
     return null;
   }
@@ -58,7 +64,13 @@ function WingActionButton({
   const cost = BASE_WING_COSTS[wing];
   const definition = BASE_WING_DEFINITIONS[wing];
   const credits = state.credits ?? 0;
-  const check = checkBaseCost(cost, credits, state.stash, state.backpack);
+  const check = checkBaseCost(
+    cost,
+    credits,
+    state.stash,
+    state.backpack,
+    state.belt?.grid ?? null,
+  );
   const disabled = unlocked || !check.affordable;
 
   if (unlocked) {
@@ -85,7 +97,7 @@ function WingActionButton({
         title={
           check.affordable
             ? `Debita ${formatBaseCost(cost)} e libera ${definition.name}.`
-            : 'Saldo ou materiais insuficientes (Stash + Mochila).'
+            : 'Saldo ou materiais insuficientes (Stash + Mochila + Cinto).'
         }
         onClick={() => {
           emitUiClick(0.7);
@@ -123,6 +135,7 @@ export function ExpansionPanel({ state, className }: ExpansionPanelProps) {
     credits,
     state.stash,
     state.backpack,
+    state.belt?.grid ?? null,
   );
   const droneDisabled =
     !wing3 || !petUnlocked || upgraded || !droneCheck.affordable;

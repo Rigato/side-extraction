@@ -3237,20 +3237,9 @@ export class RaidScene extends Phaser.Scene {
     });
 
     if (kind === 'medkit' && medkit) {
-      let instanceId = medkit.instance.instanceId;
-      if (medkit.container === 'belt') {
-        if (!this.inventory.moveItem('belt', 'backpack', instanceId)) {
-          gameBus.emit('ui:toast', {
-            tone: 'warning',
-            message:
-              medkit.instance.defId === 'item_medkit_large'
-                ? 'MOCHILA CHEIA — SEM ESPAÇO PARA O MEDKIT TÁTICO DO CINTO.'
-                : 'MOCHILA CHEIA — SEM ESPAÇO PARA O MEDKIT DO CINTO.',
-          });
-          return;
-        }
-      }
-      this.inventory.useItem(instanceId);
+      // P6.4: `useItem` consome direto do cinto (paridade total, mesmo com
+      // mochila cheia ou sem mochila equipada).
+      this.inventory.useItem(medkit.instance.instanceId);
       return;
     }
 
@@ -3309,22 +3298,7 @@ export class RaidScene extends Phaser.Scene {
     }
 
     const found = this.findCarried(GRENADE_DEF.id);
-    let instanceId: string | null = null;
-
-    if (found?.container === 'belt') {
-      // `useItem` lê mochila/stash; trazer o item do cinto não altera o peso
-      // carregado (mochila + cinto, mesma fórmula do handoff).
-      if (!this.inventory.moveItem('belt', 'backpack', found.instance.instanceId)) {
-        gameBus.emit('ui:toast', {
-          tone: 'warning',
-          message: 'MOCHILA CHEIA — SEM ESPAÇO PARA A GRANADA DO CINTO.',
-        });
-        return;
-      }
-      instanceId = found.instance.instanceId;
-    } else if (found) {
-      instanceId = found.instance.instanceId;
-    }
+    const instanceId: string | null = found ? found.instance.instanceId : null;
 
     if (instanceId === null) {
       gameBus.emit('ui:toast', {

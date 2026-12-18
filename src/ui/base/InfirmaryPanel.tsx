@@ -37,6 +37,7 @@ export function InfirmaryPanel({ state, className }: InfirmaryPanelProps) {
     'loot_medsupplies',
     state.stash,
     state.backpack,
+    state.belt?.grid ?? null,
   );
   const canBuyBuff = unlocked && activeBuff === null && credits >= MEDIC_BUFF_COST_CR;
 

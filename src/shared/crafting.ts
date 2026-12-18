@@ -5,11 +5,12 @@
  * são usadas pelo `InventorySystem` (backend), pela UI do Abrigo/Inventário e
  * pelos testes. Regras congeladas da v0.1:
  *
- * - A Bancada lê recursos de **Stash + Mochila**; o **cinto NÃO conta**. O
- *   cinto é reserva tática de munição consumida em combate, não estoque de
- *   materiais — a mesma distinção já usada pelo `countAmmo`/`planBuy`.
- * - Consumo determinístico: **Stash primeiro, Mochila depois**, na ordem das
- *   entradas de cada grade. Nenhuma quantidade fracionária.
+ * - A Bancada lê recursos de **Stash + Mochila + Cinto** (P6.4: o `beltGrid`
+ *   é opcional; omitido mantém o contrato legado Stash + Mochila). O cinto
+ *   tem paridade total com a mochila em custos e consumo.
+ * - Consumo determinístico: **Stash primeiro, Mochila depois, Cinto por
+ *   último** (quando fornecido), na ordem das entradas de cada grade. Nenhuma
+ *   quantidade fracionária.
  * - Entrega determinística: **Stash primeiro**, Mochila se a Stash não comportar
  *   (ou estiver travada), com validação de espaço e de peso na Mochila.
  * - Planejamento nunca muta as grades recebidas: as simulações usam cópias.
@@ -344,16 +345,22 @@ export function validateCraftRecipes(
 /* -------------------------------------------------------------------------- */
 
 /**
- * Soma as quantidades de todos os `defId` das duas grades. O cinto é
- * deliberadamente ignorado (ver cabeçalho do módulo). Não muta as grades.
+ * Soma as quantidades de todos os `defId` das grades recebidas. O `belt` é
+ * opcional (P6.4): quando fornecido, materiais do cinto contam com paridade
+ * total à mochila; omitido/nulo preserva o contrato legado Stash + Mochila.
+ * Não muta as grades.
  */
 export function availableIngredients(
-  stash: InventoryGrid,
-  backpack: InventoryGrid,
+  stash: InventoryGrid | null | undefined,
+  backpack: InventoryGrid | null | undefined,
+  belt: InventoryGrid | null | undefined = null,
 ): Readonly<Record<ItemId, number>> {
   const totals: Record<ItemId, number> = {};
 
-  for (const grid of [stash, backpack]) {
+  for (const grid of [stash, backpack, belt]) {
+    if (!grid) {
+      continue;
+    }
     for (const entry of grid.items) {
       const quantity = Math.max(0, entry.instance.quantity);
       if (quantity <= 0) {
@@ -386,10 +393,11 @@ export function missingIngredients(
  */
 export function maxCraftable(
   recipe: CraftRecipe,
-  stash: InventoryGrid,
-  backpack: InventoryGrid,
+  stash: InventoryGrid | null | undefined,
+  backpack: InventoryGrid | null | undefined,
+  belt: InventoryGrid | null | undefined = null,
 ): number {
-  const available = availableIngredients(stash, backpack);
+  const available = availableIngredients(stash, backpack, belt);
   let limit = Number.POSITIVE_INFINITY;
 
   for (const ingredient of recipe.ingredients) {
@@ -412,9 +420,12 @@ export type CraftFailure =
 
 export type CraftTarget = 'stash' | 'backpack';
 
+/** Destino de consumo: inclui o cinto (P6.4) sem alterar `CraftTarget` de saída. */
+export type CraftConsumptionTarget = CraftTarget | 'belt';
+
 /** Um decréscimo a aplicar numa instância specificada por `instanceId`. */
 export interface ConsumptionStep {
-  readonly target: CraftTarget;
+  readonly target: CraftConsumptionTarget;
   readonly instanceId: string;
   readonly quantity: number;
 }
@@ -425,7 +436,7 @@ export interface CraftPlan {
   readonly recipe: CraftRecipe | null;
   /** Quantidade total exigida por `defId` (sempre inteira). */
   readonly consume: readonly CraftIngredient[];
-  /** Diminuições concretas, Stash antes da Mochila. */
+  /** Diminuições concretas, Stash antes da Mochila e do Cinto. */
   readonly steps: readonly ConsumptionStep[];
   /**
    * Produto entregue em grade; `null` em receitas especiais (sem item novo,
@@ -446,10 +457,19 @@ export interface CraftPlan {
 export interface CraftOptions {
   /** `false` na incursão: a Mochila vira o único destino possível. */
   readonly stashAvailable?: boolean;
-  /** Peso do cinto e do equipamento (mochila + cinto = peso carregado). */
+  /**
+   * WP3.1: peso adicional do cinto/equipamento fora da mochila, somado ao peso
+   * da mochila na validação de peso.
+   */
   readonly beltWeightKg?: number;
   /** Teto de peso da Mochila; default = sem limite. */
   readonly maxWeightKg?: number;
+  /**
+   * P6.4: grade do cinto equipado para leitura de ingredientes e consumo com
+   * paridade à mochila. Também pode ser passada como último argumento
+   * posicional de `planCraft`/`planCraftRecipe`/`canCraft`.
+   */
+  readonly beltGrid?: InventoryGrid | null;
   /**
    * WP3.2: multiplicador do custo em ingredientes (talento `logistics_discount`
    * = 0,85). Cada ingrediente vira `max(1, floor(quantidade × multiplicador))`;
@@ -534,15 +554,25 @@ function cloneForPlan(grid: InventoryGrid): InventoryGrid {
 
 /**
  * Aplica um plano de consumo a grades **já clonadas**. Exposto para o backend:
- * nunca chame com as grades publicadas na UI sem cloná-las antes.
+ * nunca chame com as grades publicadas na UI sem cloná-las antes. O `belt`
+ * opcional (P6.4) é obrigatório apenas quando `steps` contém alvos `'belt'`.
  */
 export function applyConsumptionSteps(
   stash: InventoryGrid,
   backpack: InventoryGrid,
   steps: readonly ConsumptionStep[],
+  belt: InventoryGrid | null = null,
 ): void {
   for (const step of steps) {
-    const grid = step.target === 'stash' ? stash : backpack;
+    const grid =
+      step.target === 'stash'
+        ? stash
+        : step.target === 'backpack'
+          ? backpack
+          : belt;
+    if (!grid) {
+      continue;
+    }
     const entry = findItem(grid, step.instanceId);
     if (!entry) {
       continue;
@@ -556,22 +586,27 @@ export function applyConsumptionSteps(
   }
 }
 
-/** Consome Stash inteira antes da Mochila, na ordem de `grid.items`. */
+/** Consome Stash inteira, depois Mochila, depois Cinto (quando fornecido). */
 function buildConsumptionSteps(
   ingredients: readonly CraftIngredient[],
   stash: InventoryGrid,
   backpack: InventoryGrid,
+  belt: InventoryGrid | null = null,
 ): ConsumptionStep[] {
   const steps: ConsumptionStep[] = [];
 
   for (const ingredient of ingredients) {
     let remaining = ingredient.quantity;
 
-    for (const target of ['stash', 'backpack'] as const) {
+    for (const target of ['stash', 'backpack', 'belt'] as const) {
       if (remaining <= 0) {
         break;
       }
-      const grid = target === 'stash' ? stash : backpack;
+      const grid =
+        target === 'stash' ? stash : target === 'backpack' ? backpack : belt;
+      if (!grid) {
+        continue;
+      }
 
       for (const entry of grid.items) {
         if (remaining <= 0) {
@@ -658,19 +693,51 @@ function fitsOutput(
  * receita → ingredientes → espaço/peso do resultado, já **depois** do consumo
  * simulado (liberar células pode permitir a entrega).
  */
+function isInventoryGridLike(value: unknown): value is InventoryGrid {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'items' in value &&
+    'width' in value &&
+    'height' in value
+  );
+}
+
 export function planCraftRecipe(
   recipe: CraftRecipe,
   stash: InventoryGrid,
   backpack: InventoryGrid,
-  options: CraftOptions = {},
+  beltGrid: InventoryGrid | null,
+): CraftPlan;
+export function planCraftRecipe(
+  recipe: CraftRecipe,
+  stash: InventoryGrid,
+  backpack: InventoryGrid,
+  options?: CraftOptions,
+  beltGrid?: InventoryGrid | null,
+): CraftPlan;
+export function planCraftRecipe(
+  recipe: CraftRecipe,
+  stash: InventoryGrid,
+  backpack: InventoryGrid,
+  optionsOrBelt: CraftOptions | InventoryGrid | null = {},
+  beltGrid?: InventoryGrid | null,
 ): CraftPlan {
+  const options: CraftOptions = isInventoryGridLike(optionsOrBelt)
+    ? {}
+    : (optionsOrBelt ?? {});
+  const belt = isInventoryGridLike(optionsOrBelt)
+    ? optionsOrBelt
+    : beltGrid !== undefined
+      ? beltGrid
+      : (options.beltGrid ?? null);
   const effective = effectiveRecipeIngredients(
     recipe,
     options.costMultiplier ?? 1,
   );
   const effectiveRecipe: CraftRecipe =
     effective === recipe.ingredients ? recipe : { ...recipe, ingredients: effective };
-  const available = availableIngredients(stash, backpack);
+  const available = availableIngredients(stash, backpack, belt);
   const missing = missingIngredients(effectiveRecipe, available);
   if (missing.length > 0) {
     return {
@@ -681,8 +748,9 @@ export function planCraftRecipe(
 
   const simStash = cloneForPlan(stash);
   const simBackpack = cloneForPlan(backpack);
-  const steps = buildConsumptionSteps(effective, simStash, simBackpack);
-  applyConsumptionSteps(simStash, simBackpack, steps);
+  const simBelt = belt ? cloneForPlan(belt) : null;
+  const steps = buildConsumptionSteps(effective, simStash, simBackpack, simBelt);
+  applyConsumptionSteps(simStash, simBackpack, steps, simBelt);
 
   // Receita especial (P5.3): não entrega item nem exige espaço/peso; o backend
   // aplica os passos de consumo e depois o efeito `plan.special`.
@@ -723,10 +791,24 @@ export function planCraftRecipe(
     }
   }
 
+  // P6.4: se o consumo veio do cinto, `beltWeightKg` (peso total cinto +
+  // equipamento) precisa refletir o que saiu do cinto antes de somar o produto.
+  let effectiveBeltWeightKg = options.beltWeightKg;
+  if (effectiveBeltWeightKg !== undefined && belt && simBelt) {
+    const consumedBeltWeight = Math.max(
+      0,
+      sumGridWeight(belt, ITEM_DEFS) - sumGridWeight(simBelt, ITEM_DEFS),
+    );
+    effectiveBeltWeightKg = Math.max(
+      0,
+      effectiveBeltWeightKg - consumedBeltWeight,
+    );
+  }
+
   const backpackFit = fitsOutput(
     simBackpack,
     output,
-    options.beltWeightKg,
+    effectiveBeltWeightKg,
     options.maxWeightKg,
   );
   if (backpackFit === 'ok') {
@@ -741,14 +823,30 @@ export function planCraft(
   recipeId: string,
   stash: InventoryGrid,
   backpack: InventoryGrid,
-  options: CraftOptions = {},
+  beltGrid: InventoryGrid | null,
+): CraftPlan;
+export function planCraft(
+  recipeId: string,
+  stash: InventoryGrid,
+  backpack: InventoryGrid,
+  options?: CraftOptions,
+  beltGrid?: InventoryGrid | null,
+): CraftPlan;
+export function planCraft(
+  recipeId: string,
+  stash: InventoryGrid,
+  backpack: InventoryGrid,
+  optionsOrBelt: CraftOptions | InventoryGrid | null = {},
+  beltGrid?: InventoryGrid | null,
 ): CraftPlan {
   const recipe = getCraftRecipe(recipeId);
   if (!recipe) {
     return failedPlan('unknown-recipe');
   }
 
-  return planCraftRecipe(recipe, stash, backpack, options);
+  return isInventoryGridLike(optionsOrBelt)
+    ? planCraftRecipe(recipe, stash, backpack, optionsOrBelt)
+    : planCraftRecipe(recipe, stash, backpack, optionsOrBelt ?? {}, beltGrid);
 }
 
 /** `canCraft` para UI/backend: só `ok` quando recursos, espaço e peso fecham. */
@@ -756,9 +854,25 @@ export function canCraft(
   recipeId: string,
   stash: InventoryGrid,
   backpack: InventoryGrid,
-  options: CraftOptions = {},
+  beltGrid: InventoryGrid | null,
+): boolean;
+export function canCraft(
+  recipeId: string,
+  stash: InventoryGrid,
+  backpack: InventoryGrid,
+  options?: CraftOptions,
+  beltGrid?: InventoryGrid | null,
+): boolean;
+export function canCraft(
+  recipeId: string,
+  stash: InventoryGrid,
+  backpack: InventoryGrid,
+  optionsOrBelt: CraftOptions | InventoryGrid | null = {},
+  beltGrid?: InventoryGrid | null,
 ): boolean {
-  return planCraft(recipeId, stash, backpack, options).ok;
+  return isInventoryGridLike(optionsOrBelt)
+    ? planCraft(recipeId, stash, backpack, optionsOrBelt).ok
+    : planCraft(recipeId, stash, backpack, optionsOrBelt ?? {}, beltGrid).ok;
 }
 
 /* -------------------------------------------------------------------------- */

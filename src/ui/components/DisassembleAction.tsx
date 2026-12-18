@@ -24,10 +24,11 @@ export interface DisassembleActionProps {
   /** Prévia determinística do rendimento (ex.: `2× Sucata`). */
   yieldLabel?: string | null;
   /**
-   * Grade de origem da instância. O backend volta a validar; informar `stash`
-   * permite desmontar direto do Abrigo (WP4.7). Padrão: `backpack`.
+   * Grade de origem da instância. O backend volta a validar; informar
+   * `stash`/`belt` permite desmontar direto do Abrigo/cinto (WP4.7/P6.4).
+   * Padrão: `backpack`.
    */
-  source?: 'backpack' | 'stash';
+  source?: 'backpack' | 'stash' | 'belt';
   /** Campo (exige Multitool) ou Base (grátis, +20%). Padrão: `field`. */
   mode?: 'field' | 'base';
   /** Campo sem ferramenta utilizável: botão desabilitado com aviso claro. */
@@ -108,7 +109,10 @@ export function DisassembleAction({
     }
 
     setArmed(false);
-    const payload = { instanceId } as { instanceId: string; source?: 'backpack' | 'stash' };
+    const payload = { instanceId } as {
+      instanceId: string;
+      source?: 'backpack' | 'stash' | 'belt';
+    };
     if (source !== undefined) {
       payload.source = source;
     }

@@ -576,9 +576,9 @@ describe('P5.10 — resolveDeathPenalty determinística', () => {
       seed: 5,
       weapons: [inst('full', 'weapon_pistol')],
     });
-    // Sem armadura/capacete, a 1ª rolagem vai para a arma: 110 → 58.
-    expect(full.weapons[0]?.durability).toBe(58);
-    expect(full.damaged[0]).toMatchObject({ before: 110, after: 58, loss: 52 });
+    // Sem armadura/capacete, a 1ª rolagem vai para a arma: P6.4 160 → 84.
+    expect(full.weapons[0]?.durability).toBe(84);
+    expect(full.damaged[0]).toMatchObject({ before: 160, after: 84, loss: 76 });
 
     const nonDurable = resolveDeathPenalty({
       seed: 5,
@@ -822,8 +822,8 @@ describe('P5.10 — applyAbandonedRun aplica a política de morte determinístic
     expect(result.backpack).toEqual({ width: 8, height: 6, items: [] });
     expect(result.belt).toEqual({ width: 3, height: 1, items: [] });
     expect(result.loadout.weapons[0]?.instanceId).toBe('v3-smg');
-    // Sem armor/helmet, o seed 1 consome a primeira rolagem na arma: 160 → 88.
-    expect(result.loadout.weapons[0]?.durability).toBe(88);
+    // Sem armor/helmet, o seed 1 consome a primeira rolagem na arma: P6.4 240 → 132.
+    expect(result.loadout.weapons[0]?.durability).toBe(132);
     expect(result.stash.items).toHaveLength(1);
     expect(result.stash.items[0]?.instance.defId).toBe('loot_scrap');
   });

@@ -1565,8 +1565,8 @@ describe('P5.3 — contratos reais de economia e bloqueio inicial', () => {
     ).toBe(26);
     expect(WEAPON_DURABILITY_WEAR_PER_SHOT).toBeGreaterThan(0);
     expect(ARMOR_WEAR_PER_ABSORBED_DAMAGE).toBeGreaterThan(0);
-    expect(getItemMaxDurability('weapon_pistol')).toBe(110);
-    expect(getItemMaxDurability('weapon_smg')).toBe(160);
+    expect(getItemMaxDurability('weapon_pistol')).toBe(160);
+    expect(getItemMaxDurability('weapon_smg')).toBe(240);
     expect(getItemMaxDurability('equip_body_armor_light')).toBe(85);
     expect(getItemMaxDurability('equip_body_armor_tactical')).toBe(135);
   });

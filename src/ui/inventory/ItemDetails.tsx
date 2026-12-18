@@ -143,7 +143,7 @@ export interface ItemDetailsProps {
   /** Campo (Multitool) ou Base (grátis, +20%). Padrão: `field`. */
   disassembleMode?: 'field' | 'base';
   /** Grade de origem enviada no comando; padrão é `container`. */
-  disassembleSource?: 'backpack' | 'stash';
+  disassembleSource?: 'backpack' | 'stash' | 'belt';
   /** Sem Multitool utilizável em campo: botão desabilitado com aviso. */
   disassembleDisabled?: boolean;
   /** Aviso/estado da ferramenta ou o bônus da Base. */
@@ -1060,7 +1060,7 @@ export function ItemDetails({
                       ? 'Durabilidade já está no máximo.'
                       : !repair.canRepairScrap
                         ? `Sucata insuficiente (tem ${repair.scrapAvailable}, precisa ${repair.scrapCost}).`
-                        : `Consumir ${repair.scrapCost}× Sucata da Stash + Mochila e restaurar a durabilidade.`
+                        : `Consumir ${repair.scrapCost}× Sucata da Stash + Mochila + Cinto e restaurar a durabilidade.`
                   }
                   aria-label={`Reparar ${name} com sucata (${repair.scrapCost}× Sucata)`}
                   onClick={() => onRepair('scrap')}
@@ -1071,7 +1071,7 @@ export function ItemDetails({
               </div>
               <p className="mt-1 text-[8px] leading-relaxed tracking-[0.04em] text-muted/75">
                 SALDO {formatCredits(repair.creditsAvailable)} · SUCATA{' '}
-                {repair.scrapAvailable}× NA STASH+MOCHILA
+                {repair.scrapAvailable}× NA STASH+MOCHILA+CINTO
               </p>
             </div>
           )}
@@ -1093,7 +1093,9 @@ export function ItemDetails({
 
           {disassemble &&
             item &&
-            (disassembleMode === 'base' || container === 'backpack') && (
+            (disassembleMode === 'base' ||
+              container === 'backpack' ||
+              container === 'belt') && (
               <div className="border-t border-line pt-2">
                 <DisassembleAction
                   instanceId={item.instance.instanceId}

@@ -774,20 +774,8 @@ export class ArenaScene extends Phaser.Scene {
       });
       return;
     }
-    let instanceId = medkit.instanceId;
-    if (medkit.container === 'belt') {
-      if (!this.inventory.moveItem('belt', 'backpack', instanceId)) {
-        gameBus.emit('ui:toast', {
-          tone: 'warning',
-          message:
-            medkit.defId === 'item_medkit_large'
-              ? 'MOCHILA CHEIA — SEM ESPAÇO PARA O MEDKIT TÁTICO DO CINTO.'
-              : 'MOCHILA CHEIA — SEM ESPAÇO PARA O MEDKIT DO CINTO.',
-        });
-        return;
-      }
-    }
-    this.inventory.useItem(instanceId);
+    // P6.4: `useItem` consome direto do cinto (mesmo com mochila cheia/sem).
+    this.inventory.useItem(medkit.instanceId);
   }
 
   private switchWeaponFromGamepad(): void {

@@ -133,13 +133,13 @@ class FakeTarget implements Damageable {
 describe('Durabilidade — dados canônicos (WP2.1)', () => {
   it('define maxDurability por classe para todas as armas', () => {
     const expected: Record<keyof typeof WEAPON_DEFS, number> = {
-      weapon_pistol: 110,
-      weapon_smg: 160,
-      weapon_shotgun: 100,
-      weapon_carbine: 130,
-      weapon_rifle: 140,
-      weapon_sniper: 60,
-      weapon_grenade_launcher: 35,
+      weapon_pistol: 160,
+      weapon_smg: 240,
+      weapon_shotgun: 140,
+      weapon_carbine: 210,
+      weapon_rifle: 200,
+      weapon_sniper: 85,
+      weapon_grenade_launcher: 50,
     };
 
     for (const [defId, max] of Object.entries(expected)) {
@@ -171,10 +171,10 @@ describe('Durabilidade — dados canônicos (WP2.1)', () => {
 
   it('campo durability ausente carrega como durabilidade cheia e valores são clampados', () => {
     const full = item('w-pistol', 'weapon_pistol');
-    expect(getItemDurability(full)).toBe(110);
+    expect(getItemDurability(full)).toBe(160);
 
     expect(getItemDurability(item('w-pistol', 'weapon_pistol', { durability: 75 }))).toBe(75);
-    expect(getItemDurability(item('w-pistol', 'weapon_pistol', { durability: 999 }))).toBe(110);
+    expect(getItemDurability(item('w-pistol', 'weapon_pistol', { durability: 999 }))).toBe(160);
     expect(getItemDurability(item('w-pistol', 'weapon_pistol', { durability: -5 }))).toBe(0);
     expect(getItemDurability(item('scrap', 'loot_scrap'))).toBe(0);
     expect(durabilityRatio(0, 0)).toBe(1);
@@ -263,22 +263,22 @@ describe('Durabilidade — funções puras de desgaste, penalidade e custo', () 
     expect(repairCostScrap(200, 200)).toBe(0);
 
     const view = getRepairCosts(item('w', 'weapon_smg', { durability: 150 }));
-    // SMG (value 320, max 160), faltando 10/160 = 0,0625.
+    // P6.4: SMG (value 320, max 240), faltando 90/240 = 0,375.
     expect(view).toMatchObject({
       current: 150,
-      max: 160,
-      missing: 10,
-      fraction: 10 / 160,
-      percent: 94,
+      max: 240,
+      missing: 90,
+      fraction: 90 / 240,
+      percent: 63,
       full: false,
-      creditsCost: 15,
-      scrapCost: 1,
+      creditsCost: 129,
+      scrapCost: 3,
     });
     expect(view?.creditsCost).toBe(
-      repairCostCredits(150, 160, ITEM_DEFS.weapon_smg?.value ?? 0),
+      repairCostCredits(150, 240, ITEM_DEFS.weapon_smg?.value ?? 0),
     );
     expect(view?.scrapCost).toBe(
-      repairCostScrap(150, 160, 1, ITEM_DEFS.weapon_smg?.value ?? 0),
+      repairCostScrap(150, 240, 1, ITEM_DEFS.weapon_smg?.value ?? 0),
     );
     expect(getRepairCosts(item('scrap', 'loot_scrap'))).toBeNull();
     expect(getRepairCosts(item('w', 'weapon_pistol'))).toMatchObject({
@@ -337,16 +337,17 @@ describe('Durabilidade — desgaste por disparo no InventorySystem', () => {
     });
 
     expect(system.getEquippedWeapon()?.durability).toBeUndefined();
-    expect(system.getEquippedWeapon() && getItemDurability(system.getEquippedWeapon())).toBe(160);
+    expect(system.getEquippedWeapon() && getItemDurability(system.getEquippedWeapon())).toBe(240);
     expect(system.wearWeaponDurability('legacy-smg')).toBe(true);
-    expect(system.getEquippedWeapon()?.durability).toBe(159);
+    expect(system.getEquippedWeapon()?.durability).toBe(239);
   });
 
   it('cruzando 25% emite aviso de durabilidade baixa', () => {
     const { system, toasts } = makeSystem({
       save: baseSave({
         loadout: {
-          weapons: [item('w-smg', 'weapon_smg', { durability: 41 }), null],
+          // P6.4: SMG max 240 ⇒ 25% = 60; 61 → 60 ainda não é baixo, 59 é.
+          weapons: [item('w-smg', 'weapon_smg', { durability: 61 }), null],
           activeIndex: 0,
           equipment: { armor: null, helmet: null, belt: null, backpack: null },
         },
@@ -354,11 +355,11 @@ describe('Durabilidade — desgaste por disparo no InventorySystem', () => {
     });
 
     expect(system.wearWeaponDurability('w-smg')).toBe(true);
-    expect(system.getEquippedWeapon()?.durability).toBe(40);
+    expect(system.getEquippedWeapon()?.durability).toBe(60);
     expect(toasts).toEqual([]);
 
     expect(system.wearWeaponDurability('w-smg')).toBe(true);
-    expect(system.getEquippedWeapon()?.durability).toBe(39);
+    expect(system.getEquippedWeapon()?.durability).toBe(59);
     expect(toasts.at(-1)?.tone).toBe('warning');
     expect(toasts.at(-1)?.message).toContain('durabilidade baixa');
   });
@@ -493,20 +494,20 @@ describe('Durabilidade — reparo no Abrigo', () => {
     expect(system.repairItem('pistol-damaged', 'credits')).toBe(true);
 
     expect(bus.getInventory()?.revision).toBe(revision + 1);
-    expect(system.getCredits()).toBe(487); // 500 - 13 (curva convexa, f=10/110, value 180)
-    expect(bus.getInventory()?.credits).toBe(487);
-    expect(system.getStash().items[0]?.instance.durability).toBe(110);
+    expect(system.getCredits()).toBe(427); // 500 - 73 (curva convexa, f=60/160, value 180)
+    expect(bus.getInventory()?.credits).toBe(427);
+    expect(system.getStash().items[0]?.instance.durability).toBe(160);
     expect(vi.mocked(sink.schedule)).toHaveBeenCalledTimes(1);
     const saved = vi.mocked(sink.schedule).mock.calls.at(-1)?.[0];
-    expect(saved?.stash.items[0]?.instance.durability).toBe(110);
-    expect(saved?.credits).toBe(487);
+    expect(saved?.stash.items[0]?.instance.durability).toBe(160);
+    expect(saved?.credits).toBe(427);
     expect(toasts.at(-1)).toEqual({
       tone: 'success',
-      message: 'Reparado: Pistola 9mm · -13 CR.',
+      message: 'Reparado: Pistola 9mm · -73 CR.',
     });
   });
 
-  it('repara com sucata consumindo Stash+Mochila (nunca o cinto) e preserva o resto', () => {
+  it('repara com sucata consumindo Stash+Mochila e depois o Cinto (P6.4) preservando o resto', () => {
     const { system, sink, toasts } = makeSystem({
       save: baseSave({
         stash: grid(12, 8, [
@@ -536,23 +537,22 @@ describe('Durabilidade — reparo no Abrigo', () => {
 
     expect(system.repairItem('w-smg', 'scrap')).toBe(true);
 
-    expect(system.getEquippedWeapon()?.durability).toBe(160);
+    // P6.4: SMG 90/240 ⇒ f = 150/240 = 0,625 ⇒ 4× Sucata (2 Stash + 1 Mochila + 1 Cinto).
+    expect(system.getEquippedWeapon()?.durability).toBe(240);
     expect(system.getCredits()).toBe(0);
     expect(system.getStash().items.map((e) => e.instance.instanceId)).toEqual([]);
     expect(system.getBackpack().items).toHaveLength(1);
     expect(system.getBackpack().items[0]?.instance.defId).toBe('item_medkit');
     expect(system.getBackpack().items[0]?.x).toBe(2);
-    expect(system.getBeltGrid()?.items.map((e) => e.instance.instanceId)).toEqual([
-      'scrap-belt',
-    ]);
+    expect(system.getBeltGrid()?.items.map((e) => e.instance.instanceId)).toEqual([]);
     expect(vi.mocked(sink.schedule)).toHaveBeenCalledTimes(1);
     const saved = vi.mocked(sink.schedule).mock.calls.at(-1)?.[0];
-    expect(saved?.loadout.weapons[0]?.durability).toBe(160);
+    expect(saved?.loadout.weapons[0]?.durability).toBe(240);
     expect(saved?.backpack?.items).toHaveLength(1);
-    expect(saved?.belt?.items).toHaveLength(1);
+    expect(saved?.belt?.items).toHaveLength(0);
     expect(toasts.at(-1)).toEqual({
       tone: 'success',
-      message: 'Reparado: SMG 9mm · -3× Sucata.',
+      message: 'Reparado: SMG 9mm · -4× Sucata.',
     });
   });
 
@@ -652,18 +652,18 @@ describe('Durabilidade — reparo no Abrigo', () => {
     });
     const revision = bus.getInventory()?.revision ?? 0;
 
-    // Pistola: 13 CR; tem 9.
+    // Pistola 100/160: 73 CR; tem 9.
     expect(system.repairItem('pistol', 'credits')).toBe(false);
     expect(toasts.at(-1)).toEqual({
       tone: 'warning',
-      message: 'Créditos insuficientes: reparo de Pistola 9mm custa 13 CR.',
+      message: 'Créditos insuficientes: reparo de Pistola 9mm custa 73 CR.',
     });
 
-    // SMG: 3 sucatas; só há 1 na stash (o cinto não conta).
+    // SMG 90/240: 4 sucatas; há 1 na stash + 1 no cinto (2 < 4).
     expect(system.repairItem('w-smg', 'scrap')).toBe(false);
     expect(toasts.at(-1)).toEqual({
       tone: 'warning',
-      message: 'Sucata insuficiente: reparo de SMG 9mm exige 3× Sucata.',
+      message: 'Sucata insuficiente: reparo de SMG 9mm exige 4× Sucata.',
     });
 
     expect(bus.getInventory()?.revision).toBe(revision);
@@ -730,8 +730,8 @@ describe('Durabilidade — reparo no Abrigo', () => {
     });
 
     bus.emit('cmd:repairItem', { instanceId: 'pistol', payment: 'credits' });
-    expect(system.getCredits()).toBe(87);
-    expect(system.getStash().items[0]?.instance.durability).toBe(110);
+    expect(system.getCredits()).toBe(27);
+    expect(system.getStash().items[0]?.instance.durability).toBe(160);
   });
 });
 

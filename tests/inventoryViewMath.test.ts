@@ -870,7 +870,8 @@ describe('inventoryViewMath — regras do cinto e mods contextuais (E2/E3)', () 
       false,
     );
     expect(beltAcceptsInstance(ARMOR_INSTANCE, ITEM_DEFS)).toBe(false);
-    expect(beltAcceptsInstance(BELT_INSTANCE, ITEM_DEFS)).toBe(false);
+    // P6.4: cintos desequipados passaram a ocupar 1×1 e são aceitos no cinto.
+    expect(beltAcceptsInstance(BELT_INSTANCE, ITEM_DEFS)).toBe(true);
     // Sem definição a UI assume footprint 1×1 (fallback do `itemFootprint`);
     // o backend valida de novo com a tabela canônica.
     expect(beltAcceptsInstance(makeInstance('def_desconhecida'), FIXTURE_DEFS)).toBe(

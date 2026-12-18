@@ -344,11 +344,22 @@ describe('ITEM_DEFS', () => {
     expect(requireItemDef('equip_belt_basic')).toMatchObject({
       name: 'Cinto Tático',
       category: 'equipment',
-      grid: { w: 2, h: 1 },
+      grid: { w: 1, h: 1 },
       weightKg: 0.35,
       stackMax: 1,
       value: 25,
       equipment: { slot: 'belt', beltSlots: 3, carryCapacityKg: 2 },
+    });
+    // P6.4: todos os tiers de cinto desequipados ocupam 1×1 no grid.
+    expect(requireItemDef('equip_belt_t2')).toMatchObject({
+      category: 'equipment',
+      grid: { w: 1, h: 1 },
+      equipment: { slot: 'belt', beltSlots: 4 },
+    });
+    expect(requireItemDef('equip_belt_t3')).toMatchObject({
+      category: 'equipment',
+      grid: { w: 1, h: 1 },
+      equipment: { slot: 'belt', beltSlots: 5 },
     });
     expect(requireItemDef('equip_backpack_basic')).toMatchObject({
       name: 'Mochila Tática',

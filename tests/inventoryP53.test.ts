@@ -866,13 +866,13 @@ describe('P5.3 — Pet bloqueado até fabricar o Mini-Drone', () => {
 describe('P5.3 — durabilidade agressiva, desgaste de armadura e reparo', () => {
   it('declara os novos maxDurability de armas, armaduras e capacetes', () => {
     const expected: ReadonlyArray<[string, number]> = [
-      ['weapon_pistol', 110],
-      ['weapon_smg', 160],
-      ['weapon_shotgun', 100],
-      ['weapon_carbine', 130],
-      ['weapon_rifle', 140],
-      ['weapon_sniper', 60],
-      ['weapon_grenade_launcher', 35],
+      ['weapon_pistol', 160],
+      ['weapon_smg', 240],
+      ['weapon_shotgun', 140],
+      ['weapon_carbine', 210],
+      ['weapon_rifle', 200],
+      ['weapon_sniper', 85],
+      ['weapon_grenade_launcher', 50],
       ['equip_body_armor_light', 85],
       ['equip_body_armor_basic', 105],
       ['equip_body_armor_tactical', 135],
@@ -885,7 +885,7 @@ describe('P5.3 — durabilidade agressiva, desgaste de armadura e reparo', () =>
     }
   });
 
-  it('reparo continua ancorado em def.value e restaura a nova maxDurability (SMG 50/160)', () => {
+  it('reparo continua ancorado em def.value e restaura a nova maxDurability (SMG 50/240)', () => {
     const save = baseSave({
       credits: 500,
       stash: grid(STASH_GRID.w, STASH_GRID.h, [
@@ -895,13 +895,13 @@ describe('P5.3 — durabilidade agressiva, desgaste de armadura e reparo', () =>
     const { system } = makeSystem(save);
 
     expect(system.repairItem('worn-smg', 'credits')).toBe(true);
-    // P5.10: faltante 110/160 (f = 0,6875), value 320 ⇒ base convexa 280 CR.
-    expect(system.getCredits()).toBe(500 - 280);
-    expect(findDef(system.getStash(), 'weapon_smg')?.instance.durability).toBe(160);
+    // P6.4: faltante 190/240 (f = 0,791666…), value 320 ⇒ base convexa 337 CR.
+    expect(system.getCredits()).toBe(500 - 337);
+    expect(findDef(system.getStash(), 'weapon_smg')?.instance.durability).toBe(240);
 
     // Já no máximo: recusa sem novo débito.
     expect(system.repairItem('worn-smg', 'credits')).toBe(false);
-    expect(system.getCredits()).toBe(220);
+    expect(system.getCredits()).toBe(163);
   });
 
   it('ARMOR_WEAR_PER_ABSORBED_DAMAGE=1,6 desgasta âncoras proporcionais com ceil', () => {
