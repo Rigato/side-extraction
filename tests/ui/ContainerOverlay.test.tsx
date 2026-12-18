@@ -74,7 +74,7 @@ describe('ContainerOverlay — caixa (T1/T3)', () => {
     await user.tab({ shift: true });
     expect(dialog.contains(document.activeElement)).toBe(true);
 
-    await user.click(screen.getByRole('button', { name: 'FECHAR' }));
+    await user.click(screen.getByRole('button', { name: 'FECHAR [ESC]' }));
 
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(trigger);
@@ -88,7 +88,7 @@ describe('ContainerOverlay — caixa (T1/T3)', () => {
     });
 
     render(<ContainerOverlay state={box} inventory={makeInventoryState()} />);
-    await user.click(screen.getByRole('button', { name: 'FECHAR' }));
+    await user.click(screen.getByRole('button', { name: 'FECHAR [ESC]' }));
 
     expect(commands).toEqual([undefined]);
   });

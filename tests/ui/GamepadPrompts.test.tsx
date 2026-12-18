@@ -114,7 +114,7 @@ describe('Prompts dinâmicos no HUD da raid (DebugHud)', () => {
 });
 
 describe('Botões discretos de configurações no HUD', () => {
-  it('AudioControls e RaidStatus abrem ui:settings pelo botão CONFIG', async () => {
+  it('AudioControls e o ponto único CONFIG do DebugHud abrem ui:settings; RaidStatus não duplica o botão', async () => {
     const user = userEvent.setup();
     const audioView = render(<AudioControls />);
     await user.click(
@@ -127,7 +127,13 @@ describe('Botões discretos de configurações no HUD', () => {
       gameBus.publishSettingsOpen(false);
     });
 
-    render(<RaidStatus run={makeRun()} />);
+    const raidStatus = render(<RaidStatus run={makeRun()} />);
+    expect(
+      screen.queryByRole('button', { name: 'Abrir configurações' }),
+    ).toBeNull();
+    raidStatus.unmount();
+
+    render(<DebugHud />);
     await user.click(
       screen.getByRole('button', { name: 'Abrir configurações' }),
     );

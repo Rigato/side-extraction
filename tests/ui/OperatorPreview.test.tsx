@@ -83,7 +83,7 @@ describe('OperatorPreview — retrato hero único', () => {
     );
   });
 
-  it('mostra badges úteis e o nome real da arma, sem rótulo técnico', () => {
+  it('mostra resumo único de proteção com tooltip do colete, sem duplicar cinto/arma nem rótulo técnico', () => {
     const loadout = {
       weapons: [makeItem('w', 'weapon_smg'), null] as [
         ReturnType<typeof makeItem>,
@@ -98,13 +98,16 @@ describe('OperatorPreview — retrato hero único', () => {
 
     render(<OperatorPreview loadout={loadout} />);
 
-    expect(document.body.textContent).toContain('BLINDADO -25%');
-    expect(document.body.textContent).toContain('CINTO 3×1');
-    expect(document.body.textContent).toContain('SMG 9mm');
+    expect(document.body.textContent).toContain('PROTEÇÃO -25%');
+    const badge = screen.getByText('PROTEÇÃO -25%');
+    expect(badge.getAttribute('title')).toContain('Colete -25%');
+    expect(document.body.textContent).not.toContain('BLINDADO -25%');
+    expect(document.body.textContent).not.toContain('CINTO 3×1');
+    expect(document.body.textContent).not.toContain('SMG 9mm');
     expect(document.body.textContent).not.toContain('CHIBI 1.6H');
   });
 
-  it('sem colete mostra SEM COLETE e sem arma mostra o estado desarmado', () => {
+  it('sem colete nem capacete mostra SEM PROTEÇÃO e não repete o estado de arma', () => {
     render(
       <OperatorPreview
         loadout={{
@@ -115,14 +118,19 @@ describe('OperatorPreview — retrato hero único', () => {
       />,
     );
 
-    expect(document.body.textContent).toContain('SEM COLETE');
-    expect(document.body.textContent).toContain('SEM ARMA EQUIPADA');
+    expect(document.body.textContent).toContain('SEM PROTEÇÃO');
+    expect(screen.getByText('SEM PROTEÇÃO').getAttribute('title')).toBe(
+      'Sem colete ou capacete equipado',
+    );
+    expect(document.body.textContent).not.toContain('SEM COLETE');
+    expect(document.body.textContent).not.toContain('SEM ARMA EQUIPADA');
+    expect(document.body.textContent).not.toContain('DESARMADO');
   });
 });
 
 
 describe('OperatorPreview — capacete e cinto de tier (P2.1)', () => {
-  it('mostra capacete tático, máscara e cinto 4×1', () => {
+  it('soma colete e capacete na proteção e expõe capacete/gás no tooltip', () => {
     const loadout = {
       weapons: [makeItem('w2', 'weapon_rifle'), null] as [
         ReturnType<typeof makeItem>,
@@ -136,9 +144,13 @@ describe('OperatorPreview — capacete e cinto de tier (P2.1)', () => {
       }),
     };
     const { rerender } = render(<OperatorPreview loadout={loadout} />);
-    expect(document.body.textContent).toContain('BLINDADO -50%');
-    expect(document.body.textContent).toContain('CAPACETE -8%');
-    expect(document.body.textContent).toContain('CINTO 4×1');
+    expect(document.body.textContent).toContain('PROTEÇÃO -58%');
+    const firstBadge = screen.getByText('PROTEÇÃO -58%');
+    expect(firstBadge.getAttribute('title')).toContain('Colete -50%');
+    expect(firstBadge.getAttribute('title')).toContain('Capacete -8%');
+    expect(document.body.textContent).not.toContain('BLINDADO -50%');
+    expect(document.body.textContent).not.toContain('CAPACETE -8%');
+    expect(document.body.textContent).not.toContain('CINTO 4×1');
 
     rerender(
       <OperatorPreview
@@ -151,7 +163,11 @@ describe('OperatorPreview — capacete e cinto de tier (P2.1)', () => {
         }}
       />,
     );
-    expect(document.body.textContent).toContain('MÁSCARA GÁS 85%');
-    expect(document.body.textContent).toContain('CINTO 5×1');
+    expect(document.body.textContent).toContain('PROTEÇÃO -5%');
+    const maskBadge = screen.getByText('PROTEÇÃO -5%');
+    expect(maskBadge.getAttribute('title')).toContain('Capacete -5%');
+    expect(maskBadge.getAttribute('title')).toContain('Gás 85%');
+    expect(document.body.textContent).not.toContain('MÁSCARA GÁS 85%');
+    expect(document.body.textContent).not.toContain('CINTO 5×1');
   });
 });

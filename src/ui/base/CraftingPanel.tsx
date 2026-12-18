@@ -100,10 +100,11 @@ export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
       aria-label="Bancada"
       className={`min-w-0 ${className ?? ''}`}
     >
-      <p className="mb-2 border border-line/70 bg-void/35 px-2 py-1 text-[9px] leading-relaxed tracking-[0.06em] text-muted">
-        RECURSOS: STASH + MOCHILA · CINTO FORA · O produto vai para a STASH; se
-        não houver espaço, vai para a MOCHILA. Ingredientes só são consumidos
-        quando o resultado cabe (sem perdas).
+      <p
+        className="mb-2 border border-line/70 bg-void/35 px-2 py-1 text-[9px] tracking-[0.06em] text-muted"
+        title="O produto vai para a STASH; se não houver espaço, vai para a MOCHILA. Ingredientes só são consumidos quando o resultado cabe (sem perdas)."
+      >
+        RECURSOS: STASH + MOCHILA · CINTO FORA · SAÍDA: STASH → MOCHILA
       </p>
 
       <ul className="grid max-h-[30rem] gap-1.5 overflow-y-auto pr-1 md:grid-cols-2">
@@ -127,7 +128,7 @@ export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
           // mas travada (o backend também recusa sem consumir materiais).
           const alreadyCrafted = special === 'pet_drone' && petUnlocked;
           const canCraft = plan.ok && !alreadyCrafted;
-          const missingText = alreadyCrafted
+          const missingReason = alreadyCrafted
             ? 'MINI-DRONE JÁ FABRICADO'
             : plan.missing.length
               ? `FALTAM ${plan.missing
@@ -141,6 +142,7 @@ export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
                 : plan.reason === 'overweight'
                   ? 'PESO EXCEDIDO'
                   : null;
+          const missingText = plan.missing.length > 0 ? null : missingReason;
 
           return (
             <li
@@ -218,7 +220,7 @@ export function CraftingPanel({ state, defs, className }: CraftingPanelProps) {
                             }`,
                         )
                         .join(' + ')} e ${deliveryText}.`
-                    : (missingText ?? 'Indisponível no momento.')
+                    : (missingReason ?? 'Indisponível no momento.')
                 }
                 onClick={() => {
                   if (!canCraft) {

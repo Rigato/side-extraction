@@ -158,8 +158,7 @@ export function StoragePanel({
               }`}
             >
               <span>
-                {grid.width}×{grid.height} · {usedCells}/{totalCells} CÉL ·{' '}
-                {formatWeightKg(weight)}
+                {usedCells}/{totalCells} · {formatWeightKg(weight)}
               </span>
             </div>
           )}
@@ -185,7 +184,7 @@ export function StoragePanel({
               }`}
             >
               <QuickStackIcon size={14} />
-              [ QUICK-STACK ]
+              QUICK-STACK
             </button>
           )}
 
@@ -208,7 +207,7 @@ export function StoragePanel({
                   : 'cursor-not-allowed border-line/50 text-muted/40'
               }`}
             >
-              [ ORDENAR ]
+              ORDENAR
             </button>
           )}
         </div>

@@ -23,8 +23,6 @@ const SLOT_SHORT: Record<EquipSlot, string> = {
   stock: 'COR',
 };
 
-const SPREAD_BAR_MAX_DEG = 12;
-
 export interface WeaponPanelProps {
   /** Override para preview; sem ele lê `run.weapon` do snapshot retido. */
   weapon?: WeaponHudState | null;
@@ -79,18 +77,20 @@ export function WeaponPanel({ weapon, className }: WeaponPanelProps) {
         className="absolute inset-x-0 top-0 h-0.5 bg-amber/60"
       />
 
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-[9px] tracking-[0.24em] text-muted">ARMA // DOCK</p>
-        <span
-          className={`border px-1.5 py-0.5 text-[8px] tracking-[0.14em] ${
-            resolved?.reloading
-              ? 'border-amber/70 text-amber animate-rust-pulse'
-              : 'border-line/80 text-muted'
-          }`}
-        >
-          {resolved?.reloading ? 'RECARREGANDO' : 'R = RECARGA'}
-        </span>
-      </div>
+      {resolved !== null &&
+        (resolved.reloading || resolved.ammoInMagazine <= 0) && (
+          <div className="flex justify-end">
+            <span
+              className={`border px-1.5 py-0.5 text-[8px] tracking-[0.14em] ${
+                resolved.reloading
+                  ? 'border-amber/70 text-amber animate-rust-pulse'
+                  : 'border-rust/60 text-rust'
+              }`}
+            >
+              {resolved.reloading ? 'RECARREGANDO' : 'SEM MUNIÇÃO'}
+            </span>
+          </div>
+        )}
 
       {!resolved ? (
         <div className="mt-2 flex items-center gap-2 border border-dashed border-line/80 bg-void/35 px-2 py-3">
@@ -131,14 +131,17 @@ function WeaponBody({
     ? Math.min(durabilityMax, Math.max(0, weapon.durability ?? durabilityMax))
     : 0;
   const durabilityBroken = hasDurability && durabilityCurrent <= 0;
-  const durabilityLow =
-    hasDurability && durabilityCurrent / durabilityMax < 0.25;
+  const durabilityRatio = hasDurability ? durabilityCurrent / durabilityMax : 0;
+  // Destaque visual só abaixo de 50% (ou travada). A penalidade de dispersão
+  // do motor continua em <25%, então o aviso textual permanece nesse limiar.
+  const durabilityWorn = hasDurability && durabilityRatio < 0.5;
+  const durabilityLow = hasDurability && durabilityRatio < 0.25;
   const durabilityPercent = hasDurability
-    ? Math.round((durabilityCurrent / durabilityMax) * 100)
+    ? Math.round(durabilityRatio * 100)
     : 0;
   const durabilityTone = durabilityBroken
     ? 'rust'
-    : durabilityLow
+    : durabilityWorn
       ? 'amber'
       : 'olive';
 
@@ -171,42 +174,27 @@ function WeaponBody({
             )}
           </div>
 
-          <div className="mt-1 grid grid-cols-5 gap-0.5">
+          <div
+            className="mt-1 grid grid-cols-5 gap-1"
+            aria-label="Mods acoplados"
+          >
             {SLOT_ORDER.map((slot) => {
               const modName = weapon.attachedMods[slot];
-              const modDefId = defIdForItemName(modName);
               return (
                 <span
                   key={slot}
                   title={modName ?? `${SLOT_SHORT[slot]} vazio`}
-                  className={`flex flex-col items-center gap-0.5 border px-0.5 py-0.5 ${
+                  className={`h-1.5 border ${
                     modName
-                      ? 'border-cyan/45 bg-cyan/[0.06] text-cyan'
-                      : 'border-line/60 bg-void/30 text-muted/55'
+                      ? 'border-cyan/70 bg-cyan/50'
+                      : 'border-line/60 bg-void/40'
                   }`}
                 >
-                  {modName ? (
-                    <ItemIcon defId={modDefId} className="h-3 w-3" />
-                  ) : (
-                    <span
-                      aria-hidden
-                      className="h-1 w-1 rounded-full bg-steel"
-                    />
-                  )}
-                  <span className="text-[7px] leading-none tracking-[0.08em]">
-                    {SLOT_SHORT[slot]}
-                  </span>
+                  <span className="sr-only">{SLOT_SHORT[slot]}</span>
                 </span>
               );
             })}
           </div>
-
-          <p className="mt-1 text-[8px] tracking-[0.1em] text-muted">
-            DISP{' '}
-            <span className="text-cyan tabular-nums">
-              {weapon.spreadDeg.toFixed(1)}°
-            </span>
-          </p>
         </div>
 
         <div className="shrink-0 text-right">
@@ -244,14 +232,14 @@ function WeaponBody({
       {hasDurability && (
         <div className="mt-1.5">
           <div className="flex items-baseline justify-between gap-2 text-[8px] tracking-[0.12em]">
-            <span className="text-muted">DURABILIDADE</span>
+            <span className="text-muted/70">DURABILIDADE</span>
             <span
               className={`tabular-nums ${
                 durabilityBroken
                   ? 'text-rust'
-                  : durabilityLow
+                  : durabilityWorn
                     ? 'text-amber'
-                    : 'text-ink'
+                    : 'text-muted/70'
               }`}
             >
               {durabilityBroken
@@ -260,7 +248,7 @@ function WeaponBody({
             </span>
           </div>
           <SegmentedBar
-            className="mt-0.5"
+            className={`mt-0.5 ${durabilityWorn || durabilityBroken ? '' : 'opacity-60'}`}
             bare
             size="sm"
             segments={10}
@@ -268,7 +256,7 @@ function WeaponBody({
             value={durabilityCurrent}
             max={durabilityMax}
             ariaLabel="Durabilidade da arma"
-            pulse={durabilityBroken || durabilityLow}
+            pulse={durabilityBroken || durabilityWorn}
           />
           {(durabilityBroken || durabilityLow) && (
             <p
@@ -293,12 +281,6 @@ function WeaponBody({
             active={weapon.activeIndex === index}
           />
         ))}
-        <span
-          className="ml-auto shrink-0 text-[8px] tracking-[0.1em] text-muted/70"
-          title="Dispersão máxima utilizada pela barra"
-        >
-          0–{SPREAD_BAR_MAX_DEG}°
-        </span>
       </div>
     </>
   );

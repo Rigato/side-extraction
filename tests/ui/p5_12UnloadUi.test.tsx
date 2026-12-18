@@ -121,7 +121,7 @@ describe('P5.12 UI — ItemDetails: CARREGADOR e botão DESCARREGAR', () => {
     );
 
     expect(container.textContent).toContain('CARREGADOR: 5 / 12');
-    expect(screen.getByText('MUNIÇÃO NO CARREGADOR')).toBeTruthy();
+    expect(container.textContent).not.toContain('MUNIÇÃO NO CARREGADOR');
     const button = screen.getByRole('button', {
       name: 'Descarregar 5 munições 9mm do carregador',
     });
@@ -130,8 +130,7 @@ describe('P5.12 UI — ItemDetails: CARREGADOR e botão DESCARREGAR', () => {
     expect(onUnload).toHaveBeenCalledTimes(1);
   });
 
-  it('com ammoInMagazine 0 mostra CARREGADOR VAZIO desabilitado e não chama callback', async () => {
-    const user = userEvent.setup();
+  it('com ammoInMagazine 0 mantém o contador, oculta o botão e não chama callback', () => {
     const onUnload = vi.fn();
     const weapon = weaponItem('ui-detail-empty', 'weapon_pistol', {
       ammoInMagazine: 0,
@@ -146,12 +145,8 @@ describe('P5.12 UI — ItemDetails: CARREGADOR e botão DESCARREGAR', () => {
     );
 
     expect(container.textContent).toContain('CARREGADOR: 0 / 12');
-    const empty = screen.getByRole('button', {
-      name: 'Carregador vazio',
-    }) as HTMLButtonElement;
-    expect(empty.disabled).toBe(true);
-    expect(empty.textContent).toBe('CARREGADOR VAZIO');
-    await user.click(empty);
+    expect(screen.queryByRole('button', { name: /Descarregar/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Carregador vazio' })).toBeNull();
     expect(onUnload).not.toHaveBeenCalled();
   });
 
@@ -200,7 +195,7 @@ describe('P5.12 UI — ItemDetails: CARREGADOR e botão DESCARREGAR', () => {
 /* -------------------------------------------------------------------------- */
 
 describe('P5.12 UI — InventoryOverlay real: ativa, inativa, mochila e stash', () => {
-  it('arma ativa (slot 0, raid): clique descarrega, atualiza para 0 / 12 e mostra CARREGADOR VAZIO', async () => {
+  it('arma ativa (slot 0, raid): clique descarrega, atualiza para 0 / 12 e oculta o botão', async () => {
     const user = userEvent.setup();
     const weapon = weaponItem('ui-eq-pistol', 'weapon_pistol', {
       ammoInMagazine: 4,
@@ -240,13 +235,12 @@ describe('P5.12 UI — InventoryOverlay real: ativa, inativa, mochila e stash', 
     await waitFor(() => {
       expect(details.textContent).toContain('CARREGADOR: 0 / 12');
     });
-    const empty = within(details).getByRole('button', {
-      name: 'Carregador vazio',
-    }) as HTMLButtonElement;
-    expect(empty.disabled).toBe(true);
-    expect(empty.textContent).toBe('CARREGADOR VAZIO');
-
-    await user.click(empty);
+    expect(
+      within(details).queryByRole('button', { name: /Descarregar/i }),
+    ).toBeNull();
+    expect(
+      within(details).queryByRole('button', { name: 'Carregador vazio' }),
+    ).toBeNull();
     expect(commands).toHaveLength(1);
   });
 
@@ -389,12 +383,14 @@ describe('P5.12 UI — InventoryOverlay real: ativa, inativa, mochila e stash', 
       expect(details.textContent).toContain('CARREGADOR: 0 / 12');
     });
     expect(
-      within(details).getByRole('button', { name: 'Carregador vazio' }),
-    ).toBeTruthy();
+      within(details).queryByRole('button', { name: 'Carregador vazio' }),
+    ).toBeNull();
+    expect(
+      within(details).queryByRole('button', { name: /Descarregar/i }),
+    ).toBeNull();
   });
 
-  it('arma com ammoInMagazine 0 já na seleção inicial não emite comando', async () => {
-    const user = userEvent.setup();
+  it('arma com ammoInMagazine 0 já na seleção inicial não mostra botão nem emite comando', () => {
     const weapon = weaponItem('ui-eq-empty', 'weapon_pistol', {
       ammoInMagazine: 0,
     });
@@ -420,11 +416,12 @@ describe('P5.12 UI — InventoryOverlay real: ativa, inativa, mochila e stash', 
 
     const details = detailsRegion();
     expect(details.textContent).toContain('CARREGADOR: 0 / 12');
-    const empty = within(details).getByRole('button', {
-      name: 'Carregador vazio',
-    }) as HTMLButtonElement;
-    expect(empty.disabled).toBe(true);
-    await user.click(empty);
+    expect(
+      within(details).queryByRole('button', { name: 'Carregador vazio' }),
+    ).toBeNull();
+    expect(
+      within(details).queryByRole('button', { name: /Descarregar/i }),
+    ).toBeNull();
     expect(commands).toEqual([]);
   });
 });

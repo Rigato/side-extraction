@@ -73,6 +73,7 @@ export function PetSafePanel({
   const defs = defsOverride ?? ITEM_DEFS;
   const usedCells = gridUsedCells(grid, defs);
   const totalCells = Math.max(0, grid.width * grid.height);
+  const rules = `NÃO CONTA NO PESO · SOBREVIVE À MORTE · SÓ ITENS ATÉ ${grid.width}×${grid.height} (SEM ARMAS)`;
 
   if (locked) {
     const width = Math.max(1, grid.width) * cellSize;
@@ -113,23 +114,27 @@ export function PetSafePanel({
   return (
     <section
       aria-label="Cofre pet (seguro)"
+      title={rules}
       className={`min-w-0 border border-cyan/45 bg-cyan/[0.04] p-2 ${className ?? ''}`}
     >
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 items-center gap-1.5" title={rules}>
           <PetSafeIcon size={24} />
           <span className="truncate text-[10px] tracking-[0.2em] text-cyan">
-            COFRE PET (SEGURO)
+            COFRE PET
           </span>
           <span
             className="shrink-0 border border-cyan/60 bg-cyan/10 px-1.5 py-0.5 text-[8px] tracking-[0.14em] text-cyan"
-            title="O conteúdo volta intacto para o Abrigo mesmo se o operador morrer."
+            title={rules}
           >
-            PROTEGIDO NA MORTE
+            SEGURO
           </span>
         </div>
-        <span className="shrink-0 text-right text-[9px] leading-relaxed tracking-[0.12em] text-muted">
-          {grid.width}×{grid.height} · {usedCells}/{totalCells} CÉLULAS
+        <span
+          className="shrink-0 text-right text-[9px] leading-relaxed tracking-[0.12em] text-muted"
+          title={rules}
+        >
+          {usedCells}/{totalCells}
         </span>
       </div>
 
@@ -146,11 +151,6 @@ export function PetSafePanel({
         onSelectItem={onSelectItem}
         emptyMessage="COFRE VAZIO"
       />
-
-      <p className="mt-1 text-[8px] leading-relaxed tracking-[0.08em] text-muted/85">
-        NÃO CONTA NO PESO · SOBREVIVE À MORTE · SÓ ITENS ATÉ {grid.width}×
-        {grid.height} (SEM ARMAS)
-      </p>
     </section>
   );
 }

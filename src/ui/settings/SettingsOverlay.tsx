@@ -13,8 +13,7 @@
  *   pelo FogOfWarSystem em runtime, sem recriar a cena.
  * - Indicador de mapeamento: controle conectado, layout detectado, botões
  *   ativos e resumo dos bindings.
- * - Hard Reset: reutiliza `HardResetAction` (confirmação armada em 2 cliques)
- *   e o comando existente `cmd:resetSave`.
+ * - Hard Reset: reutiliza `HardResetAction` (confirmação armada em 2 cliques).
  */
 import { useEffect } from 'react';
 import {
@@ -28,7 +27,7 @@ import {
   type PromptMode,
 } from '../../shared/gamepadMath';
 import { gameBus } from '../../shared/gameBus';
-import { settingsStore, SETTINGS_STORAGE_KEY } from '../../shared/settings';
+import { settingsStore } from '../../shared/settings';
 import { emitUiClick } from '../audio/uiSfx';
 import { CatalogIcon } from '../components/CraftIcons';
 import { TerminalBadge, TerminalFrame } from '../components/TerminalFrame';
@@ -234,26 +233,6 @@ export function SettingsOverlay({ onClose, className }: SettingsOverlayProps) {
         }
         className="h-auto max-h-[92dvh] w-full max-w-[min(96vw,64rem)]"
         bodyClassName="p-3"
-        footer={
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[8px] leading-relaxed tracking-[0.1em] text-muted/85">
-              {promptLabel('confirm', 'gamepad', { preset })} CONFIRMAR ·{' '}
-              {promptLabel('cancel', 'gamepad', { preset })} FECHAR · D-PAD
-              NAVEGA · LB/RB TROCAM ABAS · {promptLabel('settings', 'keyboard')}{' '}
-              ABRE/FECHA ESTE PAINEL
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                emitUiClick(0.6);
-                close();
-              }}
-              className={`border border-cyan/50 px-3 py-1.5 text-[10px] tracking-[0.16em] text-cyan transition-colors hover:border-cyan hover:bg-cyan/10 ${FOCUS_RING}`}
-            >
-              APLICAR E FECHAR
-            </button>
-          </div>
-        }
       >
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
           <section aria-label="Áudio" className={SECTION}>
@@ -302,11 +281,6 @@ export function SettingsOverlay({ onClose, className }: SettingsOverlayProps) {
                 onChange={(value) => setBusVolume('ambience', value / 100)}
               />
             </div>
-            <p className="mt-2 text-[8px] leading-relaxed tracking-[0.06em] text-muted/80">
-              O mixer persiste volumes e mute em{' '}
-              <code>side-extraction:audio:v1</code>; o controle rápido do HUD
-              espelha o mesmo estado.
-            </p>
           </section>
 
           <section aria-label="Gamepad" className={SECTION}>
@@ -417,12 +391,6 @@ export function SettingsOverlay({ onClose, className }: SettingsOverlayProps) {
               onChange={(value) => settingsStore.setAmbientVisibility(value)}
               hint="0% = escuridão profunda · 40% = penumbra equilibrada (padrão) · 100% = mais legível em monitores escuros."
             />
-            <p className="mt-2 text-[8px] leading-relaxed tracking-[0.06em] text-muted/80">
-              Ajusta apenas o piso de escuridão/luz ambiente; lanterna, visores,
-              feixes e FoW mantêm o contraste. Persiste em{' '}
-              <code>{SETTINGS_STORAGE_KEY}</code>, independente dos 3 saves —
-              vale para Menu, Base e raid.
-            </p>
           </section>
 
           <section
@@ -440,46 +408,48 @@ export function SettingsOverlay({ onClose, className }: SettingsOverlayProps) {
               </span>
             </header>
             <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-              <div>
-                <p className="text-[8px] tracking-[0.16em] text-muted">
-                  EIXOS (STICK ESQ. / DIR.)
-                </p>
-                <div className="mt-1 flex flex-wrap gap-1.5">
-                  {[
-                    `MOVE X ${input.moveX.toFixed(2)}`,
-                    `MOVE Y ${input.moveY.toFixed(2)}`,
-                    `AIM X ${input.aimX.toFixed(2)}`,
-                    `AIM Y ${input.aimY.toFixed(2)}`,
-                  ].map((label) => (
-                    <span
-                      key={label}
-                      className="border border-line/70 px-1.5 py-0.5 text-[8px] tabular-nums tracking-[0.08em] text-ink/90"
-                    >
-                      {label}
-                    </span>
-                  ))}
-                </div>
-                <p className="mt-2 text-[8px] tracking-[0.16em] text-muted">
-                  BOTÕES ATIVOS
-                </p>
-                <div className="mt-1 flex min-h-[1.6rem] flex-wrap gap-1">
-                  {input.activeButtons.length === 0 ? (
-                    <span className="text-[8px] tracking-[0.08em] text-muted/70">
-                      NENHUM
-                    </span>
-                  ) : (
-                    input.activeButtons.map((action) => (
+              {input.connected && (
+                <div>
+                  <p className="text-[8px] tracking-[0.16em] text-muted">
+                    EIXOS (STICK ESQ. / DIR.)
+                  </p>
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {[
+                      `MOVE X ${input.moveX.toFixed(2)}`,
+                      `MOVE Y ${input.moveY.toFixed(2)}`,
+                      `AIM X ${input.aimX.toFixed(2)}`,
+                      `AIM Y ${input.aimY.toFixed(2)}`,
+                    ].map((label) => (
                       <span
-                        key={action}
-                        data-active-button={action}
-                        className="border border-amber/60 bg-amber/10 px-1.5 py-0.5 text-[8px] uppercase tracking-[0.1em] text-amber"
+                        key={label}
+                        className="border border-line/70 px-1.5 py-0.5 text-[8px] tabular-nums tracking-[0.08em] text-ink/90"
                       >
-                        {action}
+                        {label}
                       </span>
-                    ))
-                  )}
+                    ))}
+                  </div>
+                  <p className="mt-2 text-[8px] tracking-[0.16em] text-muted">
+                    BOTÕES ATIVOS
+                  </p>
+                  <div className="mt-1 flex min-h-[1.6rem] flex-wrap gap-1">
+                    {input.activeButtons.length === 0 ? (
+                      <span className="text-[8px] tracking-[0.08em] text-muted/70">
+                        NENHUM
+                      </span>
+                    ) : (
+                      input.activeButtons.map((action) => (
+                        <span
+                          key={action}
+                          data-active-button={action}
+                          className="border border-amber/60 bg-amber/10 px-1.5 py-0.5 text-[8px] uppercase tracking-[0.1em] text-amber"
+                        >
+                          {action}
+                        </span>
+                      ))
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
               <dl className="grid grid-cols-1 gap-1 sm:grid-cols-2">
                 {MAPPING_ROWS.map(([action, description]) => (
                   <div
@@ -508,12 +478,6 @@ export function SettingsOverlay({ onClose, className }: SettingsOverlayProps) {
                 CONFIRMAÇÃO ARMADA EM 2 CLIQUES · ÁUDIO PRESERVADO
               </span>
             </header>
-            <p className="mb-2 text-[8px] leading-relaxed tracking-[0.06em] text-muted/85">
-              Apaga todo o save do perfil (stash, loadout, progressão e base) e
-              restaura o perfil padrão. Reutiliza o comando existente{' '}
-              <code>cmd:resetSave</code>; preferências de áudio e de input não
-              são apagadas.
-            </p>
             <HardResetAction />
           </section>
         </div>

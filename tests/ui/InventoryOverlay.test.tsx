@@ -114,14 +114,18 @@ describe('InventoryOverlay — TAB (T1/T3)', () => {
 });
 
 describe('InventoryOverlay — cofre do Pet (WP1.4)', () => {
-  it('mostra a mini-grade, o badge PROTEGIDO NA MORTE, o contador e o ícone/fallback', () => {
+  it('mostra a mini-grade, o selo SEGURO compacto, o contador e o ícone/fallback', () => {
     render(<InventoryOverlay state={makeInventoryState()} />);
 
-    expect(document.body.textContent).toContain('COFRE PET (SEGURO)');
-    expect(document.body.textContent).toContain('PROTEGIDO NA MORTE');
-    expect(document.body.textContent).toContain('0/4 CÉLULAS');
+    const panel = screen.getByRole('region', { name: 'Cofre pet (seguro)' });
+    expect(panel.textContent).toContain('COFRE PET');
+    expect(panel.textContent).toContain('SEGURO');
     // Grade e contador derivam das dimensões do cofre (2×2 = 4 células).
-    expect(document.body.textContent).toContain('2×2 · 0/4 CÉLULAS');
+    expect(panel.textContent).toContain('0/4');
+    expect(panel.getAttribute('title')).toContain('SOBREVIVE À MORTE');
+    expect(document.body.textContent).not.toContain('COFRE PET (SEGURO)');
+    expect(document.body.textContent).not.toContain('PROTEGIDO NA MORTE');
+    expect(document.body.textContent).not.toContain('CÉLULAS');
     // Sem catálogo publicado nos testes, o ícone cai no SVG do PetSafeIcon.
     expect(
       screen.getByRole('img', { name: 'Cofre seguro do companion' }).tagName,
@@ -307,7 +311,8 @@ describe('InventoryOverlay — Cofre Pet 100% oculto quando bloqueado (P5.4)', (
     );
     render(<InventoryOverlay state={makeInventoryState({ petUnlocked: true })} />);
 
-    expect(document.body.textContent).toContain('COFRE PET (SEGURO)');
+    expect(document.body.textContent).toContain('COFRE PET');
+    expect(document.body.textContent).toContain('SEGURO');
     await user.click(screen.getByRole('button', { name: /^Sucata,/ }));
     await user.click(screen.getByRole('button', { name: 'GUARDAR NO PET' }));
     expect(commands).toEqual([{ direction: 'toSafe', instanceId: 'ui-scrap' }]);
@@ -315,33 +320,30 @@ describe('InventoryOverlay — Cofre Pet 100% oculto quando bloqueado (P5.4)', (
   });
 });
 
-describe('InventoryOverlay — HARD RESET temporário (2 cliques)', () => {
-  it('fica visível em raid com stash travada e só emite cmd:resetSave no 2º clique', async () => {
-    const user = userEvent.setup();
+describe('InventoryOverlay — sem ações destrutivas de reset', () => {
+  it('não expõe HARD RESET nem RESET SAVE em raid com stash travada', () => {
     const commands: GameEventMap['cmd:resetSave'][] = [];
     const unsubscribe = gameBus.on('cmd:resetSave', (payload) => {
       commands.push(payload);
     });
     render(<InventoryOverlay state={makeInventoryState({ stashAvailable: false })} />);
 
-    const button = screen.getByRole('button', { name: 'HARD RESET' });
+    expect(screen.queryByRole('button', { name: 'HARD RESET' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'RESET SAVE' })).toBeNull();
-
-    await user.click(button);
+    expect(screen.queryByRole('button', { name: /reset/i })).toBeNull();
     expect(commands).toEqual([]);
-    const confirm = screen.getByRole('button', {
-      name: /Confirmar HARD RESET/i,
-    });
-    await user.click(confirm);
-
-    expect(commands).toEqual([undefined]);
-    expect(screen.getByRole('button', { name: 'HARD RESET' })).toBeTruthy();
     unsubscribe();
   });
 
-  it('fica visível no overlay com stash acessível', () => {
+  it('também não expõe reset no overlay com stash acessível e mantém os atalhos reais no rodapé', () => {
     render(<InventoryOverlay state={makeInventoryState({ stashAvailable: true })} />);
-    expect(screen.getByRole('button', { name: 'HARD RESET' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'HARD RESET' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'RESET SAVE' })).toBeNull();
+    expect(document.body.textContent).toContain(
+      'ARRASTAR · CTRL+CLIQUE · DUPLO CLIQUE · SOLTAR FORA = CHÃO',
+    );
+    expect(document.body.textContent).not.toContain('CLIQUE NO ITEM E NA CÉLULA');
+    expect(document.body.textContent).not.toContain('REV ');
   });
 });
 
@@ -422,7 +424,8 @@ describe('InventoryOverlay — vitais do operador em incursão (#2)', () => {
       );
     });
     const vitals = screen.getByRole('region', { name: 'Vitais do operador' });
-    expect(vitals.textContent).toContain('VITAIS DO OPERADOR');
+    expect(vitals.textContent).not.toContain('VITAIS DO OPERADOR');
+    expect(vitals.textContent).not.toContain('%');
     expect(vitals.textContent).toContain('HP 64/100');
     expect(vitals.textContent).toContain('ESTAMINA 42/100');
     const hpBar = screen.getByRole('meter', { name: 'Vida do operador (HP)' });

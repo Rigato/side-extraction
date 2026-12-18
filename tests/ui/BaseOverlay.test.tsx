@@ -218,19 +218,23 @@ describe('BaseOverlay — painel focado (P5.4)', () => {
     }
   });
 
-  it('badges contextuais: SALDO sempre, SETORES/EXTRAÇÕES só em raid, COFRE PET só em stash+unlocked', () => {
+  it('badges contextuais: SALDO sempre, SETORES/EXTRAÇÕES só em raid e cofre só no painel quando liberado', () => {
     const unlocked = makeInventoryState({ credits: 1234, petUnlocked: true });
     const locked = makeInventoryState({ credits: 1234, petUnlocked: false });
 
     const stash = render(<BaseOverlay state={unlocked} initialPanel="stash" />);
     expect(screen.getByText('SALDO 1234 CR')).toBeTruthy();
-    expect(screen.getByText(/COFRE PET 0\/4/)).toBeTruthy();
+    expect(screen.queryByText(/COFRE PET \d+\/\d+/)).toBeNull();
+    expect(screen.getByRole('region', { name: 'Cofre pet (seguro)' })).toBeTruthy();
     expect(document.body.textContent).not.toContain('SETORES ');
     stash.unmount();
 
     const lockedStash = render(<BaseOverlay state={locked} initialPanel="stash" />);
     expect(screen.getByText('SALDO 1234 CR')).toBeTruthy();
     expect(screen.queryByText(/COFRE PET/)).toBeNull();
+    expect(
+      screen.queryByRole('region', { name: 'Cofre pet (seguro)' }),
+    ).toBeNull();
     expect(document.body.textContent).not.toContain('BLOQUEADO');
     lockedStash.unmount();
 
@@ -238,6 +242,9 @@ describe('BaseOverlay — painel focado (P5.4)', () => {
     expect(screen.getByText('SALDO 1234 CR')).toBeTruthy();
     expect(screen.getByText(/SETORES 1\/4 · EXTRAÇÕES 0/)).toBeTruthy();
     expect(screen.queryByText(/COFRE PET/)).toBeNull();
+    expect(
+      screen.queryByRole('region', { name: 'Cofre pet (seguro)' }),
+    ).toBeNull();
   });
 
   it('cabeçalho/rodapé enxutos: sem SEED, REV, ABRIGO // REARMAR, AudioControls, HARD RESET, TALENTOS ou MENU PRINCIPAL', () => {
@@ -463,7 +470,7 @@ describe('BaseOverlay — REPARAR no Abrigo (WP2.1)', () => {
     render(<BaseOverlay state={state} seed={null} />);
     expect(await screen.findByText('27/160 · 17%')).toBeTruthy();
     expect(screen.getByText('DESGASTE CRÍTICO · DISPERSÃO ×1,5')).toBeTruthy();
-    expect(screen.getByText('REPARO // ABRIGO')).toBeTruthy();
+    expect(screen.queryByText('REPARO // ABRIGO')).toBeNull();
 
     const creditsButton = screen.getByRole('button', {
       name: 'Reparar SMG 9mm com créditos (359 CR)',
@@ -513,7 +520,11 @@ describe('BaseOverlay — Bancada (WP1.3)', () => {
       name: 'Fabricar Munição 9mm ×30',
     }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
-    expect(screen.getByText('FALTAM 1× Sucata')).toBeTruthy();
+    expect(button.title).toBe('FALTAM 1× Sucata');
+    const recipeItem = button.closest('li');
+    expect(recipeItem).not.toBeNull();
+    expect(within(recipeItem as HTMLElement).getByText('1/2 Sucata')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('FALTAM');
   });
 
   it('FABRICAR habilitado publica cmd:craftItem com o recipeId', async () => {
@@ -678,7 +689,8 @@ describe('BaseOverlay — Seletor de destino (WP2.3)', () => {
     expect(document.body.textContent).toContain('NÍVEL 4 · Extremo');
     expect(document.body.textContent).toContain('ÁGUA ELETRIFICADA');
     expect(document.body.textContent).toContain('GÁS TÓXICO');
-    expect(document.body.textContent).toContain('DESTINO DA INCURSÃO // SELETOR DE SETOR');
+    expect(document.body.textContent).toContain('DESTINO DA INCURSÃO');
+    expect(document.body.textContent).not.toContain('// SELETOR DE SETOR');
     expect(document.body.textContent).toContain('SETORES 1/4 · EXTRAÇÕES 0');
   });
 
@@ -775,10 +787,14 @@ describe('BaseOverlay — Seletor de destino (WP2.3)', () => {
 describe('BaseOverlay — cofre do Pet (WP1.4)', () => {
   it('exibe mini-grade, contador e ícone/fallback no abrigo quando liberado', () => {
     render(<BaseOverlay state={makeInventoryState({ petUnlocked: true })} />);
-    expect(document.body.textContent).toContain('COFRE PET (SEGURO)');
-    expect(document.body.textContent).toContain('PROTEGIDO NA MORTE');
-    expect(document.body.textContent).toContain('0/4 CÉLULAS');
-    expect(document.body.textContent).toContain('2×2 · 0/4 CÉLULAS');
+    const panel = screen.getByRole('region', { name: 'Cofre pet (seguro)' });
+    expect(panel.textContent).toContain('COFRE PET');
+    expect(panel.textContent).toContain('SEGURO');
+    expect(panel.textContent).toContain('0/4');
+    expect(panel.getAttribute('title')).toContain('NÃO CONTA NO PESO');
+    expect(document.body.textContent).not.toContain('COFRE PET (SEGURO)');
+    expect(document.body.textContent).not.toContain('PROTEGIDO NA MORTE');
+    expect(document.body.textContent).not.toContain('CÉLULAS');
     expect(screen.getByRole('img', { name: 'Cofre seguro do companion' }).tagName).toBe('svg');
   });
 

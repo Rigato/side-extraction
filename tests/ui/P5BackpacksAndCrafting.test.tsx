@@ -78,9 +78,15 @@ describe('PetSafePanel — estado travado/liberado (P5.3 #3)', () => {
       />,
     );
 
-    expect(screen.getByRole('region', { name: 'Cofre pet (seguro)' })).toBeTruthy();
-    expect(document.body.textContent).toContain('COFRE PET (SEGURO)');
-    expect(document.body.textContent).toContain('2×2 · 0/4 CÉLULAS');
+    const panel = screen.getByRole('region', { name: 'Cofre pet (seguro)' });
+    expect(panel).toBeTruthy();
+    expect(panel.textContent).toContain('COFRE PET');
+    expect(panel.textContent).toContain('SEGURO');
+    expect(panel.textContent).toContain('0/4');
+    expect(panel.getAttribute('title')).toContain('NÃO CONTA NO PESO');
+    expect(document.body.textContent).not.toContain('COFRE PET (SEGURO)');
+    expect(document.body.textContent).not.toContain('PROTEGIDO NA MORTE');
+    expect(document.body.textContent).not.toContain('CÉLULAS');
     expect(screen.getByRole('img', { name: 'Cofre seguro do companion' })).toBeTruthy();
   });
 });

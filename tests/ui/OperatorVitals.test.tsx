@@ -3,19 +3,18 @@ import { describe, expect, it } from 'vitest';
 import { OperatorVitals } from '../../src/ui/inventory/OperatorVitals';
 
 describe('OperatorVitals — bloco de HP/ESTAMINA do operador (#2)', () => {
-  it('renderiza título, valores exatos e barras acessíveis com os nomes do contrato', () => {
+  it('renderiza valores exatos e barras acessíveis sem título ou porcentagem redundantes', () => {
     render(
       <OperatorVitals
         vitals={{ hp: 100, maxHp: 100, stamina: 100, maxStamina: 100 }}
       />,
     );
 
-    expect(
-      screen.getByRole('region', { name: 'Vitais do operador' }),
-    ).toBeTruthy();
-    expect(
-      screen.getByRole('heading', { name: 'VITAIS DO OPERADOR' }),
-    ).toBeTruthy();
+    const region = screen.getByRole('region', { name: 'Vitais do operador' });
+    expect(region).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'VITAIS DO OPERADOR' })).toBeNull();
+    expect(region.textContent).not.toContain('VITAIS DO OPERADOR');
+    expect(region.textContent).not.toContain('%');
     expect(screen.getByText('HP 100/100')).toBeTruthy();
     expect(screen.getByText('ESTAMINA 100/100')).toBeTruthy();
 

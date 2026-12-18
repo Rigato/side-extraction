@@ -61,44 +61,44 @@ function WingActionButton({
   const check = checkBaseCost(cost, credits, state.stash, state.backpack);
   const disabled = unlocked || !check.affordable;
 
+  if (unlocked) {
+    return null;
+  }
+
   return (
     <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
       <span
         className={`text-[9px] tracking-[0.12em] ${
-          !unlocked && !check.affordable ? 'text-rust' : 'text-muted'
+          !check.affordable ? 'text-rust' : 'text-muted'
         }`}
       >
-        {unlocked
-          ? 'ESTADO: DESBLOQUEADA'
-          : `CUSTO: ${formatBaseCost(cost)}${
-              !check.affordable
-                ? ` · ${shortfallLabel(cost, credits, state) ?? 'requisitos insuficientes'}`
-                : ''
-            }`}
+        {`CUSTO: ${formatBaseCost(cost)}${
+          !check.affordable
+            ? ` · ${shortfallLabel(cost, credits, state) ?? 'requisitos insuficientes'}`
+            : ''
+        }`}
       </span>
-      {!unlocked && (
-        <button
-          type="button"
-          aria-label={`Desbloquear ${definition.name}`}
-          disabled={disabled}
-          title={
-            check.affordable
-              ? `Debita ${formatBaseCost(cost)} e libera ${definition.name}.`
-              : 'Saldo ou materiais insuficientes (Stash + Mochila).'
-          }
-          onClick={() => {
-            emitUiClick(0.7);
-            inventoryCommands.unlockBaseWing(wing);
-          }}
-          className={`${ACTION_BUTTON} ${
-            disabled
-              ? 'cursor-not-allowed border-line bg-void/30 text-muted/70'
-              : 'border-amber/60 bg-amber/10 text-amber hover:border-amber hover:bg-amber/20'
-          }`}
-        >
-          DESBLOQUEAR ALA {wing}
-        </button>
-      )}
+      <button
+        type="button"
+        aria-label={`Desbloquear ${definition.name}`}
+        disabled={disabled}
+        title={
+          check.affordable
+            ? `Debita ${formatBaseCost(cost)} e libera ${definition.name}.`
+            : 'Saldo ou materiais insuficientes (Stash + Mochila).'
+        }
+        onClick={() => {
+          emitUiClick(0.7);
+          inventoryCommands.unlockBaseWing(wing);
+        }}
+        className={`${ACTION_BUTTON} ${
+          disabled
+            ? 'cursor-not-allowed border-line bg-void/30 text-muted/70'
+            : 'border-amber/60 bg-amber/10 text-amber hover:border-amber hover:bg-amber/20'
+        }`}
+      >
+        DESBLOQUEAR ALA {wing}
+      </button>
     </div>
   );
 }
@@ -175,13 +175,7 @@ export function ExpansionPanel({ state, className }: ExpansionPanelProps) {
                   {wing === 2 && discountPercent > 0 ? ' (ATIVO)' : ''}
                 </p>
               )}
-              {wing === 1 ? (
-                <p className="mt-2 text-[9px] tracking-[0.12em] text-cyan">
-                  ESTADO: DESBLOQUEADA DESDE O INÍCIO
-                </p>
-              ) : (
-                <WingActionButton wing={wing} state={state} />
-              )}
+              {wing !== 1 && <WingActionButton wing={wing} state={state} />}
             </article>
           );
         })}

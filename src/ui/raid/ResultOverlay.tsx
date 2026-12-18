@@ -2,17 +2,14 @@ import { useSyncExternalStore } from 'react';
 import type { GameEventMap } from '../../shared/events';
 import { gameBus } from '../../shared/gameBus';
 import { ItemIcon } from '../components/ItemIcon';
-import { TerminalBadge, TerminalFrame } from '../components/TerminalFrame';
+import { TerminalFrame } from '../components/TerminalFrame';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import {
   RESULT_KILLS_LABEL,
   formatElapsedMs,
-  formatSeed,
   groupLostRows,
   lostTotalQuantity,
-  resultCauseLabel,
   resultDeathPolicyNote,
-  resultEyebrow,
   resultHeadline,
   resultKitNotice,
   resultSubheadline,
@@ -69,39 +66,6 @@ function StatCell({
         {value}
       </dd>
     </div>
-  );
-}
-
-function StatGlyph({ kind }: { kind: 'kills' | 'time' | 'seed' }) {
-  return (
-    <svg
-      aria-hidden
-      viewBox="0 0 16 16"
-      width="11"
-      height="11"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.3"
-      strokeLinecap="square"
-      className="text-muted/70"
-    >
-      {kind === 'kills' ? (
-        <>
-          <circle cx="8" cy="8" r="5.5" />
-          <path d="M8 2v3M8 11v3M2 8h3M11 8h3" />
-        </>
-      ) : kind === 'time' ? (
-        <>
-          <circle cx="8" cy="8" r="5.5" />
-          <path d="M8 4.5V8l2.5 1.5" />
-        </>
-      ) : (
-        <>
-          <path d="M3 4h10v8H3z" />
-          <path d="M3 7h10M6 4v8" />
-        </>
-      )}
-    </svg>
   );
 }
 
@@ -166,13 +130,31 @@ export function ResultOverlay({
 
   const { outcome, cause, stats } = payload;
   const extracted = outcome === 'extracted';
-  const accent = extracted ? 'text-cyan' : 'text-rust';
-  const accentBorder = extracted ? 'border-cyan/45' : 'border-rust/55';
   const accentSurface = extracted ? 'bg-cyan/[0.06]' : 'bg-rust/[0.06]';
   const lostRows = groupLostRows(stats.lost);
   const lostTotal = lostTotalQuantity(stats.lost);
   const kitNotice = resultKitNotice(cause);
   const deathPolicyNote = resultDeathPolicyNote(cause);
+  const thirdStat = stats.carried
+    ? {
+        label: 'VALOR EXTRAÍDO',
+        value: `${Math.round(stats.carried.value)} CR`,
+        tone: 'text-amber',
+        title: 'Valor da carga extraída em créditos',
+      }
+    : stats.lost
+      ? {
+          label: 'ITENS PERDIDOS',
+          value: lostTotal.toString().padStart(2, '0'),
+          tone: 'text-rust',
+          title: 'Total de itens perdidos na incursão',
+        }
+      : {
+          label: 'CARGA',
+          value: '—',
+          tone: 'text-muted',
+          title: 'Sem registro de carga',
+        };
 
   return (
     <div
@@ -186,17 +168,8 @@ export function ResultOverlay({
         ariaModal
         ariaLabel="Resultado da incursão"
         accent={extracted ? 'cyan' : 'rust'}
-        eyebrow="SIDE EXTRACTION // DEBRIEFING"
         title={resultHeadline(outcome)}
         subtitle={resultSubheadline(cause)}
-        badges={
-          <>
-            <TerminalBadge tone={extracted ? 'cyan' : 'rust'}>
-              {resultCauseLabel(cause)}
-            </TerminalBadge>
-            <TerminalBadge tone="ink">SEED {formatSeed(stats.seed)}</TerminalBadge>
-          </>
-        }
         headerClassName={`${accentSurface} tac-hazard`}
         className="w-full max-h-[92dvh] max-w-[40rem]"
         bodyClassName="p-4"
@@ -215,11 +188,7 @@ export function ResultOverlay({
           </>
         }
       >
-        <p className={`text-[9px] tracking-[0.3em] ${accent}`}>
-          {resultEyebrow(outcome)}
-        </p>
-
-        <dl className="mt-2 grid grid-cols-3 gap-2">
+        <dl className="grid grid-cols-3 gap-2">
           <StatCell
             label={RESULT_KILLS_LABEL}
             value={stats.kills.toString().padStart(2, '0')}
@@ -233,24 +202,12 @@ export function ResultOverlay({
             title="Tempo de incursão (mm:ss)"
           />
           <StatCell
-            label="SEED"
-            value={formatSeed(stats.seed)}
-            tone="text-cyan"
-            title={`Seed decimal ${stats.seed}`}
+            label={thirdStat.label}
+            value={thirdStat.value}
+            tone={thirdStat.tone}
+            title={thirdStat.title}
           />
         </dl>
-
-        <div className="mt-2 flex items-center gap-3 border-b border-line/70 pb-1 text-[8px] tracking-[0.14em] text-muted/75">
-          <span className="flex items-center gap-1">
-            <StatGlyph kind="kills" /> BAIXAS
-          </span>
-          <span className="flex items-center gap-1">
-            <StatGlyph kind="time" /> TEMPO
-          </span>
-          <span className="flex items-center gap-1">
-            <StatGlyph kind="seed" /> SEED
-          </span>
-        </div>
 
         {deathPolicyNote && (
           <section
@@ -390,7 +347,7 @@ export function ResultOverlay({
                   <li
                     key={row.defId}
                     className="flex items-center gap-2 border-b border-rust/15 py-1.5 last:border-b-0"
-                    title={`${row.name} · ${row.defId}`}
+                    title={`${row.name} ×${row.quantity}`}
                   >
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center border border-rust/25 bg-void/50">
                       <ItemIcon defId={row.defId} size={26} />
@@ -398,9 +355,6 @@ export function ResultOverlay({
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[10px] tracking-[0.04em] text-ink">
                         {row.name}
-                      </span>
-                      <span className="block truncate text-[8px] tracking-[0.08em] text-muted/75">
-                        {row.defId}
                       </span>
                     </span>
                     <span className="shrink-0 border border-rust/45 px-1.5 py-0.5 text-[9px] tabular-nums tracking-[0.08em] text-rust">

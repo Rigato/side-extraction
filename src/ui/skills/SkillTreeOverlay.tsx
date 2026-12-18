@@ -176,11 +176,7 @@ export function SkillTreeOverlay({
         bodyClassName="p-3"
         onKeyDown={handleKeyDown}
         footer={
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[9px] leading-relaxed tracking-[0.12em] text-muted">
-              CADA NÓ CUSTA 1 PONTO · PRÉ-REQUISITOS EM CADEIA POR RAMO ·
-              COMBATE: +10% DANO · LOGÍSTICA: +6 KG · SOBREVIVÊNCIA: −25% HAZARDS
-            </p>
+          <div className="flex justify-end">
             <button
               type="button"
               onClick={() => {
@@ -214,14 +210,19 @@ export function SkillTreeOverlay({
           className="mb-3 border border-amber/35 bg-amber/[0.04] px-3 py-2"
         >
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <p className="text-[10px] tracking-[0.2em] text-amber">
-              NÍVEL {xp.level.toString().padStart(2, '0')} / {xp.maxLevel ? 'MAX' : '15'}
-            </p>
             <p className="tac-digits text-[9px] tracking-[0.12em] text-muted">
               {xp.maxLevel
                 ? `XP TOTAL ${xp.totalXp} · NÍVEL MÁXIMO`
                 : `XP ${xp.xpInLevel} / ${xp.xpForNext} · TOTAL ${xp.totalXp}`}
             </p>
+            <span className="text-[9px] tracking-[0.12em] text-muted/85">
+              {mods.maxCarryWeightBonusKg > 0
+                ? `CAPACIDADE +${mods.maxCarryWeightBonusKg} KG · `
+                : ''}
+              {mods.hazardDamageMultiplier < 1
+                ? `HAZARDS ×${mods.hazardDamageMultiplier}`
+                : 'SEM BÔNUS ATIVO DE HAZARD'}
+            </span>
           </div>
           <div
             role="progressbar"
@@ -240,19 +241,6 @@ export function SkillTreeOverlay({
               className="h-full bg-amber/75 transition-[width] duration-150 ease-out"
               style={{ width: `${Math.round(xp.ratio * 100)}%` }}
             />
-          </div>
-          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[9px] tracking-[0.12em]">
-            <span className={progression.unspentPoints > 0 ? 'text-cyan' : 'text-muted'}>
-              PONTOS DISPONÍVEIS: {progression.unspentPoints}
-            </span>
-            <span className="text-muted/85">
-              {mods.maxCarryWeightBonusKg > 0
-                ? `CAPACIDADE +${mods.maxCarryWeightBonusKg} KG · `
-                : ''}
-              {mods.hazardDamageMultiplier < 1
-                ? `HAZARDS ×${mods.hazardDamageMultiplier}`
-                : 'SEM BÔNUS ATIVO DE HAZARD'}
-            </span>
           </div>
         </section>
 

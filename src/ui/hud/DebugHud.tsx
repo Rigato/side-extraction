@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, useSyncExternalStore } from 'react';
 import type { CatalogStatus } from '../../shared/assets';
 import { gameBus } from '../../shared/gameBus';
 import { ITEM_DEFS, NO_BACKPACK_CARRY_CAPACITY_KG } from '../../shared/items';
@@ -6,6 +6,7 @@ import { resolveMode, type GameMode } from '../../shared/routes';
 import type { GameState, GrapplePhase } from '../../shared/state';
 import { ItemIcon } from '../components/ItemIcon';
 import { SegmentedBar } from '../components/SegmentedBar';
+import { formatSeed } from '../raid/resultViewMath';
 import { useCatalog } from '../hooks/useCatalog';
 import { useGameState } from '../hooks/useGameState';
 import { useInventory } from '../hooks/useInventory';
@@ -14,10 +15,14 @@ import {
   resolveEquipment,
   resolveItemDef,
 } from '../inventory/inventoryViewMath';
-import { AudioControls } from './AudioControls';
-import { usePromptPresentation } from '../hooks/useSettings';
+import { emitUiClick } from '../audio/uiSfx';
+import { toggleSettings, usePromptPresentation } from '../hooks/useSettings';
 import { RaidStatus } from './RaidStatus';
 import { WeaponPanel } from './WeaponPanel';
+
+const subscribeAudio = (onStoreChange: () => void) =>
+  gameBus.on('audio:state', onStoreChange);
+const getAudioSnapshot = () => gameBus.getAudio();
 
 const FALLBACK_MAX_HP = 100;
 const FALLBACK_MAX_STAMINA = 100;
@@ -247,19 +252,17 @@ function VitalsCluster({ state }: { state: GameState | null }) {
             <span className="text-muted"> / {maxWeightKg.toFixed(0)} KG</span>
           </span>
         </span>
-        <span
-          className={
-            band.tone === 'olive'
-              ? 'text-olive'
-              : band.tone === 'cyan'
-                ? 'text-cyan'
-                : band.tone === 'amber'
-                  ? 'text-amber'
-                  : 'text-rust'
-          }
-        >
-          {band.label}
-        </span>
+        {(band.label === 'PESADO' ||
+          band.label === 'CRÍTICO' ||
+          sprintBlockedByWeight) && (
+          <span
+            className={
+              band.tone === 'amber' ? 'text-amber' : 'text-rust'
+            }
+          >
+            {band.label}
+          </span>
+        )}
       </div>
       <SegmentedBar
         className="mt-0.5"
@@ -312,11 +315,84 @@ function VitalsCluster({ state }: { state: GameState | null }) {
             </span>
           );
         })}
-        <span className="ml-auto text-[8px] tracking-[0.1em] text-muted/60">
-          {beltSlots}×1
-        </span>
       </div>
     </section>
+  );
+}
+
+/**
+ * Único ponto de controle do HUD de raid: `CONFIG [F10]` + mute discreto.
+ *
+ * A mixagem por barramento vive em CONFIG; não há sliders permanentes nem um
+ * segundo botão CFG (o antigo ícone do `AudioControls` e o CFG do RaidStatus).
+ */
+function RaidTopControls() {
+  const audio = useSyncExternalStore(
+    subscribeAudio,
+    getAudioSnapshot,
+    getAudioSnapshot,
+  );
+  const presentation = usePromptPresentation();
+  const muted = audio.muted;
+
+  return (
+    <div
+      role="group"
+      aria-label="Controles do HUD"
+      className="tac-hud pointer-events-auto absolute left-4 top-4 flex items-center gap-1 px-1.5 py-1 max-md:left-2 max-md:top-24"
+    >
+      <button
+        type="button"
+        aria-label="Abrir configurações"
+        title={`Configurações (${presentation.label('settings')}) — áudio, gamepad e prompts`}
+        onClick={() => {
+          emitUiClick(0.4);
+          toggleSettings();
+        }}
+        className="border border-line/80 px-1.5 py-0.5 text-[8px] tracking-[0.12em] text-muted transition-colors hover:border-cyan/60 hover:text-cyan focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+      >
+        CONFIG {presentation.label('settings')}
+      </button>
+      <button
+        type="button"
+        aria-label={muted ? 'Ativar áudio' : 'Silenciar áudio'}
+        aria-pressed={muted}
+        title={
+          muted
+            ? 'Áudio mudo — clique para reativar'
+            : 'Silenciar todo o áudio'
+        }
+        onClick={() => {
+          gameBus.emit('cmd:audio:setMute', { muted: !muted });
+          if (!muted) {
+            emitUiClick(0.4);
+          }
+        }}
+        className={`flex items-center justify-center border px-1 py-0.5 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus ${
+          muted
+            ? 'border-rust/60 text-rust hover:bg-rust/10'
+            : 'border-line/80 text-muted hover:border-cyan/60 hover:text-cyan'
+        }`}
+      >
+        <svg
+          aria-hidden
+          viewBox="0 0 16 16"
+          width="13"
+          height="13"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3"
+          strokeLinecap="square"
+        >
+          <path d="M2.5 6h2l3-2.5v9l-3-2.5h-2z" />
+          {muted ? (
+            <path d="M10 5.5 14 10.5M14 5.5 10 10.5" />
+          ) : (
+            <path d="M10 5.5c1.2 1.4 1.2 3.6 0 5M12 3.8c2 2.3 2 6.1 0 8.4" />
+          )}
+        </svg>
+      </button>
+    </div>
   );
 }
 
@@ -422,6 +498,16 @@ function DebugDrawer({
             tone={status?.state === 'error' ? 'text-rust' : 'text-cyan'}
           />
         </div>
+        <div className="col-span-2">
+          <Row
+            label="SEED"
+            value={
+              run?.raidSeed === null || run?.raidSeed === undefined
+                ? '—'
+                : formatSeed(run.raidSeed)
+            }
+          />
+        </div>
       </dl>
 
       <div className="mt-1.5 border-t border-line/70 pt-1.5">
@@ -509,13 +595,19 @@ function DebugDrawer({
  * HUD dos modos de jogo (`test` e `raid`) — Noir Industrial.
  *
  * A tela de gameplay fica livre: vitais no canto inferior esquerdo, dock de
- * arma no inferior direito, relógio no topo central e um único botão `[F3] DBG`
- * no topo direito. Telemetria, controles, RESET GERAL e SIMULAR MORTE vivem
- * dentro do drawer (fechado por padrão), sem `z-50`: qualquer modal abre por
- * cima do debug. Sem imports do Phaser — tudo vem do snapshot de 10 Hz.
+ * arma no inferior direito, relógio no topo central e um único ponto limpo
+ * `CONFIG [F10]` + mute no topo esquerdo. O botão `[F3] DBG` só aparece em
+ * `?test=1`/`?debug=1` — na raid normal a tecla F3 continua abrindo o drawer.
+ * Telemetria, controles, RESET GERAL e SIMULAR MORTE vivem dentro do drawer
+ * (fechado por padrão), sem `z-50`: qualquer modal abre por cima do debug.
+ * Sem imports do Phaser — tudo vem do snapshot de 10 Hz.
  */
 export function DebugHud() {
   const [mode] = useState<GameMode>(() => resolveMode(window.location.search));
+  // F3 sempre abre o drawer; o botão visível é só auxílio de QA/depuração.
+  const showDebugButton =
+    mode !== 'raid' ||
+    new URLSearchParams(window.location.search).get('debug') === '1';
   const [debugOpen, setDebugOpen] = useState(false);
   const state = useGameState();
   const presentation = usePromptPresentation();
@@ -540,22 +632,26 @@ export function DebugHud() {
     <div className="absolute inset-0">
       <RaidStatus />
 
-      <AudioControls className="absolute left-4 top-4 max-md:left-2 max-md:top-24" />
+      <RaidTopControls />
 
-      <button
-        type="button"
-        onClick={() => setDebugOpen((value) => !value)}
-        aria-expanded={debugOpen}
-        aria-label={debugOpen ? 'Fechar console de debug' : 'Abrir console de debug'}
-        title="Telemetria e controles (F3)"
-        className={`tac-hud pointer-events-auto absolute right-4 top-4 px-2 py-1 text-[9px] tracking-[0.18em] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus ${
-          debugOpen
-            ? 'border-cyan/60 text-cyan'
-            : 'border-line/80 text-muted/80 hover:border-line-hi hover:text-ink'
-        }`}
-      >
-        [F3] DBG
-      </button>
+      {showDebugButton && (
+        <button
+          type="button"
+          onClick={() => setDebugOpen((value) => !value)}
+          aria-expanded={debugOpen}
+          aria-label={
+            debugOpen ? 'Fechar console de debug' : 'Abrir console de debug'
+          }
+          title="Telemetria e controles (F3)"
+          className={`tac-hud pointer-events-auto absolute right-4 top-4 px-2 py-1 text-[9px] tracking-[0.18em] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus ${
+            debugOpen
+              ? 'border-cyan/60 text-cyan'
+              : 'border-line/80 text-muted/80 hover:border-line-hi hover:text-ink'
+          }`}
+        >
+          [F3] DBG
+        </button>
+      )}
 
       {debugOpen && (
         <DebugDrawer

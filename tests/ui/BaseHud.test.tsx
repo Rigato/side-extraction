@@ -26,7 +26,8 @@ describe('BaseHud — barra enxuta da Base 2D (P5.4)', () => {
     render(<BaseHud />);
 
     expect(document.body.textContent).toContain('SIDE EXTRACTION');
-    expect(document.body.textContent).toContain('ABRIGO // BASE 2D');
+    expect(document.body.textContent).toContain('ABRIGO');
+    expect(document.body.textContent).not.toContain('ABRIGO // BASE 2D');
     expect(screen.getByRole('button', { name: /TALENTOS/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /CONFIG/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'MENU PRINCIPAL' })).toBeTruthy();

@@ -148,7 +148,7 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
     noPair.system.dispose();
   });
 
-  it('WP3.1: Quick-Stack em raid (stash indisponível) não aparece habilitado', () => {
+  it('WP3.1: Quick-Stack em raid (stash indisponível) não é renderizado', () => {
     const { system } = setup({
       stash: makeGrid(12, 8, [
         { instance: makeItem('s-ammo', 'ammo_9mm', 50), x: 0, y: 0 },
@@ -159,10 +159,10 @@ describe('InventoryWorkspace — fluxos do major v0.3.2 (T1)', () => {
     });
     system.setStashAvailable(false);
     render(<InventoryOverlay />);
-    const button = screen.getByRole('button', {
-      name: /Quick-Stack mochila/i,
-    }) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
+    expect(
+      screen.queryByRole('button', { name: /Quick-Stack/i }),
+    ).toBeNull();
+    expect(document.body.textContent).not.toContain('QUICK-STACK');
   });
 
   it('equipar mochila da stash preserva o conteúdo da mochila atual', async () => {
@@ -947,7 +947,8 @@ describe('InventoryWorkspace — vitais do operador em incursão (#2)', () => {
       name: 'Equipamento do operador',
     });
 
-    expect(vitals.textContent).toContain('VITAIS DO OPERADOR');
+    expect(vitals.textContent).not.toContain('VITAIS DO OPERADOR');
+    expect(vitals.textContent).not.toContain('%');
     expect(vitals.textContent).toContain('HP 73/100');
     expect(vitals.textContent).toContain('ESTAMINA 44/100');
     expect(

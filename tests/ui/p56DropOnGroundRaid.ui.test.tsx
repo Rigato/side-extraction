@@ -167,8 +167,9 @@ describe('P5.6 (c/g) — UI de arma equipada e item de grade na raid', () => {
 
     await user.click(cardIn(/^MOCHILA,/, /^Sucata, LOOT/));
     const details = detailsRegion();
-    expect(within(details).getByText('LARGAR NO CHÃO // RAID')).toBeTruthy();
+    expect(within(details).queryByText('LARGAR NO CHÃO // RAID')).toBeNull();
     expect(within(details).queryByText('DESCARTE // PERMANENTE')).toBeNull();
+    expect(within(details).getByText('CAI NO CHÃO · MOCHILA')).toBeTruthy();
 
     const dropButton = within(details).getByRole('button', {
       name: 'Largar Sucata da mochila no chão',
@@ -183,6 +184,9 @@ describe('P5.6 (c/g) — UI de arma equipada e item de grade na raid', () => {
     });
     expect(confirmButton.textContent).toBe('CONFIRMAR LARGAR?');
     expect(confirmButton.getAttribute('aria-pressed')).toBe('true');
+    expect(
+      within(details).getByText('CLIQUE DE NOVO PARA CONFIRMAR · MOCHILA · 3 S'),
+    ).toBeTruthy();
 
     await user.click(confirmButton);
 
@@ -213,8 +217,9 @@ describe('P5.6 (c/g) — UI de arma equipada e item de grade na raid', () => {
 
     await user.click(cardIn(/^MOCHILA,/, /^Sucata, LOOT/));
     const details = detailsRegion();
-    expect(within(details).getByText('DESCARTE // PERMANENTE')).toBeTruthy();
+    expect(within(details).queryByText('DESCARTE // PERMANENTE')).toBeNull();
     expect(within(details).queryByText('LARGAR NO CHÃO // RAID')).toBeNull();
+    expect(within(details).getByText('PERMANENTE · MOCHILA')).toBeTruthy();
     expect(within(details).queryByRole('button', { name: /Largar/i })).toBeNull();
 
     const discard = within(details).getByRole('button', {
@@ -226,6 +231,7 @@ describe('P5.6 (c/g) — UI de arma equipada e item de grade na raid', () => {
     const confirm = within(details).getByRole('button', {
       name: 'Confirmar descarte de Sucata da mochila',
     });
+    expect(confirm.textContent).toBe('CONFIRMAR DESCARTE?');
     await user.click(confirm);
 
     expect(discardCommands).toEqual([

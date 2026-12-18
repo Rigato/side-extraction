@@ -92,14 +92,6 @@ export function EquipmentSlotCard({
       : '2 ARMAS · TROCA 1/2';
   const isWeapon = entry.kind === 'weapon';
 
-  const state = entry.active
-    ? 'ATIVO'
-    : item
-      ? isWeapon
-        ? 'GUARD'
-        : 'EQP'
-      : 'VAZIO';
-
   const ariaLabel = item
     ? `${entry.label}: ${name}, ${weightLabel ?? '0.00 KG'}${
         mods > 0 ? `, ${mods} mods` : ''
@@ -161,17 +153,11 @@ export function EquipmentSlotCard({
             {entry.label}
           </span>
         </span>
-        <span
-          className={`shrink-0 border px-1 text-[7px] leading-tight tracking-[0.12em] ${
-            entry.active
-              ? 'border-amber/60 text-amber'
-              : item
-                ? 'border-line text-muted'
-                : 'border-line/60 text-muted/60'
-          }`}
-        >
-          {state}
-        </span>
+        {entry.active && (
+          <span className="shrink-0 border border-amber/60 px-1 text-[7px] leading-tight tracking-[0.12em] text-amber">
+            ATIVO
+          </span>
+        )}
       </span>
 
       <span
@@ -209,8 +195,7 @@ export function EquipmentSlotCard({
         </span>
         {item && (
           <span className="shrink-0 tabular-nums text-muted/80">
-            {isWeapon ? `S${(entry.weaponIndex ?? 0) + 1}` : weightLabel}
-            {isWeapon && mods > 0 ? ` · M${mods}` : ''}
+            {isWeapon ? (mods > 0 ? `M${mods}` : null) : weightLabel}
           </span>
         )}
       </span>

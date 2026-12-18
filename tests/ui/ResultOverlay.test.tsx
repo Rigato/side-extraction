@@ -119,7 +119,10 @@ describe('ResultOverlay — morte/extração (T1/T3)', () => {
     ).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Carga perdida' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Política de morte' })).toBeNull();
-    expect(document.body.textContent).toContain('0x0000002A');
+    expect(document.body.textContent).toContain('VALOR EXTRAÍDO');
+    expect(document.body.textContent).toContain('340 CR');
+    expect(document.body.textContent).not.toContain('0x0000002A');
+    expect(document.body.textContent).not.toContain('SEED');
     expect(document.body.textContent).not.toContain(KIT_NOTICE_DEATH);
     expect(document.body.textContent).not.toContain('POLÍTICA DE MORTE');
   });

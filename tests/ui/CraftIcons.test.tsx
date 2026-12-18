@@ -142,12 +142,18 @@ describe('CraftIcons — ícones lidos do catálogo com fallback', () => {
     expect(Number(image.getAttribute('height'))).toBeLessThanOrEqual(32);
   });
 
-  it('o botão DESMONTAR exibe o ícone em 32×32 dentro do botão', () => {
+  it('o botão DESMONTAR exibe o ícone compacto em 16×16 dentro do botão', () => {
     publishIcons([CATALOG_ICON_KEYS.disassemble]);
     render(<DisassembleAction instanceId="ui-scrap" itemLabel="Sucata" />);
 
     const image = screen.getByRole('img', { name: 'Desmontagem' });
-    expectLogical32(image);
+    expect(image.tagName).toBe('IMG');
+    expect(image.parentElement?.style.width).toBe('16px');
+    expect(image.parentElement?.style.height).toBe('16px');
+    expect(image.className).toContain('max-w-full');
+    expect(image.className).toContain('max-h-full');
+    expect(Number(image.getAttribute('width'))).toBeLessThanOrEqual(32);
+    expect(Number(image.getAttribute('height'))).toBeLessThanOrEqual(32);
     expect(image.closest('button')).not.toBeNull();
     expect(image.getAttribute('src')).toContain('assets/ui/icons/icon_disassemble.png');
   });

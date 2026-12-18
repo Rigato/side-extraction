@@ -48,16 +48,7 @@ export function DeathOverlay({ className }: DeathOverlayProps) {
           </button>
         }
       >
-        <p className="border-l-2 border-rust/60 pl-3 text-[10px] leading-relaxed tracking-[0.08em] text-muted">
-          MOCHILA E CINTO EQUIPADOS (+ CONTEÚDOS) SÃO SEMPRE PERDIDOS. Armadura
-          e capacete equipados têm 45% de chance de perda. Armas equipadas nunca
-          são perdidas, mas equipamentos preservados — armas, armadura e capacete
-          sobreviventes — sofrem 20%–60% de dano na durabilidade. Stash e Cofre
-          Pet permanecem intactos. Respawn restaura HP, inimigos, containers e
-          loot.
-        </p>
-
-        <div className="mt-4 grid grid-cols-2 gap-2 text-[9px] tracking-[0.12em]">
+        <div className="grid grid-cols-2 gap-2 text-[9px] tracking-[0.12em]">
           <div className="border border-rust/40 bg-rust/[0.04] px-2.5 py-2">
             <p className="text-muted">MOCHILA / CINTO</p>
             <p className="mt-1 flex items-center gap-1 font-semibold text-rust">
@@ -81,21 +72,6 @@ export function DeathOverlay({ className }: DeathOverlayProps) {
             <p className="mt-1 flex items-center gap-1 font-semibold text-olive">
               <span aria-hidden>✓</span> PRESERVADOS
             </p>
-          </div>
-        </div>
-
-        <div className="mt-3 grid grid-cols-3 gap-1.5 text-[8px] tracking-[0.1em]">
-          <div className="border border-line/70 bg-void/35 px-2 py-1.5">
-            <p className="text-muted">HP</p>
-            <p className="mt-0.5 text-rust">0</p>
-          </div>
-          <div className="border border-line/70 bg-void/35 px-2 py-1.5">
-            <p className="text-muted">CONDIÇÃO</p>
-            <p className="mt-0.5 text-rust">KIA</p>
-          </div>
-          <div className="border border-line/70 bg-void/35 px-2 py-1.5">
-            <p className="text-muted">RESPAWN</p>
-            <p className="mt-0.5 text-amber">PRONTO</p>
           </div>
         </div>
       </TerminalFrame>

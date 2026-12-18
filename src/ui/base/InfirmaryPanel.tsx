@@ -54,7 +54,7 @@ export function InfirmaryPanel({ state, className }: InfirmaryPanelProps) {
             height={108}
           />
           <p className="text-center text-[8px] leading-relaxed tracking-[0.08em] text-muted">
-            ARMÁRIO MÉDICO: {medSupplies}× suprimentos médicos (stash + mochila)
+            ARMÁRIO MÉDICO: {medSupplies}× suprimentos
           </p>
         </aside>
 
@@ -66,46 +66,41 @@ export function InfirmaryPanel({ state, className }: InfirmaryPanelProps) {
             </p>
           )}
 
-          <div className="border border-line/70 bg-void/30 p-2.5">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border border-line/70 bg-void/30 p-2.5">
+            <div className="min-w-0">
               <h3 className="text-[10px] tracking-[0.18em] text-ink">
-                ATENDIMENTO MÉDICO // CURA TOTAL
-              </h3>
-              <span className="text-[9px] tracking-[0.12em] text-cyan">
-                SEM CUSTO
-              </span>
-            </div>
-            <p className="mt-1 text-[9px] leading-relaxed tracking-[0.06em] text-muted">
-              Restaura o HP do operador ao máximo antes de voltar à incursão.
-            </p>
-            <div className="mt-2">
-              <button
-                type="button"
-                disabled={!unlocked}
-                title={
-                  unlocked
-                    ? 'Cura total no Médico.'
-                    : 'Requer Ala 3 desbloqueada.'
-                }
-                onClick={() => {
-                  emitUiClick(0.6);
-                  inventoryCommands.medicHeal();
-                }}
-                className={`${ACTION_BUTTON} ${
-                  unlocked
-                    ? 'border-cyan/60 bg-cyan/10 text-cyan hover:border-cyan hover:bg-cyan/20'
-                    : 'cursor-not-allowed border-line bg-void/30 text-muted/70'
-                }`}
-              >
                 ATENDIMENTO MÉDICO
-              </button>
+              </h3>
+              <p className="mt-0.5 text-[8px] tracking-[0.1em] text-cyan">
+                CURA TOTAL · SEM CUSTO
+              </p>
             </div>
+            <button
+              type="button"
+              disabled={!unlocked}
+              title={
+                unlocked
+                  ? 'Cura total no Médico.'
+                  : 'Requer Ala 3 desbloqueada.'
+              }
+              onClick={() => {
+                emitUiClick(0.6);
+                inventoryCommands.medicHeal();
+              }}
+              className={`${ACTION_BUTTON} ${
+                unlocked
+                  ? 'border-cyan/60 bg-cyan/10 text-cyan hover:border-cyan hover:bg-cyan/20'
+                  : 'cursor-not-allowed border-line bg-void/30 text-muted/70'
+              }`}
+            >
+              ATENDIMENTO MÉDICO
+            </button>
           </div>
 
           <div className="border border-line/70 bg-void/30 p-2.5">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h3 className="text-[10px] tracking-[0.18em] text-ink">
-                BUFF PRÉ-RAID // PRÓXIMA INCURSÃO
+                BUFF PRÉ-RAID
               </h3>
               <span
                 className={`text-[9px] tracking-[0.12em] ${
@@ -114,12 +109,12 @@ export function InfirmaryPanel({ state, className }: InfirmaryPanelProps) {
               >
                 {activeBuff
                   ? `ATIVO: ${PRE_RAID_BUFF_DEFS[activeBuff.kind].label}`
-                  : 'SEM BUFF ATIVO'}
+                  : 'SEM BUFF ATIVO'}{' '}
+                · {formatCredits(MEDIC_BUFF_COST_CR)}
               </span>
             </div>
-            <p className="mt-1 text-[9px] leading-relaxed tracking-[0.06em] text-muted">
-              Custo: {formatCredits(MEDIC_BUFF_COST_CR)} · vale apenas para a
-              próxima raid e é consumido ao entrar nela.
+            <p className="mt-1 text-[8px] leading-relaxed tracking-[0.06em] text-muted">
+              Vale apenas para a próxima incursão e é consumido ao entrar nela.
             </p>
 
             <div className="mt-2 grid gap-2 md:grid-cols-2">
@@ -137,13 +132,13 @@ export function InfirmaryPanel({ state, className }: InfirmaryPanelProps) {
                   <div
                     key={kind}
                     data-buff={kind}
-                    className="flex flex-col justify-between gap-2 border border-line/70 bg-panel-2/40 p-2"
+                    className="flex items-center justify-between gap-2 border border-line/70 bg-panel-2/40 px-2 py-1.5"
                   >
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-[10px] font-semibold tracking-[0.12em] text-amber">
                         {def.label}
                       </p>
-                      <p className="mt-0.5 text-[9px] leading-relaxed tracking-[0.06em] text-muted">
+                      <p className="mt-0.5 text-[9px] leading-snug tracking-[0.06em] text-muted">
                         {def.description}
                       </p>
                     </div>
@@ -156,13 +151,13 @@ export function InfirmaryPanel({ state, className }: InfirmaryPanelProps) {
                         emitUiClick(0.6);
                         inventoryCommands.buyPreRaidBuff(kind);
                       }}
-                      className={`${ACTION_BUTTON} self-start ${
+                      className={`${ACTION_BUTTON} shrink-0 ${
                         disabled
                           ? 'cursor-not-allowed border-line bg-void/30 text-muted/70'
                           : 'border-amber/60 bg-amber/10 text-amber hover:border-amber hover:bg-amber/20'
                       }`}
                     >
-                      COMPRAR {def.label} ({formatCredits(MEDIC_BUFF_COST_CR)})
+                      COMPRAR
                     </button>
                   </div>
                 );

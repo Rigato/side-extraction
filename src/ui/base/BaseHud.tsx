@@ -41,7 +41,7 @@ export function BaseHud() {
             SIDE EXTRACTION
           </span>
           <span className="text-[10px] font-semibold tracking-[0.18em] text-amber">
-            ABRIGO // BASE 2D
+            ABRIGO
           </span>
         </div>
 

@@ -16,14 +16,11 @@ import {
 import type { RunState, TacticalHudState } from '../../shared/state';
 import { SegmentedBar } from '../components/SegmentedBar';
 import { useGameState } from '../hooks/useGameState';
-import { toggleSettings, usePromptPresentation } from '../hooks/useSettings';
-import { emitUiClick } from '../audio/uiSfx';
 import { BossHealthBar } from './BossHealthBar';
 import {
   clockTone,
   formatElapsedMs,
   formatProximityMeters,
-  formatSeed,
   type ClockTone,
 } from '../raid/resultViewMath';
 
@@ -142,14 +139,13 @@ function AlertGlyph({ className }: { className?: string }) {
  * Pill de relógio e extração da raid, no topo central.
  *
  * Deliberadamente compacto: relógio grande e tabular, barra segmentada fina,
- * distância de extração e badges só quando relevantes (keycard/cofre/seed).
+ * distância de extração e badges só quando relevantes (keycard/cofre/bioma).
  * Retorna `null` fora de uma raid real (`raidSeed` ausente/null), como antes.
  */
 export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
   const snapshot = useGameState();
   const tactical = useTacticalHud();
   const silentExtractionEvent = useSilentExtraction();
-  const presentation = usePromptPresentation();
   const run =
     runOverride === undefined ? (snapshot?.run ?? null) : runOverride;
   const seed = run?.raidSeed ?? null;
@@ -230,7 +226,6 @@ export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
 
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-[9px] tracking-[0.24em] text-muted">RAID // RELÓGIO</p>
           <p
             role="timer"
             aria-label={`Tempo restante da raid: ${clockLabel}`}
@@ -252,11 +247,7 @@ export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
               }`}
               title={`Sinalizador de extração: ${extractionLabel ?? ''}`}
             >
-              {alarmExtraction.phase === 'alarm'
-                ? `ALARME ${extractionCountdown ?? ''}`
-                : alarmExtraction.phase === 'ready'
-                  ? 'EMBARCAR'
-                  : `EMBARQUE ${extractionCountdown ?? ''}`}
+              {alarmExtraction.phase === 'ready' ? 'EMBARCAR' : 'ALARME'}
             </span>
           ) : channelSeconds !== null ? (
             <span className="border border-amber/70 bg-amber/10 px-1.5 py-0.5 text-[8px] tracking-[0.16em] text-amber animate-rust-pulse">
@@ -278,11 +269,12 @@ export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
 
           <div className="flex flex-wrap items-center justify-end gap-1">
             <span
-              className={`border px-1.5 py-0.5 text-[8px] tracking-[0.14em] ${DANGER_PHASE_STYLE[phase]}`}
+              className={`shrink-0 whitespace-nowrap border px-1.5 py-0.5 text-[8px] tracking-[0.14em] ${DANGER_PHASE_STYLE[phase]}`}
               title={`Fase de perigo ${phase} de 3 — ${phaseTuning.label}`}
               aria-label={`Fase de perigo ${phase} de 3: ${phaseTuning.label}`}
             >
-              RISCO {phase} · {phaseTuning.shortLabel}
+              RISCO {phase}
+              <span className="sr-only">{phaseTuning.shortLabel}</span>
             </span>
             {tactical?.hasKeycard && (
               <span
@@ -307,24 +299,6 @@ export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
             >
               {biome.name}
             </span>
-            <span
-              className="border border-line/80 px-1.5 py-0.5 text-[8px] tracking-[0.12em] text-muted"
-              title={`Semente ${formatSeed(seed)}`}
-            >
-              SEED {formatSeed(seed)}
-            </span>
-            <button
-              type="button"
-              aria-label="Abrir configurações"
-              title={`Configurações (${presentation.label('settings')})`}
-              onClick={() => {
-                emitUiClick(0.4);
-                toggleSettings();
-              }}
-              className="border border-line/80 px-1.5 py-0.5 text-[8px] tracking-[0.12em] text-muted transition-colors hover:border-cyan/60 hover:text-cyan focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
-            >
-              {presentation.label('settings')} CFG
-            </button>
           </div>
         </div>
       </div>
@@ -347,16 +321,14 @@ export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
           role="group"
           aria-label={`Extração por sinalizador: ${extractionLabel}`}
         >
-          <p className="mb-1 text-[8px] tracking-[0.14em] text-amber/90">
-            {EXTRACTION_ALARM_LABEL}
-          </p>
           <div className="flex items-baseline justify-between gap-2">
-            <span
-              role="status"
-              aria-live="polite"
-              className={`text-[9px] tracking-[0.18em] ${extractionTone}`}
-            >
-              {extractionLabel}
+            <span className={`text-[9px] tracking-[0.14em] ${extractionTone}`}>
+              <span className="text-[8px] text-amber/90">
+                {EXTRACTION_ALARM_LABEL}
+              </span>{' '}
+              <span role="status" aria-live="polite">
+                {extractionLabel}
+              </span>
             </span>
             <span
               className={`tac-digits text-[11px] font-bold ${extractionTone}`}
@@ -402,7 +374,7 @@ export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
         </div>
       )}
 
-      {silentState !== null && (
+      {silentState !== null && alarmExtraction === null && (
         <div
           className={`mt-1.5 border-t pt-1.5 ${
             silentState.lockState === 'ready'
@@ -430,13 +402,8 @@ export function RaidStatus({ run: runOverride, className }: RaidStatusProps) {
                 ? EXTRACTION_SILENT_READY_LABEL
                 : EXTRACTION_SILENT_LOCKED_LABEL}
             </span>
-            <span
-              className={`border px-1 py-0 text-[8px] tracking-[0.12em] ${
-                silentState.lockState === 'ready'
-                  ? 'border-cyan/55 text-cyan'
-                  : 'border-line/80 text-muted/80'
-              }`}
-            >
+            {/* Rótulo já traz [LIBERADA]/[TRANCADA]: status duplicado vai só para leitores de tela. */}
+            <span className="sr-only">
               {silentState.lockState === 'ready' ? 'PRONTA' : 'TRAVADA'}
             </span>
           </div>

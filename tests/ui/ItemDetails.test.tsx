@@ -213,7 +213,7 @@ describe('ItemDetails — durabilidade e reparo (WP2.1)', () => {
       />,
     );
 
-    expect(screen.getByText('REPARO // ABRIGO')).toBeTruthy();
+    expect(screen.queryByText('REPARO // ABRIGO')).toBeNull();
     expect(screen.getByText('100/110 · 91%')).toBeTruthy();
     expect(screen.getByText(/SALDO 100 CR · SUCATA 3×/)).toBeTruthy();
 

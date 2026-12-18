@@ -17,7 +17,6 @@ export function BossHealthBar({ boss, className }: BossHealthBarProps) {
 
   const maxHp = Number.isFinite(boss.maxHp) && boss.maxHp > 0 ? boss.maxHp : 1;
   const hp = Math.max(0, Math.min(maxHp, Number.isFinite(boss.hp) ? boss.hp : 0));
-  const percentage = Math.round((hp / maxHp) * 100);
   const enraged = boss.enraged || boss.phase === 2;
 
   return (
@@ -35,31 +34,29 @@ export function BossHealthBar({ boss, className }: BossHealthBarProps) {
           enraged ? 'bg-rust/90' : 'bg-amber/80'
         }`}
       />
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-[8px] tracking-[0.24em] text-muted">
-            CHEFE DE SETOR
-          </p>
-          <h2 className="truncate text-[11px] tracking-[0.12em] text-ink">
-            {boss.name.toUpperCase()}
-          </h2>
-        </div>
-        <div className="flex shrink-0 flex-col items-end gap-1">
-          <span
-            className={`border px-1.5 py-0.5 text-[8px] tracking-[0.16em] ${
-              enraged
-                ? 'border-rust/70 bg-rust/10 text-rust'
-                : 'border-amber/60 text-amber'
-            }`}
-          >
-            {enraged ? 'FÚRIA' : `FASE ${boss.phase}`}
-          </span>
-          {boss.telegraphing && (
-            <span className="border border-rust/60 px-1.5 py-0.5 text-[8px] tracking-[0.14em] text-rust">
-              40MM TELEGRAFADO
-            </span>
-          )}
-        </div>
+      <div className="flex items-center gap-1.5">
+        <h2
+          className="min-w-0 flex-1 truncate text-[10px] font-semibold tracking-[0.1em] text-ink"
+          title={boss.name}
+        >
+          {boss.name.toUpperCase()}
+        </h2>
+        <span
+          className={`shrink-0 border px-1 py-0.5 text-[8px] tracking-[0.12em] ${
+            enraged
+              ? 'border-rust/70 bg-rust/10 text-rust'
+              : 'border-amber/60 text-amber'
+          }`}
+        >
+          {enraged ? 'FÚRIA' : `FASE ${boss.phase}`}
+        </span>
+        <span
+          className={`tac-digits shrink-0 text-[10px] font-bold ${
+            enraged ? 'text-rust' : 'text-amber'
+          }`}
+        >
+          {Math.ceil(hp)} / {maxHp}
+        </span>
       </div>
 
       <SegmentedBar
@@ -74,12 +71,11 @@ export function BossHealthBar({ boss, className }: BossHealthBarProps) {
         ariaLabel={`Vida do chefe ${boss.name}`}
       />
 
-      <div className="mt-1 flex items-baseline justify-between text-[9px] tracking-[0.12em]">
-        <span className="text-muted">{percentage}%</span>
-        <span className={enraged ? 'tac-digits text-rust' : 'tac-digits text-amber'}>
-          {Math.ceil(hp)} / {maxHp}
-        </span>
-      </div>
+      {boss.telegraphing && (
+        <p className="mt-1 text-[8px] tracking-[0.14em] text-rust">
+          40MM TELEGRAFADO
+        </p>
+      )}
     </section>
   );
 }

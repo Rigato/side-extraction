@@ -1,7 +1,6 @@
 import { useCallback, useRef } from 'react';
-import { ITEM_DEFS, MAX_WEIGHT_RATIO } from '../../shared/items';
-import type { ContainerUiState, InventoryUiState, WeightBand } from '../../shared/state';
-import { SegmentedBar } from '../components/SegmentedBar';
+import { ITEM_DEFS } from '../../shared/items';
+import type { ContainerUiState, InventoryUiState } from '../../shared/state';
 import { TerminalBadge, TerminalFrame } from '../components/TerminalFrame';
 import { emitUiClick } from '../audio/uiSfx';
 import { containerCommands, useContainerView } from '../hooks/useContainer';
@@ -9,16 +8,8 @@ import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useGameState } from '../hooks/useGameState';
 import { InventoryWorkspace } from '../inventory/InventoryWorkspace';
 import type { OperatorVitalsData } from '../inventory/OperatorVitals';
-import {
-  hasBackpackEquipped,
-  resolveItemDef,
-  type ItemDefLookup,
-} from '../inventory/inventoryViewMath';
+import { resolveItemDef, type ItemDefLookup } from '../inventory/inventoryViewMath';
 import { useResponsiveCellSize } from '../inventory/useResponsiveCellSize';
-import {
-  containerInventoryWeightLimits,
-  thinWeightView,
-} from './containerViewMath';
 
 export interface ContainerOverlayProps {
   /** Override para preview com fixtures; sem ele lê `useContainerView()`. */
@@ -34,16 +25,6 @@ export interface ContainerOverlayProps {
 
 const FOCUS_RING =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus';
-
-const BAND_TONE: Record<
-  WeightBand,
-  { readonly tone: 'olive' | 'cyan' | 'amber' | 'rust' }
-> = {
-  light: { tone: 'olive' },
-  nominal: { tone: 'cyan' },
-  heavy: { tone: 'amber' },
-  overloaded: { tone: 'rust' },
-};
 
 /** Valor estimado (CR) da grade da caixa. */
 function gridValueSer(
@@ -105,10 +86,6 @@ export function ContainerOverlay({
 
   const openContainer = state;
   const boxValue = gridValueSer(openContainer.grid, defs);
-  const weightLimits = containerInventoryWeightLimits(inventory, defs);
-  const transferMaxWeightKg = weightLimits.maxCarryLimitKg;
-  const weightView = thinWeightView(inventory?.weight);
-  const weightTone = BAND_TONE[weightView.band];
   const backpackGrid = inventory?.backpack ?? null;
 
   const handleClose = () => {
@@ -132,56 +109,23 @@ export function ContainerOverlay({
         ariaModal
         ariaLabel={`Caixa ${openContainer.title}`}
         accent="amber"
-        eyebrow="SIDE EXTRACTION // SAQUE"
         title={openContainer.title.toUpperCase()}
-        subtitle={`CAIXA ${openContainer.grid.width}×${openContainer.grid.height} · OPERADOR E CAIXA LADO A LADO`}
         badges={
-          <>
-            <TerminalBadge>
-              {openContainer.grid.width}×{openContainer.grid.height}
-            </TerminalBadge>
-            <TerminalBadge tone="ink">
-              {openContainer.grid.items.length} NA CAIXA
-            </TerminalBadge>
-            <TerminalBadge tone="amber">{Math.round(boxValue)} CR</TerminalBadge>
-            {inventory && hasBackpackEquipped(inventory.loadout) && (
-              <TerminalBadge tone="cyan">
-                {inventory.backpack.items.length} NA MOCHILA
-              </TerminalBadge>
-            )}
-          </>
+          <TerminalBadge tone="amber">
+            {Math.round(boxValue)} CR
+          </TerminalBadge>
         }
         className="h-auto max-h-[92dvh] w-fit max-w-[min(96vw,84rem)]"
         bodyClassName="p-3"
         footer={
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <SegmentedBar
-                label="PESO // CARGA"
-                valueText={`${weightView.percent.toFixed(0)}% · ${weightView.label}`}
-                hint={`LIMITE DE TRANSFERÊNCIA ${transferMaxWeightKg} KG`}
-                value={weightView.ratio}
-                max={MAX_WEIGHT_RATIO}
-                segments={18}
-                size="sm"
-                tone={weightTone.tone}
-                ariaLabel="Peso carregado"
-                className="min-w-[12rem] max-w-[20rem]"
-              />
-            </div>
-
-            <div className="flex shrink-0 items-center gap-3">
-              <span className="hidden text-[8px] tracking-[0.12em] text-muted/70 sm:inline">
-                ESC TAMBÉM FECHA
-              </span>
-              <button
-                type="button"
-                onClick={handleClose}
-                className={`border border-amber bg-amber/15 px-5 py-2 text-[10px] tracking-[0.2em] text-amber transition-colors hover:bg-amber/25 ${FOCUS_RING}`}
-              >
-                FECHAR
-              </button>
-            </div>
+          <div className="flex items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={handleClose}
+              className={`border border-amber bg-amber/15 px-5 py-2 text-[10px] tracking-[0.2em] text-amber transition-colors hover:bg-amber/25 ${FOCUS_RING}`}
+            >
+              FECHAR [ESC]
+            </button>
           </div>
         }
       >

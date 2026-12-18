@@ -9,7 +9,7 @@ import {
 import { createDefaultProgression, skillModifiers } from '../../shared/skills';
 import { formatCredits } from '../../shared/economy';
 import { gameBus } from '../../shared/gameBus';
-import { ITEM_DEFS, SAFE_GRID } from '../../shared/items';
+import { ITEM_DEFS } from '../../shared/items';
 import type { BasePanelId } from '../../shared/baseSceneMath';
 import { isBiomeUnlockBypass, parseBiome } from '../../shared/routes';
 import type { InventoryUiState } from '../../shared/state';
@@ -17,7 +17,7 @@ import { TerminalBadge, TerminalFrame } from '../components/TerminalFrame';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { inventoryCommands, useInventory } from '../hooks/useInventory';
 import { InventoryWorkspace } from '../inventory/InventoryWorkspace';
-import { isPetUnlocked, type ItemDefLookup } from '../inventory/inventoryViewMath';
+import type { ItemDefLookup } from '../inventory/inventoryViewMath';
 import { emitUiClick } from '../audio/uiSfx';
 import { useResponsiveCellSize } from '../inventory/useResponsiveCellSize';
 import { computeBasicKitGrant, isBasicKitNeeded } from './baseViewMath';
@@ -84,8 +84,6 @@ export function BaseOverlay({
 }: BaseOverlayProps) {
   const hookState = useInventory();
   const state = stateOverride === undefined ? hookState : stateOverride;
-  /** Ausência/false do campo aditivo ⇒ Pet bloqueado. */
-  const petUnlocked = isPetUnlocked(state);
   const defs = defsOverride ?? ITEM_DEFS;
   const dialogRef = useFocusTrap<HTMLElement>();
   const autoCellSize = useResponsiveCellSize();
@@ -164,18 +162,17 @@ export function BaseOverlay({
 
   const destinationSelector = (
     <section
-      className="mb-2 border border-amber/80 bg-void/40 p-2 ring-1 ring-amber/40"
+      className="mb-2 border border-amber/70 bg-void/40 p-2"
       aria-label="Seletor de destino"
     >
-      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+      <header className="mb-1.5 flex flex-wrap items-baseline justify-between gap-2">
         <p className="text-[10px] tracking-[0.2em] text-amber">
-          DESTINO DA INCURSÃO // SELETOR DE SETOR
+          DESTINO DA INCURSÃO
         </p>
-        <p className="text-[9px] tracking-[0.12em] text-muted">
-          SELECIONE UM SETOR ANTES DE ENTRAR · {progress.extractions}{' '}
-          EXTRAÇÃO(ÕES) BEM-SUCEDIDAS
+        <p className="text-[9px] tracking-[0.1em] text-muted">
+          EXTRAÇÕES {progress.extractions}
         </p>
-      </div>
+      </header>
       <div
         role="radiogroup"
         aria-label="Destino da incursão"
@@ -187,7 +184,7 @@ export function BaseOverlay({
             <div
               key={card.biome}
               data-biome={card.biome}
-              className={`flex flex-col border p-2 ${
+              className={`flex flex-col border p-1.5 ${
                 active
                   ? 'border-amber/80 bg-amber/5'
                   : card.selectable
@@ -217,14 +214,17 @@ export function BaseOverlay({
                     NÍVEL {card.dangerLevel} · {card.dangerLabel}
                   </span>
                 </span>
-                <span className="mt-0.5 block text-[9px] text-muted">
+                <span className="mt-0.5 block truncate text-[9px] text-muted" title={card.subtitle}>
                   {card.subtitle}
                 </span>
-                <span className="mt-1 block text-[9px] leading-relaxed text-muted/85">
-                  HAZARDS: {card.hazards.join(' · ')}
+                <span className="mt-0.5 block text-[9px] leading-snug text-muted/85">
+                  {card.hazards.join(' · ')}
                 </span>
-                <span className="mt-0.5 block text-[9px] leading-relaxed text-muted/85">
-                  LOOT: {card.lootSummary} [{card.lootRarity}]
+                <span
+                  className="mt-0.5 block truncate text-[9px] leading-snug text-muted/75"
+                  title={`LOOT: ${card.lootSummary} [${card.lootRarity}]`}
+                >
+                  LOOT {card.lootSummary} · {card.lootRarity}
                 </span>
                 <span
                   className={`mt-1 block text-[9px] tracking-[0.12em] ${
@@ -335,19 +335,6 @@ export function BaseOverlay({
                 >
                   SETORES {progress.unlocked.length}/{BIOME_IDS.length} ·{' '}
                   EXTRAÇÕES {progress.extractions}
-                </TerminalBadge>
-              )}
-              {panel === 'stash' && petUnlocked && (
-                <TerminalBadge
-                  tone="cyan"
-                  title="Cofre seguro do pet: o conteúdo sobrevive à morte."
-                >
-                  COFRE PET {state?.safeGrid?.items.length ?? 0}/
-                  {Math.max(
-                    0,
-                    (state?.safeGrid?.width ?? SAFE_GRID.w) *
-                      (state?.safeGrid?.height ?? SAFE_GRID.h),
-                  )}
                 </TerminalBadge>
               )}
             </>

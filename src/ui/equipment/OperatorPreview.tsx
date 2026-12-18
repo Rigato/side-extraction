@@ -1,9 +1,7 @@
-import type { ItemInstance } from '../../shared/items';
 import { ITEM_DEFS } from '../../shared/items';
 import { useCatalog } from '../hooks/useCatalog';
 import { uiAssetUrl } from '../inventory/itemAssetMap';
 import {
-  attachedModCount,
   resolveEquipment,
   resolveItemDef,
   type LoadoutEquipmentView,
@@ -19,20 +17,15 @@ export interface OperatorPreviewProps {
  *
  * Usa um único retrato HD 3× do catálogo (`ui_portrait_operator` com mochila,
  * `ui_portrait_operator_light` sem mochila), centralizado na linha de base com
- * sombra elíptica. A arma ativa não flutua sobre o rosto: o nome real e os
- * mods aparecem no rodapé do palco, e o card `ARMA 1/2` logo abaixo dá o
- * destaque da silhueta. Sem catálogo (testes/boot), desenha o Chibi geométrico.
+ * sombra elíptica. O retrato fica limpo: os equipamentos individuais já vivem
+ * nos cards da faixa e o resumo de proteção (colete + capacete) aparece uma
+ * única vez no topo. Sem catálogo (testes/boot), desenha o Chibi geométrico.
  */
 export function OperatorPreview({ loadout, className }: OperatorPreviewProps) {
   const catalog = useCatalog().catalog;
   const assets = catalog?.assets ?? null;
   const equipment = resolveEquipment(loadout);
-  const weapon: ItemInstance | null = loadout
-    ? (loadout.weapons[loadout.activeIndex] ?? loadout.weapon ?? null)
-    : null;
-  const mods = weapon ? attachedModCount(weapon) : 0;
   const hasBackpack = equipment.backpack !== null;
-  const hasBelt = equipment.belt !== null;
 
   const armorDef = equipment.armor
     ? resolveItemDef(ITEM_DEFS, equipment.armor.defId)
@@ -43,14 +36,22 @@ export function OperatorPreview({ loadout, className }: OperatorPreviewProps) {
     : null;
   const helmetReduction = helmetDef?.equipment?.damageReduction ?? null;
   const gasResistance = helmetDef?.equipment?.gasResistance ?? null;
-  const beltDef = equipment.belt
-    ? resolveItemDef(ITEM_DEFS, equipment.belt.defId)
-    : null;
-  const beltSlots = beltDef?.equipment?.beltSlots ?? 3;
-  const weaponDef = weapon ? resolveItemDef(ITEM_DEFS, weapon.defId) : null;
-  const weaponLabel = weapon
-    ? `${weaponDef?.name ?? weapon.defId}${mods > 0 ? ` · M${mods}` : ''}`
-    : 'SEM ARMA';
+  const hasProtection = armorReduction !== null || helmetReduction !== null;
+  const totalReduction = (armorReduction ?? 0) + (helmetReduction ?? 0);
+  const protectionParts = [
+    armorReduction !== null
+      ? `Colete -${(armorReduction * 100).toFixed(0)}%`
+      : null,
+    helmetReduction !== null
+      ? `Capacete -${(helmetReduction * 100).toFixed(0)}%`
+      : null,
+    gasResistance !== null
+      ? `Gás ${(gasResistance * 100).toFixed(0)}%`
+      : null,
+  ].filter((part): part is string => part !== null);
+  const protectionTitle = hasProtection
+    ? `Proteção total contra dano: ${protectionParts.join(' · ')}`
+    : 'Sem colete ou capacete equipado';
 
   const portraitKey = hasBackpack
     ? 'ui_portrait_operator'
@@ -64,26 +65,18 @@ export function OperatorPreview({ loadout, className }: OperatorPreviewProps) {
     >
       <div className="mb-1.5 flex items-baseline gap-1.5">
         <span className="text-[10px] tracking-[0.22em] text-muted">OPERADOR</span>
-        <span aria-hidden className="text-[10px] text-line">
-          //
-        </span>
-        <span className="text-[9px] tracking-[0.18em] text-muted/70">LOADOUT</span>
         <span aria-hidden className="h-px flex-1 bg-line/50" />
         <span
           className={`shrink-0 border px-1.5 py-0.5 text-[8px] tracking-[0.12em] ${
-            armorReduction !== null
+            hasProtection
               ? 'border-ink/40 text-ink'
               : 'border-line/60 text-muted/70'
           }`}
-          title={
-            armorReduction !== null
-              ? `Colete equipado: reduz ${(armorReduction * 100).toFixed(0)}% do dano`
-              : 'Sem colete equipado'
-          }
+          title={protectionTitle}
         >
-          {armorReduction !== null
-            ? `BLINDADO -${(armorReduction * 100).toFixed(0)}%`
-            : 'SEM COLETE'}
+          {hasProtection
+            ? `PROTEÇÃO -${(totalReduction * 100).toFixed(0)}%`
+            : 'SEM PROTEÇÃO'}
         </span>
       </div>
 
@@ -113,37 +106,6 @@ export function OperatorPreview({ loadout, className }: OperatorPreviewProps) {
           aria-hidden
           className="absolute inset-x-4 bottom-4 h-px bg-line-hi/60"
         />
-
-        {(hasBelt || helmetDef) && (
-          <div className="absolute left-2 top-2 z-[2] flex flex-col items-start gap-1">
-            {hasBelt && (
-              <span className="border border-olive/40 bg-void/75 px-1 py-0.5 text-[8px] tracking-[0.12em] text-olive">
-                CINTO {beltSlots}×1
-              </span>
-            )}
-            {helmetDef && (
-              <span className="border border-cyan/40 bg-void/75 px-1 py-0.5 text-[8px] tracking-[0.12em] text-cyan">
-                {gasResistance !== null
-                  ? `MÁSCARA GÁS ${(gasResistance * 100).toFixed(0)}%`
-                  : helmetReduction !== null
-                    ? `CAPACETE -${(helmetReduction * 100).toFixed(0)}%`
-                    : 'CAPACETE'}
-              </span>
-            )}
-          </div>
-        )}
-
-        <div className="absolute inset-x-2 bottom-2 z-[2] flex items-end justify-between gap-2">
-          <p
-            className="min-w-0 truncate bg-void/75 px-1 py-0.5 text-[9px] tracking-[0.08em] text-ink"
-            title={weaponLabel}
-          >
-            {weapon ? weaponLabel : 'SEM ARMA EQUIPADA'}
-          </p>
-          <span className="shrink-0 border border-line/70 bg-void/75 px-1 py-0.5 text-[8px] tracking-[0.1em] text-muted">
-            {weapon ? 'MONTADO' : 'DESARMADO'}
-          </span>
-        </div>
       </div>
     </section>
   );

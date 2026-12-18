@@ -121,7 +121,7 @@ export function MainMenuOverlay({
       <div className="relative flex w-full max-w-[min(96vw,72rem)] flex-col gap-5">
         <header className="text-center">
           <p className="text-[10px] tracking-[0.42em] text-muted">
-            PROTOCOLO DE EXTRAÇÃO SUBTERRÂNEA // NOIR INDUSTRIAL
+            PROTOCOLO DE EXTRAÇÃO SUBTERRÂNEA
           </p>
           <h1 className="mt-2 text-3xl font-black tracking-[0.26em] text-amber drop-shadow-[0_2px_10px_rgba(217,164,65,0.25)] md:text-5xl">
             SIDE EXTRACTION
@@ -230,11 +230,7 @@ export function MainMenuOverlay({
           })}
         </div>
 
-        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line/70 pt-3">
-          <p className="text-[9px] tracking-[0.14em] text-muted/70">
-            APAGAR EXIGE 2 CLIQUES · CADA SLOT TEM PRINCIPAL, BACKUP E CÓPIA DE
-            CORRUPÇÃO ISOLADOS
-          </p>
+        <footer className="flex items-center justify-end border-t border-line/70 pt-3">
           <button
             type="button"
             onClick={() => {

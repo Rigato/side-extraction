@@ -305,13 +305,14 @@ describe('SettingsOverlay — Hard Reset em 2 cliques', () => {
     unsubscribe();
   });
 
-  it('chama onClose ao clicar em APLICAR E FECHAR', async () => {
+  it('chama onClose ao clicar no único botão FECHAR [ESC]', async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     render(<SettingsOverlay onClose={onClose} />);
-    await user.click(
-      screen.getByRole('button', { name: 'APLICAR E FECHAR' }),
-    );
+    expect(
+      screen.queryByRole('button', { name: 'APLICAR E FECHAR' }),
+    ).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'FECHAR [ESC]' }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
@@ -332,7 +333,8 @@ describe('SettingsOverlay — WP4.2 brilho/penumbra ambiente', () => {
     expect(document.body.textContent).toContain('0% = escuridão profunda');
     expect(document.body.textContent).toContain('40% = penumbra equilibrada');
     expect(document.body.textContent).toContain('100% = mais legível');
-    expect(document.body.textContent).toContain(SETTINGS_STORAGE_KEY);
+    expect(document.body.textContent).not.toContain(SETTINGS_STORAGE_KEY);
+    expect(document.body.textContent).not.toContain('Persiste em');
 
     fireEvent.change(slider, { target: { value: '0' } });
     expect(settingsStore.getSnapshot().ambientVisibility).toBe(0);

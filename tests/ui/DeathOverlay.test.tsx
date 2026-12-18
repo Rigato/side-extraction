@@ -61,18 +61,16 @@ describe('DeathOverlay — morte (T3)', () => {
     expect(commands).toEqual([undefined]);
   });
 
-  it('exibe a política punitiva P5.10 (mochila/cinto, 45%, 20%–60%, armas, stash/cofre Pet)', () => {
+  it('exibe os 4 cards da política punitiva P5.10 sem o parágrafo duplicado', () => {
     render(<DeathOverlay />);
     const dialog = screen.getByRole('dialog', { name: 'Operador morto' });
     const copy = dialog.textContent ?? '';
 
-    expect(copy).toContain(
-      'MOCHILA E CINTO EQUIPADOS (+ CONTEÚDOS) SÃO SEMPRE PERDIDOS',
-    );
-    expect(copy).toContain('Armadura e capacete equipados têm 45% de chance de perda');
-    expect(copy).toContain('Armas equipadas nunca são perdidas');
-    expect(copy).toContain('20%–60% de dano na durabilidade');
-    expect(copy).toContain('Stash e Cofre Pet permanecem intactos');
+    expect(copy).not.toContain('MOCHILA E CINTO EQUIPADOS (+ CONTEÚDOS)');
+    expect(copy).not.toContain('Armadura e capacete equipados têm 45%');
+    expect(copy).not.toContain('Armas equipadas nunca são perdidas');
+    expect(copy).not.toContain('Respawn restaura HP');
+    expect(copy).not.toContain('KIA');
     expect(copy).toContain('MOCHILA / CINTO');
     expect(copy).toContain('SEMPRE PERDIDOS');
     expect(copy).toContain('ARMADURA / CAPACETE');

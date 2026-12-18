@@ -60,16 +60,12 @@ function VitalRow({
 }) {
   const safeMax = Number.isFinite(max) && max > 0 ? max : DEFAULT_MAX;
   const safeValue = Number.isFinite(value) ? Math.max(0, Math.min(safeMax, value)) : 0;
-  const ratio = safeMax > 0 ? safeValue / safeMax : 0;
 
   return (
     <div>
       <div className="flex items-baseline justify-between gap-2">
         <span className={`text-[10px] font-semibold tabular-nums ${textTone}`}>
           {label} {Math.round(safeValue)}/{Math.round(safeMax)}
-        </span>
-        <span className="shrink-0 text-[8px] tabular-nums tracking-[0.12em] text-muted/80">
-          {Math.round(ratio * 100)}%
         </span>
       </div>
       <SegmentedBar
@@ -109,16 +105,7 @@ export function OperatorVitals({ vitals, className }: OperatorVitalsProps) {
       aria-label="Vitais do operador"
       className={`tac-chassis min-w-0 border border-ink/40 bg-void/85 px-2 py-1.5 ${className ?? ''}`}
     >
-      <div className="flex items-baseline justify-between gap-2">
-        <h2 className="text-[9px] font-semibold tracking-[0.2em] text-ink">
-          VITAIS DO OPERADOR
-        </h2>
-        <span aria-hidden className="text-[8px] tracking-[0.14em] text-muted/75">
-          EM CAMPO
-        </span>
-      </div>
-
-      <div className="mt-1.5 space-y-1.5">
+      <div className="space-y-1.5">
         <VitalRow
           label="HP"
           value={hp}

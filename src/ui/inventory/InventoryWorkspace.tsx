@@ -2035,7 +2035,7 @@ export function InventoryWorkspace({
           : undefined
       }
       onQuickStack={
-        backpackEquipped
+        backpackEquipped && stashAvailable
           ? () => {
               emitUiSfx('ui_sort', 0.75);
               inventoryCommands.quickStack();

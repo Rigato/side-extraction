@@ -158,16 +158,16 @@ export function DisassembleAction({
           <CatalogIcon
             iconKey={MULTITOOL_ICON_KEY}
             alt="Multitool"
-            width={32}
-            height={32}
+            width={16}
+            height={16}
             fallback={<MultitoolGlyph />}
           />
         )}
         <CatalogIcon
           iconKey={CATALOG_ICON_KEYS.disassemble}
           alt="Desmontagem"
-          width={32}
-          height={32}
+          width={16}
+          height={16}
           fallback={<DisassembleGlyph />}
         />
         {buttonLabel}

@@ -34,7 +34,6 @@ import {
   EQUIP_SLOT_ORDER,
   EQUIP_SLOT_SHORT,
   WEARABLE_SLOT_LABEL,
-  allowedModSlotsForWeapon,
   attachedModCount,
   containerLabel,
   equipmentSlotForDef,
@@ -279,8 +278,6 @@ function StatRow({ label, value }: { label: string; value: string }) {
 function WeaponBench({
   weapon,
   itemDef,
-  weaponIsActive,
-  modHint,
   socketViews,
   defs,
   onAttachMod,
@@ -291,8 +288,6 @@ function WeaponBench({
 }: {
   weapon: ItemInstance;
   itemDef?: ItemDef | null;
-  weaponIsActive: boolean;
-  modHint: string;
   socketViews: ReturnType<typeof modSocketViews>;
   defs: ItemDefLookup;
   onAttachMod?: (slot: EquipSlot) => void;
@@ -319,12 +314,13 @@ function WeaponBench({
 
   return (
     <div className="space-y-2 border-t border-line pt-2">
-      <div className="flex items-baseline justify-between gap-2">
-        <p className="text-[8px] tracking-[0.2em] text-muted">BANCADA // ARMA</p>
-        <span className="shrink-0 text-[8px] tracking-[0.1em] text-muted/80">
-          {attachedModCount(weapon)}/{supportedSlotCount} MODS
-        </span>
-      </div>
+      {supportedSlotCount > 0 && (
+        <div className="flex items-baseline justify-end gap-2">
+          <span className="shrink-0 text-[8px] tracking-[0.1em] text-muted/80">
+            {attachedModCount(weapon)}/{supportedSlotCount} MODS
+          </span>
+        </div>
+      )}
 
       <DurabilityBlock instance={weapon} def={itemDef} />
 
@@ -361,71 +357,17 @@ function WeaponBench({
         </div>
       )}
 
-      {weaponDef && onUnloadWeapon && (
-        <div className="flex items-center justify-between gap-2 border-t border-line/70 pt-1.5">
-          <span className="text-[8px] tracking-[0.1em] text-muted">
-            MUNIÇÃO NO CARREGADOR
-          </span>
-          {currentAmmo > 0 ? (
-            <button
-              type="button"
-              onClick={onUnloadWeapon}
-              aria-label={`Descarregar ${currentAmmo} munições ${weaponDef.ammoType} do carregador`}
-              title="Transfere as balas do carregador para a mochila, cinto ou stash."
-              className={PRIMARY_ACTION}
-            >
-              {`DESCARREGAR (${currentAmmo}× ${weaponDef.ammoType})`}
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled
-              aria-label="Carregador vazio"
-              title="O carregador já está vazio."
-              className={ACTION}
-            >
-              CARREGADOR VAZIO
-            </button>
-          )}
-        </div>
+      {weaponDef && onUnloadWeapon && currentAmmo > 0 && (
+        <button
+          type="button"
+          onClick={onUnloadWeapon}
+          aria-label={`Descarregar ${currentAmmo} munições ${weaponDef.ammoType} do carregador`}
+          title="Transfere as balas do carregador para a mochila, cinto ou stash."
+          className={`w-full ${PRIMARY_ACTION}`}
+        >
+          {`DESCARREGAR (${currentAmmo}× ${weaponDef.ammoType})`}
+        </button>
       )}
-
-      <div className="tac-grid relative flex h-20 items-center justify-center overflow-hidden border border-line/80 px-2">
-        <span aria-hidden className="tac-scanlines absolute inset-0 opacity-50" />
-        <ItemIcon defId={weapon.defId} className="relative h-16 w-full" />
-
-        <div className="absolute inset-x-1.5 bottom-1.5 flex items-center gap-1">
-          {socketViews.map((view) => {
-            const mod = view.mod;
-            return (
-              <span
-                key={view.slot}
-                title={
-                  mod
-                    ? (resolveItemDef(defs, mod.defId)?.name ?? mod.defId)
-                    : `${view.label} vazio`
-                }
-                className={`flex h-5 w-5 items-center justify-center border ${
-                  mod
-                    ? 'border-cyan/50 bg-void/80'
-                    : 'border-dashed border-line/60 bg-void/40'
-                }`}
-              >
-                {mod ? (
-                  <ItemIcon defId={mod.defId} size={14} />
-                ) : (
-                  <span className="text-[7px] text-muted/60">
-                    {view.short.slice(0, 1)}
-                  </span>
-                )}
-              </span>
-            );
-          })}
-          <span className="ml-auto border border-line/60 bg-void/80 px-1 text-[8px] tracking-[0.08em] text-muted">
-            {weaponIsActive ? 'ATIVA' : 'NA MOCHILA'}
-          </span>
-        </div>
-      </div>
 
       <div className="grid grid-cols-2 gap-1.5">
         {socketViews.map((view) => {
@@ -566,10 +508,6 @@ function WeaponBench({
           ))}
         </div>
       )}
-
-      <p className="text-[8px] leading-relaxed tracking-[0.06em] text-muted/85">
-        {modHint}
-      </p>
     </div>
   );
 }
@@ -668,22 +606,6 @@ export function ItemDetails({
   const socketViews = isWeapon
     ? modSocketViews({ weapon, weaponIsActive, modInHands })
     : [];
-  const attachedCount = isWeapon ? attachedModCount(weapon) : 0;
-  const supportedSlotCount = isWeapon
-    ? weapon
-      ? allowedModSlotsForWeapon(weapon).length
-      : socketViews.length
-    : 0;
-  const heldModName = modInHands
-    ? (resolveItemDef(defs, modInHands.defId)?.name ?? modInHands.defId)
-    : null;
-  const modHint = !weaponIsActive
-    ? 'SÓ A ARMA ATIVA RECEBE MODS · ATIVE O SLOT NA FAIXA'
-    : attachedCount >= supportedSlotCount && supportedSlotCount > 0
-      ? 'TODOS OS SLOTS OCUPADOS'
-      : heldModName
-        ? `MOD EM MÃOS: ${heldModName} · CLIQUE EM ACOPLAR`
-        : 'SELECIONE UM MOD NA MOCHILA E CLIQUE EM ACOPLAR';
   const canDropEquippedWeapon = Boolean(
     inRaid && equipped && onDropEquippedWeapon,
   );
@@ -744,9 +666,7 @@ export function ItemDetails({
       aria-label="Item e detalhes"
     >
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line pb-1.5">
-        <p className="text-[9px] tracking-[0.24em] text-muted">
-          BANCADA // INSPEÇÃO
-        </p>
+        <p className="text-[9px] tracking-[0.24em] text-muted">BANCADA</p>
         {def && (
           <span className="border border-line px-1.5 py-0.5 text-[8px] tracking-[0.14em] text-muted">
             {ITEM_CATEGORY_LABEL[def.category]}
@@ -771,9 +691,6 @@ export function ItemDetails({
               <p className="truncate text-[13px] font-semibold tracking-[0.06em] text-ink">
                 {name}
               </p>
-              <p className="mt-0.5 truncate text-[8px] tracking-[0.08em] text-muted/80">
-                {item.instance.instanceId}
-              </p>
               <span className="mt-1 inline-block border border-amber/45 px-1.5 py-0.5 text-[8px] tracking-[0.12em] text-amber">
                 {statusBadge}
               </span>
@@ -790,8 +707,6 @@ export function ItemDetails({
             <WeaponBench
               weapon={weapon}
               itemDef={def}
-              weaponIsActive={weaponIsActive}
-              modHint={modHint}
               socketViews={socketViews}
               defs={defs}
               onAttachMod={onAttachMod}
@@ -957,12 +872,7 @@ export function ItemDetails({
                 <p className="mt-1 text-[8px] leading-relaxed text-muted/85">
                   Mod sem slot conhecido; não é possível acoplar.
                 </p>
-              ) : (
-                <p className="mt-1 text-[8px] leading-relaxed text-muted/85">
-                  Compatível com {EQUIP_SLOT_LABEL[modSlot]} · duplo clique na grade
-                  também acopla.
-                </p>
-              )}
+              ) : null}
             </div>
           )}
 
@@ -1093,9 +1003,6 @@ export function ItemDetails({
               <p className="text-[8px] tracking-[0.18em] text-cyan">
                 COFRE PET // SEGURO
               </p>
-              <p className="mt-0.5 text-[8px] leading-relaxed tracking-[0.06em] text-muted/85">
-                O conteúdo volta ao Abrigo mesmo se você morrer. Não conta no peso.
-              </p>
               <button
                 type="button"
                 disabled={!visibleSafeStore.enabled}
@@ -1121,15 +1028,14 @@ export function ItemDetails({
 
           {repair && item && onRepair && (
             <div className="border-t border-line pt-2">
-              <p className="text-[8px] tracking-[0.18em] text-muted">
-                REPARO // ABRIGO
-              </p>
-              <p className="mt-0.5 text-[8px] leading-relaxed tracking-[0.06em] text-muted/85">
-                {repair.full
-                  ? 'DURABILIDADE NO MÁXIMO'
-                  : `RESTAURA ${repair.current}/${repair.max} → ${repair.max} · PAGUE EM CR OU SUCATA`}
-              </p>
-              <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+              {repair.full && (
+                <p className="text-[8px] leading-relaxed tracking-[0.06em] text-muted/85">
+                  DURABILIDADE NO MÁXIMO
+                </p>
+              )}
+              <div
+                className={`${repair.full ? 'mt-1.5 ' : ''}grid grid-cols-2 gap-1.5`}
+              >
                 <button
                   type="button"
                   disabled={!repair.canRepairCredits}
@@ -1175,9 +1081,6 @@ export function ItemDetails({
               <p className="text-[8px] tracking-[0.18em] text-cyan">
                 COFRE PET // SEGURO
               </p>
-              <p className="mt-0.5 text-[8px] leading-relaxed tracking-[0.06em] text-muted/85">
-                Retirar devolve o item à mochila (respeita o peso máximo da mochila equipada).
-              </p>
               <button
                 type="button"
                 onClick={onRetrieveFromSafe}
@@ -1192,13 +1095,7 @@ export function ItemDetails({
             item &&
             (disassembleMode === 'base' || container === 'backpack') && (
               <div className="border-t border-line pt-2">
-                <p className="text-[8px] tracking-[0.18em] text-muted">
-                  {disassembleMode === 'base'
-                    ? 'DESMONTAGEM // BASE · +20%'
-                    : 'DESMONTAGEM // CAMPO'}
-                </p>
                 <DisassembleAction
-                  className="mt-1"
                   instanceId={item.instance.instanceId}
                   itemLabel={name}
                   yieldLabel={disassemblyLabel}
@@ -1212,11 +1109,7 @@ export function ItemDetails({
 
           {discardable && (
             <div className="border-t border-line pt-2">
-              <p className="text-[8px] tracking-[0.18em] text-muted">
-                {inRaid ? 'LARGAR NO CHÃO // RAID' : 'DESCARTE // PERMANENTE'}
-              </p>
               <DiscardAction
-                className="mt-1"
                 from={discardFrom}
                 instanceId={item.instance.instanceId}
                 itemLabel={name}

@@ -151,17 +151,16 @@ export function TraderPanel({
             />
           )}
           <p className="relative z-[2] mt-1 border border-amber/40 bg-void/80 px-2 py-0.5 text-[9px] tracking-[0.16em] text-amber">
-            COMERCIANTE // SETOR 7
+            SETOR 7
           </p>
         </aside>
 
         <div className="grid min-w-0 gap-3 md:grid-cols-2">
           <section aria-label="Catálogo do comerciante" className="min-w-0">
-            <div className="mb-1.5 flex items-baseline gap-1.5">
+            <div className="mb-1.5 flex items-baseline justify-between gap-2">
               <span className="text-[10px] tracking-[0.2em] text-muted">
                 CATÁLOGO DO COMERCIANTE
               </span>
-              <span aria-hidden className="text-[9px] text-line">//</span>
               <span className="text-[9px] tracking-[0.12em] text-muted/70">
                 {offers.length} OFERTAS
               </span>
@@ -217,15 +216,9 @@ export function TraderPanel({
           </section>
 
           <section aria-label="Vender itens" className="min-w-0">
-            <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-              <span className="text-[10px] tracking-[0.2em] text-muted">
-                VENDER ITENS
-              </span>
-              <span aria-hidden className="text-[9px] text-line">//</span>
-              <span className="text-[9px] tracking-[0.12em] text-muted/70">
-                STASH + MOCHILA
-              </span>
-            </div>
+            <p className="mb-1.5 text-[10px] tracking-[0.2em] text-muted">
+              VENDER ITENS
+            </p>
 
             <button
               type="button"
