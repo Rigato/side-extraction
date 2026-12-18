@@ -1,7 +1,7 @@
-# Handoff Antigravity — Side Extraction (P6.1 + Arte Base IA P6.3 / Base `b24a601`)
+# Handoff Antigravity — Side Extraction (Pós-P6 / Base `6957676`)
 
 **Data:** 2026-12-18  
-**HEAD em `origin/main`:** `b24a601` (`feat(ui): rework P6.1 da UI (Tarkov x Zero Sievert) e limpeza tática`) + upgrade IA dos 4 assets arquitetônicos da Base 2D (`process_p6_ai_base.py`)  
+**HEAD em `origin/main`:** `6957676` (`feat(base): Onda P6.3 — revitalização visual da BaseScene 2D`)  
 **URLs publicadas (GitHub Pages):**  
 * Jogo: `https://rigato.github.io/side-extraction/` (boot padrão abre o Menu Principal com 3 slots de save)  
 * Asset Lab: `https://rigato.github.io/side-extraction/?lab=1`
@@ -47,9 +47,10 @@ Todos os ciclos planejados a partir do brainstorm original foram implementados, 
   * **P5.10 (`61f0f8c`):** `ItemIcon` com `width`/`height` retangulares em `ItemCard` e `DragGhost` (armas `2×1`, `4×1`, `5×1`, `3×2`, `4×2` e `Medkit Tático 2×1` preenchendo proporcionalmente a célula), nova política de morte punitiva determinística (`resolveDeathPenalty` — mochila e cinto equipados sempre perdidos, armadura/capacete com `45%` de perda ou `20%–60%` de dano na durabilidade, armas equipadas sofrendo `20%–60%` de dano na durabilidade, Stash e Cofre Pet intactos), `equipPouch` anti-softlock no `EQUIPAMENTO BÁSICO`, e custos de reparo convexos escalando por dano perdido e tier/`value` em CR e sucata.
   * **P5.11 (`209903c`) + Pacotes IA A/B/C/D (`976859c`, `3016d98`):** 10 novos itens valiosos de venda 100% CR (`loot_copper_coil` `150 CR` até `loot_blackbox` `2.400 CR`) integrados na loot pool com ícones IA HD 3× + upgrade IA plug-and-play de 53 assets prioritários (3 retratos NPC, 4 armas novas, 2 coronhas, C4, Mini-Drone `idle`/`move`, Mutantes `Stalker`/`Brute`, Boss Warden, Heavy Juggernaut, Researcher Hazmat, 4 NPCs físicos da Base, 6 estações da Base, 3 caixas temáticas, 4 terminais de extração, Portão da Arena e 7 props hero dos biomas).
   * **P5.12 (`4493114`):** `cmd:unloadWeapon` para descarregar munição de qualquer arma (equipada, mochila ou stash) com descarga parcial segura, persistência aditiva de `ammoInMagazine` em `ItemInstance`/save/drops/containers (anti-exploit de munição infinita), devolução de excedente ao remover `mod_extended_mag`, e UI `CARREGADOR: X / Y` + botão `DESCARREGAR` em `ItemDetails`.
-* **P6 (Em andamento — plano ativo em `./docs/plano-p6-rework-ui-procgen-base.md`):**
-  * **P6.1 (`b24a601`):** Rework completo da UI (Tarkov × Zero Sievert) com remoção de clutter, redundância e debug leak.
-  * **P6.3 (Arte IA concluída):** Upgrade IA HD 3× dos 4 assets arquitetônicos da Base 2D (`bg_base_bunker`, `tile_base_floor`, `tile_base_wall`, `tile_base_platform`) publicados em `./public/assets/`. Código P6.2 (Procgen) e P6.3 (Base 2D) pendentes de execução no OpenCode.
+* **P6 (Concluída — plano arquivado em `./docs/old/plano-p6-rework-ui-procgen-base.md`):**
+  * **P6.1 (`b24a601`):** Rework completo da UI (Tarkov × Zero Sievert) com remoção de clutter, redundância e debug leak, preservando drag-and-drop, mods, `Ctrl+Clique`, `DESCARREGAR` e totens da Base.
+  * **P6.2 (`5965588`):** Refinamento profundo do procgen (cobertura tática, hazards contextuais, `roomTheme`, distribuição inteligente de inimigos e estruturas frágeis).
+  * **P6.3 (`22e5d99` + `6957676`):** Upgrade IA HD 3× dos 4 assets arquitetônicos da Base 2D (`bg_base_bunker`, `tile_base_floor`, `tile_base_wall`, `tile_base_platform`) + revitalização visual completa da `BaseScene` 2D (iluminação, atmosfera, camadas de profundidade e legibilidade diegética).
 
 ---
 
